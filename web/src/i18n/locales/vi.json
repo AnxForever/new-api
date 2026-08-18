@@ -3264,6 +3264,8 @@
     "Optional notes about when to use this group": "Các ghi chú tùy chọn về thời điểm sử dụng nhóm này",
     "Optional ratio used when upstream cache hits occur.": "Tỷ lệ tùy chọn được sử dụng khi xảy ra các lượt truy cập bộ nhớ đệm ngược dòng.",
     "Optional remark": "Ghi chú (tùy chọn)",
+    "Users who register with these codes can additionally use the selected groups.": "Người dùng đăng ký bằng các mã này có thể sử dụng thêm các nhóm đã chọn.",
+    "Select the groups granted on registration": "Chọn nhóm được cấp khi đăng ký",
     "Optional rule description": "Mô tả quy tắc tùy chọn",
     "Optional settings for advanced container configuration.": "Cài đặt tùy chọn cho cấu hình container nâng cao.",
     "Optional supplementary information (max 100 characters)": "Thông tin bổ sung tùy chọn (tối đa 100 ký tự)",

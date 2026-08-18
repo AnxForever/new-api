@@ -54,6 +54,8 @@ export function getInvitationCodeFormSchema(t: TFunction) {
         INVITATION_CODE_VALIDATION.REMARK_MAX_LENGTH,
         msg.REMARK_LENGTH_INVALID
       ),
+    // 注册后授予新用户的可用分组；空数组表示不额外授权
+    usable_groups: z.array(z.string()),
   })
 }
 
@@ -61,6 +63,7 @@ export type InvitationCodeFormValues = {
   count: number
   quota_dollars: number
   remark: string
+  usable_groups: string[]
 }
 
 // ============================================================================
@@ -71,4 +74,5 @@ export const INVITATION_CODE_FORM_DEFAULT_VALUES: InvitationCodeFormValues = {
   count: 1,
   quota_dollars: 0,
   remark: '',
+  usable_groups: [],
 }

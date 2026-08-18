@@ -10,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 )
 
 // GetInvitationCodes 邀请码列表（管理员）
@@ -39,9 +40,10 @@ func GetInvitationCodes(c *gin.Context) {
 
 // GenerateInvitationCodeRequest 批量生成邀请码的请求体。
 type GenerateInvitationCodeRequest struct {
-	Count  int    `json:"count"`  // 生成数量
-	Quota  int64  `json:"quota"`  // 每个邀请码附带的赠送额度
-	Remark string `json:"remark"` // 备注
+	Count        int      `json:"count"`         // 生成数量
+	Quota        int64    `json:"quota"`         // 每个邀请码附带的赠送额度
+	Remark       string   `json:"remark"`        // 备注
+	UsableGroups []string `json:"usable_groups"` // 注册后授予新用户的可用分组
 }
 
 // GenerateInvitationCodes 批量生成邀请码（管理员）
@@ -75,7 +77,31 @@ func GenerateInvitationCodes(c *gin.Context) {
 		return
 	}
 
-	codes, err := model.BatchCreateInvitationCodes(req.Count, req.Quota, remark, c.GetInt("id"))
+	// 只允许授予已配置倍率的分组：与用户编辑页、管理端下拉框的数据源一致，
+	// 避免把无效分组写进邀请码，将来注册出无法使用的授权。
+	validGroups := make([]string, 0, len(req.UsableGroups))
+	seen := make(map[string]bool, len(req.UsableGroups))
+	for _, g := range req.UsableGroups {
+		g = strings.TrimSpace(g)
+		if g == "" || seen[g] {
+			continue
+		}
+		if !ratio_setting.ContainsGroupRatio(g) {
+			common.ApiErrorI18n(c, i18n.MsgInvitationCodeGroupInvalid,
+				map[string]any{"Group": g})
+			return
+		}
+		seen[g] = true
+		validGroups = append(validGroups, g)
+	}
+
+	codes, err := model.BatchCreateInvitationCodes(model.CreateInvitationCodesParams{
+		Count:        req.Count,
+		Quota:        req.Quota,
+		Remark:       remark,
+		UsableGroups: strings.Join(validGroups, ","),
+		CreatedBy:    c.GetInt("id"),
+	})
 	if err != nil {
 		common.ApiError(c, err)
 		return

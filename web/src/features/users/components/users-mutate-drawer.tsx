@@ -31,6 +31,7 @@ import {
   sideDrawerFormClassName,
   sideDrawerHeaderClassName,
 } from '@/components/drawer-layout'
+import { MultiSelect } from '@/components/multi-select'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -43,7 +44,6 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
-import { MultiSelect } from '@/components/multi-select'
 import { Label } from '@/components/ui/label'
 import {
   Select,
@@ -369,7 +369,9 @@ export function UsersMutateDrawer({
                             }))}
                             selected={field.value ?? []}
                             onChange={field.onChange}
-                            placeholder={t('Select the groups this user may use')}
+                            placeholder={t(
+                              'Select the groups this user may use'
+                            )}
                           />
                         </FormControl>
                         <FormDescription>

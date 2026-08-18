@@ -30,6 +30,7 @@ export const invitationCodeSchema = z.object({
   created_by: z.number(),
   used_by: z.number(),
   remark: z.string(),
+  usable_groups: z.string().optional(),
   created_at: z.number(),
   used_at: z.number(),
 })
@@ -70,6 +71,7 @@ export interface GenerateInvitationCodesPayload {
   count: number
   quota: number
   remark: string
+  usable_groups: string[]
 }
 
 // ============================================================================

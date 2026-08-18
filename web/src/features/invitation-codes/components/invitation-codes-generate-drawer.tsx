@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
+import { useQuery } from '@tanstack/react-query'
 import { Copy } from 'lucide-react'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
@@ -31,6 +32,7 @@ import {
   sideDrawerFormClassName,
   sideDrawerHeaderClassName,
 } from '@/components/drawer-layout'
+import { MultiSelect } from '@/components/multi-select'
 import { Button } from '@/components/ui/button'
 import {
   Form,
@@ -51,6 +53,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet'
+import { getGroups } from '@/features/users/api'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
 import { getEditableQuotaStep, parseQuotaFromDollars } from '@/lib/format'
@@ -83,6 +86,14 @@ export function InvitationCodesGenerateDrawer({
   const [generatedCodes, setGeneratedCodes] = useState<string[] | null>(null)
   const { copyToClipboard } = useCopyToClipboard({ notify: false })
 
+  // 分组列表来源与用户编辑页一致（GroupRatio 已配置的分组）
+  const { data: groupsData } = useQuery({
+    queryKey: ['groups'],
+    queryFn: getGroups,
+    staleTime: 5 * 60 * 1000,
+  })
+  const groups = groupsData?.data || []
+
   const form = useForm<InvitationCodeFormValues>({
     resolver: zodResolver(getInvitationCodeFormSchema(t)),
     defaultValues: INVITATION_CODE_FORM_DEFAULT_VALUES,
@@ -103,6 +114,7 @@ export function InvitationCodesGenerateDrawer({
         count: data.count,
         quota: parseQuotaFromDollars(data.quota_dollars),
         remark: data.remark.trim(),
+        usable_groups: data.usable_groups,
       })
       if (result.success) {
         toast.success(t(SUCCESS_MESSAGES.INVITATION_CODES_CREATED))
@@ -251,6 +263,35 @@ export function InvitationCodesGenerateDrawer({
                       </FormControl>
                       <FormDescription>
                         {t('Remark for this batch of invitation codes')}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+
+                <FormField
+                  control={form.control}
+                  name='usable_groups'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Usable Groups')}</FormLabel>
+                      <FormControl>
+                        <MultiSelect
+                          options={groups.map((group) => ({
+                            value: group,
+                            label: group,
+                          }))}
+                          selected={field.value}
+                          onChange={field.onChange}
+                          placeholder={t(
+                            'Select the groups granted on registration'
+                          )}
+                        />
+                      </FormControl>
+                      <FormDescription>
+                        {t(
+                          'Users who register with these codes can additionally use the selected groups.'
+                        )}
                       </FormDescription>
                       <FormMessage />
                     </FormItem>

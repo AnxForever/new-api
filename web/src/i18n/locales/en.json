@@ -3264,6 +3264,8 @@
     "Optional notes about when to use this group": "Optional notes about when to use this group",
     "Optional ratio used when upstream cache hits occur.": "Optional ratio used when upstream cache hits occur.",
     "Optional remark": "Optional remark",
+    "Users who register with these codes can additionally use the selected groups.": "Users who register with these codes can additionally use the selected groups.",
+    "Select the groups granted on registration": "Select the groups granted on registration",
     "Optional rule description": "Optional rule description",
     "Optional settings for advanced container configuration.": "Optional settings for advanced container configuration.",
     "Optional supplementary information (max 100 characters)": "Optional supplementary information (max 100 characters)",

@@ -151,7 +151,13 @@ func TestGrantQuotaSaturatesInsteadOfOverflowing(t *testing.T) {
 func TestBatchCreateInvitationCodesPersistsRequestedCount(t *testing.T) {
 	db := useInvitationCodeDB(t)
 
-	codes, err := BatchCreateInvitationCodes(5, 1000, "  批量测试  ", 3)
+	codes, err := BatchCreateInvitationCodes(CreateInvitationCodesParams{
+		Count:        5,
+		Quota:        1000,
+		Remark:       "  批量测试  ",
+		UsableGroups: "claude,glm",
+		CreatedBy:    3,
+	})
 	require.NoError(t, err)
 	require.Len(t, codes, 5)
 
@@ -170,6 +176,7 @@ func TestBatchCreateInvitationCodesPersistsRequestedCount(t *testing.T) {
 		assert.Equal(t, int64(1000), ic.Quota)
 		assert.Equal(t, 3, ic.CreatedBy)
 		assert.Equal(t, "批量测试", ic.Remark, "备注应已去除首尾空白")
+		assert.Equal(t, "claude,glm", ic.UsableGroups, "分组应随码持久化")
 	}
 }
 
@@ -243,6 +250,42 @@ func useRegistrationDB(t *testing.T) *gorm.DB {
 }
 
 // 额度语义：邀请码是「额外奖励」，叠加在新用户默认额度之上，而不是替换它。
+// 携带分组的邀请码：注册后新用户应拿到该码指定的可用分组，实现「不同码开不同组」。
+func TestRegisterUserWithInvitationCodeGrantsUsableGroups(t *testing.T) {
+	db := useRegistrationDB(t)
+	ic := &InvitationCode{
+		Code:         "ANX-GROUP1",
+		Quota:        100,
+		Status:       InvitationCodeStatusActive,
+		UsableGroups: "claude,glm",
+		CreatedBy:    1,
+	}
+	require.NoError(t, db.Create(ic).Error)
+
+	user := &User{Username: "group-invitee", DisplayName: "group-invitee", Role: common.RoleCommonUser}
+	_, err := RegisterUserWithInvitationCode(user, 0, "ANX-GROUP1")
+	require.NoError(t, err)
+
+	var stored User
+	require.NoError(t, db.Where("username = ?", "group-invitee").First(&stored).Error)
+	assert.Equal(t, "claude,glm", stored.UsableGroups, "邀请码的分组应授予新用户")
+	assert.Equal(t, "claude,glm", GetUserGrantedGroups(stored.Id))
+}
+
+// 不带分组的邀请码不应给新用户留下任何授权。
+func TestRegisterUserWithInvitationCodeWithoutGroupsGrantsNone(t *testing.T) {
+	db := useRegistrationDB(t)
+	seedInvitationCode(t, db, "ANX-NOGRP1", 100, InvitationCodeStatusActive)
+
+	user := &User{Username: "plain-invitee", DisplayName: "plain-invitee", Role: common.RoleCommonUser}
+	_, err := RegisterUserWithInvitationCode(user, 0, "ANX-NOGRP1")
+	require.NoError(t, err)
+
+	var stored User
+	require.NoError(t, db.Where("username = ?", "plain-invitee").First(&stored).Error)
+	assert.Empty(t, stored.UsableGroups)
+}
+
 func TestRegisterUserWithInvitationCodeAddsBonusOnTopOfDefaultQuota(t *testing.T) {
 	db := useRegistrationDB(t)
 	seedInvitationCode(t, db, "ANX-GRANT1", 250, InvitationCodeStatusActive)

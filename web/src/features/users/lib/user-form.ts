@@ -126,7 +126,10 @@ export function transformUserToFormDefaults(user: User): UserFormValues {
     quota_dollars: quotaUnitsToDollars(user.quota),
     group: user.group || DEFAULT_GROUP,
     usable_groups: user.usable_groups
-      ? user.usable_groups.split(',').map((g) => g.trim()).filter(Boolean)
+      ? user.usable_groups
+          .split(',')
+          .map((g) => g.trim())
+          .filter(Boolean)
       : [],
     remark: user.remark || '',
     admin_permissions: user.admin_permissions ?? {},

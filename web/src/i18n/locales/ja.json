@@ -3264,6 +3264,8 @@
     "Optional notes about when to use this group": "このグループを使用する時期に関するオプションのメモ",
     "Optional ratio used when upstream cache hits occur.": "アップストリームキャッシュヒットが発生したときに使用されるオプションの比率。",
     "Optional remark": "備考（任意）",
+    "Users who register with these codes can additionally use the selected groups.": "これらのコードで登録したユーザーは、選択したグループも利用できます。",
+    "Select the groups granted on registration": "登録時に付与するグループを選択",
     "Optional rule description": "任意のルール説明",
     "Optional settings for advanced container configuration.": "高度なコンテナ設定のためのオプション設定。",
     "Optional supplementary information (max 100 characters)": "オプションの補足情報 (最大100文字)",

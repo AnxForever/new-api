@@ -3264,6 +3264,8 @@
     "Optional notes about when to use this group": "Notes optionnelles sur le moment d'utiliser ce groupe",
     "Optional ratio used when upstream cache hits occur.": "Ratio optionnel utilisé en cas de succès du cache en amont.",
     "Optional remark": "Remarque (facultatif)",
+    "Users who register with these codes can additionally use the selected groups.": "Les utilisateurs qui s'inscrivent avec ces codes peuvent aussi utiliser les groupes sélectionnés.",
+    "Select the groups granted on registration": "Sélectionnez les groupes accordés à l'inscription",
     "Optional rule description": "Description facultative de la règle",
     "Optional settings for advanced container configuration.": "Paramètres optionnels pour la configuration avancée du conteneur.",
     "Optional supplementary information (max 100 characters)": "Informations supplémentaires optionnelles (max 100 caractères)",

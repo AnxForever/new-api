@@ -3264,6 +3264,8 @@
     "Optional notes about when to use this group": "关于何时使用此分组的可选说明",
     "Optional ratio used when upstream cache hits occur.": "上游缓存命中时使用的可选比率。",
     "Optional remark": "备注（可选）",
+    "Users who register with these codes can additionally use the selected groups.": "使用这些邀请码注册的用户可额外使用所选分组。",
+    "Select the groups granted on registration": "选择注册后授予的分组",
     "Optional rule description": "可选规则说明",
     "Optional settings for advanced container configuration.": "高级容器配置的可选设置。",
     "Optional supplementary information (max 100 characters)": "可选补充信息 (最多 100 个字符)",

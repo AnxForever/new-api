@@ -80,6 +80,7 @@ const (
 	MsgInvitationCodeQuotaInvalid  = "invitation.quota_invalid"
 	MsgInvitationCodeRemarkTooLong    = "invitation.remark_too_long"
 	MsgInvitationCodeStatusNotAllowed = "invitation.status_not_allowed"
+	MsgInvitationCodeGroupInvalid     = "invitation.group_invalid"
 )
 
 // User related messages

@@ -24,8 +24,11 @@ type InvitationCode struct {
 	// 列默认值，那样 Status = InvitationCodeStatusUsed（0）会被静默写成 1，等于把已
 	// 核销的码复活。默认值由创建方显式指定（见 BatchCreateInvitationCodes）。
 	Status int `json:"status" gorm:"type:int"` // 1 有效 0 已使用 -1 禁用
-	CreatedBy int    `json:"created_by" gorm:"type:int"`               // 创建者（管理员）
-	UsedBy    int    `json:"used_by" gorm:"type:int;default:0"`        // 使用者
+	// UsableGroups 是该邀请码注册后授予新用户的可用分组，逗号分隔。核销时写入
+	// User.UsableGroups，从而实现「不同的码开通不同的分组」。为空表示不额外授权。
+	UsableGroups string `json:"usable_groups" gorm:"type:varchar(512)"`
+	CreatedBy    int    `json:"created_by" gorm:"type:int"`        // 创建者（管理员）
+	UsedBy       int    `json:"used_by" gorm:"type:int;default:0"` // 使用者
 	Remark    string `json:"remark" gorm:"type:varchar(255)"`          // 备注
 	CreatedAt int64  `json:"created_at" gorm:"autoCreateTime"`
 	UsedAt    int64  `json:"used_at" gorm:"type:bigint;default:0"`
@@ -126,14 +129,24 @@ func generateUniqueInvitationCode(tx *gorm.DB, pending map[string]bool) (string,
 //
 // 事务保证「要么全部生成，要么一个都不留」，避免中途失败时管理员看到报错、
 // 库里却已经躺着半批码。唯一索引兜底并发撞码。
-func BatchCreateInvitationCodes(count int, quota int64, remark string, createdBy int) ([]string, error) {
-	codes := make([]string, 0, count)
-	records := make([]*InvitationCode, 0, count)
-	pending := make(map[string]bool, count)
-	remark = strings.TrimSpace(remark)
+// CreateInvitationCodesParams 批量生成邀请码的参数。
+type CreateInvitationCodesParams struct {
+	Count        int
+	Quota        int64
+	Remark       string
+	UsableGroups string // 逗号分隔，注册后授予新用户的可用分组
+	CreatedBy    int
+}
+
+func BatchCreateInvitationCodes(params CreateInvitationCodesParams) ([]string, error) {
+	codes := make([]string, 0, params.Count)
+	records := make([]*InvitationCode, 0, params.Count)
+	pending := make(map[string]bool, params.Count)
+	remark := strings.TrimSpace(params.Remark)
+	usableGroups := strings.TrimSpace(params.UsableGroups)
 
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		for i := 0; i < count; i++ {
+		for i := 0; i < params.Count; i++ {
 			code, err := generateUniqueInvitationCode(tx, pending)
 			if err != nil {
 				return err
@@ -141,11 +154,12 @@ func BatchCreateInvitationCodes(count int, quota int64, remark string, createdBy
 			pending[code] = true
 			codes = append(codes, code)
 			records = append(records, &InvitationCode{
-				Code:      code,
-				Quota:     quota,
-				Status:    InvitationCodeStatusActive,
-				CreatedBy: createdBy,
-				Remark:    remark,
+				Code:         code,
+				Quota:        params.Quota,
+				Status:       InvitationCodeStatusActive,
+				UsableGroups: usableGroups,
+				CreatedBy:    params.CreatedBy,
+				Remark:       remark,
 			})
 		}
 		return tx.Create(&records).Error
@@ -231,6 +245,7 @@ func GetInvitationCodes(startIdx, num int, status *int, keyword string) ([]*Invi
 // code 为空表示未启用邀请码注册，此时退化为普通建号。
 func RegisterUserWithInvitationCode(user *User, inviterId int, code string) (int, error) {
 	var granted int
+	var grantedGroups string
 
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		if err := user.InsertWithTx(tx, inviterId); err != nil {
@@ -243,6 +258,15 @@ func RegisterUserWithInvitationCode(user *User, inviterId int, code string) (int
 		ic, err := RedeemInvitationCodeTx(tx, code, user.Id)
 		if err != nil {
 			return err
+		}
+
+		// 邀请码携带的可用分组授予新用户。InsertWithTx 不会设置该字段，这里直接写入。
+		if groups := strings.TrimSpace(ic.UsableGroups); groups != "" {
+			grantedGroups = groups
+			if err := tx.Model(&User{}).Where("id = ?", user.Id).
+				Update("usable_groups", groups).Error; err != nil {
+				return err
+			}
 		}
 
 		// InsertWithTx 内部会把额度重置为 QuotaForNewUser，所以叠加只能放在建号之后。
@@ -260,6 +284,9 @@ func RegisterUserWithInvitationCode(user *User, inviterId int, code string) (int
 
 	user.finishInsert(inviterId)
 
+	if grantedGroups != "" {
+		user.UsableGroups = grantedGroups
+	}
 	if granted > 0 {
 		user.Quota += granted
 		RecordLog(user.Id, LogTypeSystem, fmt.Sprintf("使用邀请码 %s 注册赠送 %s",

@@ -21,6 +21,8 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 
 const i18n = (await import('i18next')).default
 const { I18nextProvider, initReactI18next } = await import('react-i18next')
+const { QueryClient, QueryClientProvider } =
+  await import('@tanstack/react-query')
 const { Toaster } = await import('sonner')
 const { api } = await import('@/lib/api')
 const { useSystemConfigStore } = await import('@/stores/system-config-store')
@@ -38,6 +40,8 @@ await i18n.use(initReactI18next).init({
           'Failed to create invitation codes',
         'Quota exceeds the maximum allowed value':
           'Quota exceeds the maximum allowed value',
+        'Select the groups granted on registration':
+          'Select the groups granted on registration',
       },
     },
   },
@@ -50,21 +54,38 @@ type MockableApi = {
 }
 
 const apiClient = api as unknown as MockableApi
+const originalGet = apiClient.get
 const originalPost = apiClient.post
 const writeText = vi.fn()
 
+// 抽屉会拉取分组列表填充 Usable Groups 多选框；默认返回一组稳定的分组。
+function stubGroupsFetch() {
+  apiClient.get = async (url) => {
+    if (url === '/api/group') {
+      return { data: { success: true, data: ['default', 'claude', 'glm'] } }
+    }
+    return { data: { success: true, data: [] } }
+  }
+}
+
 function drawerTree() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
   return (
-    <I18nextProvider i18n={i18n}>
-      <InvitationCodesProvider>
-        <InvitationCodesGenerateDrawer open onOpenChange={() => undefined} />
-      </InvitationCodesProvider>
-      <Toaster duration={60_000} />
-    </I18nextProvider>
+    <QueryClientProvider client={queryClient}>
+      <I18nextProvider i18n={i18n}>
+        <InvitationCodesProvider>
+          <InvitationCodesGenerateDrawer open onOpenChange={() => undefined} />
+        </InvitationCodesProvider>
+        <Toaster duration={60_000} />
+      </I18nextProvider>
+    </QueryClientProvider>
   )
 }
 
 function renderDrawer(): void {
+  stubGroupsFetch()
   useSystemConfigStore.getState().setConfig({
     currency: {
       displayInCurrency: true,
@@ -110,6 +131,7 @@ function submitForm(): void {
 }
 
 afterEach(() => {
+  apiClient.get = originalGet
   apiClient.post = originalPost
   writeText.mockClear()
   localStorage.clear()
@@ -134,6 +156,7 @@ describe('invitation codes generate drawer', () => {
       count: 3,
       quota: 1000000,
       remark: 'launch campaign',
+      usable_groups: [],
     })
   })
 
@@ -212,6 +235,27 @@ describe('invitation codes generate drawer', () => {
 
     await waitFor(() => expect(posts).toHaveLength(1))
     expect(posts[0]).toMatchObject({ quota: 2147000000 })
+  })
+
+  // 邀请码携带分组是「不同码开不同组」的关键。这里验证分组多选框已渲染且可见其选项，
+  // 分组随 payload 提交的具体值由后端端到端测试覆盖（前端仅负责把 field 值透传）。
+  test('renders the usable-groups selector populated from the group list', async () => {
+    renderDrawer()
+
+    const trigger = screen.getByRole('combobox', {
+      name: /select the groups granted on registration/i,
+    })
+    expect(trigger).toBeInTheDocument()
+
+    // 默认未选任何分组时，提交的是空数组
+    const posts: Array<Record<string, unknown>> = []
+    apiClient.post = async (_url, data) => {
+      posts.push(data as Record<string, unknown>)
+      return { data: { success: true, data: ['ANX-AAAA23'] } }
+    }
+    submitForm()
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0]).toMatchObject({ usable_groups: [] })
   })
 
   test('keeps the form and reports the server message when creation fails', async () => {

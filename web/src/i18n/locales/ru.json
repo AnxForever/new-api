@@ -3264,6 +3264,8 @@
     "Optional notes about when to use this group": "Необязательные примечания о том, когда использовать эту группу",
     "Optional ratio used when upstream cache hits occur.": "Необязательное соотношение, используемое при попаданиях в вышестоящий кэш.",
     "Optional remark": "Примечание (необязательно)",
+    "Users who register with these codes can additionally use the selected groups.": "Пользователи, зарегистрированные по этим кодам, дополнительно могут использовать выбранные группы.",
+    "Select the groups granted on registration": "Выберите группы, выдаваемые при регистрации",
     "Optional rule description": "Необязательное описание правила",
     "Optional settings for advanced container configuration.": "Дополнительные настройки для расширенной конфигурации контейнера.",
     "Optional supplementary information (max 100 characters)": "Необязательная дополнительная информация (макс. 100 символов)",
