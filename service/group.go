@@ -11,7 +11,23 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func GetUserUsableGroups(userGroup string) map[string]string {
+// ParseUserUsableGroups 解析 User.UsableGroups 的逗号分隔形式。
+func ParseUserUsableGroups(raw string) []string {
+	groups := make([]string, 0)
+	for _, item := range strings.Split(raw, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			groups = append(groups, item)
+		}
+	}
+	return groups
+}
+
+// GetUserUsableGroups 汇总一个用户实际可选的分组。
+//
+// 叠加顺序：全局 UserUsableGroups → 该用户所属分组的特殊规则（+:/-:）→
+// 管理员逐个授予该用户的 grantedGroups → 用户自身所属分组（始终可用）。
+// grantedGroups 放在特殊规则之后，因此针对单个用户的授权可以覆盖分组级的隐藏规则。
+func GetUserUsableGroups(userGroup string, grantedGroups string) map[string]string {
 	groupsCopy := setting.GetUserUsableGroupsCopy()
 	if userGroup != "" {
 		specialSettings, b := ratio_setting.GetGroupRatioSetting().GroupSpecialUsableGroup.Get(userGroup)
@@ -37,27 +53,35 @@ func GetUserUsableGroups(userGroup string) map[string]string {
 			groupsCopy[userGroup] = "用户分组"
 		}
 	}
+
+	// 逐用户授权：管理员在用户管理里直接勾选的分组
+	for _, granted := range ParseUserUsableGroups(grantedGroups) {
+		if _, ok := groupsCopy[granted]; !ok {
+			groupsCopy[granted] = granted
+		}
+	}
 	return groupsCopy
 }
 
-func GroupInUserUsableGroups(userGroup, groupName string) bool {
-	_, ok := GetUserUsableGroups(userGroup)[groupName]
+func GroupInUserUsableGroups(userGroup, grantedGroups, groupName string) bool {
+	_, ok := GetUserUsableGroups(userGroup, grantedGroups)[groupName]
 	return ok
 }
 
-func IsUserSelectableGroup(userGroup, groupName string) bool {
+func IsUserSelectableGroup(userGroup, grantedGroups, groupName string) bool {
 	if groupName == "" || groupName == "auto" {
 		return false
 	}
-	return GroupInUserUsableGroups(userGroup, groupName) && ratio_setting.ContainsGroupRatio(groupName)
+	return GroupInUserUsableGroups(userGroup, grantedGroups, groupName) &&
+		ratio_setting.ContainsGroupRatio(groupName)
 }
 
 // GetUserAutoGroup 根据用户分组获取自动分组设置
-func GetUserAutoGroup(userGroup string) []string {
+func GetUserAutoGroup(userGroup string, grantedGroups string) []string {
 	autoGroups := make([]string, 0)
 	seen := make(map[string]struct{})
 	for _, group := range setting.GetAutoGroups() {
-		if !IsUserSelectableGroup(userGroup, group) {
+		if !IsUserSelectableGroup(userGroup, grantedGroups, group) {
 			continue
 		}
 		if _, ok := seen[group]; ok {
@@ -71,12 +95,12 @@ func GetUserAutoGroup(userGroup string) []string {
 
 // FilterUserTokenAutoGroups applies current permissions before the current
 // per-token limit. It intentionally does not fall back to the global Auto list.
-func FilterUserTokenAutoGroups(userGroup string, groups []string) []string {
+func FilterUserTokenAutoGroups(userGroup string, grantedGroups string, groups []string) []string {
 	maxCount := setting.GetMaxTokenAutoGroups()
 	filtered := make([]string, 0, min(len(groups), maxCount))
 	seen := make(map[string]struct{})
 	for _, group := range groups {
-		if !IsUserSelectableGroup(userGroup, group) {
+		if !IsUserSelectableGroup(userGroup, grantedGroups, group) {
 			continue
 		}
 		if _, ok := seen[group]; ok {
@@ -95,15 +119,16 @@ func FilterUserTokenAutoGroups(userGroup string, groups []string) []string {
 // The absence of the context value means that the token inherits the complete
 // global Auto list; a present (even empty) value is an explicit token snapshot.
 func GetRequestAutoGroups(c *gin.Context, userGroup string) []string {
+	granted := common.GetContextKeyString(c, constant.ContextKeyUserUsableGroups)
 	value, ok := common.GetContextKey(c, constant.ContextKeyTokenAutoGroups)
 	if !ok {
-		return GetUserAutoGroup(userGroup)
+		return GetUserAutoGroup(userGroup, granted)
 	}
 	groups, ok := value.([]string)
 	if !ok {
 		return []string{}
 	}
-	return FilterUserTokenAutoGroups(userGroup, groups)
+	return FilterUserTokenAutoGroups(userGroup, granted, groups)
 }
 
 // GetGroupsEnabledModels 按 groups 顺序获取各分组启用的模型并去重

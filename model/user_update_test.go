@@ -398,3 +398,66 @@ func TestResetUserPasswordByEmailRequiresSingleActiveMatch(t *testing.T) {
 	err = ResetUserPasswordByEmail("missing@example.com", "NewPassword123")
 	require.True(t, errors.Is(err, ErrEmailNotFound))
 }
+
+// 编辑 usable_groups 必须落库，并递增 AuthVersion——授权变更属于鉴权敏感操作，
+// 否则被收回权限的用户还能凭旧缓存继续访问原分组。
+func TestEditUserPersistsUsableGroupsAndBumpsAuthVersion(t *testing.T) {
+	setupUserUpdateTestState(t)
+
+	user := User{
+		Username:    "grant-test-user",
+		Password:    "unused-password-hash",
+		Role:        common.RoleCommonUser,
+		Status:      common.UserStatusEnabled,
+		Group:       "default",
+		AuthVersion: 1,
+		AffCode:     "grant-test-aff",
+	}
+	require.NoError(t, DB.Create(&user).Error)
+
+	// 授予两个额外分组
+	user.UsableGroups = "claude,glm"
+	require.NoError(t, user.Edit(false))
+
+	stored, err := GetUserById(user.Id, false)
+	require.NoError(t, err)
+	assert.Equal(t, "claude,glm", stored.UsableGroups)
+	assert.Greater(t, stored.AuthVersion, int64(1), "授权变更应递增鉴权版本")
+	assert.Equal(t, "claude,glm", GetUserGrantedGroups(user.Id))
+
+	versionAfterGrant := stored.AuthVersion
+
+	// 收回其中一个
+	stored.UsableGroups = "claude"
+	require.NoError(t, stored.Edit(false))
+
+	reStored, err := GetUserById(user.Id, false)
+	require.NoError(t, err)
+	assert.Equal(t, "claude", reStored.UsableGroups)
+	assert.Greater(t, reStored.AuthVersion, versionAfterGrant, "收回授权应再次递增鉴权版本")
+}
+
+// 只改无关字段（备注）时不应因 usable_groups 未变而误升鉴权版本。
+func TestEditUserWithoutGroupChangeKeepsAuthVersion(t *testing.T) {
+	setupUserUpdateTestState(t)
+
+	user := User{
+		Username:    "noauth-change-user",
+		Password:    "unused-password-hash",
+		Role:        common.RoleCommonUser,
+		Status:      common.UserStatusEnabled,
+		Group:       "default",
+		UsableGroups: "claude",
+		AuthVersion: 5,
+		AffCode:     "noauth-aff",
+	}
+	require.NoError(t, DB.Create(&user).Error)
+
+	user.Remark = "just a note"
+	require.NoError(t, user.Edit(false))
+
+	stored, err := GetUserById(user.Id, false)
+	require.NoError(t, err)
+	assert.Equal(t, int64(5), stored.AuthVersion, "无鉴权相关变更时版本应保持不变")
+	assert.Equal(t, "claude", stored.UsableGroups)
+}

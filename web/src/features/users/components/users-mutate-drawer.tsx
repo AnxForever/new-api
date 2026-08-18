@@ -43,6 +43,7 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { MultiSelect } from '@/components/multi-select'
 import { Label } from '@/components/ui/label'
 import {
   Select,
@@ -353,6 +354,33 @@ export function UsersMutateDrawer({
               {isUpdate && (
                 <SideDrawerSection>
                   <h3 className='text-sm font-medium'>{t('Group & Quota')}</h3>
+
+                  <FormField
+                    control={form.control}
+                    name='usable_groups'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Usable Groups')}</FormLabel>
+                        <FormControl>
+                          <MultiSelect
+                            options={groups.map((group) => ({
+                              value: group,
+                              label: group,
+                            }))}
+                            selected={field.value ?? []}
+                            onChange={field.onChange}
+                            placeholder={t('Select the groups this user may use')}
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t(
+                            'The user can additionally use these groups. The main group above is always available.'
+                          )}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
 
                   <FormField
                     control={form.control}

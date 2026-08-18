@@ -50,6 +50,8 @@ const (
 	ContextKeyUserStatus  ContextKey = "user_status"
 	ContextKeyUserEmail   ContextKey = "user_email"
 	ContextKeyUserGroup   ContextKey = "user_group"
+	// ContextKeyUserUsableGroups 管理员逐个授予该用户的可用分组（逗号分隔）
+	ContextKeyUserUsableGroups ContextKey = "user_usable_groups"
 	ContextKeyUsingGroup  ContextKey = "group"
 	ContextKeyUserName    ContextKey = "username"
 

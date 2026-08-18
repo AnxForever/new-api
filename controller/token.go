@@ -76,6 +76,15 @@ func getTokenRequestUserGroup(c *gin.Context) (string, error) {
 	return model.GetUserGroup(c.GetInt("id"), false)
 }
 
+// getTokenRequestGrantedGroups 取管理员逐个授予当前用户的可用分组。
+// 优先读鉴权阶段写入的上下文，缺失时回查数据库。
+func getTokenRequestGrantedGroups(c *gin.Context) string {
+	if granted := common.GetContextKeyString(c, constant.ContextKeyUserUsableGroups); granted != "" {
+		return granted
+	}
+	return model.GetUserGrantedGroups(c.GetInt("id"))
+}
+
 func setTokenAutoGroups(c *gin.Context, token *model.Token, groups []string) bool {
 	if len(groups) == 0 {
 		if err := token.SetAutoGroups(nil); err != nil {
@@ -103,7 +112,7 @@ func setTokenAutoGroups(c *gin.Context, token *model.Token, groups []string) boo
 			return false
 		}
 		seen[group] = struct{}{}
-		if !service.IsUserSelectableGroup(userGroup, group) {
+		if !service.IsUserSelectableGroup(userGroup, getTokenRequestGrantedGroups(c), group) {
 			common.ApiErrorI18n(c, i18n.MsgTokenAutoGroupsInvalid, map[string]any{"Group": group})
 			return false
 		}
@@ -169,7 +178,7 @@ func GetTokenAutoGroups(c *gin.Context) {
 		return
 	}
 	common.ApiSuccess(c, gin.H{
-		"groups":    service.GetUserAutoGroup(userGroup),
+		"groups":    service.GetUserAutoGroup(userGroup, getTokenRequestGrantedGroups(c)),
 		"max_count": setting.GetMaxTokenAutoGroups(),
 	})
 }

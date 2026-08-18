@@ -97,6 +97,10 @@ type User struct {
 	UsedQuota        int                        `json:"used_quota" gorm:"type:int;default:0;column:used_quota"` // used quota
 	RequestCount     int                        `json:"request_count" gorm:"type:int;default:0;"`               // request number
 	Group            string                     `json:"group" gorm:"type:varchar(64);default:'default'"`
+	// UsableGroups 是管理员单独授予该用户的可用分组，逗号分隔。它叠加在全局
+	// UserUsableGroups 与分组特殊规则之上，用来实现「逐个用户勾选可用分组」，
+	// 无需为每个人另建一个分组。为空表示不额外授予。
+	UsableGroups string `json:"usable_groups" gorm:"type:varchar(512)"`
 	AffCode          string                     `json:"aff_code" gorm:"type:varchar(32);column:aff_code;uniqueIndex"`
 	AffCount         int                        `json:"aff_count" gorm:"type:int;default:0;column:aff_count"`
 	AffQuota         int                        `json:"aff_quota" gorm:"type:int;default:0;column:aff_quota"`           // 邀请剩余额度
@@ -115,9 +119,10 @@ type User struct {
 
 func (user *User) ToBaseUser() *UserBase {
 	cache := &UserBase{
-		Id:          user.Id,
-		Group:       user.Group,
-		Quota:       user.Quota,
+		Id:           user.Id,
+		Group:        user.Group,
+		UsableGroups: user.UsableGroups,
+		Quota:        user.Quota,
 		Status:      user.Status,
 		Role:        user.Role,
 		Username:    user.Username,
@@ -839,10 +844,11 @@ func (user *User) EditWithTx(tx *gorm.DB, updatePassword bool) error {
 
 	newUser := *user
 	updates := map[string]interface{}{
-		"username":     newUser.Username,
-		"display_name": newUser.DisplayName,
-		"group":        newUser.Group,
-		"remark":       newUser.Remark,
+		"username":      newUser.Username,
+		"display_name":  newUser.DisplayName,
+		"group":         newUser.Group,
+		"usable_groups": newUser.UsableGroups,
+		"remark":        newUser.Remark,
 	}
 	if updatePassword {
 		updates["password"] = newUser.Password
@@ -852,7 +858,11 @@ func (user *User) EditWithTx(tx *gorm.DB, updatePassword bool) error {
 	if err = tx.First(&current, user.Id).Error; err != nil {
 		return err
 	}
-	authChanged := (updatePassword && current.Password != newUser.Password) || current.Group != newUser.Group
+	// 授权变化同样属于鉴权敏感变更：必须递增 AuthVersion，否则被收回权限的
+	// 用户还能凭旧缓存继续访问原分组。
+	authChanged := (updatePassword && current.Password != newUser.Password) ||
+		current.Group != newUser.Group ||
+		current.UsableGroups != newUser.UsableGroups
 	if authChanged {
 		newUser.AuthVersion, err = IncrementUserAuthVersionWithTx(tx, user.Id)
 		if err != nil {
@@ -1203,6 +1213,21 @@ func GetUserEmail(id int) (email string, err error) {
 }
 
 // GetUserGroup gets group from Redis first, falls back to DB if needed
+// GetUserGrantedGroups 读取管理员逐个授予该用户的可用分组（逗号分隔）。
+// 空字符串表示没有额外授权，属于正常情况，因此查询失败只记日志不向上抛。
+func GetUserGrantedGroups(id int) string {
+	if id <= 0 {
+		return ""
+	}
+	var granted string
+	if err := DB.Model(&User{}).Where("id = ?", id).
+		Limit(1).Pluck("usable_groups", &granted).Error; err != nil {
+		common.SysError("failed to read granted groups for user: " + err.Error())
+		return ""
+	}
+	return granted
+}
+
 func GetUserGroup(id int, fromDB bool) (group string, err error) {
 	defer func() {
 		// Update Redis cache asynchronously on successful DB read
