@@ -74,11 +74,21 @@ const (
 	MsgRedemptionExpireTimeInvalid = "redemption.expire_time_invalid"
 )
 
+// Invitation code messages (二创：邀请码注册)
+const (
+	MsgInvitationCodeCountInvalid  = "invitation.count_invalid"
+	MsgInvitationCodeQuotaInvalid  = "invitation.quota_invalid"
+	MsgInvitationCodeRemarkTooLong    = "invitation.remark_too_long"
+	MsgInvitationCodeStatusNotAllowed = "invitation.status_not_allowed"
+)
+
 // User related messages
 const (
 	MsgUserPasswordLoginDisabled     = "user.password_login_disabled"
 	MsgUserRegisterDisabled          = "user.register_disabled"
 	MsgUserPasswordRegisterDisabled  = "user.password_register_disabled"
+	MsgUserInvitationCodeRequired    = "user.invitation_code_required" // 二创：邀请码注册
+	MsgUserInvitationCodeInvalid     = "user.invitation_code_invalid"  // 二创：邀请码注册
 	MsgUserUsernameOrPasswordEmpty   = "user.username_or_password_empty"
 	MsgUserUsernameOrPasswordError   = "user.username_or_password_error"
 	MsgUserEmailOrPasswordEmpty      = "user.email_or_password_empty"

@@ -92,6 +92,7 @@ export function SignUpForm({
     defaultValues: {
       username: '',
       email: '',
+      invitationCode: '',
       password: '',
       confirmPassword: '',
     },
@@ -99,6 +100,7 @@ export function SignUpForm({
 
   const emailValue = form.watch('email')
   const emailVerificationRequired = !!status?.email_verification
+  const invitationCodeRequired = !!status?.register_invitation_code_enabled
   const hasUserAgreement = Boolean(status?.user_agreement_enabled)
   const hasPrivacyPolicy = Boolean(status?.privacy_policy_enabled)
   const requiresLegalConsent = hasUserAgreement || hasPrivacyPolicy
@@ -156,6 +158,12 @@ export function SignUpForm({
       }
     }
 
+    // 邀请码只在开关开启时才校验：schema 里它是 optional，必填规则由后端开关决定。
+    if (invitationCodeRequired && !data.invitationCode?.trim()) {
+      toast.error(t('Please enter the invitation code'))
+      return
+    }
+
     if (!validateTurnstile()) return
 
     setIsLoading(true)
@@ -166,6 +174,10 @@ export function SignUpForm({
         email: data.email || undefined,
         verification_code: verificationCode || undefined,
         aff_code: getAffiliateCode(),
+        // 二创：邀请码注册。开关关闭时不提交该字段，避免残留输入干扰后端校验。
+        invitation_code: invitationCodeRequired
+          ? data.invitationCode?.trim() || undefined
+          : undefined,
         turnstile: turnstileToken,
       })
 
@@ -261,6 +273,28 @@ export function SignUpForm({
             </FormItem>
           )}
         />
+
+        {/* Invitation Code Field（二创：邀请码注册）
+            仅在管理员开启邀请码注册时出现；否则显示一个填了也没用的必填框，
+            会把普通注册（含邮箱注册）整条流程堵死。 */}
+        {invitationCodeRequired && (
+          <FormField
+            control={form.control}
+            name='invitationCode'
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>
+                  {t('Invitation Code')}
+                  <span className='text-destructive'> *</span>
+                </FormLabel>
+                <FormControl>
+                  <Input placeholder={t('Enter invitation code')} {...field} />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        )}
 
         {/* Password Field */}
         <FormField

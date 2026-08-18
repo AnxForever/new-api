@@ -30,6 +30,7 @@ import {
   ServerCog,
   Settings,
   Ticket,
+  TicketCheck,
   User,
   Users,
   Wallet,
@@ -138,6 +139,11 @@ export function useSidebarData(): SidebarData {
             title: t('Redemption Codes'),
             url: '/redemption-codes',
             icon: Ticket,
+          },
+          {
+            title: t('Invitation Codes'),
+            url: '/invitation-codes',
+            icon: TicketCheck,
           },
           {
             title: t('Subscriptions'),

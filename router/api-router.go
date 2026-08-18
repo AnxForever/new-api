@@ -150,6 +150,16 @@ func SetApiRouter(router *gin.Engine) {
 				adminRoute.GET("/2fa/stats", controller.Admin2FAStats)
 				adminRoute.DELETE("/:id/2fa", controller.AdminDisable2FA)
 			}
+
+			// 二创：邀请码管理（管理员）
+			invitationCodeRoute := apiRouter.Group("/invitation-code")
+			invitationCodeRoute.Use(middleware.AdminAuth())
+			{
+				invitationCodeRoute.GET("/", controller.GetInvitationCodes)
+				invitationCodeRoute.POST("/", controller.GenerateInvitationCodes)
+				invitationCodeRoute.PUT("/:id/status", controller.UpdateInvitationCodeStatus)
+				invitationCodeRoute.DELETE("/:id", controller.DeleteInvitationCode)
+			}
 		}
 
 		// Subscription billing (plans, purchase, admin management)

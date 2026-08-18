@@ -262,6 +262,17 @@ func Register(c *gin.Context) {
 	}
 	affCode := user.AffCode // this code is the inviter's code, not the user's own code
 	inviterId, _ := model.GetUserIdByAffCode(affCode)
+
+	// 二创：邀请码注册。启用时邀请码必填，校验与核销都在建号事务内完成。
+	invitationCodeInput := ""
+	if common.RegisterInvitationCodeEnabled {
+		invitationCodeInput = strings.TrimSpace(user.InvitationCode)
+		if invitationCodeInput == "" {
+			common.ApiErrorI18n(c, i18n.MsgUserInvitationCodeRequired)
+			return
+		}
+	}
+
 	cleanUser := model.User{
 		Username:    user.Username,
 		Password:    user.Password,
@@ -272,21 +283,21 @@ func Register(c *gin.Context) {
 	if common.EmailVerificationEnabled {
 		cleanUser.Email = user.Email
 	}
-	if err := cleanUser.Insert(inviterId); err != nil {
-		if errors.Is(err, model.ErrEmailAlreadyTaken) {
-			common.ApiErrorI18n(c, i18n.MsgUserEmailAlreadyTaken)
-			return
-		}
-		common.ApiError(c, err)
-		return
-	}
 
-	// 获取插入后的用户ID
-	var insertedUser model.User
-	if err := model.DB.Where("username = ?", cleanUser.Username).First(&insertedUser).Error; err != nil {
-		common.ApiErrorI18n(c, i18n.MsgUserRegisterFailed)
+	// 建号、核销邀请码、叠加额度在同一事务内完成：核销失败（含被并发抢占）
+	// 会连同刚建的用户一起回滚，保证一码只能换出一个账号。
+	if _, err := model.RegisterUserWithInvitationCode(&cleanUser, inviterId, invitationCodeInput); err != nil {
+		switch {
+		case errors.Is(err, model.ErrInvitationCodeInvalid):
+			common.ApiErrorI18n(c, i18n.MsgUserInvitationCodeInvalid)
+		case errors.Is(err, model.ErrEmailAlreadyTaken):
+			common.ApiErrorI18n(c, i18n.MsgUserEmailAlreadyTaken)
+		default:
+			common.ApiError(c, err)
+		}
 		return
 	}
+	insertedUser := cleanUser
 	// 生成默认令牌
 	if constant.GenerateDefaultToken {
 		key, err := common.GenerateKey()
