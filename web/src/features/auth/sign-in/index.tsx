@@ -1,65 +1,100 @@
 /*
 Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
+二创：登录/注册合并页（stylekit 式 segmented 切换）
 */
-import { Link, useSearch } from '@tanstack/react-router'
+import { useSearch } from '@tanstack/react-router'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useStatus } from '@/hooks/use-status'
 
 import { AuthLayout } from '../auth-layout'
 import { TermsFooter } from '../components/terms-footer'
+import { SignUpForm } from '../sign-up/components/sign-up-form'
 import { UserAuthForm } from './components/user-auth-form'
+
+type AuthMode = 'login' | 'register'
 
 export function SignIn() {
   const { t } = useTranslation()
   const { redirect } = useSearch({ from: '/(auth)/sign-in' })
   const { status } = useStatus()
+  const [authMode, setAuthMode] = useState<AuthMode>('login')
+
+  const registerAllowed = status?.register_enabled !== false
 
   return (
     <AuthLayout>
-      <div className='w-full space-y-8'>
-        <div className='space-y-2'>
-          <h2 className='text-center text-2xl font-semibold tracking-tight sm:text-left'>
-            {t('Sign in')}
-          </h2>
-          {!status?.self_use_mode_enabled &&
-            status?.register_enabled !== false && (
-              <p className='text-muted-foreground text-left text-sm sm:text-base'>
-                {t("Don't have an account?")}{' '}
-                <Link
-                  to='/sign-up'
-                  className='hover:text-primary font-medium underline underline-offset-4'
-                >
-                  {t('Sign up')}
-                </Link>
-                .
-              </p>
-            )}
+      <div className='mb-5'>
+        <div className='mb-4 flex items-center justify-between'>
+          <span className='inline-flex items-center gap-2.5'>
+            <span className='bg-foreground text-background flex h-8 w-8 items-center justify-center font-serif text-xs font-bold shadow-[4px_4px_0_var(--accent)]'>
+              ANX
+            </span>
+            <span className='text-muted font-mono text-[11px] tracking-[0.22em] uppercase'>
+              Anx
+            </span>
+          </span>
+          <span className='text-muted font-mono text-[10px] tracking-[0.18em] uppercase'>
+            {authMode === 'login' ? t('Secure access') : t('Invite only')}
+          </span>
         </div>
 
-        <UserAuthForm redirectTo={redirect} />
+        {/* 登录/注册切换 */}
+        {registerAllowed && (
+          <div
+            role='group'
+            aria-label={t('Account action')}
+            className='border-border bg-foreground/[0.025] mb-5 grid grid-cols-2 rounded-xl border p-1'
+          >
+            <button
+              type='button'
+              aria-pressed={authMode === 'login'}
+              onClick={() => setAuthMode('login')}
+              className={`min-h-11 rounded-lg px-3 text-sm font-medium transition-colors ${
+                authMode === 'login'
+                  ? 'bg-background text-foreground shadow-sm'
+                  : 'text-foreground/70 hover:text-foreground'
+              }`}
+            >
+              {t('Sign in')}
+            </button>
+            <button
+              type='button'
+              aria-pressed={authMode === 'register'}
+              onClick={() => setAuthMode('register')}
+              className={`min-h-11 rounded-lg px-3 text-sm font-medium transition-colors ${
+                authMode === 'register'
+                  ? 'bg-background text-foreground shadow-sm'
+                  : 'text-foreground/70 hover:text-foreground'
+              }`}
+            >
+              {t('Sign up')}
+            </button>
+          </div>
+        )}
 
-        <TermsFooter
-          variant='sign-in'
-          status={status}
-          className='text-center'
-        />
+        <h1 className='mb-2 font-serif text-4xl leading-[1.05] md:text-[2.75rem]'>
+          {authMode === 'login' ? t('Welcome back') : t('Create an account')}
+        </h1>
+        <p className='text-muted max-w-sm text-sm leading-relaxed'>
+          {authMode === 'login'
+            ? t('Sign in to your account to continue')
+            : t('Register with your invitation code to get started')}
+        </p>
       </div>
+
+      {authMode === 'login' ? (
+        <UserAuthForm redirectTo={redirect} />
+      ) : (
+        <SignUpForm />
+      )}
+
+      <TermsFooter
+        variant='sign-in'
+        status={status}
+        className='mt-5 text-center'
+      />
     </AuthLayout>
   )
 }
