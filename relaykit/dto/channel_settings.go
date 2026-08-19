@@ -306,7 +306,21 @@ func matchAdvancedCustomRouteModelRule(rule string, model string) bool {
 	return re != nil && re.MatchString(model)
 }
 
+// normalizeAdvancedCustomIncomingPath maps playground request paths to their
+// canonical /v1/... equivalents. The web playground sends /pg/chat/completions
+// (router group "/pg") while advanced routes are configured with /v1/... paths;
+// without this normalization type-58 channels can never be selected for
+// playground requests — both the distributor path filter (SupportsPathForModel)
+// and the adaptor route resolution (MatchPathForModel) see the raw request path.
+func normalizeAdvancedCustomIncomingPath(requestPath string) string {
+	if strings.HasPrefix(requestPath, "/pg/") {
+		return "/v1/" + strings.TrimPrefix(requestPath, "/pg/")
+	}
+	return requestPath
+}
+
 func matchAdvancedCustomIncomingPath(configuredPath string, requestPath string) bool {
+	requestPath = normalizeAdvancedCustomIncomingPath(requestPath)
 	if matchAdvancedCustomIncomingPathTemplate(configuredPath, requestPath) {
 		return true
 	}

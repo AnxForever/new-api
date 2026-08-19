@@ -271,6 +271,39 @@ func TestAdvancedCustomMatchPathForModel(t *testing.T) {
 	assert.Equal(t, advancedCustomConverterNone, fallbackRoute.Converter)
 }
 
+func TestAdvancedCustomMatchPathForModelPlaygroundAlias(t *testing.T) {
+	config := &AdvancedCustomConfig{
+		Routes: []AdvancedCustomRoute{
+			{
+				IncomingPath: "/v1/chat/completions",
+				UpstreamPath: "/v1/chat/completions",
+				Converter:    advancedCustomConverterNone,
+				Models:       []string{"step-3.7-flash"},
+			},
+		},
+	}
+	require.NoError(t, config.Validate())
+
+	tests := []struct {
+		name      string
+		path      string
+		model     string
+		wantMatch bool
+	}{
+		{name: "canonical chat path", path: "/v1/chat/completions", model: "step-3.7-flash", wantMatch: true},
+		{name: "playground chat path", path: "/pg/chat/completions", model: "step-3.7-flash", wantMatch: true},
+		{name: "playground path with other model", path: "/pg/chat/completions", model: "other-model", wantMatch: false},
+		{name: "playground path for unmatched route", path: "/pg/messages", model: "step-3.7-flash", wantMatch: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, ok := config.MatchPathForModel(tt.path, tt.model)
+			assert.Equal(t, tt.wantMatch, ok)
+			assert.Equal(t, tt.wantMatch, config.SupportsPathForModel(tt.path, tt.model))
+		})
+	}
+}
+
 func TestAdvancedCustomMatchPathForModelRegexRules(t *testing.T) {
 	config := &AdvancedCustomConfig{
 		Routes: []AdvancedCustomRoute{
