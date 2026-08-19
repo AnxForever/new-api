@@ -45,5 +45,8 @@ go.work.sum
 # 本地部署记录与凭证，切勿提交
 deploy/
 
+# 本地验证截图，切勿提交
+nospring-*.png
+
 # spec-workflow MCP 本地工作目录
 .spec-workflow/

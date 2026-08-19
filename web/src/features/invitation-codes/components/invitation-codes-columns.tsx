@@ -122,6 +122,39 @@ export function useInvitationCodesColumns(): ColumnDef<InvitationCode>[] {
       size: 160,
     },
     {
+      accessorKey: 'usable_groups',
+      header: t('Usable Groups'),
+      meta: { mobileHidden: true },
+      cell: ({ row }) => {
+        const raw = (
+          row.getValue('usable_groups') as string | undefined
+        )?.trim()
+        const groups = raw
+          ? raw
+              .split(',')
+              .map((group) => group.trim())
+              .filter(Boolean)
+          : []
+        if (groups.length === 0) {
+          return <span className='text-muted-foreground text-sm'>-</span>
+        }
+        return (
+          <div className='flex max-w-[220px] flex-wrap gap-1'>
+            {groups.map((group) => (
+              <StatusBadge
+                key={group}
+                label={group}
+                variant='neutral'
+                copyable={false}
+              />
+            ))}
+          </div>
+        )
+      },
+      enableSorting: false,
+      size: 200,
+    },
+    {
       accessorKey: 'created_at',
       header: t('Created'),
       meta: { mobileHidden: true },

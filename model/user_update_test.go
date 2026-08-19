@@ -442,14 +442,14 @@ func TestEditUserWithoutGroupChangeKeepsAuthVersion(t *testing.T) {
 	setupUserUpdateTestState(t)
 
 	user := User{
-		Username:    "noauth-change-user",
-		Password:    "unused-password-hash",
-		Role:        common.RoleCommonUser,
-		Status:      common.UserStatusEnabled,
-		Group:       "default",
+		Username:     "noauth-change-user",
+		Password:     "unused-password-hash",
+		Role:         common.RoleCommonUser,
+		Status:       common.UserStatusEnabled,
+		Group:        "default",
 		UsableGroups: "claude",
-		AuthVersion: 5,
-		AffCode:     "noauth-aff",
+		AuthVersion:  5,
+		AffCode:      "noauth-aff",
 	}
 	require.NoError(t, DB.Create(&user).Error)
 

@@ -289,6 +289,11 @@ func Register(c *gin.Context) {
 	if _, err := model.RegisterUserWithInvitationCode(&cleanUser, inviterId, invitationCodeInput); err != nil {
 		switch {
 		case errors.Is(err, model.ErrInvitationCodeInvalid):
+			// 枚举告警：无效尝试必须留痕，否则扫号可以无感知地进行。
+			// 记录的码是攻击者自己的输入，不会泄露有效码。
+			logger.LogWarn(c.Request.Context(), fmt.Sprintf(
+				"invalid invitation code attempt: username=%s ip=%s code=%s",
+				cleanUser.Username, c.ClientIP(), model.NormalizeInvitationCode(invitationCodeInput)))
 			common.ApiErrorI18n(c, i18n.MsgUserInvitationCodeInvalid)
 		case errors.Is(err, model.ErrEmailAlreadyTaken):
 			common.ApiErrorI18n(c, i18n.MsgUserEmailAlreadyTaken)

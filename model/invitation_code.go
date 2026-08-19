@@ -17,7 +17,7 @@ import (
 //
 // 一码一人：核销成功后 Status 置为 InvitationCodeStatusUsed，不可再次使用。
 type InvitationCode struct {
-	Id        int    `json:"id" gorm:"primaryKey"`
+	Id    int    `json:"id" gorm:"primaryKey"`
 	Code  string `json:"code" gorm:"type:varchar(32);uniqueIndex"` // 邀请码
 	Quota int64  `json:"quota" gorm:"type:bigint;default:0"`       // 注册赠送额度（叠加在新用户默认额度之上）
 	// Status 刻意不加 `default:1`：GORM 在 Create 时把零值字段视为「未设置」并回退到
@@ -29,9 +29,9 @@ type InvitationCode struct {
 	UsableGroups string `json:"usable_groups" gorm:"type:varchar(512)"`
 	CreatedBy    int    `json:"created_by" gorm:"type:int"`        // 创建者（管理员）
 	UsedBy       int    `json:"used_by" gorm:"type:int;default:0"` // 使用者
-	Remark    string `json:"remark" gorm:"type:varchar(255)"`          // 备注
-	CreatedAt int64  `json:"created_at" gorm:"autoCreateTime"`
-	UsedAt    int64  `json:"used_at" gorm:"type:bigint;default:0"`
+	Remark       string `json:"remark" gorm:"type:varchar(255)"`   // 备注
+	CreatedAt    int64  `json:"created_at" gorm:"autoCreateTime"`
+	UsedAt       int64  `json:"used_at" gorm:"type:bigint;default:0"`
 }
 
 func (InvitationCode) TableName() string {
@@ -168,14 +168,6 @@ func BatchCreateInvitationCodes(params CreateInvitationCodesParams) ([]string, e
 		return nil, err
 	}
 	return codes, nil
-}
-
-func GetInvitationCodeByCode(code string) (*InvitationCode, error) {
-	var ic InvitationCode
-	if err := DB.Where("code = ?", NormalizeInvitationCode(code)).First(&ic).Error; err != nil {
-		return nil, err
-	}
-	return &ic, nil
 }
 
 // RedeemInvitationCodeTx 在给定事务内原子核销邀请码。

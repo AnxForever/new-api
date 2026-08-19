@@ -9,6 +9,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 )
@@ -106,6 +107,16 @@ func GenerateInvitationCodes(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	// 邀请码是带额度的准入凭证，生成即铸造价值，必须留有业务级审计。
+	// 与 redemption.create 一致，不把码本身写进审计——那等于把凭证再抄一份。
+	auditParams := map[string]interface{}{
+		"count": req.Count,
+		"quota": logger.LogQuota(int(req.Quota)),
+	}
+	if len(validGroups) > 0 {
+		auditParams["usable_groups"] = strings.Join(validGroups, ",")
+	}
+	recordManageAudit(c, "invitation_code.create", auditParams)
 	common.ApiSuccess(c, codes)
 }
 
@@ -136,6 +147,10 @@ func UpdateInvitationCodeStatus(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	recordManageAudit(c, "invitation_code.status", map[string]interface{}{
+		"id":     id,
+		"status": req.Status,
+	})
 	common.ApiSuccess(c, nil)
 }
 
@@ -150,5 +165,6 @@ func DeleteInvitationCode(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	recordManageAudit(c, "invitation_code.delete", map[string]interface{}{"id": id})
 	common.ApiSuccess(c, nil)
 }
