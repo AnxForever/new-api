@@ -27,6 +27,7 @@ import {
   ListTodo,
   MessageSquare,
   Radio,
+  HeartPulse,
   ServerCog,
   Settings,
   Ticket,
@@ -144,6 +145,11 @@ export function useSidebarData(): SidebarData {
             title: t('Invitation Codes'),
             url: '/invitation-codes',
             icon: TicketCheck,
+          },
+          {
+            title: t('Model Health'),
+            url: '/upstream-health',
+            icon: HeartPulse,
           },
           {
             title: t('Subscriptions'),

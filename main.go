@@ -108,6 +108,9 @@ func main() {
 	// 热更新配置
 	go model.SyncOptions(common.SyncFrequency)
 
+	// 上游面板模型健康度同步（登录会话自动续期，不会过期）
+	go service.StartUpstreamHealthSync(time.Duration(common.SyncFrequency) * time.Second)
+
 	// 周期性重载授权策略，保证多节点/多 master 部署下权限变更能传播到每个实例
 	go authz.StartPolicySync(common.SyncFrequency)
 
