@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-
 // 二创：注册页（stylekit 风格头部 + 邀请码）
 import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'

@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-
 // 二创：/sign-up 重定向到 /sign-in（登录/注册已合并为一页）
 import { createFileRoute, redirect } from '@tanstack/react-router'
 
