@@ -3718,6 +3718,28 @@ export function ChannelMutateDrawer({
 
                             <FormField
                               control={form.control}
+                              name='test_message'
+                              render={({ field }) => (
+                                <FormItem>
+                                  <FormLabel>{t('Test Message')}</FormLabel>
+                                  <FormControl>
+                                    <Input
+                                      placeholder={t(
+                                        FIELD_PLACEHOLDERS.TEST_MESSAGE
+                                      )}
+                                      {...field}
+                                    />
+                                  </FormControl>
+                                  <FormDescription>
+                                    {t(FIELD_DESCRIPTIONS.TEST_MESSAGE)}
+                                  </FormDescription>
+                                  <FormMessage />
+                                </FormItem>
+                              )}
+                            />
+
+                            <FormField
+                              control={form.control}
                               name='auto_ban'
                               render={({ field }) => (
                                 <FormItem className='flex items-center justify-between'>

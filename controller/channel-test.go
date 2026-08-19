@@ -690,7 +690,18 @@ func detectErrorMessageFromJSONBytes(jsonBytes []byte) string {
 }
 
 func buildTestRequest(model string, endpointType string, channel *model.Channel, isStream bool) dto.Request {
-	testResponsesInput := json.RawMessage(`[{"role":"user","content":"hi"}]`)
+	// 测活消息：优先使用渠道自定义的 test_message。部分上游网关的"反测活"
+	// 功能会拦截 hi/你好 这类短消息探针，导致正常渠道在测活中被误判为失败，
+	// 此类渠道应通过 test_message 配置一段内容充实的真实风格提示词。
+	testMessage := "hi"
+	if channel != nil && channel.TestMessage != nil && strings.TrimSpace(*channel.TestMessage) != "" {
+		testMessage = strings.TrimSpace(*channel.TestMessage)
+	}
+	inputBytes, err := common.Marshal([]dto.Message{{Role: "user", Content: testMessage}})
+	if err != nil {
+		inputBytes = []byte(`[{"role":"user","content":"hi"}]`)
+	}
+	testResponsesInput := json.RawMessage(inputBytes)
 
 	// 根据端点类型构建不同的测试请求
 	if endpointType != "" {
@@ -721,7 +732,7 @@ func buildTestRequest(model string, endpointType string, channel *model.Channel,
 			// 返回 OpenAIResponsesRequest
 			return &dto.OpenAIResponsesRequest{
 				Model:  model,
-				Input:  json.RawMessage(`[{"role":"user","content":"hi"}]`),
+				Input:  testResponsesInput,
 				Stream: lo.ToPtr(isStream),
 			}
 		case constant.EndpointTypeOpenAIResponseCompact:
@@ -738,7 +749,7 @@ func buildTestRequest(model string, endpointType string, channel *model.Channel,
 				Messages: []dto.ClaudeMessage{
 					{
 						Role:    "user",
-						Content: "hi",
+						Content: testMessage,
 					},
 				},
 			}
@@ -747,7 +758,7 @@ func buildTestRequest(model string, endpointType string, channel *model.Channel,
 				Contents: []dto.GeminiChatContent{
 					{
 						Role:  "user",
-						Parts: []dto.GeminiPart{{Text: "hi"}},
+						Parts: []dto.GeminiPart{{Text: testMessage}},
 					},
 				},
 				GenerationConfig: dto.GeminiChatGenerationConfig{
@@ -761,7 +772,7 @@ func buildTestRequest(model string, endpointType string, channel *model.Channel,
 				Messages: []dto.Message{
 					{
 						Role:    "user",
-						Content: "hi",
+						Content: testMessage,
 					},
 				},
 				MaxTokens: lo.ToPtr(uint(16)),
@@ -798,7 +809,7 @@ func buildTestRequest(model string, endpointType string, channel *model.Channel,
 	if strings.Contains(strings.ToLower(model), "codex") {
 		return &dto.OpenAIResponsesRequest{
 			Model:  model,
-			Input:  json.RawMessage(`[{"role":"user","content":"hi"}]`),
+			Input:  testResponsesInput,
 			Stream: lo.ToPtr(isStream),
 		}
 	}
@@ -810,7 +821,7 @@ func buildTestRequest(model string, endpointType string, channel *model.Channel,
 		Messages: []dto.Message{
 			{
 				Role:    "user",
-				Content: "hi",
+				Content: testMessage,
 			},
 		},
 	}

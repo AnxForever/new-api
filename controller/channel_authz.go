@@ -124,6 +124,7 @@ func clearChannelReadOnlyFields(channel *PatchChannel, requestData map[string]an
 var channelNonSensitiveFields = map[string]struct{}{
 	"id":                  {},
 	"test_model":          {},
+	"test_message":        {},
 	"name":                {},
 	"weight":              {},
 	"models":              {},

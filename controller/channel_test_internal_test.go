@@ -356,3 +356,43 @@ func TestTestAllChannelsRejectsExistingActiveTask(t *testing.T) {
 	require.Contains(t, recorder.Body.String(), existing.TaskID)
 	require.Contains(t, recorder.Body.String(), "已有通道测试任务正在运行或等待中")
 }
+
+func TestBuildTestRequestUsesPerChannelTestMessage(t *testing.T) {
+	const customMessage = "Please explain how photosynthesis works, focusing on the role of chlorophyll, in two or three sentences."
+	channelWithMessage := &model.Channel{TestMessage: common.GetPointer(customMessage)}
+	channelWithoutMessage := &model.Channel{}
+
+	t.Run("custom message overrides default probe for chat", func(t *testing.T) {
+		req := buildTestRequest("gemini-3.1-flash-lite-preview", string(constant.EndpointTypeOpenAI), channelWithMessage, false)
+		chatReq, ok := req.(*dto.GeneralOpenAIRequest)
+		require.True(t, ok)
+		require.Len(t, chatReq.Messages, 1)
+		assert.Equal(t, customMessage, chatReq.Messages[0].Content)
+	})
+
+	t.Run("custom message flows into responses input", func(t *testing.T) {
+		req := buildTestRequest("codex-pro", string(constant.EndpointTypeOpenAIResponse), channelWithMessage, false)
+		respReq, ok := req.(*dto.OpenAIResponsesRequest)
+		require.True(t, ok)
+		var input []dto.Message
+		require.NoError(t, common.Unmarshal(respReq.Input, &input))
+		require.Len(t, input, 1)
+		assert.Equal(t, customMessage, input[0].Content)
+	})
+
+	t.Run("default probe used when channel has no custom message", func(t *testing.T) {
+		req := buildTestRequest("gpt-4o", string(constant.EndpointTypeOpenAI), channelWithoutMessage, false)
+		chatReq, ok := req.(*dto.GeneralOpenAIRequest)
+		require.True(t, ok)
+		require.Len(t, chatReq.Messages, 1)
+		assert.Equal(t, "hi", chatReq.Messages[0].Content)
+	})
+
+	t.Run("empty custom message falls back to default probe", func(t *testing.T) {
+		req := buildTestRequest("gpt-4o", string(constant.EndpointTypeOpenAI), &model.Channel{TestMessage: common.GetPointer("  ")}, false)
+		chatReq, ok := req.(*dto.GeneralOpenAIRequest)
+		require.True(t, ok)
+		require.Len(t, chatReq.Messages, 1)
+		assert.Equal(t, "hi", chatReq.Messages[0].Content)
+	})
+}

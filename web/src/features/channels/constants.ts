@@ -351,6 +351,7 @@ export const FIELD_PLACEHOLDERS = {
   GROUP: 'Please Select user groups that can access this channel.',
   MODEL_MAPPING: '{"request_model": "actual_model"}',
   TEST_MODEL: 'Model to use for testing',
+  TEST_MESSAGE: 'Custom probe message for health checks',
   TAG: 'Optional tag for grouping channels',
   REMARK: 'Optional notes about this channel',
   PARAM_OVERRIDE: '{"temperature": 0.7}',
@@ -371,6 +372,8 @@ export const FIELD_DESCRIPTIONS = {
   PRIORITY: 'Higher priority channels are selected first',
   WEIGHT: 'Used for load balancing. Higher weight = more requests',
   TEST_MODEL: 'Model to use when testing channel connectivity',
+  TEST_MESSAGE:
+    'Message sent when health-checking this channel. Leave empty to use the default short probe; some upstream gateways reject short probes like "hi".',
   AUTO_BAN: 'Automatically disable channel on repeated failures',
   STATUS_CODE_MAPPING: 'Map response status codes (JSON format)',
   TAG: 'Group channels by tag for batch operations',
