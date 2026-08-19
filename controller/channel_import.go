@@ -199,7 +199,11 @@ func clipboardChannelImportID(batchID string, itemID string) string {
 
 func findNewClipboardImportKeys(channelType int, baseURL string, keys []string) ([]string, int, int, error) {
 	var existingChannels []model.Channel
-	if err := model.DB.Where("type = ?", channelType).Find(&existingChannels).Error; err != nil {
+	// 只取查重所需的列：整行加载会把该类型全部渠道（含明文 key 与设置 JSON）
+	// 一次性读进内存，渠道多时造成不必要的内存放大。GetBaseURL 在 base_url
+	// 为空时会按 type 回退默认地址，所以 type 必须一并选出。
+	if err := model.DB.Select("id", "type", "base_url", "key").
+		Where("type = ?", channelType).Find(&existingChannels).Error; err != nil {
 		return nil, 0, 0, err
 	}
 
@@ -314,7 +318,7 @@ func addClipboardImportSummary(summary *ClipboardChannelImportSummary, status st
 
 func ImportClipboardChannels(c *gin.Context) {
 	var request ClipboardChannelImportRequest
-	if err := c.ShouldBindJSON(&request); err != nil {
+	if err := common.DecodeJson(c.Request.Body, &request); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid request"})
 		return
 	}
@@ -548,7 +552,7 @@ func ImportClipboardChannels(c *gin.Context) {
 
 func RollbackClipboardChannelImport(c *gin.Context) {
 	var request ClipboardChannelImportRollbackRequest
-	if err := c.ShouldBindJSON(&request); err != nil {
+	if err := common.DecodeJson(c.Request.Body, &request); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid request"})
 		return
 	}
