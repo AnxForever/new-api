@@ -45,7 +45,13 @@ go.work.sum
 # 本地部署记录与凭证，切勿提交
 deploy/
 
-# 本地验证截图，切勿提交
+# 本地验证截图，切勿提交。
+# 仓库根目录不存放任何图片资源（真正的图片在 docs/images、electron、web/public），
+# 所以这里整层忽略，避免验证截图又被顺手 git add 进来。
+/*.png
+/*.jpg
+/*.jpeg
+/*.webp
 nospring-*.png
 
 # spec-workflow MCP 本地工作目录
