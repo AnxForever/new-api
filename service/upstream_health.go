@@ -17,18 +17,50 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-// ModelHealth 单个模型在面板上的健康度快照。
-type ModelHealth struct {
-	Model         string  `json:"model"`
-	Status        string  `json:"status"` // green / yellow / red
-	SuccessRate   float64 `json:"success_rate"`
+// 健康度状态取值。上游 slot_status 自带 status 字段，但它并不适合直接渲染：
+// 实测同一个分组里 total_requests=0 的空槽和 success_rate=100 的满分槽会返回
+// 同一个值（blue）。因此这里一律按请求数与成功率重新判定，保证徽章、色条和
+// 页面图例三者口径一致。
+const (
+	HealthStatusGreen  = "green" // 健康
+	HealthStatusYellow = "yellow"
+	HealthStatusRed    = "red"
+	HealthStatusEmpty  = "empty" // 窗口内没有请求
+)
+
+const (
+	healthyRateThreshold  = 85
+	degradedRateThreshold = 50
+)
+
+// HealthSlot 是统计窗口内的一个时间槽（上游按 window/48 切分，24h 即 30 分钟一格）。
+type HealthSlot struct {
+	Slot          int     `json:"slot"`
+	StartTime     int64   `json:"start_time"`
+	EndTime       int64   `json:"end_time"`
 	TotalRequests int64   `json:"total_requests"`
 	SuccessCount  int64   `json:"success_count"`
+	SuccessRate   float64 `json:"success_rate"`
+	Status        string  `json:"status"`
 }
 
-// UpstreamHealthSnapshot 一次同步得到的模型健康度快照。
+// ModelHealth 单个模型在面板上的健康度快照。
+type ModelHealth struct {
+	Model         string       `json:"model"`
+	DisplayName   string       `json:"display_name"`
+	Status        string       `json:"status"`
+	SuccessRate   float64      `json:"success_rate"`
+	TotalRequests int64        `json:"total_requests"`
+	SuccessCount  int64        `json:"success_count"`
+	Slots         []HealthSlot `json:"slots"`
+}
+
+// UpstreamHealthSnapshot 一个分组一次同步得到的模型健康度快照。
 type UpstreamHealthSnapshot struct {
-	Group    string        `json:"group"`
+	// Group 是上游分组名，属于供应商信息，只在管理端返回。
+	Group string `json:"group"`
+	// Alias 是对外展示名，公开页只用这个。
+	Alias    string        `json:"alias"`
 	Window   string        `json:"window"`
 	SyncedAt int64         `json:"synced_at"`
 	Models   []ModelHealth `json:"models"`
@@ -36,18 +68,18 @@ type UpstreamHealthSnapshot struct {
 
 var (
 	upstreamHealthMu            sync.RWMutex
-	upstreamHealthSnapshot      UpstreamHealthSnapshot
+	upstreamHealthSnapshots     []UpstreamHealthSnapshot
 	upstreamHealthLastErr       string
 	upstreamHealthSession       string
 	upstreamHealthSessionExpire time.Time
 	upstreamHealthClient        = &http.Client{Timeout: 20 * time.Second}
 )
 
-// GetUpstreamHealthSnapshot 返回最近一次同步的快照与错误信息。
-func GetUpstreamHealthSnapshot() (UpstreamHealthSnapshot, string) {
+// GetUpstreamHealthSnapshots 返回最近一次同步的全部分组快照与错误信息。
+func GetUpstreamHealthSnapshots() ([]UpstreamHealthSnapshot, string) {
 	upstreamHealthMu.RLock()
 	defer upstreamHealthMu.RUnlock()
-	return upstreamHealthSnapshot, upstreamHealthLastErr
+	return upstreamHealthSnapshots, upstreamHealthLastErr
 }
 
 // StartUpstreamHealthSync 启动模型健康度后台同步循环。
@@ -77,6 +109,11 @@ func syncUpstreamHealthOnce() {
 		setUpstreamHealthError("upstream health setting 未配置完整 (base_url/username/password)")
 		return
 	}
+	groups := cfg.ResolveGroups()
+	if len(groups) == 0 {
+		setUpstreamHealthError("upstream health setting 未配置任何分组 (groups/group)")
+		return
+	}
 
 	session, err := upstreamHealthGetSession(baseURL, cfg)
 	if err != nil {
@@ -84,28 +121,60 @@ func syncUpstreamHealthOnce() {
 		return
 	}
 
-	snapshot, err := upstreamHealthFetch(baseURL, session, cfg.Group)
-	if err != nil {
-		// 会话失效时重新登录后再试一次
-		session, loginErr := upstreamHealthLogin(baseURL, cfg.Username, cfg.Password)
-		if loginErr != nil {
-			setUpstreamHealthError("重新登录上游面板失败: " + loginErr.Error())
-			return
+	window := cfg.ResolveWindow()
+	previous := make(map[string]UpstreamHealthSnapshot, len(groups))
+	for _, snapshot := range currentSnapshots() {
+		previous[snapshot.Group] = snapshot
+	}
+
+	snapshots := make([]UpstreamHealthSnapshot, 0, len(groups))
+	failures := make([]string, 0, len(groups))
+	for _, binding := range groups {
+		snapshot, fetchErr := upstreamHealthFetch(baseURL, session, binding, window)
+		if fetchErr != nil {
+			// 会话失效时重新登录后再试一次。重登成功则沿用新会话拉后续分组。
+			newSession, loginErr := upstreamHealthLogin(baseURL, cfg.Username, cfg.Password)
+			if loginErr != nil {
+				failures = append(failures, fmt.Sprintf("%s: 重新登录失败 (%v)", binding.Upstream, loginErr))
+				continue
+			}
+			session = newSession
+			snapshot, fetchErr = upstreamHealthFetch(baseURL, session, binding, window)
+			if fetchErr != nil {
+				failures = append(failures, fmt.Sprintf("%s: %v", binding.Upstream, fetchErr))
+				// 单个分组拉取失败不应让整页变空，沿用上一次的快照。
+				if stale, ok := previous[binding.Upstream]; ok {
+					snapshots = append(snapshots, stale)
+				}
+				continue
+			}
 		}
-		snapshot, err = upstreamHealthFetch(baseURL, session, cfg.Group)
-		if err != nil {
-			setUpstreamHealthError("获取模型健康度失败: " + err.Error())
-			return
-		}
+		snapshots = append(snapshots, snapshot)
+	}
+
+	if len(snapshots) == 0 {
+		setUpstreamHealthError("获取模型健康度失败: " + strings.Join(failures, "; "))
+		return
 	}
 
 	upstreamHealthMu.Lock()
-	upstreamHealthSnapshot = snapshot
-	upstreamHealthLastErr = ""
+	upstreamHealthSnapshots = snapshots
+	upstreamHealthLastErr = strings.Join(failures, "; ")
 	upstreamHealthSession = session
 	upstreamHealthSessionExpire = time.Now().Add(30 * 24 * time.Hour)
 	upstreamHealthMu.Unlock()
-	logger.LogInfo(nil, fmt.Sprintf("upstream model health synced: group=%s models=%d", snapshot.Group, len(snapshot.Models)))
+
+	models := 0
+	for _, snapshot := range snapshots {
+		models += len(snapshot.Models)
+	}
+	logger.LogInfo(nil, fmt.Sprintf("upstream model health synced: groups=%d models=%d window=%s", len(snapshots), models, window))
+}
+
+func currentSnapshots() []UpstreamHealthSnapshot {
+	upstreamHealthMu.RLock()
+	defer upstreamHealthMu.RUnlock()
+	return upstreamHealthSnapshots
 }
 
 func setUpstreamHealthError(errMsg string) {
@@ -171,10 +240,11 @@ func upstreamHealthLogin(baseURL, username, password string) (string, error) {
 	return "", fmt.Errorf("登录响应未包含 session cookie")
 }
 
-// upstreamHealthFetch 拉取指定分组的模型健康度快照。
-func upstreamHealthFetch(baseURL, session, group string) (UpstreamHealthSnapshot, error) {
-	snapshot := UpstreamHealthSnapshot{Group: group, Window: "6h"}
-	reqURL := fmt.Sprintf("%s/api/model_health/slot_status?group=%s&window=6h", baseURL, url.QueryEscape(group))
+// upstreamHealthFetch 拉取指定分组的模型健康度快照，含每个模型的时间槽序列。
+func upstreamHealthFetch(baseURL, session string, binding upstream_health_setting.GroupBinding, window string) (UpstreamHealthSnapshot, error) {
+	snapshot := UpstreamHealthSnapshot{Group: binding.Upstream, Alias: binding.Alias, Window: window}
+	reqURL := fmt.Sprintf("%s/api/model_health/slot_status?group=%s&window=%s",
+		baseURL, url.QueryEscape(binding.Upstream), url.QueryEscape(window))
 	req, err := http.NewRequest(http.MethodGet, reqURL, nil)
 	if err != nil {
 		return snapshot, err
@@ -187,7 +257,7 @@ func upstreamHealthFetch(baseURL, session, group string) (UpstreamHealthSnapshot
 		return snapshot, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
 		return snapshot, err
 	}
@@ -197,16 +267,56 @@ func upstreamHealthFetch(baseURL, session, group string) (UpstreamHealthSnapshot
 	if !gjson.GetBytes(body, "success").Bool() {
 		return snapshot, fmt.Errorf("面板返回错误: %s", gjson.GetBytes(body, "message").String())
 	}
-	now := time.Now().Unix()
 	for _, m := range gjson.GetBytes(body, "data.models").Array() {
+		modelName := m.Get("model_name").String()
+		displayName := m.Get("display_name").String()
+		if displayName == "" {
+			displayName = modelName
+		}
+		totalRequests := m.Get("total_requests").Int()
+		successRate := m.Get("success_rate").Float()
+
+		rawSlots := m.Get("slot_data").Array()
+		slots := make([]HealthSlot, 0, len(rawSlots))
+		for _, s := range rawSlots {
+			slotRequests := s.Get("total_requests").Int()
+			slotRate := s.Get("success_rate").Float()
+			slots = append(slots, HealthSlot{
+				Slot:          int(s.Get("slot").Int()),
+				StartTime:     s.Get("start_time").Int(),
+				EndTime:       s.Get("end_time").Int(),
+				TotalRequests: slotRequests,
+				SuccessCount:  s.Get("success_count").Int(),
+				SuccessRate:   slotRate,
+				Status:        healthStatusOf(slotRequests, slotRate),
+			})
+		}
+
 		snapshot.Models = append(snapshot.Models, ModelHealth{
-			Model:         m.Get("model_name").String(),
-			Status:        m.Get("current_status").String(),
-			SuccessRate:   m.Get("success_rate").Float(),
-			TotalRequests: m.Get("total_requests").Int(),
+			Model:         modelName,
+			DisplayName:   displayName,
+			Status:        healthStatusOf(totalRequests, successRate),
+			SuccessRate:   successRate,
+			TotalRequests: totalRequests,
 			SuccessCount:  m.Get("success_count").Int(),
+			Slots:         slots,
 		})
 	}
-	snapshot.SyncedAt = now
+	snapshot.SyncedAt = time.Now().Unix()
 	return snapshot, nil
+}
+
+// healthStatusOf 按请求数与成功率判定健康状态，与页面图例口径一致。
+func healthStatusOf(totalRequests int64, successRate float64) string {
+	if totalRequests <= 0 {
+		return HealthStatusEmpty
+	}
+	switch {
+	case successRate >= healthyRateThreshold:
+		return HealthStatusGreen
+	case successRate >= degradedRateThreshold:
+		return HealthStatusYellow
+	default:
+		return HealthStatusRed
+	}
 }

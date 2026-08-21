@@ -5388,6 +5388,16 @@
     "Zhipu": "Zhipu",
     "Zhipu V4": "Zhipu V4",
     "Zoom": "Zoom",
-    "Real-time health status of the models served by this site.": "État de santé en temps réel des modèles proposés par ce site."
+    "Real-time health status of the models served by this site.": "État de santé en temps réel des modèles proposés par ce site.",
+    "Experimental": "Expérimental",
+    "Monitoring {{models}} models · {{requests}} requests": "Surveillance de {{models}} modèles · {{requests}} requêtes",
+    "All models": "Tous les modèles",
+    "Available first": "Disponibles d'abord",
+    "This feature is experimental. The figures are indicative only and the metrics or layout may change at any time.": "Cette fonctionnalité est expérimentale. Les chiffres sont indicatifs et les mesures ou l'affichage peuvent changer à tout moment.",
+    "Healthy (85%+)": "Sain (85 %+)",
+    "Degraded (50%+)": "Dégradé (50 %+)",
+    "Unhealthy (below 50%)": "Défaillant (moins de 50 %)",
+    "{{hours}}h ago": "Il y a {{hours}} h",
+    "Now": "Maintenant"
   }
 }

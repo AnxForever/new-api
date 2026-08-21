@@ -5388,6 +5388,16 @@
     "Zhipu": "Zhipu",
     "Zhipu V4": "Zhipu V 4",
     "Zoom": "ズーム",
-    "Real-time health status of the models served by this site.": "当サイトが提供するモデルのリアルタイムな稼働状況。"
+    "Real-time health status of the models served by this site.": "当サイトが提供するモデルのリアルタイムな稼働状況。",
+    "Experimental": "実験的機能",
+    "Monitoring {{models}} models · {{requests}} requests": "{{models}} 個のモデルを監視 · リクエスト {{requests}} 件",
+    "All models": "すべてのモデル",
+    "Available first": "利用可能を優先",
+    "This feature is experimental. The figures are indicative only and the metrics or layout may change at any time.": "本機能は実験段階です。数値は参考値であり、集計方法や画面は予告なく変更される場合があります。",
+    "Healthy (85%+)": "正常（85%+）",
+    "Degraded (50%+)": "劣化（50%+）",
+    "Unhealthy (below 50%)": "異常（50% 未満）",
+    "{{hours}}h ago": "{{hours}} 時間前",
+    "Now": "現在"
   }
 }

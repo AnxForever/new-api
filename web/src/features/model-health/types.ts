@@ -22,16 +22,38 @@ export interface ApiResponse<T = unknown> {
   data: T
 }
 
+/** Health buckets are derived from request counts server-side, never trusted from upstream. */
+export type HealthStatus = 'green' | 'yellow' | 'red' | 'empty'
+
+/** One time bucket of the statistics window (24h window => 30 minutes per slot). */
+export interface HealthSlot {
+  slot: number
+  start_time: number
+  end_time: number
+  total_requests: number
+  success_count: number
+  success_rate: number
+  status: HealthStatus
+}
+
 export interface ModelHealth {
   model: string
-  status: string // green / yellow / red
+  display_name: string
+  status: HealthStatus
   success_rate: number
   total_requests: number
   success_count: number
+  slots: HealthSlot[]
 }
 
-export interface ModelHealthSnapshot {
-  group: string
+/**
+ * A group of models as shown publicly.
+ *
+ * `name` is the operator-defined alias, never the upstream group name — that
+ * would leak the供应商's channel structure to every visitor.
+ */
+export interface ModelHealthGroup {
+  name: string
   window: string
   synced_at: number
   models: ModelHealth[]
@@ -41,9 +63,11 @@ export interface ModelHealthSnapshot {
  * Public model health payload.
  *
  * Deliberately narrower than the admin `/api/upstream_health` response: the
- * upstream panel URL, account and sync error details are operator-only.
+ * upstream panel URL, account, upstream group names and sync error details are
+ * operator-only.
  */
 export interface PublicModelHealthResponse {
   enabled: boolean
-  snapshot: ModelHealthSnapshot
+  window: string
+  groups: ModelHealthGroup[]
 }

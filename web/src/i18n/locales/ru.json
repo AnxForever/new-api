@@ -5388,6 +5388,16 @@
     "Zhipu": "Zhipu",
     "Zhipu V4": "Zhipu V4",
     "Zoom": "Zoom",
-    "Real-time health status of the models served by this site.": "Состояние моделей, доступных на этом сайте, в реальном времени."
+    "Real-time health status of the models served by this site.": "Состояние моделей, доступных на этом сайте, в реальном времени.",
+    "Experimental": "Экспериментально",
+    "Monitoring {{models}} models · {{requests}} requests": "Отслеживается моделей: {{models}} · запросов: {{requests}}",
+    "All models": "Все модели",
+    "Available first": "Сначала доступные",
+    "This feature is experimental. The figures are indicative only and the metrics or layout may change at any time.": "Функция экспериментальная. Значения приведены для справки, методика подсчёта и интерфейс могут измениться в любой момент.",
+    "Healthy (85%+)": "Здоров (85%+)",
+    "Degraded (50%+)": "Деградация (50%+)",
+    "Unhealthy (below 50%)": "Сбой (ниже 50%)",
+    "{{hours}}h ago": "{{hours}} ч назад",
+    "Now": "Сейчас"
   }
 }

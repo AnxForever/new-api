@@ -5388,6 +5388,16 @@
     "Zhipu": "Zhipu",
     "Zhipu V4": "Zhipu V4",
     "Zoom": "Zoom",
-    "Real-time health status of the models served by this site.": "Tình trạng hoạt động theo thời gian thực của các mô hình trên trang này."
+    "Real-time health status of the models served by this site.": "Tình trạng hoạt động theo thời gian thực của các mô hình trên trang này.",
+    "Experimental": "Thử nghiệm",
+    "Monitoring {{models}} models · {{requests}} requests": "Đang giám sát {{models}} mô hình · {{requests}} yêu cầu",
+    "All models": "Tất cả mô hình",
+    "Available first": "Ưu tiên khả dụng",
+    "This feature is experimental. The figures are indicative only and the metrics or layout may change at any time.": "Tính năng này đang thử nghiệm. Các số liệu chỉ mang tính tham khảo và cách thống kê hoặc giao diện có thể thay đổi bất cứ lúc nào.",
+    "Healthy (85%+)": "Khỏe (85%+)",
+    "Degraded (50%+)": "Suy giảm (50%+)",
+    "Unhealthy (below 50%)": "Bất thường (dưới 50%)",
+    "{{hours}}h ago": "{{hours}} giờ trước",
+    "Now": "Bây giờ"
   }
 }

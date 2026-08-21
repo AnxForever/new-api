@@ -5388,6 +5388,16 @@
     "Zhipu": "智譜",
     "Zhipu V4": "智譜 V4",
     "Zoom": "縮放",
-    "Real-time health status of the models served by this site.": "本站提供的模型的即時健康狀態。"
+    "Real-time health status of the models served by this site.": "本站提供的模型的即時健康狀態。",
+    "Experimental": "實驗性功能",
+    "Monitoring {{models}} models · {{requests}} requests": "監控 {{models}} 個模型 · 總請求 {{requests}}",
+    "All models": "全部模型",
+    "Available first": "可用優先",
+    "This feature is experimental. The figures are indicative only and the metrics or layout may change at any time.": "本功能目前處於實驗階段，數值僅供參考，統計口徑與介面可能隨時調整。",
+    "Healthy (85%+)": "健康（85%+）",
+    "Degraded (50%+)": "降級（50%+）",
+    "Unhealthy (below 50%)": "異常（低於 50%）",
+    "{{hours}}h ago": "{{hours}} 小時前",
+    "Now": "現在"
   }
 }
