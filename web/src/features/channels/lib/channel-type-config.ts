@@ -164,6 +164,21 @@ export const CHANNEL_TYPE_CONFIGS: Record<number, ChannelTypeConfig> = {
       models: 'Models',
     },
   },
+  61: {
+    id: 61,
+    name: CHANNEL_TYPES[61],
+    icon: 'openai',
+    defaultBaseUrl: 'https://api.zarklab.ai',
+    hints: {
+      baseUrl: 'Zark Lab MCP base URL, requests go to /v1/mcp',
+      key: 'Zark Lab API key (sk_...), sent as the X-API-Key header',
+      models: 'Preset IDs, e.g. comic_style,character_sheet_builder',
+    },
+    validation: {
+      keyFormat: /^sk_/,
+      keyMinLength: 20,
+    },
+  },
 }
 
 /**
