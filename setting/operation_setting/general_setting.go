@@ -1,6 +1,10 @@
 package operation_setting
 
-import "github.com/QuantumNous/new-api/setting/config"
+import (
+	"strings"
+
+	"github.com/QuantumNous/new-api/setting/config"
+)
 
 // 额度展示类型
 const (
@@ -20,6 +24,8 @@ type GeneralSetting struct {
 	CustomCurrencySymbol string `json:"custom_currency_symbol"`
 	// 自定义货币与美元汇率（1 USD = X Custom）
 	CustomCurrencyExchangeRate float64 `json:"custom_currency_exchange_rate"`
+	// 新注册用户分配到的分组，留空表示沿用 default
+	DefaultUserGroup string `json:"default_user_group"`
 }
 
 // 默认配置
@@ -30,6 +36,7 @@ var generalSetting = GeneralSetting{
 	QuotaDisplayType:           QuotaDisplayTypeUSD,
 	CustomCurrencySymbol:       "¤",
 	CustomCurrencyExchangeRate: 1.0,
+	DefaultUserGroup:           "default",
 }
 
 func init() {
@@ -39,6 +46,14 @@ func init() {
 
 func GetGeneralSetting() *GeneralSetting {
 	return &generalSetting
+}
+
+// GetDefaultUserGroup 返回新注册用户应当落入的分组，未配置时回退到 default。
+func GetDefaultUserGroup() string {
+	if group := strings.TrimSpace(generalSetting.DefaultUserGroup); group != "" {
+		return group
+	}
+	return "default"
 }
 
 // IsCurrencyDisplay 是否以货币形式展示（美元或人民币）

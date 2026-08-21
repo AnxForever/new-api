@@ -638,6 +638,16 @@ func ensureEmailAvailableWithTx(tx *gorm.DB, email string, excludeUserID int) er
 	return nil
 }
 
+// BeforeCreate 为未指定分组的新用户填入站点配置的默认分组。放在钩子里而不是各个
+// 注册入口，是因为除了账号密码注册，OAuth 绑定与管理员建号也会创建用户，逐个入口
+// 设置容易漏掉一条路径。
+func (user *User) BeforeCreate(tx *gorm.DB) error {
+	if strings.TrimSpace(user.Group) == "" {
+		user.Group = operation_setting.GetDefaultUserGroup()
+	}
+	return nil
+}
+
 func (user *User) Insert(inviterId int) error {
 	if err := DB.Transaction(func(tx *gorm.DB) error {
 		return withNormalizedEmailLock(tx, user.Email, func(tx *gorm.DB) error {
