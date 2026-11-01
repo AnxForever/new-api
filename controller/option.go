@@ -34,13 +34,26 @@ func isPaymentComplianceOptionKey(key string) bool {
 	return strings.HasPrefix(key, "payment_setting.compliance_")
 }
 
-func isPositiveOptionValue(value string) bool {
-	intValue, err := strconv.Atoi(strings.TrimSpace(value))
-	if err == nil {
-		return intValue > 0
+func validateCheckinOption(key, value string) error {
+	candidate := *operation_setting.GetCheckinSetting()
+	var err error
+	switch key {
+	case "checkin_setting.enabled":
+		if value != "true" && value != "false" {
+			return fmt.Errorf("签到开关必须为 true 或 false")
+		}
+		candidate.Enabled = value == "true"
+	case "checkin_setting.min_quota":
+		candidate.MinQuota, err = strconv.Atoi(value)
+	case "checkin_setting.max_quota":
+		candidate.MaxQuota, err = strconv.Atoi(value)
+	default:
+		return fmt.Errorf("未知的签到设置项")
 	}
-	floatValue, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
-	return err == nil && floatValue > 0
+	if err != nil {
+		return fmt.Errorf("签到奖励必须为整数: %w", err)
+	}
+	return candidate.Validate()
 }
 
 func collectModelNamesFromOptionValue(raw string, modelNames map[string]struct{}) {
@@ -144,14 +157,25 @@ func UpdateOption(c *gin.Context) {
 		option.Value = fmt.Sprintf("%v", option.Value)
 	}
 	switch option.Key {
-	case "QuotaForInviter", "QuotaForInvitee":
-		if isPositiveOptionValue(option.Value.(string)) && !operation_setting.IsPaymentComplianceConfirmed() {
+	case "QuotaForNewUser", "QuotaForInviter", "QuotaForInvitee":
+		quota, err := strconv.Atoi(option.Value.(string))
+		if err != nil || quota < 0 || quota >= common.MaxQuota {
+			common.ApiErrorMsg(c, "奖励额度必须为非负整数且小于额度上限")
+			return
+		}
+		if option.Key != "QuotaForNewUser" && quota > 0 && !operation_setting.IsPaymentComplianceConfirmed() {
 			common.ApiErrorI18n(c, i18n.MsgPaymentComplianceRequired)
 			return
 		}
 	default:
 		if isPaymentComplianceOptionKey(option.Key) {
 			common.ApiErrorMsg(c, "合规确认字段不允许通过通用设置接口修改")
+			return
+		}
+	}
+	if strings.HasPrefix(option.Key, "checkin_setting.") {
+		if err := validateCheckinOption(option.Key, option.Value.(string)); err != nil {
+			common.ApiError(c, err)
 			return
 		}
 	}
@@ -188,12 +212,21 @@ func UpdateOption(c *gin.Context) {
 			})
 			return
 		}
+	case "EmailVerificationEnabled":
+		if option.Value == "false" && common.EmailDomainRestrictionEnabled {
+			common.ApiErrorMsg(c, "启用邮箱域名限制时必须保留邮箱验证")
+			return
+		}
 	case "EmailDomainRestrictionEnabled":
 		if option.Value == "true" && len(common.EmailDomainWhitelist) == 0 {
 			c.JSON(http.StatusOK, gin.H{
 				"success": false,
 				"message": "无法启用邮箱域名限制，请先填入限制的邮箱域名！",
 			})
+			return
+		}
+		if option.Value == "true" && !common.EmailVerificationEnabled {
+			common.ApiErrorMsg(c, "请先启用邮箱验证，再启用邮箱域名限制")
 			return
 		}
 	case "WeChatAuthEnabled":

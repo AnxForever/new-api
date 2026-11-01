@@ -47,6 +47,12 @@ const schema = z.object({
   enabled: z.boolean(),
   minQuota: z.coerce.number().int().min(0),
   maxQuota: z.coerce.number().int().min(0),
+}).refine((values) => !values.enabled || values.minQuota > 0, {
+  path: ['minQuota'],
+  message: 'Minimum check-in quota must be greater than zero',
+}).refine((values) => !values.enabled || values.maxQuota >= values.minQuota, {
+  path: ['maxQuota'],
+  message: 'Maximum check-in quota must be at least the minimum',
 })
 
 type Values = z.infer<typeof schema>
@@ -78,25 +84,24 @@ export function CheckinSettingsSection({
   async function onSubmit(values: Values) {
     const updates: Array<{ key: string; value: string }> = []
 
-    if (values.enabled !== defaultValues.enabled) {
-      updates.push({
-        key: 'checkin_setting.enabled',
-        value: String(values.enabled),
-      })
+    if (!values.enabled && defaultValues.enabled) {
+      updates.push({ key: 'checkin_setting.enabled', value: 'false' })
     }
 
-    if (values.minQuota !== defaultValues.minQuota) {
-      updates.push({
-        key: 'checkin_setting.min_quota',
-        value: String(values.minQuota),
-      })
+    const quotaFields = values.minQuota > defaultValues.maxQuota
+      ? (['maxQuota', 'minQuota'] as const)
+      : (['minQuota', 'maxQuota'] as const)
+    for (const field of quotaFields) {
+      if (values[field] !== defaultValues[field]) {
+        updates.push({
+          key: `checkin_setting.${field === 'minQuota' ? 'min_quota' : 'max_quota'}`,
+          value: String(values[field]),
+        })
+      }
     }
 
-    if (values.maxQuota !== defaultValues.maxQuota) {
-      updates.push({
-        key: 'checkin_setting.max_quota',
-        value: String(values.maxQuota),
-      })
+    if (values.enabled && !defaultValues.enabled) {
+      updates.push({ key: 'checkin_setting.enabled', value: 'true' })
     }
 
     if (updates.length === 0) {

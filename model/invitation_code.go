@@ -261,14 +261,12 @@ func RegisterUserWithInvitationCode(user *User, inviterId int, code string) (int
 			}
 		}
 
-		// InsertWithTx 内部会把额度重置为 QuotaForNewUser，所以叠加只能放在建号之后。
-		// 用 SQL 表达式自增而不是读改写，避免覆盖同事务里的其他额度变更。
+		// 在账户及推荐奖励写入后叠加准入码额度；与核销同事务，并沿用钱包上限。
 		granted = ic.GrantQuota()
 		if granted == 0 {
 			return nil
 		}
-		return tx.Model(&User{}).Where("id = ?", user.Id).
-			Update("quota", gorm.Expr("quota + ?", granted)).Error
+		return creditTopUpQuota(tx, user.Id, granted, nil)
 	})
 	if err != nil {
 		return 0, err

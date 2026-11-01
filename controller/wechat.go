@@ -88,7 +88,7 @@ func WeChatAuth(c *gin.Context) {
 			return
 		}
 	} else {
-		if common.RegisterEnabled {
+		if common.OAuthRegistrationAllowed() {
 			user.Username = "wechat_" + strconv.Itoa(model.GetMaxUserId()+1)
 			user.DisplayName = "WeChat User"
 			user.Role = common.RoleCommonUser
@@ -102,10 +102,11 @@ func WeChatAuth(c *gin.Context) {
 				return
 			}
 		} else {
-			c.JSON(http.StatusOK, gin.H{
-				"success": false,
-				"message": "管理员关闭了新用户注册",
-			})
+			if !common.RegisterEnabled {
+				common.ApiErrorMsg(c, "管理员关闭了新用户注册")
+			} else {
+				common.ApiError(c, &OAuthRegistrationRestrictedError{})
+			}
 			return
 		}
 	}

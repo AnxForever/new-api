@@ -61,7 +61,7 @@ var MaxRecentItems = 1000
 
 var PasswordLoginEnabled = true
 var PasswordRegisterEnabled = true
-var EmailVerificationEnabled = false
+var EmailVerificationEnabled = true
 var GitHubOAuthEnabled = false
 var LinuxDOOAuthEnabled = false
 var WeChatAuthEnabled = false
@@ -70,19 +70,9 @@ var TurnstileCheckEnabled = false
 var RegisterEnabled = true
 var RegisterInvitationCodeEnabled = false // 二创：邀请码注册开关（开启后注册必须携带有效邀请码）
 
-var EmailDomainRestrictionEnabled = false // 是否启用邮箱域名限制
-var EmailAliasRestrictionEnabled = false  // 是否启用邮箱别名限制
-var EmailDomainWhitelist = []string{
-	"gmail.com",
-	"163.com",
-	"126.com",
-	"qq.com",
-	"outlook.com",
-	"hotmail.com",
-	"icloud.com",
-	"yahoo.com",
-	"foxmail.com",
-}
+var EmailDomainRestrictionEnabled = true // 是否启用邮箱域名限制
+var EmailAliasRestrictionEnabled = false // 是否启用邮箱别名限制
+var EmailDomainWhitelist = []string{"qq.com"}
 var EmailLoginAuthServerList = []string{
 	"smtp.sendcloud.net",
 	"smtp.azurecomm.net",
@@ -123,8 +113,8 @@ var TelegramBotToken = ""
 var TelegramBotName = ""
 
 var QuotaForNewUser = 0
-var QuotaForInviter = 0
-var QuotaForInvitee = 0
+var QuotaForInviter = 50000
+var QuotaForInvitee = 10000
 var ChannelDisableThreshold = 5.0
 var AutomaticDisableChannelEnabled = false
 var AutomaticEnableChannelEnabled = false

@@ -31,6 +31,7 @@ import { Button } from '@/components/ui/button'
 import {
   Form,
   FormControl,
+  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -100,6 +101,9 @@ export function SignUpForm({
 
   const emailValue = form.watch('email')
   const emailVerificationRequired = !!status?.email_verification
+  const emailDomains = status?.email_domain_restriction_enabled
+    ? status.email_domain_whitelist ?? []
+    : []
   const invitationCodeRequired = !!status?.register_invitation_code_enabled
   const hasUserAgreement = Boolean(status?.user_agreement_enabled)
   const hasPrivacyPolicy = Boolean(status?.privacy_policy_enabled)
@@ -343,11 +347,20 @@ export function SignUpForm({
                   </FormLabel>
                   <FormControl>
                     <Input
-                      placeholder={t('name@example.com')}
+                      placeholder={
+                        emailDomains.length === 1
+                          ? `name@${emailDomains[0]}`
+                          : t('name@example.com')
+                      }
                       type='email'
                       {...field}
                     />
                   </FormControl>
+                  {emailDomains.length > 0 && (
+                    <FormDescription>
+                      {emailDomains.map((domain) => `@${domain}`).join(' / ')}
+                    </FormDescription>
+                  )}
                   <FormMessage />
                 </FormItem>
               )}

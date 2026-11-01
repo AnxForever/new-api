@@ -329,6 +329,9 @@ func findOrCreateOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *o
 	if !common.RegisterEnabled {
 		return nil, &OAuthRegistrationDisabledError{}
 	}
+	if !common.OAuthRegistrationAllowed() {
+		return nil, &OAuthRegistrationRestrictedError{}
+	}
 
 	// Set up new user
 	user.Username = provider.GetProviderPrefix() + strconv.Itoa(model.GetMaxUserId()+1)
@@ -392,7 +395,7 @@ func findOrCreateOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *o
 			return nil, err
 		}
 
-		// Perform post-transaction tasks (logs, sidebar config, inviter rewards)
+		// Perform post-transaction tasks (logs and sidebar configuration).
 		user.FinalizeOAuthUserCreation(inviterId)
 	} else {
 		// Built-in provider: create user and update provider ID in a transaction
@@ -439,6 +442,12 @@ type OAuthRegistrationDisabledError struct{}
 
 func (e *OAuthRegistrationDisabledError) Error() string {
 	return "registration is disabled"
+}
+
+type OAuthRegistrationRestrictedError struct{}
+
+func (e *OAuthRegistrationRestrictedError) Error() string {
+	return "请先通过本站注册页面完成邮箱验证和账号注册，再绑定第三方登录"
 }
 
 type OAuthEmailAlreadyTakenError struct{}

@@ -120,6 +120,8 @@ export interface SystemStatus {
     turnstile_check?: boolean
     turnstile_site_key?: string
     email_verification?: boolean
+    email_domain_restriction_enabled?: boolean
+    email_domain_whitelist?: string[]
     register_invitation_code_enabled?: boolean
     self_use_mode_enabled?: boolean
     display_in_currency?: boolean
@@ -166,6 +168,8 @@ export interface SystemStatus {
   turnstile_check?: boolean
   turnstile_site_key?: string
   email_verification?: boolean
+  email_domain_restriction_enabled?: boolean
+  email_domain_whitelist?: string[]
   register_invitation_code_enabled?: boolean
   self_use_mode_enabled?: boolean
   display_in_currency?: boolean
