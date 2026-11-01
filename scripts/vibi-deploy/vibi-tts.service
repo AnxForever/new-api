@@ -1,0 +1,25 @@
+[Unit]
+Description=vibi-tts speech adapter for New API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=anx
+Group=anx
+WorkingDirectory=/opt/anx/vibi-tts
+EnvironmentFile=/opt/anx/vibi-tts/vibi.env
+ExecStart=/opt/anx/vibi-tts/vibi-tts --listen 127.0.0.1:8090
+Restart=always
+RestartSec=2
+LimitNOFILE=65535
+
+# 只写缓存目录
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/vibi-tts
+
+[Install]
+WantedBy=multi-user.target

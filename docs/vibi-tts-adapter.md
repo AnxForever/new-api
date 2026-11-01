@@ -159,21 +159,61 @@ WantedBy=multi-user.target
 
 `vibi.env` 里放 `VIBI_API_KEY`、`VIBI_VOICE_ID` 与 `VIBI_PROXY_URL`，权限 `600`。
 
-## 部署位置（重要）
+## 出口与 Cloudflare（2026-11-01 复核，结论有更正）
 
-Vibi 的 API 在 Cloudflare 后面，会按 TLS/浏览器指纹拦截非浏览器客户端。本机实测：
+早期一次直连出现 TLS 重置、走代理出现 `1010`，当时判断为“指纹封锁”。加上浏览器 `User-Agent`
+后复测，**同样的机器直连与走 Clash 都返回 `401`**——401 表示已经穿过 Cloudflare，只是没带 key。
+所以之前的失败是**缺少浏览器 UA** 导致的，不是 IP 被封，代理不是必需品。
 
-- 直连 `api.vibi.pro`：TLS 握手被重置（`EOF`）；
-- 走本地代理：`403 error code: 1010`（Cloudflare 拒绝该客户端指纹）。
+适配器固定发送浏览器 UA 与 `Accept`，并按需支持代理：
 
-适配器已带浏览器 UA 与 `Accept` 头，但仍可能被指纹规则拦下。**部署前先在实际主机上跑一次
-`curl -sS -o /dev/null -w '%{http_code}' -H "xi-api-key: …" https://api.vibi.pro/v1/auth/me`**，
-返回 `200` 才说明该主机被上游接受。Seoul 节点与家宽结果可能不同，必须以实测为准。
+```sh
+# 不需要代理时留空；需要时支持 http 与 socks5
+VIBI_PROXY_URL=http://user:pass@STATIC_IP:PORT
+VIBI_PROXY_URL=socks5://user:pass@STATIC_IP:1080
+```
 
-如果目标主机被拦，只有三条路：换一台上游接受的出口；给适配器加 TLS 指纹模拟（uTLS）；或改用
-OpenAI 兼容的上游（如 Oxyy/OpenRouter，报价更高但协议是同步的）。
+上线前仍要在**目标机**确认一次，返回 401/200 都算通，`403`/超时才需要换出口：
+
+```sh
+curl -sS -o /dev/null -w '%{http_code}\n' -A 'Mozilla/5.0 Chrome/131.0' \
+  -H "xi-api-key: …" https://api.vibi.pro/v1/auth/me
+```
+
+若确实被指纹规则拦截，三条路：换出口 IP、给适配器加 TLS 指纹模拟（uTLS）、
+或改用同步协议的 OpenAI 兼容上游（Oxyy/OpenRouter，单价更高）。
+
+## 本机端到端实测
+
+用真实 key 跑适配器（v4，中文）：`200 audio/mpeg`，30,138 字节，**4.69 秒**；
+同一句再请求一次 **0.01 秒**，走上游提交次数仍为 1——缓存确实省掉了重复扣费。
 
 ## 凭证
 
 `VIBI_API_KEY` 只放在适配器进程，不写进 New API 渠道、不进仓库。泄露后到 Vibi 控制台
 「API Docs → Regenerate API key」轮换。
+
+## 上线清单（anxforever.shop → New API，商城迁到 ai 子域）
+
+当前 DNS：`anxforever.shop` 已指向 `47.80.16.126`；`ai.anxforever.shop` 尚不存在（NXDOMAIN）。
+本机 SSH 到该主机被拒（`Connection closed ... port 22`），以下步骤需要在服务器控制台或可登录的网络里执行。
+
+1. **DNS**：新增 `ai` A 记录 → `47.80.16.126`，TTL 600。
+2. **适配器**（与 New API 同机）：
+   ```sh
+   install -d -o anx -g anx /opt/anx/vibi-tts /var/lib/vibi-tts/cache
+   # 放入 vibi-tts 二进制与 deploy/vibi-tts.env.example（改名 vibi.env，权限 600）
+   systemctl daemon-reload && systemctl enable --now vibi-tts
+   curl -sS 'http://127.0.0.1:8090/healthz?deep=1'
+   ```
+   `upstream_ok:true` 才继续；否则先解决出口。
+3. **New API 渠道**：用 `scripts/setup-vibi-voice.py` 指向 `http://127.0.0.1:8090`。
+4. **签发 ai 证书**：`certbot certonly --nginx -d ai.anxforever.shop`。
+5. **应用 nginx 模板**：参考 `deploy/nginx-anxforever.conf`，先备份现有站点配置；
+   `nginx -t` 通过后再 `systemctl reload nginx`。
+6. **验收**：
+   - `https://anxforever.shop/api/status` 返回 New API JSON；
+   - `https://ai.anxforever.shop/` 仍是原商城，且 `/api/catalog` 正常；
+   - 在 New API 建一个测试令牌，客户端 Base URL 填 `https://anxforever.shop`，模型选 `eleven-v4`，
+     发一句中文，确认返回音频且后台日志扣费等于字符数 × 倍率。
+7. **回滚**：恢复 nginx 备份并 reload；DNS 侧把 `ai` 记录指向旧入口即可，适配器停机不影响商城。
