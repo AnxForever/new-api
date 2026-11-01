@@ -179,3 +179,38 @@ func TestSpeechReportsSubmitFailure(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body.String())
 	}
 }
+
+func TestSpeechAcceptsEveryTextToSpeechAlias(t *testing.T) {
+	fake := newFakeVibi(t, "completed")
+	srv := newTestServer(fake)
+	for alias, upstream := range map[string]string{
+		"eleven-v4":                "eleven_v4",
+		"eleven-v4-turbo":          "eleven_v4_turbo",
+		"eleven-v3":                "eleven_v3",
+		"eleven-v3-conversational": "eleven_v3_conversational",
+		"eleven-multilingual-v2":   "eleven_multilingual_v2",
+		"eleven-flash-v2.5":        "eleven_flash_v2_5",
+		"eleven-turbo-v2.5":        "eleven_turbo_v2_5",
+		"eleven-turbo-v2":          "eleven_turbo_v2",
+		"eleven-flash-v2":          "eleven_flash_v2",
+		"eleven-storytel-v2":       "eleven_storytel_v2",
+	} {
+		t.Run(alias, func(t *testing.T) {
+			recorder := postSpeech(t, srv, fmt.Sprintf(`{"model":%q,"input":"hi"}`, alias))
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body.String())
+			}
+			if fake.lastModel != upstream {
+				t.Fatalf("upstream model = %q, want %q", fake.lastModel, upstream)
+			}
+		})
+	}
+}
+
+func TestSpeechRejectsSpeechToSpeechModels(t *testing.T) {
+	fake := newFakeVibi(t, "completed")
+	recorder := postSpeech(t, newTestServer(fake), `{"model":"eleven-multilingual-sts-v2","input":"hi"}`)
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d", recorder.Code)
+	}
+}

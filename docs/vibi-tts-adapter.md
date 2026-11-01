@@ -44,6 +44,7 @@ export VIBI_VOICE_ID='hpp4J3VqNfWAUOO0d1Us'   # 默认音色，可换成任意 V
 | `VIBI_LANGUAGE_CODE` | `zh` | 上游要求的语言代码 |
 | `VIBI_POLL_INTERVAL` | `1s` | 轮询间隔 |
 | `VIBI_POLL_TIMEOUT` | `90s` | 单个任务的等待上限 |
+| `VIBI_PROXY_URL` | 读 `HTTPS_PROXY` | 上游走代理，例如 `http://127.0.0.1:7890`；机房里没有系统代理时用它 |
 | `LISTEN_ADDR` | `127.0.0.1:8090` | 监听地址；只绑回环，由 New API 访问 |
 
 ## 在 New API 里加渠道
@@ -51,7 +52,9 @@ export VIBI_VOICE_ID='hpp4J3VqNfWAUOO0d1Us'   # 默认音色，可换成任意 V
 1. **渠道类型**：OpenAI（类型 1）。
 2. **Base URL**：`http://127.0.0.1:8090`（只填 origin，不要带 `/v1`）。
 3. **密钥**：任意非空字符串（适配器用 `VIBI_API_KEY`，不读这个字段）。
-4. **模型**：`eleven-v4,eleven-v4-turbo`（可再加 `eleven-flash-v2.5`、`eleven-multilingual-v2`）。
+4. **模型**：脚本会写全 10 个文字转语音模型；上游那两个 `*_sts_v2` 是变声（语音转语音），不能走这个接口。
+   标准档：`eleven-v4`、`eleven-v3`、`eleven-multilingual-v2`、`eleven-storytel-v2`；
+   半价档：`eleven-v4-turbo`、`eleven-v3-conversational`、`eleven-flash-v2.5`、`eleven-turbo-v2.5`、`eleven-turbo-v2`、`eleven-flash-v2`。
 5. 关闭该渠道的自动重试或保持默认：适配器只在**提交失败**时返回 502（重试安全）；
    **轮询超时**返回 504，New API 不会重试，避免重复扣上游积分。
 
@@ -67,6 +70,8 @@ ModelRatio = 目标价格(元/千字符) × 500000 ÷ (1000 × 7.3)
 |---|---:|---:|---|
 | `eleven-v4` | ¥80/百万字符 | 5.48 | `AudioRatio=0`，`ModelPrice` 留空 |
 | `eleven-v4-turbo` | ¥45/百万字符 | 3.08 | 同上 |
+| `eleven-v3` / `eleven-multilingual-v2` / `eleven-storytel-v2` | ¥80/百万字符 | 5.48 | 同上 |
+| `eleven-v3-conversational` / `eleven-flash-v2.5` / `eleven-turbo-v2.5` / `eleven-turbo-v2` / `eleven-flash-v2` | ¥45/百万字符 | 3.08 | 同上 |
 
 - 必须设 `AudioRatio=0`，否则会按音频时长再收一遍。
 - 必须不设 `ModelPrice`，否则变成按次固定价，字符计费失效。

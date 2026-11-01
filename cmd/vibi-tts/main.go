@@ -15,6 +15,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -45,19 +46,33 @@ func setUpstreamHeaders(request *http.Request, apiKey string) {
 
 // modelAliases maps the model names sold through New API to the upstream ids
 // reported by GET /v1/models?provider=elevenlabs.
+//
+// Only text-to-speech models belong here. The two `*_sts_v2` entries the
+// upstream also lists are speech-to-speech (voice changer) models and cannot be
+// driven by /v1/audio/speech.
 var modelAliases = map[string]string{
 	"eleven-v4":                "eleven_v4",
 	"eleven-v4-turbo":          "eleven_v4_turbo",
 	"eleven-v3":                "eleven_v3",
 	"eleven-v3-conversational": "eleven_v3_conversational",
-	"eleven-flash-v2.5":        "eleven_flash_v2_5",
 	"eleven-multilingual-v2":   "eleven_multilingual_v2",
-	"eleven_v4":                "eleven_v4",
-	"eleven_v4_turbo":          "eleven_v4_turbo",
-	"eleven_v3":                "eleven_v3",
-	"eleven_v3_conversational": "eleven_v3_conversational",
-	"eleven_flash_v2_5":        "eleven_flash_v2_5",
-	"eleven_multilingual_v2":   "eleven_multilingual_v2",
+	"eleven-flash-v2.5":        "eleven_flash_v2_5",
+	"eleven-turbo-v2.5":        "eleven_turbo_v2_5",
+	"eleven-turbo-v2":          "eleven_turbo_v2",
+	"eleven-flash-v2":          "eleven_flash_v2",
+	"eleven-storytel-v2":       "eleven_storytel_v2",
+}
+
+func init() {
+	// Accept the upstream ids as aliases too, so a channel can be pointed at
+	// either spelling without a second mapping.
+	upstreamIDs := make([]string, 0, len(modelAliases))
+	for _, upstream := range modelAliases {
+		upstreamIDs = append(upstreamIDs, upstream)
+	}
+	for _, upstream := range upstreamIDs {
+		modelAliases[upstream] = upstream
+	}
 }
 
 // modelLimits mirrors each model's documented per-request character limit.
@@ -66,8 +81,12 @@ var modelLimits = map[string]int{
 	"eleven_v4_turbo":          10000,
 	"eleven_v3":                5000,
 	"eleven_v3_conversational": 5000,
-	"eleven_flash_v2_5":        40000,
 	"eleven_multilingual_v2":   10000,
+	"eleven_flash_v2_5":        40000,
+	"eleven_turbo_v2_5":        40000,
+	"eleven_turbo_v2":          30000,
+	"eleven_flash_v2":          30000,
+	"eleven_storytel_v2":       10000,
 }
 
 type config struct {
@@ -76,6 +95,7 @@ type config struct {
 	apiKey       string
 	defaultVoice string
 	language     string
+	proxyURL     string
 	pollInterval time.Duration
 	pollTimeout  time.Duration
 	requestWait  time.Duration
@@ -104,6 +124,7 @@ func main() {
 		apiKey:       os.Getenv("VIBI_API_KEY"),
 		defaultVoice: os.Getenv("VIBI_VOICE_ID"),
 		language:     envOrDefault("VIBI_LANGUAGE_CODE", "zh"),
+		proxyURL:     firstNonEmpty(os.Getenv("VIBI_PROXY_URL"), os.Getenv("HTTPS_PROXY"), os.Getenv("https_proxy")),
 		pollInterval: durationFromEnv("VIBI_POLL_INTERVAL", time.Second),
 		pollTimeout:  durationFromEnv("VIBI_POLL_TIMEOUT", 90*time.Second),
 		requestWait:  durationFromEnv("VIBI_REQUEST_TIMEOUT", 20*time.Second),
@@ -115,7 +136,18 @@ func main() {
 		log.Fatal("VIBI_VOICE_ID is required")
 	}
 
-	srv := &server{cfg: cfg, client: &http.Client{Timeout: cfg.requestWait}}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	if cfg.proxyURL != "" {
+		proxy, err := url.Parse(cfg.proxyURL)
+		if err != nil {
+			log.Fatalf("invalid VIBI_PROXY_URL: %v", err)
+		}
+		transport.Proxy = http.ProxyURL(proxy)
+	}
+	srv := &server{cfg: cfg, client: &http.Client{Timeout: cfg.requestWait, Transport: transport}}
+	if cfg.proxyURL != "" {
+		log.Printf("routing upstream through proxy %s", cfg.proxyURL)
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -365,4 +397,13 @@ func durationFromEnv(key string, fallback time.Duration) time.Duration {
 		return fallback
 	}
 	return parsed
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if trimmed := strings.TrimSpace(value); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
 }

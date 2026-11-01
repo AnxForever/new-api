@@ -18,8 +18,23 @@ import sys
 import urllib.error
 import urllib.request
 
+# Text-to-speech models only; the upstream's *_sts_v2 entries are voice changers.
 CHANNEL_NAME = "vibi-tts"
-MODELS = "eleven-v4,eleven-v4-turbo"
+STANDARD_MODELS = [
+    "eleven-v4",
+    "eleven-v3",
+    "eleven-multilingual-v2",
+    "eleven-storytel-v2",
+]
+HALF_PRICE_MODELS = [
+    "eleven-v4-turbo",
+    "eleven-v3-conversational",
+    "eleven-flash-v2.5",
+    "eleven-turbo-v2.5",
+    "eleven-turbo-v2",
+    "eleven-flash-v2",
+]
+MODELS = ",".join(STANDARD_MODELS + HALF_PRICE_MODELS)
 DEFAULT_QUOTA_PER_UNIT = 500000
 
 
@@ -110,15 +125,12 @@ def main():
     if not result.get("success"):
         raise SystemExit(f"{action} failed: " + json.dumps(result, ensure_ascii=False))
 
+    standard = {model: round(ratios_for(args.v4_price, price, quota_per_unit), 6) for model in STANDARD_MODELS}
+    half = {model: round(ratios_for(args.turbo_price, price, quota_per_unit), 6) for model in HALF_PRICE_MODELS}
+    ratios = {**standard, **half}
     updates = {
-        "ModelRatio": merge_json_option(values.get("ModelRatio"), {
-            "eleven-v4": round(ratio_v4, 6),
-            "eleven-v4-turbo": round(ratio_turbo, 6),
-        }),
-        "AudioRatio": merge_json_option(values.get("AudioRatio"), {
-            "eleven-v4": 0,
-            "eleven-v4-turbo": 0,
-        }),
+        "ModelRatio": merge_json_option(values.get("ModelRatio"), ratios),
+        "AudioRatio": merge_json_option(values.get("AudioRatio"), {model: 0 for model in ratios}),
         "QuotaForNewUser": str(args.new_user_quota),
     }
     for key, value in updates.items():
