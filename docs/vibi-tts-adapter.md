@@ -268,3 +268,44 @@ nginx -t && systemctl reload nginx
 
 影响面确认：依赖写代码、酒馆对话、生图、grok、glm 等模型的令牌会立即收到
 `model_not_found`，这些请求不再有可用渠道。
+
+## 新站定价、注册与分组（2026-11-01 定稿）
+
+线上是**单分组**（键 `default`，显示名“语音”）。这套二进制的注册逻辑固定把新用户放进
+`default`，因此唯一分组的键必须叫 `default`，否则新用户会被 `Group default has been deprecated` 拒绝。
+Key 创建页也只会显示这一个分组。
+
+| 项 | 值 |
+|---|---|
+| 计费倍率 | v4 / v3 / multilingual / storytel：5.479452；turbo / flash / conversational：3.082192 |
+| 折合人民币 | ¥80 / 百万字符（标准），¥45 / 百万字符（Turbo/Flash），分组倍率 1 |
+| 显示货币 | `QuotaDisplayType=CNY`、`DisplayInCurrencyEnabled=true` |
+| 注册赠送 | `QuotaForNewUser=20000`；500000 配额 = $1，故 20000 ≈ **¥0.29** |
+| 赠送可合成 | v4 约 3,650 字符（≈3.6 分钟音频）；turbo 约 6,490 字符（≈6.5 分钟） |
+| 注册方式 | QQ 邮箱 + 邮箱验证码；`EmailVerificationEnabled=true`、`EmailDomainRestrictionEnabled=true`、`EmailDomainWhitelist=["qq.com"]` |
+| 邀请码 | `RegisterInvitationCodeEnabled=false`（开放 QQ 邮箱注册，可随时再开） |
+
+按金额设赠送额度：`配额 = 人民币金额 ÷ 7.3 × 500000`。例如 ¥0.5 → 34247、¥1 → 68493、¥2 → 136986。
+后台路径：系统设置 → 运营设置 → 新用户注册赠送额度。
+
+模型库已写入 10 个 TTS 模型的描述、标签与启用状态（模型管理 → 模型），描述里带每百万字符价格。
+
+### 与 ElevenLabs 官方对比（同一口径：1 字符 = 1 credit 的 v4 档）
+
+| 官方档位 | 月费 | 额度 | 折合 $/百万字符 |
+|---|---|---|---|
+| Starter | $5 | 30k | 166.7 |
+| Creator | $22 | 121k | 181.8 |
+| Pro | $99 | 600k | 165.0 |
+| Scale | $299 | 1.8M | 166.1 |
+| Business | $990 | 6M | 165.0 |
+
+官方 Turbo/Flash 按 0.5 credit/字符计，折合约 $82.5–91/百万字符。
+本站 v4 档 $10.96、Turbo 档 $6.16（按 7.3 汇率），分别约为官方的 **1/15** 与 **1/27**。
+首月促销价（Starter $1/30k、Creator $11/121k）属于短期价，不参与常态对比。
+
+### 已知限制：音色参数
+
+适配器把 OpenAI 的 `voice` 字段直接当作上游音色 ID 使用；传 `alloy`/`nova` 这类
+OpenAI 名称会 404。客户端需传 Vibi 音色 ID（当前默认 `hpp4J3VqNfWAUOO0d1Us`），
+或后续增加名称映射表 / 音色列表接口。
