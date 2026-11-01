@@ -1,0 +1,149 @@
+/* 登录页浅海面板：从 contest_hei 移植，CSS 兜底 + WebGL 增强。 */
+
+.anx-auth {
+  --ocean-ink: 212 55% 15%;
+  --ocean-ink-soft: 210 30% 30%;
+  --ocean-mist: 199 64% 96%;
+  --ocean-foam: 195 70% 86%;
+  --ocean-sky: 199 95% 72%;
+  --ocean-aqua: 184 68% 62%;
+  --ocean-lagoon: 190 80% 50%;
+  --ocean-marine: 204 85% 38%;
+  --ocean-accent: 203 85% 28%;
+  --ocean-line: 198 40% 86%;
+  color-scheme: light;
+}
+
+.ocean-mesh-fallback {
+  background:
+    radial-gradient(110% 90% at 12% 8%, hsl(var(--ocean-sky) / 0.9) 0%, transparent 60%),
+    radial-gradient(95% 80% at 88% 18%, hsl(var(--ocean-aqua) / 0.85) 0%, transparent 62%),
+    radial-gradient(120% 110% at 72% 96%, hsl(var(--ocean-lagoon) / 0.45) 0%, transparent 58%),
+    radial-gradient(90% 80% at 18% 88%, hsl(var(--ocean-foam) / 0.95) 0%, transparent 72%),
+    hsl(var(--ocean-foam));
+}
+
+.ocean-drift-a,
+.ocean-drift-b,
+.ocean-drift-c {
+  border-radius: 9999px;
+  filter: blur(48px);
+  will-change: transform;
+}
+
+.ocean-drift-a {
+  background: radial-gradient(closest-side, hsl(var(--ocean-sky) / 0.7), transparent 72%);
+  animation: ocean-drift-a 26s ease-in-out infinite alternate;
+}
+
+.ocean-drift-b {
+  background: radial-gradient(closest-side, hsl(var(--ocean-aqua) / 0.55), transparent 72%);
+  animation: ocean-drift-b 34s ease-in-out infinite alternate;
+}
+
+.ocean-drift-c {
+  background: radial-gradient(closest-side, hsl(var(--ocean-lagoon) / 0.3), transparent 72%);
+  animation: ocean-drift-c 30s ease-in-out infinite alternate;
+}
+
+@keyframes ocean-drift-a {
+  from { transform: translate3d(-6%, -4%, 0) scale(1); }
+  to { transform: translate3d(8%, 6%, 0) scale(1.15); }
+}
+
+@keyframes ocean-drift-b {
+  from { transform: translate3d(10%, 8%, 0) scale(1.1); }
+  to { transform: translate3d(-8%, -6%, 0) scale(0.94); }
+}
+
+@keyframes ocean-drift-c {
+  from { transform: translate3d(-4%, 10%, 0) scale(0.96); }
+  to { transform: translate3d(6%, -8%, 0) scale(1.16); }
+}
+
+.ocean-depth {
+  background:
+    radial-gradient(58% 64% at 80% 34%, hsl(var(--ocean-marine) / 0.42) 0%, transparent 72%),
+    radial-gradient(44% 48% at 62% 78%, hsl(var(--ocean-lagoon) / 0.24) 0%, transparent 76%);
+  mix-blend-mode: soft-light;
+}
+
+.ocean-sheen {
+  background:
+    radial-gradient(72% 62% at 4% -6%, hsl(var(--ocean-mist) / 0.42) 0%, transparent 62%),
+    radial-gradient(40% 44% at 98% 92%, hsl(var(--ocean-foam) / 0.22) 0%, transparent 72%);
+}
+
+.ocean-sweep {
+  background: linear-gradient(
+    104deg,
+    transparent 32%,
+    hsl(var(--ocean-mist) / 0.5) 47%,
+    hsl(var(--ocean-mist) / 0.18) 55%,
+    transparent 68%
+  );
+  mix-blend-mode: soft-light;
+  animation: ocean-sweep 18s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes ocean-sweep {
+  0%, 100% { transform: translate3d(-22%, 0, 0) skewX(-4deg); opacity: 0.35; }
+  50% { transform: translate3d(22%, 0, 0) skewX(-4deg); opacity: 0.8; }
+}
+
+.ocean-grain {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
+  background-size: 160px 160px;
+}
+
+.anx-auth-surface {
+  background:
+    radial-gradient(120% 80% at 100% 0%, hsl(var(--ocean-foam) / 0.62) 0%, transparent 62%),
+    radial-gradient(90% 70% at 0% 100%, hsl(var(--ocean-mist) / 0.95) 0%, transparent 70%),
+    hsl(var(--ocean-mist) / 0.55);
+}
+
+.anx-auth-grid {
+  background-image: radial-gradient(hsl(var(--ocean-marine) / 0.14) 1px, transparent 1px);
+  background-size: 22px 22px;
+  mask-image: linear-gradient(180deg, black 0%, black 52%, transparent 92%);
+  opacity: 0.55;
+}
+
+.anx-auth-form-card {
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid hsl(var(--ocean-line) / 0.8);
+  box-shadow:
+    0 1px 2px hsl(var(--ocean-ink) / 0.04),
+    0 24px 70px -38px hsl(var(--ocean-marine) / 0.45);
+  backdrop-filter: blur(10px);
+}
+
+.anx-auth-form-card input:-webkit-autofill,
+.anx-auth-form-card input:-webkit-autofill:hover,
+.anx-auth-form-card input:-webkit-autofill:focus {
+  -webkit-text-fill-color: hsl(var(--ocean-ink));
+  -webkit-box-shadow: 0 0 0 1000px hsl(var(--ocean-mist)) inset;
+  caret-color: hsl(var(--ocean-ink));
+  transition: background-color 9999s ease-out 0s;
+}
+
+.anx-auth-form-card input::-ms-reveal,
+.anx-auth-form-card input::-ms-clear {
+  display: none;
+}
+
+.anx-auth-form-card ::selection {
+  background-color: hsl(var(--ocean-sky) / 0.45);
+  color: hsl(var(--ocean-ink));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ocean-drift-a,
+  .ocean-drift-b,
+  .ocean-drift-c,
+  .ocean-sweep {
+    animation: none;
+  }
+}
