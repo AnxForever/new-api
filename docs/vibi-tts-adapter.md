@@ -359,3 +359,37 @@ Base URL 填 `https://anxforever.shop/v1`，Key 填 `sk-...`，模型 `tts-1` �
 
 上游按任务生成，实测 8–10 字符约 4 秒，首次或冷启动可能 10 秒以上；相同文本命中缓存后 <100ms。
 RP 每轮文本不同，按 4 秒预期设计；要更低延迟优先选 `eleven-flash-v2.5` / `eleven-turbo-v2.5`。
+
+## ElevenLabs 兼容层与音色试听页（2026-11-01）
+
+### 兼容层 `vibi-eleven`
+
+独立 systemd 服务（`/opt/vibi-tts/eleven_compat.py`，监听 `127.0.0.1:8091`），
+把 ElevenLabs 形状的请求翻译成 New API 的 `/v1/audio/speech`，**计费仍由 New API 的令牌完成**。
+
+| 路由 | 说明 |
+|---|---|
+| `GET /v1/voices` | ElevenLabs 形状的音色列表，带 `preview_url` |
+| `GET /v1/voices/{voice_id}` | 单个音色，也接受别名 |
+| `GET /v1/models` | 可用的 `eleven_*` 模型名 |
+| `POST /v1/text-to-speech/{voice_id}` | 返回 MP3；`xi-api-key` 填本站 `sk-` 令牌 |
+| `POST /v1/text-to-speech/{voice_id}/stream` | 同上（一次性返回完整音频） |
+
+鉴权：读 `xi-api-key` 或 `Authorization: Bearer`，无效令牌返回 401。
+实测 13 个字符 → 上游 200 / 44,348 字节，New API 记账 **40 配额**（turbo 倍率 3.082，13×3.082≈40）。
+`model_id` 支持 `eleven_v4`、`eleven_v4_turbo`、`eleven_multilingual_v2` 等；未知值回退 `eleven-v4-turbo`。
+
+nginx 把 `/v1/text-to-speech/`、`/v1/voices`、`/v1/voices/` 指到 8091；`/v1/audio/voices` 仍直连适配器。
+
+### 试听页
+
+`https://anxforever.shop/voices` 是静态页（`scripts/voices-page/index.html`），
+运行期从 `/v1/voices` 渲染 12 张卡片；试听文件在 `/opt/anx-sound/previews/<voice_id>.mp3`，
+由 `scripts/voices-page/generate-previews.py` 生成（调用本机适配器，每句约 22 字符、12 个音色一次约 264 积分）。
+nginx 用 `alias` 直接出 `audio/mpeg`；**不要在该 location 里用 `try_files`**，alias 与 try_files 组合会拼错路径并把请求打回 SPA。
+
+### 客户端边界
+
+酒馆（SillyTavern）服务端把 ElevenLabs 上游写死为 `https://api.elevenlabs.io`，
+所以它的 ElevenLabs 提供商不会走本站兼容层；能用本站的是：OpenAI TTS（模型 `tts-1` 已兼容）
+以及任何允许自定义 ElevenLabs Base URL 的客户端。

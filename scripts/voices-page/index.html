@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anx 语音 · 音色试听</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0b0c10;
+    --card: #14161d;
+    --border: #262a36;
+    --fg: #e8eaf0;
+    --muted: #9096a6;
+    --accent: #6aa6ff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 32px 20px 64px;
+    background: var(--bg); color: var(--fg);
+    font: 15px/1.6 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  .wrap { max-width: 920px; margin: 0 auto; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  h1 { font-size: 22px; margin: 0; font-weight: 650; }
+  a { color: var(--accent); text-decoration: none; }
+  .sub { color: var(--muted); margin: 6px 0 24px; font-size: 13px; }
+  .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .name { font-weight: 600; }
+  .tag { color: var(--muted); font-size: 12px; }
+  .aliases { display: flex; flex-wrap: wrap; gap: 6px; }
+  .alias {
+    font: 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+    border: 1px solid var(--border); border-radius: 999px; padding: 4px 8px; color: var(--muted);
+  }
+  audio { width: 100%; height: 34px; }
+  .note { margin-top: 28px; padding: 18px 20px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
+  .note h2 { font-size: 15px; margin: 0 0 10px; }
+  code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+  pre { background: #0f1117; border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; overflow-x: auto; }
+  .muted { color: var(--muted); }
+  .loading { color: var(--muted); padding: 24px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>音色试听</h1>
+    <a href="https://anxforever.shop">← 返回主站</a>
+  </header>
+  <p class="sub">12 个中文音色，OpenAI 兼容接口。示例音频使用 <code>eleven-v4-turbo</code> 生成，可直接用表中别名调用。</p>
+
+  <div id="grid" class="grid"><div class="loading">正在加载音色…</div></div>
+
+  <div class="note">
+    <h2>接入方式</h2>
+    <p class="muted" style="margin:0 0 10px">任何支持 OpenAI <code>/audio/speech</code> 的客户端都可直接使用：</p>
+    <pre>Base URL: https://anxforever.shop/v1
+API Key : sk-（你的令牌）
+Model   : tts-1 或 eleven-v4-turbo
+Voice   : alloy / onyx / girlfriend / boyfriend …</pre>
+    <p class="muted" style="margin:10px 0 0">音色列表接口：<a href="/v1/voices">/v1/voices</a>　·　价格：v4 档 ¥80/百万字符，Turbo 档 ¥45/百万字符</p>
+  </div>
+</div>
+<script>
+(async () => {
+  const grid = document.getElementById('grid');
+  try {
+    const res = await fetch('/v1/voices', { headers: { Accept: 'application/json' } });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    const voices = (data.voices || []).filter((v) => v.voice_id !== data.default_voice_id);
+    grid.innerHTML = '';
+    for (const v of voices) {
+      const card = document.createElement('div');
+      card.className = 'card';
+      const labels = v.labels || {};
+      const gender = labels.gender === 'male' ? '男声' : labels.gender === 'female' ? '女声' : '';
+      const aliases = (v.aliases || []).map((a) => `<span class="alias">${a}</span>`).join('');
+      card.innerHTML = `
+        <div class="row">
+          <span class="name">${v.name}</span>
+          <span class="tag">${gender}${labels.language ? ' · ' + labels.language.toUpperCase() : ''}</span>
+        </div>
+        <div class="aliases">${aliases}</div>
+        <audio controls preload="none" src="/voices/previews/${encodeURIComponent(v.voice_id)}.mp3"></audio>`;
+      grid.appendChild(card);
+    }
+    if (!voices.length) grid.innerHTML = '<div class="loading">暂无音色</div>';
+  } catch (err) {
+    grid.innerHTML = '<div class="loading">音色加载失败：' + err.message + '</div>';
+  }
+})();
+</script>
+</body>
+</html>
