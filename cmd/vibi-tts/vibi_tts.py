@@ -17,7 +17,7 @@ import hashlib
 import json
 import logging
 import os
-import socket
+import re
 import threading
 import time
 import urllib.error
@@ -40,6 +40,14 @@ MODEL_ALIASES = {
     "eleven-flash-v2": "eleven_flash_v2",
     "eleven-storytel-v2": "eleven_storytel_v2",
 }
+# Clients that hardcode the OpenAI TTS model names still reach v4.
+MODEL_ALIASES.update(
+    {
+        "tts-1": "eleven_v4_turbo",
+        "tts-1-hd": "eleven_v4",
+        "gpt-4o-mini-tts": "eleven_v4_turbo",
+    }
+)
 # Text-to-speech only: the upstream's *_sts_v2 models are voice changers.
 MODEL_ALIASES.update({value: value for value in list(MODEL_ALIASES.values())})
 
@@ -55,6 +63,27 @@ MODEL_LIMITS = {
     "eleven_flash_v2": 30000,
     "eleven_storytel_v2": 10000,
 }
+# OpenAI voice names mapped to curated ElevenLabs voices (Mandarin-first).
+VOICE_PRESETS = {
+    "alloy": {"id": "El018FmI047NtSsCfyrY", "name": "Nina · 甜系少女", "gender": "female"},
+    "echo": {"id": "TOqw2KMUcZIpRjRBCzgG", "name": "小凡 · 温柔少年", "gender": "male"},
+    "fable": {"id": "4AfodMgwXps9oZFhHzoj", "name": "Yun · 播音女声", "gender": "female"},
+    "onyx": {"id": "DowyQ68vDpgFYdWVGjc3", "name": "Jason · 低沉磁性", "gender": "male"},
+    "nova": {"id": "ByhETIclHirOlWnWKhHc", "name": "珊珊 · 活力少女", "gender": "female"},
+    "shimmer": {"id": "gU2KtIu9OZWy3KqiqNj6", "name": "婷婷 · 温柔甜美", "gender": "female"},
+    "ash": {"id": "lt7GBaCoAHWbT7JSZ5Xs", "name": "星河 · 温暖磁性", "gender": "male"},
+    "ballad": {"id": "hZTuv9Zqrq4yHYrEmF1r", "name": "Adam · 沉稳旁白", "gender": "male"},
+    "coral": {"id": "NIqnuIdrAT3LLSSxN05L", "name": "Yoko · 治愈女声", "gender": "female"},
+    "sage": {"id": "4NQthjVhIGGVfL3Si000", "name": "小宸 · 温柔台腔", "gender": "female"},
+    "verse": {"id": "Z5oklYidFFuqcVQNGzYK", "name": "阿曼 · 轻柔 ASMR", "gender": "male"},
+    "girlfriend": {"id": "El018FmI047NtSsCfyrY", "name": "女友 · 甜系少女", "gender": "female"},
+    "boyfriend": {"id": "TOqw2KMUcZIpRjRBCzgG", "name": "男友 · 温柔少年", "gender": "male"},
+    "asmr": {"id": "Z5oklYidFFuqcVQNGzYK", "name": "ASMR · 耳语男声", "gender": "male"},
+    "anime": {"id": "BT0SH7Hb8NRPpT5xbCgg", "name": "Lulu · 活泼动漫", "gender": "female"},
+}
+VOICE_ID_RE = re.compile(r"^[A-Za-z0-9]{12,}$")
+
+
 
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -122,6 +151,20 @@ class Config:
             env("VIBI_FALLBACK_BASE_URL"), env("VIBI_FALLBACK_API_KEY")
         )
         self.voice = env("VIBI_VOICE_ID")
+        self.voice_map = dict(VOICE_PRESETS)
+        map_path = env("VIBI_VOICE_MAP_FILE")
+        if map_path:
+            try:
+                extra = json.loads(Path(map_path).read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                LOG.warning("ignoring voice map %s: %s", map_path, exc)
+            else:
+                for alias, entry in extra.items():
+                    if isinstance(entry, str):
+                        entry = {"id": entry, "name": alias, "gender": ""}
+                    if isinstance(entry, dict) and entry.get("id"):
+                        self.voice_map[str(alias).lower()] = entry
+                LOG.info("loaded %d extra voice aliases from %s", len(extra), map_path)
         self.language = env("VIBI_LANGUAGE_CODE", "zh")
         self.cache_dir = Path(env("VIBI_CACHE_DIR", "cache"))
         self.cache_ttl = env_seconds("VIBI_CACHE_TTL", 168 * 3600)
@@ -133,6 +176,36 @@ class Config:
         self.proxy = env("VIBI_PROXY_URL") or env("HTTPS_PROXY")
         if self.fallback.base_url and not self.fallback.api_key:
             raise SystemExit("VIBI_FALLBACK_BASE_URL requires VIBI_FALLBACK_API_KEY")
+
+    def resolve_voice(self, raw: str) -> str:
+        name = (raw or "").strip()
+        if not name:
+            return self.voice
+        entry = self.voice_map.get(name.lower())
+        if entry:
+            return str(entry["id"])
+        if VOICE_ID_RE.match(name):
+            return name
+        LOG.warning("unknown voice %r, falling back to the default", name)
+        return self.voice
+
+    def voice_catalog(self) -> list[dict]:
+        aliases: dict[str, list[str]] = {}
+        for alias, entry in self.voice_map.items():
+            aliases.setdefault(str(entry["id"]), []).append(alias)
+        out = []
+        for voice_id, names in aliases.items():
+            entry = self.voice_map[names[0]]
+            out.append(
+                {
+                    "voice_id": voice_id,
+                    "name": entry.get("name") or names[0],
+                    "labels": {"gender": entry.get("gender", ""), "language": "zh"},
+                    "aliases": sorted(names),
+                }
+            )
+        out.sort(key=lambda item: item["aliases"][0])
+        return out
 
 
 class Client:
@@ -344,6 +417,15 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(status, {"error": {"message": message, "type": "upstream_error"}})
 
     def do_GET(self) -> None:  # noqa: N802
+        if self.path.split("?")[0].rstrip("/") in ("/v1/voices", "/v1/audio/voices"):
+            self.send_json(
+                200,
+                {
+                    "voices": self.app.cfg.voice_catalog(),
+                    "default_voice_id": self.app.cfg.voice,
+                },
+            )
+            return
         if self.path.startswith("/healthz"):
             payload = {
                 "ok": True,
@@ -386,7 +468,7 @@ class Handler(BaseHTTPRequestHandler):
         if len(text) > MODEL_LIMITS.get(model, 10000):
             self.send_error_json(400, f"input exceeds {MODEL_LIMITS[model]} characters for {model}")
             return
-        voice = str(req.get("voice") or "").strip() or self.app.cfg.voice
+        voice = self.app.cfg.resolve_voice(str(req.get("voice") or ""))
 
         started = time.time()
         try:

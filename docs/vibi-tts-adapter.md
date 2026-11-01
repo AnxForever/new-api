@@ -304,8 +304,58 @@ Key 创建页也只会显示这一个分组。
 本站 v4 档 $10.96、Turbo 档 $6.16（按 7.3 汇率），分别约为官方的 **1/15** 与 **1/27**。
 首月促销价（Starter $1/30k、Creator $11/121k）属于短期价，不参与常态对比。
 
-### 已知限制：音色参数
+## 音色映射与客户端适配（2026-11-01）
 
-适配器把 OpenAI 的 `voice` 字段直接当作上游音色 ID 使用；传 `alloy`/`nova` 这类
-OpenAI 名称会 404。客户端需传 Vibi 音色 ID（当前默认 `hpp4J3VqNfWAUOO0d1Us`），
-或后续增加名称映射表 / 音色列表接口。
+适配器内置 12 个中文音色，OpenAI 的 `voice` 名称与 RP 常用别名都映射到具体音色 ID；
+也接受直接传 ElevenLabs 音色 ID。未知名称回退到默认音色而不是报错，避免客户端整段失败。
+
+| 别名 | 音色 | 性别 |
+|---|---|---|
+| `alloy` / `girlfriend` | Nina · 甜系少女 | 女 |
+| `echo` / `boyfriend` | 小凡 · 温柔少年 | 男 |
+| `fable` | Yun · 播音女声 | 女 |
+| `onyx` | Jason · 低沉磁性 | 男 |
+| `nova` | 珊珊 · 活力少女 | 女 |
+| `shimmer` | 婷婷 · 温柔甜美 | 女 |
+| `ash` | 星河 · 温暖磁性 | 男 |
+| `ballad` | Adam · 沉稳旁白 | 男 |
+| `coral` | Yoko · 治愈女声 | 女 |
+| `sage` | 小宸 · 温柔台腔 | 女 |
+| `verse` / `asmr` | 阿曼 · 轻柔 ASMR | 男 |
+| `anime` | Lulu · 活泼动漫 | 女 |
+
+公开音色列表：`GET https://anxforever.shop/v1/voices`（不需要鉴权，返回 `voice_id`、名称、性别、别名）。
+自定义音色映射可放 JSON 文件并用 `VIBI_VOICE_MAP_FILE` 指向，格式 `{"别名": {"id": "...", "name": "...", "gender": "..."}}`。
+
+### 模型名兼容
+
+很多客户端把模型写死为 OpenAI 的名字。渠道 38 已同时挂上并计价：
+
+| 客户端模型名 | 实际走 | 倍率 |
+|---|---|---|
+| `tts-1` | eleven_v4_turbo | 3.082192 |
+| `tts-1-hd` | eleven_v4 | 5.479452 |
+| `gpt-4o-mini-tts` | eleven_v4_turbo | 3.082192 |
+
+### SillyTavern（酒馆）
+
+它的 OpenAI TTS 走服务端 `/api/openai/generate-voice`，复用「OpenAI 连接」的 Base URL 与 Key，
+并且默认模型就是 `tts-1`（已兼容）。因此：
+
+- 聊天用 Claude / Gemini 等其它来源时，把 OpenAI 连接指向 `https://anxforever.shop/v1`、Key 填本站 `sk-...`，
+  然后在 TTS 扩展里选 **OpenAI**，音色选 Alloy / Onyx / Nova 等即可。
+- 聊天也用 OpenAI 时，两者共用同一 Base URL，需要用户侧做路径分流（只把 `/v1/audio/speech` 指到本站），
+  否则聊天会因为没有对话模型而失败。
+- 它的 ElevenLabs 提供商把上游地址写死为 `api.elevenlabs.io`，本站无法直接接管；
+  要原生兼容 ElevenLabs 路径，需要在 New API 增加对应渠道类型（当前构建不支持）。
+
+### 其它 RP 客户端
+
+凡支持「独立配置 OpenAI 兼容 TTS 地址」的客户端（RisuAI 等）：
+Base URL 填 `https://anxforever.shop/v1`，Key 填 `sk-...`，模型 `tts-1` 或 `eleven-v4-turbo`，
+音色填上表别名；返回即 MP3。
+
+### 延迟说明
+
+上游按任务生成，实测 8–10 字符约 4 秒，首次或冷启动可能 10 秒以上；相同文本命中缓存后 <100ms。
+RP 每轮文本不同，按 4 秒预期设计；要更低延迟优先选 `eleven-flash-v2.5` / `eleven-turbo-v2.5`。
