@@ -217,3 +217,36 @@ curl -sS -o /dev/null -w '%{http_code}\n' -A 'Mozilla/5.0 Chrome/131.0' \
    - 在 New API 建一个测试令牌，客户端 Base URL 填 `https://anxforever.shop`，模型选 `eleven-v4`，
      发一句中文，确认返回音频且后台日志扣费等于字符数 × 倍率。
 7. **回滚**：恢复 nginx 备份并 reload；DNS 侧把 `ai` 记录指向旧入口即可，适配器停机不影响商城。
+
+## 当前部署状态（2026-11-01 实测）
+
+服务器没有 Go（只有 Python 3.10），因此线上跑的是本目录的 Python 版 `vibi_tts.py`，
+逻辑与 Go 版一致（缓存、并发、故障切换、退避、健康探测）。
+
+| 项 | 值 |
+|---|---|
+| 服务 | `systemctl status vibi-tts` → active，监听 `127.0.0.1:8090` |
+| 代码 | `/opt/vibi-tts/vibi_tts.py`（由本地 gzip+base64 经云助手写入） |
+| 配置 | `/opt/vibi-tts/vibi.env`（600，含 key 与静态 IP 代理） |
+| 出口 | 静态 IP `198.173.9.203:443`（HTTP/SOCKS5 均验证可穿过 Cloudflare） |
+| New API 渠道 | id 38，`vibi-tts`，OpenAI 类型，base `http://127.0.0.1:8090` |
+| 渠道分组 | 写代码、酒馆、stepfun、agentrouter、grok-free、生图、codex-private |
+| 计费 | `eleven-v4` 倍率 5.479452、`eleven-v4-turbo` 3.082192，`AudioRatio=0` |
+| 端到端 | 7 个字符 → `200` + 23,868 字节 MP3，5.4 秒，New API 记账 **38 配额**（≈¥0.0064） |
+| 端口 | `ufw` 只放行 22/80/443；New API 虽监听 `*:3000`，外网不可达，仅 nginx 本地反代 |
+
+## 域名切换的阻塞点
+
+`anxforever.shop` 的 NS 是阿里云 `dns15/16.hichina.com`，但**该域名不在当前云账号下**：
+DNS API 返回 `IncorrectDomainUser`。因此 `ai.anxforever.shop` 记录无法由代码创建。
+
+在域名控制台加一条 `ai` A 记录指向 `47.80.16.126` 后，执行：
+
+```sh
+# 1. 给 ai 子域签证书
+certbot certonly --nginx -d ai.anxforever.shop
+# 2. 用 scripts/vibi-deploy/nginx-anxforever.conf 替换站点配置（先备份）
+nginx -t && systemctl reload nginx
+```
+
+切换前 `anxforever.shop` 保持原商城不动；切换后主域是 New API、`ai.` 是原商城。
