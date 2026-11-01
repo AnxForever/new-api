@@ -12,6 +12,19 @@ RP 客户端 → New API /v1/audio/speech → vibi-tts → Vibi 提交任务 →
 - New API 的语音转发要求上游直接返回 `200 + 音频字节`。
 - Vibi 返回 `202 {"id":"…","status":"pending"}`，音频要再查 `/v1/history/{id}` 才拿得到。
 - 只在 New API 里改渠道地址或模型映射无法完成这个转换。
+接线可以手动在后台点，也可以跑一次脚本（幂等，重复执行只更新同一个渠道）：
+
+```sh
+python scripts/setup-vibi-voice.py \
+  --base http://127.0.0.1:3000 \
+  --token "$ACCESS_TOKEN" --user-id 1 \
+  --shim http://127.0.0.1:8090 \
+  --v4-price 80 --turbo-price 45 \
+  --new-user-quota 20000
+```
+
+脚本会创建（或复用）`vibi-tts` 渠道，把 `eleven-v4` / `eleven-v4-turbo` 的字符单价合并进
+`ModelRatio`，把两者的 `AudioRatio` 置 0，并把注册赠送额度写成 `--new-user-quota`。
 
 ## 运行
 
