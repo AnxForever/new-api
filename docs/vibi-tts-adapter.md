@@ -532,3 +532,44 @@ systemctl list-timers anx-monitor.timer
 
 实测：下单后网关 302 跳转 `https://api.z-pay.cn/pay.html` 收银台；伪造签名回调返回 `fail`，
 合法签名回调返回 `success` 并加 500,000 配额，重复回调不重复加账。测试订单与配额已回滚。
+
+## 登录页品牌面板与前端静态托管（2026-11-01）
+
+登录/注册页直接复用 contest_hei 的浅海面板实现，而不是另做一套近似效果：
+
+- `OceanBackdrop`：CSS mesh 兜底 + 三层漂移色团 + depth / sheen / sweep / grain，
+  并尊重 `prefers-reduced-motion`；WebGL2 可用时懒加载 Paper Shaders 的 `MeshGradient`
+  （distortion 0.9、swirl 0.6、speed 0.3、粒子上限 240 万像素）
+- 布局照搬 contest_hei：居中 1120px 圆角卡片，左侧 1.06fr 品牌区、右侧 0.94fr 表单列；
+  移动端隐藏左栏，表单自带返回首页入口
+- 文案替换为语音站：12 个中文音色、OpenAI/ElevenLabs 双协议、官方价 2 折与充值说明
+- 源码：`auth-layout.tsx`、`ocean-backdrop.tsx`、`ocean-canvas.tsx`、`ocean-auth.css`；
+  新增依赖 `@paper-design/shaders-react@0.0.82`
+
+### 构建与部署
+
+New API 二进制内嵌前端，但重打 Go 包再上传 134MB 不现实，所以改为 nginx 直接托管 SPA：
+
+```sh
+cd web && bun run build                 # 产物在 web/dist
+tar -czf /tmp/web-dist.tar.gz -C web/dist .
+# 上传到任意临时 HTTPS 位置，服务器下载后校验 sha256
+tar -xzf /tmp/web-dist.tar.gz -C /opt/new-api-web
+nginx -t && systemctl reload nginx
+```
+
+nginx 配置（`/etc/nginx/sites-available/anxforever.shop`）要点：
+
+| 路径 | 去向 |
+|---|---|
+| `/static/` | 本地 `/opt/new-api-web` 静态文件，30 天 immutable |
+| `/api/`、`/v1/`、`/v1beta/`、`/pg/`、`/mj/`、`/suno/`、`/kling/` | `127.0.0.1:3000` New API |
+| `/v1/text-to-speech/`、`/v1/voices` | `127.0.0.1:8091` ElevenLabs 兼容层 |
+| `/v1/audio/voices` | `127.0.0.1:8090` 适配器 |
+| `/voices`、`/voices/previews/` | `/opt/anx-sound` 试听页与音频 |
+| 其它 | `try_files $uri /index.html` SPA 回退 |
+
+回归结果：首页加载新包 `index.8d4e35f02e.js`；`/sign-in` 的 canvas 已挂载且 CSS 兜底存在；
+`/api/status` 200；`/v1/models` 13 个；语音调用 200；`/v1/voices` 200；试听 MP3 正常；
+充值下单返回 `zpayz.cn/submit.php`；伪造回调返回 `fail`。
+旧配置备份在 `/root/anxforever.shop.bak-<时间戳>`，前端旧产物备份在 `/opt/new-api-web.bak-<时间戳>`。
