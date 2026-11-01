@@ -250,3 +250,21 @@ nginx -t && systemctl reload nginx
 ```
 
 切换前 `anxforever.shop` 保持原商城不动；切换后主域是 New API、`ai.` 是原商城。
+
+## 全站只保留语音（2026-11-01 执行）
+
+按运营决定，New API 停用了除语音外的全部渠道，**只停用、不删除**：
+
+| 项 | 值 |
+|---|---|
+| 数据库备份 | `/opt/new-api/data/new-api.db.bak-voice-only-<时间戳>` |
+| 回滚清单 | `/opt/new-api/rollback-voice-only.json`（含每个渠道的先前状态） |
+| 已停用 | 16 个渠道：8、9、10、11、15、18、19、21、22、27、31、32、34、35、36、37 |
+| 保留 | 38 `vibi-tts`，10 个 `eleven-*` 模型 |
+| 验证 | `/v1/models` 只剩 10 个 `eleven-*`；语音请求仍 `200` / 23,868 字节 / 缓存命中 8ms |
+
+回滚（任一步）：把清单里的 id 以 `status` 恢复为原值，调用
+`POST /api/channel/status/batch {"ids":[…],"status":1}`；数据库整体回滚则停服后覆盖备份文件。
+
+影响面确认：依赖写代码、酒馆对话、生图、grok、glm 等模型的令牌会立即收到
+`model_not_found`，这些请求不再有可用渠道。
