@@ -471,3 +471,48 @@ ElevenLabs 客户端可以按官方文档传 `voice_settings`，现已透传到�
 实测（17 字中文、eleven_v4）：`speed=0.7` → 5.33 秒 / 128,566 字节；
 `speed=1.0` → 3.63 秒 / 58,141 字节；`speed=1.5` → 400
 `speed must be between 0.7 and 1.2`。
+
+## 监控与告警（2026-11-01）
+
+`anx-monitor.timer` 每 5 分钟运行 `scripts/monitor/anx_monitor.py`，读取 New API 的 SQLite
+并检查本机服务；异常时通过管理员邮箱（QQ SMTP）发送告警，同类告警有冷却时间，避免轰炸。
+
+| 指标 | 默认阈值 | 冷却 |
+|---|---|---|
+| 10 分钟新增用户 | ≥ 8 | 30 分钟 |
+| 60 分钟新增用户 | ≥ 25 | 60 分钟 |
+| 10 分钟语音调用 | ≥ 300 | 30 分钟 |
+| 10 分钟错误数 / 错误率 | ≥ 25 条，或调用 ≥20 且错误率 ≥20% | 30 分钟 |
+| 服务不在运行 | new-api / vibi-tts / vibi-eleven / nginx 任一非 active | 5 分钟 |
+| 适配器或上游不可用 | healthz 失败或 `upstream_ok=false` | 5–10 分钟 |
+| 根分区使用率 | ≥ 85% | 6 小时 |
+
+每天 9:00 后首次运行会额外发送一条日报：用户总数、24 小时新增、1 小时调用/错误/活跃用户、
+消耗配额的面值、热门模型、磁盘占用。
+
+配置与验证：
+
+```sh
+# 收件人：默认取 storefront .env 的 ADMIN_EMAIL，也可在 /etc/anx-monitor.env 覆盖
+echo 'ALERT_EMAIL=you@qq.com' >> /etc/anx-monitor.env
+# 阈值覆盖（同上文件）
+# NEW_USERS_10M=8 NEW_USERS_60M=25 CALLS_10M=300 ERRORS_10M=25 DISK_PERCENT=85
+python3 /opt/anx-monitor/anx_monitor.py --dry-run   # 只打印，不发信
+python3 /opt/anx-monitor/anx_monitor.py --test      # 发测试邮件
+systemctl list-timers anx-monitor.timer
+```
+
+实测：测试邮件已成功发送至 `anxforeverr@gmail.com`；首次 dry-run 指标
+`calls_10m=5, active_users_10m=1, disk=58.8%`。
+
+## ZPay 充值（2026-11-01）
+
+复用旧商城 GATEWAYB 的商户号接入 New API 内置易支付（`submit.php`）：
+
+- `PayAddress` = GATEWAYB 网关根地址，`EpayId` / `EpayKey` = 同一套 PID / 密钥
+- `PayMethods` = 支付宝；`Price=7.3`、`MinTopUp=1`、`CustomCallbackAddress=https://anxforever.shop`
+- 合规确认标记 `payment_setting.compliance_*` 直接写入数据库（该接口只允许面板会话，不允许 access token）
+- 金额语义：请求 amount 为美元，支付 ¥ = amount × 7.3，入账配额 = amount × 500000
+
+实测：下单后网关 302 跳转 `https://api.z-pay.cn/pay.html` 收银台；伪造签名回调返回 `fail`，
+合法签名回调返回 `success` 并加 500,000 配额，重复回调不重复加账。测试订单与配额已回滚。
