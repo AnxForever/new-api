@@ -42,9 +42,14 @@ export VIBI_VOICE_ID='hpp4J3VqNfWAUOO0d1Us'   # 默认音色，可换成任意 V
 | `VIBI_VOICE_ID` | 必填 | 未在请求里指定 `voice` 时使用的音色 |
 | `VIBI_BASE_URL` | `https://api.vibi.pro` | 上游地址 |
 | `VIBI_LANGUAGE_CODE` | `zh` | 上游要求的语言代码 |
-| `VIBI_POLL_INTERVAL` | `1s` | 轮询间隔 |
-| `VIBI_POLL_TIMEOUT` | `90s` | 单个任务的等待上限 |
-| `VIBI_PROXY_URL` | 读 `HTTPS_PROXY` | 上游走代理，例如 `http://127.0.0.1:7890`；机房里没有系统代理时用它 |
+| `VIBI_POLL_INTERVAL` | `500ms` | 首次轮询间隔，之后按 1.5 倍退避到 2s |
+| `VIBI_POLL_TIMEOUT` | `120s` | 单个任务的等待上限 |
+| `VIBI_PROXY_URL` | 读 `HTTPS_PROXY` | 上游走代理，支持 `http://` 与 `socks5://` |
+| `VIBI_CACHE_DIR` | `cache` | 音频缓存目录，同句不再重复扣费 |
+| `VIBI_CACHE_TTL` | `168h` | 缓存有效期 |
+| `VIBI_MAX_IN_FLIGHT` | `4` | 同时在跑的上游任务数上限 |
+| `VIBI_QUEUE_TIMEOUT` | `10s` | 排队等待上限，超时返回 429 |
+| `VIBI_FALLBACK_BASE_URL` / `VIBI_FALLBACK_API_KEY` | 空 | 备用上游（如 GenVoice），主上游提交失败时切换 |
 | `LISTEN_ADDR` | `127.0.0.1:8090` | 监听地址；只绑回环，由 New API 访问 |
 
 ## 在 New API 里加渠道
@@ -90,8 +95,69 @@ ModelRatio = 目标价格(元/千字符) × 500000 ÷ (1000 × 7.3)
 ## 已知边界
 
 - 上游是排队生成：短句约 3 秒量级，长句更久；适配器不提供流式播放。
-- 超时后上游任务可能继续完成并扣积分，因此超时返回 504、不做自动重试。
 - 一次请求一个任务；多角色对白需要客户端逐条调用并自行缓存音频。
+- 超时后上游任务可能继续完成并扣积分，因此超时返回 504、不做自动重试。
+
+## 实测耗时（2026-11-01，v4，中文）
+
+| 输入长度 | 提交返回 | 端到端完成 | 轮询次数 |
+|---:|---:|---:|---:|
+| 50 字符 | 1.3s（冷） | **2.9s** | 1 |
+| 300 字符 | 0.5s | **7.3s** | 6 |
+| 1200 字符 | 0.5s | **21.4s** | 12+ |
+
+提交本身很快，时间基本都在上游排队与合成。对 RP 的含义：一条 200 字回复约 5 秒，
+不是“按键即出声”。缓存和并发控制因此是必需项，不是优化项。
+
+## 稳定性设计
+
+| 机制 | 行为 | 参数 |
+|---|---|---|
+| 音频缓存 | 同一模型+音色+语言+文本直接回文件，**不再扣上游积分** | `VIBI_CACHE_DIR`、`VIBI_CACHE_TTL`（默认 7 天） |
+| 并发闸门 | 超过上限的请求最多排队，等不到就返回 429 | `VIBI_MAX_IN_FLIGHT`（默认 4）、`VIBI_QUEUE_TIMEOUT`（默认 10s） |
+| 轮询退避 | 间隔按 1.5 倍增长，封顶 2s，减少无谓查询 | `VIBI_POLL_INTERVAL` |
+| 故障切换 | 主上游提交失败时自动改用备用上游 | `VIBI_FALLBACK_BASE_URL` + `VIBI_FALLBACK_API_KEY` |
+| 健康探测 | `GET /healthz?deep=1` 探测上游读余额，结果缓存 30s | 无需配置 |
+| 错误语义 | 提交失败 502（可重试）、任务失败 502（上游退款）、超时 504（禁止重试） | — |
+
+## 反代与部署拓扑
+
+```
+客户端 → nginx(443) → New API → 127.0.0.1:8090 adapter → 代理/IP → api.vibi.pro
+```
+
+- **适配器只绑回环**，不要给它配公网入口，也不要加进 nginx 的 server_name。
+- New API 若跑在容器里，`base_url` 不能写 `127.0.0.1`：要么让适配器监听 docker 网桥地址，
+  要么把适配器放进同一个 compose 网络，用服务名访问。
+- 适配器与 New API **同机**最省事：一次语音要两次往返（提交+轮询），跨机只会放大延迟。
+- 出口代理选**静态 ISP IP**（按 IP 计费、不限流量）；住宅代理按 GB 计费，语音下载会持续消耗。
+  配置方式：`VIBI_PROXY_URL=http://user:pass@ip:port` 或 `socks5://user:pass@ip:1080`。
+- 缓存目录放本地 SSD，并纳入备份排除；它不是权威数据，删掉只会让下一次重新合成。
+
+systemd 示例：
+
+```ini
+[Unit]
+Description=vibi-tts adapter
+After=network-online.target
+
+[Service]
+User=anx
+WorkingDirectory=/opt/anx/vibi-tts
+Environment=VIBI_BASE_URL=https://api.vibi.pro
+Environment=VIBI_LANGUAGE_CODE=zh
+Environment=VIBI_MAX_IN_FLIGHT=4
+Environment=VIBI_CACHE_DIR=/var/lib/vibi-tts/cache
+EnvironmentFile=/opt/anx/vibi-tts/vibi.env
+ExecStart=/opt/anx/vibi-tts/vibi-tts --listen 127.0.0.1:8090
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`vibi.env` 里放 `VIBI_API_KEY`、`VIBI_VOICE_ID` 与 `VIBI_PROXY_URL`，权限 `600`。
 
 ## 部署位置（重要）
 

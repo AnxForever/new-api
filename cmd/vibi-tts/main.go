@@ -4,10 +4,17 @@
 // New API forwards {"model","input","voice","response_format","speed"} and needs
 // HTTP 200 with raw audio bytes. Vibi answers 202 with a task id, so this shim
 // submits the task, polls its history, and streams the finished MP3 back.
+//
+// Because a generation takes seconds, the shim keeps three production concerns
+// in front of the upstream: a content-addressed audio cache (a repeated line is
+// never billed twice), a bounded in-flight limit (a burst cannot flood the
+// upstream queue), and an optional secondary upstream for failover.
 package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -17,8 +24,10 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -89,13 +98,21 @@ var modelLimits = map[string]int{
 	"eleven_storytel_v2":       10000,
 }
 
+type upstream struct {
+	baseURL string
+	apiKey  string
+}
+
 type config struct {
 	listen       string
-	baseURL      string
-	apiKey       string
+	primary      upstream
+	fallback     upstream
 	defaultVoice string
 	language     string
-	proxyURL     string
+	cacheDir     string
+	cacheTTL     time.Duration
+	maxInFlight  int
+	queueWait    time.Duration
 	pollInterval time.Duration
 	pollTimeout  time.Duration
 	requestWait  time.Duration
@@ -112,6 +129,12 @@ type speechRequest struct {
 type server struct {
 	cfg    config
 	client *http.Client
+	slots  chan struct{}
+
+	healthMu  sync.Mutex
+	healthAt  time.Time
+	healthOK  bool
+	healthErr string
 }
 
 func main() {
@@ -119,40 +142,54 @@ func main() {
 	flag.Parse()
 
 	cfg := config{
-		listen:       *addr,
-		baseURL:      strings.TrimRight(envOrDefault("VIBI_BASE_URL", "https://api.vibi.pro"), "/"),
-		apiKey:       os.Getenv("VIBI_API_KEY"),
+		listen: *addr,
+		primary: upstream{
+			baseURL: strings.TrimRight(envOrDefault("VIBI_BASE_URL", "https://api.vibi.pro"), "/"),
+			apiKey:  os.Getenv("VIBI_API_KEY"),
+		},
+		fallback: upstream{
+			baseURL: strings.TrimRight(strings.TrimSpace(os.Getenv("VIBI_FALLBACK_BASE_URL")), "/"),
+			apiKey:  strings.TrimSpace(os.Getenv("VIBI_FALLBACK_API_KEY")),
+		},
 		defaultVoice: os.Getenv("VIBI_VOICE_ID"),
 		language:     envOrDefault("VIBI_LANGUAGE_CODE", "zh"),
-		proxyURL:     firstNonEmpty(os.Getenv("VIBI_PROXY_URL"), os.Getenv("HTTPS_PROXY"), os.Getenv("https_proxy")),
-		pollInterval: durationFromEnv("VIBI_POLL_INTERVAL", time.Second),
-		pollTimeout:  durationFromEnv("VIBI_POLL_TIMEOUT", 90*time.Second),
+		cacheDir:     envOrDefault("VIBI_CACHE_DIR", "cache"),
+		cacheTTL:     durationFromEnv("VIBI_CACHE_TTL", 168*time.Hour),
+		maxInFlight:  intFromEnv("VIBI_MAX_IN_FLIGHT", 4),
+		queueWait:    durationFromEnv("VIBI_QUEUE_TIMEOUT", 10*time.Second),
+		pollInterval: durationFromEnv("VIBI_POLL_INTERVAL", 500*time.Millisecond),
+		pollTimeout:  durationFromEnv("VIBI_POLL_TIMEOUT", 120*time.Second),
 		requestWait:  durationFromEnv("VIBI_REQUEST_TIMEOUT", 20*time.Second),
 	}
-	if cfg.apiKey == "" {
+	if cfg.primary.apiKey == "" {
 		log.Fatal("VIBI_API_KEY is required")
 	}
 	if cfg.defaultVoice == "" {
 		log.Fatal("VIBI_VOICE_ID is required")
 	}
+	if (cfg.fallback.baseURL == "") != (cfg.fallback.apiKey == "") {
+		log.Fatal("VIBI_FALLBACK_BASE_URL and VIBI_FALLBACK_API_KEY must be set together")
+	}
 
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	if cfg.proxyURL != "" {
-		proxy, err := url.Parse(cfg.proxyURL)
+	transport.MaxIdleConnsPerHost = cfg.maxInFlight + 2
+	if proxyURL := firstNonEmpty(os.Getenv("VIBI_PROXY_URL"), os.Getenv("HTTPS_PROXY"), os.Getenv("https_proxy")); proxyURL != "" {
+		proxy, err := url.Parse(proxyURL)
 		if err != nil {
-			log.Fatalf("invalid VIBI_PROXY_URL: %v", err)
+			log.Fatalf("invalid proxy URL: %v", err)
 		}
 		transport.Proxy = http.ProxyURL(proxy)
+		log.Printf("routing upstream through proxy %s", proxy.Redacted())
 	}
-	srv := &server{cfg: cfg, client: &http.Client{Timeout: cfg.requestWait, Transport: transport}}
-	if cfg.proxyURL != "" {
-		log.Printf("routing upstream through proxy %s", cfg.proxyURL)
+
+	srv := &server{
+		cfg:    cfg,
+		client: &http.Client{Timeout: cfg.requestWait, Transport: transport},
+		slots:  make(chan struct{}, cfg.maxInFlight),
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "upstream": cfg.baseURL})
-	})
+	mux.HandleFunc("/healthz", srv.handleHealth)
 	mux.HandleFunc("/v1/audio/speech", srv.handleSpeech)
 
 	httpServer := &http.Server{
@@ -160,10 +197,56 @@ func main() {
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	log.Printf("vibi-tts listening on %s upstream=%s poll=%s/%s", cfg.listen, cfg.baseURL, cfg.pollInterval, cfg.pollTimeout)
+	log.Printf("vibi-tts listening on %s upstream=%s fallback=%v cache=%s ttl=%s in-flight=%d queue=%s poll=%s/%s",
+		cfg.listen, cfg.primary.baseURL, cfg.fallback.baseURL != "", cfg.cacheDir, cfg.cacheTTL,
+		cfg.maxInFlight, cfg.queueWait, cfg.pollInterval, cfg.pollTimeout)
 	if err := httpServer.ListenAndServe(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	payload := map[string]any{"ok": true, "upstream": s.cfg.primary.baseURL, "fallback": s.cfg.fallback.baseURL != ""}
+	if r.URL.Query().Get("deep") == "" {
+		writeJSON(w, http.StatusOK, payload)
+		return
+	}
+	ok, detail := s.upstreamHealthy(r.Context())
+	payload["upstream_ok"] = ok
+	payload["upstream_detail"] = detail
+	status := http.StatusOK
+	if !ok {
+		status = http.StatusServiceUnavailable
+	}
+	writeJSON(w, status, payload)
+}
+
+// upstreamHealthy probes the upstream at most once per 30s so a monitoring loop
+// cannot amplify into upstream traffic.
+func (s *server) upstreamHealthy(ctx context.Context) (bool, string) {
+	s.healthMu.Lock()
+	defer s.healthMu.Unlock()
+	if time.Since(s.healthAt) < 30*time.Second {
+		return s.healthOK, s.healthErr
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, s.cfg.primary.baseURL+"/v1/auth/me", nil)
+	if err != nil {
+		return false, err.Error()
+	}
+	setUpstreamHeaders(request, s.cfg.primary.apiKey)
+	response, err := s.client.Do(request)
+	s.healthAt = time.Now()
+	if err != nil {
+		s.healthOK, s.healthErr = false, err.Error()
+		return s.healthOK, s.healthErr
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		s.healthOK, s.healthErr = false, fmt.Sprintf("status %d", response.StatusCode)
+		return s.healthOK, s.healthErr
+	}
+	s.healthOK, s.healthErr = true, ""
+	return s.healthOK, s.healthErr
 }
 
 func (s *server) handleSpeech(w http.ResponseWriter, r *http.Request) {
@@ -174,12 +257,10 @@ func (s *server) handleSpeech(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 
 	var req speechRequest
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody))
-	if err := decoder.Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody)).Decode(&req); err != nil {
 		writeAPIError(w, http.StatusBadRequest, "invalid request body: "+err.Error())
 		return
 	}
-
 	upstreamModel, ok := modelAliases[strings.ToLower(strings.TrimSpace(req.Model))]
 	if !ok {
 		writeAPIError(w, http.StatusBadRequest, "unknown model "+strconv.Quote(req.Model))
@@ -190,7 +271,8 @@ func (s *server) handleSpeech(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "input is required")
 		return
 	}
-	if limit, ok := modelLimits[upstreamModel]; ok && utf8.RuneCountInString(text) > limit {
+	chars := utf8.RuneCountInString(text)
+	if limit, ok := modelLimits[upstreamModel]; ok && chars > limit {
 		writeAPIError(w, http.StatusBadRequest, fmt.Sprintf("input exceeds %d characters for %s", limit, upstreamModel))
 		return
 	}
@@ -199,18 +281,37 @@ func (s *server) handleSpeech(w http.ResponseWriter, r *http.Request) {
 		voice = s.cfg.defaultVoice
 	}
 
+	cacheKey := speechCacheKey(upstreamModel, voice, s.cfg.language, text)
+	if audio, ok := s.cacheGet(cacheKey); ok {
+		log.Printf("speech cache-hit model=%s chars=%d bytes=%d ms=%d", upstreamModel, chars, len(audio), time.Since(start).Milliseconds())
+		writeAudio(w, audio)
+		return
+	}
+
+	select {
+	case s.slots <- struct{}{}:
+		defer func() { <-s.slots }()
+	case <-time.After(s.cfg.queueWait):
+		writeAPIError(w, http.StatusTooManyRequests, "server busy: too many pending speech requests")
+		return
+	case <-r.Context().Done():
+		writeAPIError(w, http.StatusRequestTimeout, "client cancelled while queued")
+		return
+	}
+
 	ctx, cancel := context.WithTimeout(r.Context(), s.cfg.pollTimeout+s.cfg.requestWait*2)
 	defer cancel()
-	taskID, err := s.submit(ctx, upstreamModel, voice, text)
+
+	taskID, used, err := s.submitWithFailover(ctx, upstreamModel, voice, text)
 	if err != nil {
-		// Nothing was queued (or the request never reached the upstream), so a
+		// Nothing was queued (or the request never reached an upstream), so a
 		// caller retry cannot buy a second generation.
-		log.Printf("submit failed model=%s chars=%d err=%v", upstreamModel, utf8.RuneCountInString(text), err)
+		log.Printf("submit failed model=%s chars=%d err=%v", upstreamModel, chars, err)
 		writeAPIError(w, http.StatusBadGateway, "upstream submit failed: "+err.Error())
 		return
 	}
 
-	audioURL, credits, err := s.poll(ctx, taskID)
+	audioURL, credits, err := s.poll(ctx, used, taskID)
 	if err != nil {
 		if errors.Is(err, errTaskFailed) {
 			log.Printf("task failed task=%s model=%s err=%v", taskID, upstreamModel, err)
@@ -224,15 +325,38 @@ func (s *server) handleSpeech(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.streamAudio(w, audioURL); err != nil {
+	audio, err := s.fetchAudio(ctx, audioURL)
+	if err != nil {
 		log.Printf("audio fetch failed task=%s err=%v", taskID, err)
 		writeAPIError(w, http.StatusBadGateway, "audio download failed: "+err.Error())
 		return
 	}
-	log.Printf("speech ok task=%s model=%s chars=%d credits=%d ms=%d", taskID, upstreamModel, utf8.RuneCountInString(text), credits, time.Since(start).Milliseconds())
+	if err := s.cachePut(cacheKey, audio); err != nil {
+		log.Printf("cache write failed key=%s err=%v", cacheKey[:12], err)
+	}
+	log.Printf("speech ok task=%s model=%s chars=%d credits=%d bytes=%d ms=%d", taskID, upstreamModel, chars, credits, len(audio), time.Since(start).Milliseconds())
+	writeAudio(w, audio)
 }
 
-func (s *server) submit(ctx context.Context, model, voice, text string) (string, error) {
+// submitWithFailover tries the primary upstream, then the configured fallback.
+// The upstream that accepted the task is returned so polling follows it.
+func (s *server) submitWithFailover(ctx context.Context, model, voice, text string) (string, upstream, error) {
+	taskID, err := s.submit(ctx, s.cfg.primary, model, voice, text)
+	if err == nil {
+		return taskID, s.cfg.primary, nil
+	}
+	if s.cfg.fallback.baseURL == "" {
+		return "", upstream{}, err
+	}
+	log.Printf("primary submit failed, trying fallback: %v", err)
+	taskID, fallbackErr := s.submit(ctx, s.cfg.fallback, model, voice, text)
+	if fallbackErr != nil {
+		return "", upstream{}, fmt.Errorf("primary: %v; fallback: %w", err, fallbackErr)
+	}
+	return taskID, s.cfg.fallback, nil
+}
+
+func (s *server) submit(ctx context.Context, target upstream, model, voice, text string) (string, error) {
 	body, err := json.Marshal(map[string]any{
 		"text":          text,
 		"model_id":      model,
@@ -242,12 +366,12 @@ func (s *server) submit(ctx context.Context, model, voice, text string) (string,
 	if err != nil {
 		return "", err
 	}
-	endpoint := fmt.Sprintf("%s/v1/text-to-speech/%s", s.cfg.baseURL, voice)
+	endpoint := fmt.Sprintf("%s/v1/text-to-speech/%s", target.baseURL, voice)
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(string(body)))
 	if err != nil {
 		return "", err
 	}
-	setUpstreamHeaders(request, s.cfg.apiKey)
+	setUpstreamHeaders(request, target.apiKey)
 	request.Header.Set("Content-Type", "application/json")
 
 	response, err := s.client.Do(request)
@@ -269,20 +393,21 @@ func (s *server) submit(ctx context.Context, model, voice, text string) (string,
 		return "", fmt.Errorf("invalid submit response: %w", err)
 	}
 	if accepted.ID == "" {
-		return "", errors.New("submit response缺少任务 id")
+		return "", errors.New("submit response lacks a task id")
 	}
 	return accepted.ID, nil
 }
 
-func (s *server) poll(ctx context.Context, taskID string) (string, int, error) {
-	endpoint := fmt.Sprintf("%s/v1/history/%s", s.cfg.baseURL, taskID)
+func (s *server) poll(ctx context.Context, target upstream, taskID string) (string, int, error) {
+	endpoint := fmt.Sprintf("%s/v1/history/%s", target.baseURL, taskID)
 	deadline := time.Now().Add(s.cfg.pollTimeout)
+	interval := s.cfg.pollInterval
 	for {
 		request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 		if err != nil {
 			return "", 0, err
 		}
-		setUpstreamHeaders(request, s.cfg.apiKey)
+		setUpstreamHeaders(request, target.apiKey)
 		response, err := s.client.Do(request)
 		if err != nil {
 			return "", 0, err
@@ -321,42 +446,94 @@ func (s *server) poll(ctx context.Context, taskID string) (string, int, error) {
 		select {
 		case <-ctx.Done():
 			return "", 0, ctx.Err()
-		case <-time.After(s.cfg.pollInterval):
+		case <-time.After(interval):
+		}
+		// Spending a fixed poll rate on a multi-second render is mostly waste;
+		// back off to at most two seconds.
+		if interval < 2*time.Second {
+			interval = interval * 3 / 2
 		}
 	}
 }
 
-func (s *server) streamAudio(w http.ResponseWriter, audioURL string) error {
-	request, err := http.NewRequest(http.MethodGet, audioURL, nil)
+func (s *server) fetchAudio(ctx context.Context, audioURL string) ([]byte, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, audioURL, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	request.Header.Set("User-Agent", browserUserAgent)
 	response, err := s.client.Do(request)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
-		return fmt.Errorf("status %d: %s", response.StatusCode, trimBody(body))
+		return nil, fmt.Errorf("status %d: %s", response.StatusCode, trimBody(body))
 	}
 	contentType := response.Header.Get("Content-Type")
 	if !strings.HasPrefix(contentType, "audio/") {
-		return fmt.Errorf("unexpected content type %q", contentType)
+		return nil, fmt.Errorf("unexpected content type %q", contentType)
 	}
 	audio, err := io.ReadAll(io.LimitReader(response.Body, maxAudioBytes))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(audio) == 0 {
-		return errors.New("empty audio body")
+		return nil, errors.New("empty audio body")
 	}
-	w.Header().Set("Content-Type", contentType)
+	return audio, nil
+}
+
+func speechCacheKey(model, voice, language, text string) string {
+	sum := sha256.Sum256([]byte(strings.Join([]string{model, voice, language, text}, "\x00")))
+	return hex.EncodeToString(sum[:])
+}
+
+func (s *server) cachePath(key string) string {
+	return filepath.Join(s.cfg.cacheDir, key[:2], key+".mp3")
+}
+
+func (s *server) cacheGet(key string) ([]byte, bool) {
+	path := s.cachePath(key)
+	info, err := os.Stat(path)
+	if err != nil || time.Since(info.ModTime()) > s.cfg.cacheTTL {
+		return nil, false
+	}
+	audio, err := os.ReadFile(path)
+	if err != nil || len(audio) == 0 {
+		return nil, false
+	}
+	return audio, true
+}
+
+func (s *server) cachePut(key string, audio []byte) error {
+	path := s.cachePath(key)
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return err
+	}
+	temp, err := os.CreateTemp(filepath.Dir(path), "audio-*.tmp")
+	if err != nil {
+		return err
+	}
+	name := temp.Name()
+	if _, err := temp.Write(audio); err != nil {
+		temp.Close()
+		os.Remove(name)
+		return err
+	}
+	if err := temp.Close(); err != nil {
+		os.Remove(name)
+		return err
+	}
+	return os.Rename(name, path)
+}
+
+func writeAudio(w http.ResponseWriter, audio []byte) {
+	w.Header().Set("Content-Type", "audio/mpeg")
 	w.Header().Set("Content-Length", strconv.Itoa(len(audio)))
 	w.WriteHeader(http.StatusOK)
-	_, err = w.Write(audio)
-	return err
+	_, _ = w.Write(audio)
 }
 
 func writeAPIError(w http.ResponseWriter, status int, message string) {
@@ -393,6 +570,19 @@ func durationFromEnv(key string, fallback time.Duration) time.Duration {
 	}
 	parsed, err := time.ParseDuration(value)
 	if err != nil || parsed <= 0 {
+		log.Printf("ignoring invalid %s=%q", key, value)
+		return fallback
+	}
+	return parsed
+}
+
+func intFromEnv(key string, fallback int) int {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil || parsed < 1 {
 		log.Printf("ignoring invalid %s=%q", key, value)
 		return fallback
 	}
