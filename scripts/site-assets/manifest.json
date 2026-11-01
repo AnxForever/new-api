@@ -1,0 +1,17 @@
+{
+  "name": "Anx 语音",
+  "short_name": "Anx",
+  "description": "ElevenLabs 语音合成 API 中转",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b0c10",
+  "theme_color": "#0b0c10",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

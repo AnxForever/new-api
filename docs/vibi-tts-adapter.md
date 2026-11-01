@@ -393,3 +393,42 @@ nginx 用 `alias` 直接出 `audio/mpeg`；**不要在该 location 里用 `try_f
 酒馆（SillyTavern）服务端把 ElevenLabs 上游写死为 `https://api.elevenlabs.io`，
 所以它的 ElevenLabs 提供商不会走本站兼容层；能用本站的是：OpenAI TTS（模型 `tts-1` 已兼容）
 以及任何允许自定义 ElevenLabs Base URL 的客户端。
+
+## 站点收尾：通知、图标、缓存与首屏（2026-11-01）
+
+### 通知与签到
+
+- `Notice` / `About` 已替换为新站文案（注册送 3,600 字符、QQ 邮箱、¥80/¥45 价格、音色页链接）。
+  `/api/notice` 与 `/api/about` 均返回新内容，页面刷新即可。
+- `checkin_setting.enabled` 原为 `true`，且 `min_quota=5,000,000`（相当于每次签到送 ¥73），
+  已关闭。当前 `/api/status` 的 `checkin_enabled=false`。
+
+### 试听“点了没声音”
+
+最初部署时 `/voices/previews/*.mp3` 因为 `alias` + `try_files` 组合错误地返回了 SPA 的 HTML 且带缓存头，
+浏览器把这段 HTML 当成音频缓存了。修复：去掉 `try_files`，并给音色列表的 `preview_url`
+统一加 `?v=2` 强制换 URL。实测 `audio.duration=4.05`、`readyState=3`、无 error。
+
+### 图标与 Service Worker
+
+- 新增 `/opt/anx-sound/favicon.svg`，并在 HTML `</head>` 前注入
+  `<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=3">`，绕开浏览器对旧 `/favicon.ico` 的缓存。
+  注入用 `sub_filter`，因此 `location /` 对上游发送 `Accept-Encoding: ""`（nginx 再对客户端 gzip）。
+- `/sw.js`、`/service-worker.js` 现在返回真实的注销脚本：清空 Cache Storage 并 `unregister()`，
+  用来清理旧商城留下的 Service Worker；`/manifest.json` 返回新站 manifest，不再落到 SPA HTML。
+
+### 首屏性能实测
+
+| 资源 | gzip 传输 |
+|---|---|
+| `index.js` | 1,472,432 |
+| `96047.js` | 206,483 |
+| `vendor-ui-primitives.js` | 112,120 |
+| `index.css` | 63,764 |
+| `lib-react.js` | 59,814 |
+| `vendor-tanstack.js` | 52,118 |
+| **合计** | **≈1.97 MB** |
+
+跨境链路上近 2MB 是“跳转慢”的主因，不是服务端处理慢。已做：`/static/` 改为
+`Cache-Control: public, max-age=2592000, immutable`，二次访问走本地缓存；gzip 正常（`index.js` 5.15MB → 1.47MB）。
+当前 nginx 1.18 没有 brotli 模块、apt 也没有 `libnginx-mod-brotli`，进一步只能靠 CDN 或前端拆包。

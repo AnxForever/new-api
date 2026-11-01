@@ -88,7 +88,7 @@ Voice   : alloy / onyx / girlfriend / boyfriend …</pre>
           <span class="tag">${gender}${labels.language ? ' · ' + labels.language.toUpperCase() : ''}</span>
         </div>
         <div class="aliases">${aliases}</div>
-        <audio controls preload="none" src="/voices/previews/${encodeURIComponent(v.voice_id)}.mp3"></audio>`;
+        <audio controls preload="none" src="${v.preview_url || `/voices/previews/${encodeURIComponent(v.voice_id)}.mp3?v=2`}"></audio>`;
       grid.appendChild(card);
     }
     if (!voices.length) grid.innerHTML = '<div class="loading">暂无音色</div>';
