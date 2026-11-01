@@ -283,7 +283,8 @@ Key 创建页也只会显示这一个分组。
 | 注册赠送 | `QuotaForNewUser=602250` ≈ **¥1.204 面值**，真实成本约 ¥0.69 |
 | 赠送可合成 | v4 约 5,000 字符（≈18 分钟音频）；turbo 约 10,000 字符（≈36 分钟） |
 | 注册方式 | QQ 邮箱 + 邮箱验证码；`EmailVerificationEnabled=true`、`EmailDomainRestrictionEnabled=true`、`EmailDomainWhitelist=["qq.com"]` |
-| 邀请码 | `RegisterInvitationCodeEnabled=false`（开放 QQ 邮箱注册，可随时再开） |
+| 邀请奖励 | `QuotaForInviter=301125`（邀请人得 2,500 字符，≈¥0.60 余额，成本 ¥0.345）；`QuotaForInvitee=0` |
+| 邀请码 | `RegisterInvitationCodeEnabled=false`（开放 QQ 邮箱注册；邀请奖励通过用户的 aff 邀请链接触发） |
 
 按金额设赠送额度：`配额 = 人民币金额 × 500000`。例如 ¥0.5 → 250000、¥1 → 500000、¥2 → 1000000。
 当前 602250 是为了送约 5,000 个 v4 字符。
