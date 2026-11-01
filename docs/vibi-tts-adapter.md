@@ -280,13 +280,13 @@ Key 创建页也只会显示这一个分组。
 | 计费倍率 | v4 / v3 / multilingual / storytel：120.45；turbo / flash / conversational：60.225（`USDExchangeRate=1`） |
 | 折合人民币 | ¥240.9 / 百万字符（标准），¥120.45 / 百万字符（Turbo/Flash），均为官方价 2 折 |
 | 显示货币 | `QuotaDisplayType=CNY`、`USDExchangeRate=1`、`Price=1`：**充值 ¥1 = 余额 ¥1 = 500,000 配额** |
-| 注册赠送 | `QuotaForNewUser=439642` ≈ **¥0.879 面值**，真实成本约 ¥0.50 |
-| 赠送可合成 | v4 约 3,650 字符（≈13 分钟音频）；turbo 约 7,300 字符（≈26 分钟） |
+| 注册赠送 | `QuotaForNewUser=602250` ≈ **¥1.204 面值**，真实成本约 ¥0.69 |
+| 赠送可合成 | v4 约 5,000 字符（≈18 分钟音频）；turbo 约 10,000 字符（≈36 分钟） |
 | 注册方式 | QQ 邮箱 + 邮箱验证码；`EmailVerificationEnabled=true`、`EmailDomainRestrictionEnabled=true`、`EmailDomainWhitelist=["qq.com"]` |
 | 邀请码 | `RegisterInvitationCodeEnabled=false`（开放 QQ 邮箱注册，可随时再开） |
 
 按金额设赠送额度：`配额 = 人民币金额 × 500000`。例如 ¥0.5 → 250000、¥1 → 500000、¥2 → 1000000。
-当前 439642 是为了送约 3,650 个 v4 字符。
+当前 602250 是为了送约 5,000 个 v4 字符。
 后台路径：系统设置 → 运营设置 → 新用户注册赠送额度。
 
 模型库已写入 10 个 TTS 模型的描述、标签与启用状态（模型管理 → 模型），描述里带每百万字符价格。
@@ -428,10 +428,10 @@ nginx 用 `alias` 直接出 `audio/mpeg`；**不要在该 location 里用 `try_f
 
 ### 通知与签到
 
-- `Notice` / `About` 已替换为新站文案（注册送 3,600 字符、QQ 邮箱、¥80/¥45 价格、音色页链接）。
+- `Notice` / `About` 已替换为新站文案（注册送 5,000 字符、QQ 邮箱、¥240.9/¥120.45 价格、音色页链接）。
   `/api/notice` 与 `/api/about` 均返回新内容，页面刷新即可。
-- `checkin_setting.enabled` 原为 `true`，且 `min_quota=5,000,000`（相当于每次签到送 ¥73），
-  已关闭。当前 `/api/status` 的 `checkin_enabled=false`。
+- `checkin_setting` 原先开启且 `min_quota=5,000,000`，现已关闭并把 min/max 都改为 0；
+  `/api/status` 的 `checkin_enabled=false`，即使误开奖励也是 0。
 
 ### 试听“点了没声音”
 
