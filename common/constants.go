@@ -112,7 +112,7 @@ var TurnstileSecretKey = ""
 var TelegramBotToken = ""
 var TelegramBotName = ""
 
-var QuotaForNewUser = 0
+var QuotaForNewUser = 20000
 var QuotaForInviter = 50000
 var QuotaForInvitee = 10000
 var ChannelDisableThreshold = 5.0
