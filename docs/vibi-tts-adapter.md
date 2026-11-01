@@ -57,26 +57,23 @@ export VIBI_VOICE_ID='hpp4J3VqNfWAUOO0d1Us'   # 默认音色，可换成任意 V
 1. **渠道类型**：OpenAI（类型 1）。
 2. **Base URL**：`http://127.0.0.1:8090`（只填 origin，不要带 `/v1`）。
 3. **密钥**：任意非空字符串（适配器用 `VIBI_API_KEY`，不读这个字段）。
-4. **模型**：脚本会写全 10 个文字转语音模型；上游那两个 `*_sts_v2` 是变声（语音转语音），不能走这个接口。
+4. **模型**：脚本会写全 8 个可用的文字转语音模型；上游的 `*_sts_v2` 是变声（语音转语音），不能走这个接口。
    标准档：`eleven-v4`、`eleven-v3`、`eleven-multilingual-v2`、`eleven-storytel-v2`；
-   半价档：`eleven-v4-turbo`、`eleven-v3-conversational`、`eleven-flash-v2.5`、`eleven-turbo-v2.5`、`eleven-turbo-v2`、`eleven-flash-v2`。
+   半价档：`eleven-v4-turbo`、`eleven-v3-conversational`、`eleven-flash-v2.5`、`eleven-turbo-v2.5`。
+   `eleven-turbo-v2` 与 `eleven-flash-v2` 不支持中文语言码，已从渠道下架。
 5. 关闭该渠道的自动重试或保持默认：适配器只在**提交失败**时返回 502（重试安全）；
    **轮询超时**返回 504，New API 不会重试，避免重复扣上游积分。
 
 ## 计费
 
-按字符计费，`Price=7.3`、`QuotaPerUnit=500000` 时：
+按字符计费，当前售价：
 
-```
-ModelRatio = 目标价格(元/千字符) × 500000 ÷ (1000 × 7.3)
-```
-
-| 模型 | 建议零售价 | ModelRatio | 需同时设置 |
-|---|---:|---:|---|
-| `eleven-v4` | ¥80/百万字符 | 5.48 | `AudioRatio=0`，`ModelPrice` 留空 |
-| `eleven-v4-turbo` | ¥45/百万字符 | 3.08 | 同上 |
-| `eleven-v3` / `eleven-multilingual-v2` / `eleven-storytel-v2` | ¥80/百万字符 | 5.48 | 同上 |
-| `eleven-v3-conversational` / `eleven-flash-v2.5` / `eleven-turbo-v2.5` / `eleven-turbo-v2` / `eleven-flash-v2` | ¥45/百万字符 | 3.08 | 同上 |
+| 模型 | 售价 | ModelRatio |
+|---|---:|---:|
+| `eleven-v4` / `eleven-v3` / `eleven-multilingual-v2` / `eleven-storytel-v2` | ¥0.24 / 1000 字符 | 120.45 |
+| `eleven-v4-turbo` / `eleven-v3-conversational` / `eleven-flash-v2.5` / `eleven-turbo-v2.5` | ¥0.12 / 1000 字符 | 60.225 |
+| `tts-1` / `gpt-4o-mini-tts` | ¥0.12 / 1000 字符 | 60.225 |
+| `tts-1-hd` | ¥0.24 / 1000 字符 | 120.45 |
 
 - 必须设 `AudioRatio=0`，否则会按音频时长再收一遍。
 - 必须不设 `ModelPrice`，否则变成按次固定价，字符计费失效。
@@ -89,8 +86,8 @@ ModelRatio = 目标价格(元/千字符) × 500000 ÷ (1000 × 7.3)
 | `eleven_v4` | 1 积分/字符 | 2 字符实测扣 2 积分 |
 | `eleven_v4_turbo` | 0.5 积分/字符 | 与 Flash/Turbo 同档 |
 
-300 万积分按 $25.86 进货时，v4 成本约 ¥61/百万字符，Turbo 约 ¥31。
-小包（30 万 $5.68）成本 ¥134/百万，只适合验货，不适合零售。
+300 万积分按 $25.86 进货时，v4 成本约 ¥0.061/1000 字符，Turbo 约 ¥0.031/1000 字符。
+小包（30 万 $5.68）成本 ¥0.134/1000 字符，只适合验货，不适合零售。
 
 ## 已知边界
 
@@ -278,26 +275,28 @@ Key 创建页也只会显示这一个分组。
 | 项 | 值 |
 |---|---|
 | 计费倍率 | v4 / v3 / multilingual / storytel：120.45；turbo / flash / conversational：60.225（`USDExchangeRate=1`） |
-| 折合人民币 | ¥240.9 / 百万字符（标准），¥120.45 / 百万字符（Turbo/Flash），均为官方价 2 折 |
+| 折合人民币 | ¥0.24 / 1000 字符（标准），¥0.12 / 1000 字符（Turbo/Flash），均为官方价 2 折 |
 | 显示货币 | `QuotaDisplayType=CNY`、`USDExchangeRate=1`、`Price=1`：**充值 ¥1 = 余额 ¥1 = 500,000 配额** |
 | 注册赠送 | `QuotaForNewUser=602250` ≈ **¥1.204 面值**，真实成本约 ¥0.69 |
 | 赠送可合成 | v4 约 5,000 字符（≈18 分钟音频）；turbo 约 10,000 字符（≈36 分钟） |
 | 注册方式 | QQ 邮箱 + 邮箱验证码；`EmailVerificationEnabled=true`、`EmailDomainRestrictionEnabled=true`、`EmailDomainWhitelist=["qq.com"]` |
-| 邀请奖励 | `QuotaForInviter=301125`（邀请人得 2,500 字符，≈¥0.60 余额，成本 ¥0.345）；`QuotaForInvitee=0` |
+| 邀请奖励 | `QuotaForInviter=301125`、`QuotaForInvitee=301125`（双方各得 2,500 字符，≈¥0.60 余额/人，合计成本 ¥0.69/次） |
 | 邀请码 | `RegisterInvitationCodeEnabled=false`（开放 QQ 邮箱注册；邀请奖励通过用户的 aff 邀请链接触发） |
+- 邀请上限：`MaxInviteCountPerUser=10`，每个用户最多拿到 10 次邀请奖励；达到后新用户仍可正常注册，但不再计入邀请奖励。
+- `eleven-turbo-v2` / `eleven-flash-v2` 不支持中文语言码，已从渠道和模型库下架，避免用户选到必报错的模型。
 
 按金额设赠送额度：`配额 = 人民币金额 × 500000`。例如 ¥0.5 → 250000、¥1 → 500000、¥2 → 1000000。
 当前 602250 是为了送约 5,000 个 v4 字符。
 后台路径：系统设置 → 运营设置 → 新用户注册赠送额度。
 
-模型库已写入 10 个 TTS 模型的描述、标签与启用状态（模型管理 → 模型），描述里带每百万字符价格。
+模型库已写入 8 个可用 TTS 模型的描述、标签与启用状态（模型管理 → 模型），描述里带每 1000 字符价格。
 
 ### 计费单位：字符（含实测）
 
 按 Unicode 字符计数：1 个汉字、1 个英文字母、1 个标点、1 个 emoji 都算 1 字符；
 **不按 UTF-8 字节**（一个汉字是 3 字节，但只算 1 字符）。
 
-| 文本 | 字符数 | v4 上游扣积分 | 折合人民币（¥240.9/百万） |
+| 文本 | 字符数 | v4 上游扣积分 | 折合人民币（¥0.24/1000） |
 |---|---|---|---|
 | `汉字` | 2 | 2 | ¥0.00048 |
 | `A1` | 2 | 2 | ¥0.00048 |
@@ -429,7 +428,7 @@ nginx 用 `alias` 直接出 `audio/mpeg`；**不要在该 location 里用 `try_f
 
 ### 通知与签到
 
-- `Notice` / `About` 已替换为新站文案（注册送 5,000 字符、QQ 邮箱、¥240.9/¥120.45 价格、音色页链接）。
+- `Notice` / `About` 已替换为新站文案（注册送 ¥1.20 额度、邀请双方各 ¥0.60、¥0.24/¥0.12 每 1000 字符、音色页链接）。
   `/api/notice` 与 `/api/about` 均返回新内容，页面刷新即可。
 - `checkin_setting` 原先开启且 `min_quota=5,000,000`，现已关闭并把 min/max 都改为 0；
   `/api/status` 的 `checkin_enabled=false`，即使误开奖励也是 0。

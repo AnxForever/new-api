@@ -2,6 +2,7 @@ package model
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 	"sync"
 	"testing"
@@ -376,4 +377,27 @@ func TestRegistrationRewardsConcurrentInvitationHasOneWinner(t *testing.T) {
 	require.NoError(t, db.First(&storedCode, code.Id).Error)
 	assert.Equal(t, InvitationCodeStatusUsed, storedCode.Status)
 	assert.Equal(t, 12500, readRewardUser(t, db, storedCode.UsedBy).Quota)
+}
+
+func TestReferralRewardStopsAtInviteLimit(t *testing.T) {
+	db := useRegistrationRewardDB(t)
+	inviter := seedRewardInviter(t, db)
+	common.QuotaForInvitee = 0
+	common.QuotaForInviter = 50000
+
+	for i := range common.MaxInviteCountPerUser {
+		user := &User{Username: fmt.Sprintf("invite-cap-%d", i)}
+		require.NoError(t, user.Insert(inviter.Id))
+	}
+	owner := readRewardUser(t, db, inviter.Id)
+	require.Equal(t, common.MaxInviteCountPerUser, owner.AffCount)
+	rewarded := owner.AffQuota
+
+	overflow := &User{Username: "invite-cap-overflow"}
+	require.NoError(t, overflow.Insert(inviter.Id))
+	stored := readRewardUser(t, db, overflow.Id)
+	assert.Zero(t, stored.InviterId)
+	owner = readRewardUser(t, db, inviter.Id)
+	assert.Equal(t, common.MaxInviteCountPerUser, owner.AffCount)
+	assert.Equal(t, rewarded, owner.AffQuota)
 }

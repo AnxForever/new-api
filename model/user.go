@@ -546,7 +546,7 @@ func inviteUserWithTx(tx *gorm.DB, inviterId int, quota int) error {
 	}
 	result := tx.Model(&User{}).
 		Where("id = ? AND aff_quota <= ? AND aff_history <= ? AND aff_count < ?",
-			inviterId, maxCurrentQuota, maxCurrentQuota, common.MaxQuota-1).
+			inviterId, maxCurrentQuota, maxCurrentQuota, common.MaxInviteCountPerUser).
 		Updates(map[string]interface{}{
 			"aff_count":   gorm.Expr("aff_count + ?", 1),
 			"aff_quota":   gorm.Expr("aff_quota + ?", quota),
@@ -556,7 +556,7 @@ func inviteUserWithTx(tx *gorm.DB, inviterId int, quota int) error {
 		return result.Error
 	}
 	if result.RowsAffected != 1 {
-		return errors.New("邀请用户不存在或邀请奖励额度已达到上限")
+		return ErrInviteLimitReached
 	}
 	return nil
 }
@@ -715,8 +715,18 @@ func (user *User) InsertWithTx(tx *gorm.DB, inviterId int) error {
 			return errors.New("新用户奖励额度超出有效范围")
 		}
 		user.Quota = common.QuotaForNewUser
-		user.InviterId = inviterId
 		rewardReferral := inviterId != 0 && operation_setting.IsPaymentComplianceConfirmed()
+		if rewardReferral {
+			var inviter User
+			if err := tx.Select("aff_count").First(&inviter, inviterId).Error; err != nil {
+				return err
+			}
+			if inviter.AffCount >= common.MaxInviteCountPerUser {
+				rewardReferral = false
+				inviterId = 0
+			}
+		}
+		user.InviterId = inviterId
 		inviteeQuota, inviterQuota := common.QuotaForInvitee, common.QuotaForInviter
 		if rewardReferral {
 			if inviteeQuota < 0 || inviteeQuota >= common.MaxQuota || inviterQuota < 0 || inviterQuota >= common.MaxQuota {
@@ -739,7 +749,9 @@ func (user *User) InsertWithTx(tx *gorm.DB, inviterId int) error {
 			return err
 		}
 		if rewardReferral && (inviteeQuota > 0 || inviterQuota > 0) {
-			return inviteUserWithTx(tx, inviterId, inviterQuota)
+			if err := inviteUserWithTx(tx, inviterId, inviterQuota); err != nil && !errors.Is(err, ErrInviteLimitReached) {
+				return err
+			}
 		}
 		return nil
 	})
