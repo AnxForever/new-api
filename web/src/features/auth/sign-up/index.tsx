@@ -43,14 +43,16 @@ export function SignUp() {
             </span>
           </span>
           <span className='text-muted font-mono text-[10px] tracking-[0.18em] uppercase'>
-            {t('Invite only')}
+            {status?.register_invitation_code_enabled ? t('Invite only') : t('Sign up')}
           </span>
         </div>
         <h1 className='mb-2 font-serif text-4xl leading-[1.05] md:text-[2.75rem]'>
           {t('Create an account')}
         </h1>
         <p className='text-muted max-w-sm text-sm leading-relaxed'>
-          {t('Register with your invitation code to get started')}
+          {status?.register_invitation_code_enabled
+            ? t('Register with your invitation code to get started')
+            : '使用 QQ 邮箱验证后即可注册，无需邀请码。'}
         </p>
         <p className='text-muted mt-3 text-xs leading-relaxed'>
           {t('Already have an account?')}{' '}

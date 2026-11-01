@@ -45,7 +45,7 @@ export VIBI_VOICE_ID='hpp4J3VqNfWAUOO0d1Us'   # 默认音色，可换成任意 V
 | `VIBI_POLL_INTERVAL` | `500ms` | 首次轮询间隔，之后按 1.5 倍退避到 2s |
 | `VIBI_POLL_TIMEOUT` | `120s` | 单个任务的等待上限 |
 | `VIBI_PROXY_URL` | 读 `HTTPS_PROXY` | 上游走代理，支持 `http://` 与 `socks5://` |
-| `VIBI_CACHE_DIR` | `cache` | 音频缓存目录，同句不再重复扣费 |
+| `VIBI_CACHE_DIR` | `cache` | 音频缓存目录；复用音频可省上游生成成本，每次成功 API 请求仍向用户计费 |
 | `VIBI_CACHE_TTL` | `168h` | 缓存有效期 |
 | `VIBI_MAX_IN_FLIGHT` | `4` | 同时在跑的上游任务数上限 |
 | `VIBI_QUEUE_TIMEOUT` | `10s` | 排队等待上限，超时返回 429 |
@@ -70,14 +70,14 @@ export VIBI_VOICE_ID='hpp4J3VqNfWAUOO0d1Us'   # 默认音色，可换成任意 V
 
 | 模型 | 售价 | ModelRatio |
 |---|---:|---:|
-| `eleven-v4` / `eleven-v3` / `eleven-multilingual-v2` / `eleven-storytel-v2` | ¥0.24 / 1000 字符 | 120.45 |
-| `eleven-v4-turbo` / `eleven-v3-conversational` / `eleven-flash-v2.5` / `eleven-turbo-v2.5` | ¥0.12 / 1000 字符 | 60.225 |
-| `tts-1` / `gpt-4o-mini-tts` | ¥0.12 / 1000 字符 | 60.225 |
-| `tts-1-hd` | ¥0.24 / 1000 字符 | 120.45 |
+| `eleven-v4` / `eleven-v3` / `eleven-multilingual-v2` / `eleven-storytel-v2` | ¥0.2409 / 1000 字符 | 120.45 |
+| `eleven-v4-turbo` / `eleven-v3-conversational` / `eleven-flash-v2.5` / `eleven-turbo-v2.5` | ¥0.12045 / 1000 字符 | 60.225 |
+| `tts-1` / `gpt-4o-mini-tts` | ¥0.12045 / 1000 字符 | 60.225 |
+| `tts-1-hd` | ¥0.2409 / 1000 字符 | 120.45 |
 
 - 必须设 `AudioRatio=0`，否则会按音频时长再收一遍。
 - 必须不设 `ModelPrice`，否则变成按次固定价，字符计费失效。
-- 模型名不要含 `gpt`，否则 New API 改用分词器计数，按字符计费会失真。
+- 兼容别名必须通过渠道 `model_mapping` 明确映射到实际 ElevenLabs 模型；语音计数在预扣费前按映射后的模型选择字符/Token 单位，未映射的 OpenAI 原生语音模型仍按自身规则计数。
 
 ## 上游成本（2026-11-01 实测）
 
@@ -275,13 +275,14 @@ Key 创建页也只会显示这一个分组。
 | 项 | 值 |
 |---|---|
 | 计费倍率 | v4 / v3 / multilingual / storytel：120.45；turbo / flash / conversational：60.225（`USDExchangeRate=1`） |
-| 折合人民币 | ¥0.24 / 1000 字符（标准），¥0.12 / 1000 字符（Turbo/Flash），均为官方价 2 折 |
+| 折合人民币 | 标准档实扣 ¥0.2409 / 1000 字符；Turbo/Flash 实扣 ¥0.12045 / 1000 字符。宣传四舍五入时写“约 ¥0.24 / 约 ¥0.12” |
 | 显示货币 | `QuotaDisplayType=CNY`、`USDExchangeRate=1`、`Price=1`：**充值 ¥1 = 余额 ¥1 = 500,000 配额** |
-| 注册赠送 | `QuotaForNewUser=602250` ≈ **¥1.204 面值**，真实成本约 ¥0.69 |
+| 注册赠送 | `QuotaForNewUser=602250` = **¥1.2045 面值**；对外按模型折算为字符，不保证所有模型同字符量 |
 | 赠送可合成 | v4 约 5,000 字符（≈18 分钟音频）；turbo 约 10,000 字符（≈36 分钟） |
 | 注册方式 | QQ 邮箱 + 邮箱验证码；`EmailVerificationEnabled=true`、`EmailDomainRestrictionEnabled=true`、`EmailDomainWhitelist=["qq.com"]` |
 | 邀请奖励 | `QuotaForInviter=301125`、`QuotaForInvitee=301125`（双方各得 2,500 字符，≈¥0.60 余额/人，合计成本 ¥0.69/次） |
 | 邀请码 | `RegisterInvitationCodeEnabled=false`（开放 QQ 邮箱注册；邀请奖励通过用户的 aff 邀请链接触发） |
+
 - 邀请上限：`MaxInviteCountPerUser=10`，每个用户最多拿到 10 次邀请奖励；达到后新用户仍可正常注册，但不再计入邀请奖励。
 - `eleven-turbo-v2` / `eleven-flash-v2` 不支持中文语言码，已从渠道和模型库下架，避免用户选到必报错的模型。
 
@@ -289,12 +290,12 @@ Key 创建页也只会显示这一个分组。
 当前 602250 是为了送约 5,000 个 v4 字符。
 后台路径：系统设置 → 运营设置 → 新用户注册赠送额度。
 
-模型库已写入 8 个可用 TTS 模型的描述、标签与启用状态（模型管理 → 模型），描述里带每 1000 字符价格。
+模型库包含 8 个文字转语音模型和 3 个兼容别名；兼容名的描述与供应商均指向实际 ElevenLabs 通道，不能误标为 OpenAI 原生模型。
 
 ### 计费单位：字符（含实测）
 
-按 Unicode 字符计数：1 个汉字、1 个英文字母、1 个标点、1 个 emoji 都算 1 字符；
-**不按 UTF-8 字节**（一个汉字是 3 字节，但只算 1 字符）。
+按 Unicode 码点计数，包含空格、换行和标点；单个汉字、英文字母及简单 emoji 通常为一个码点，组合 emoji 可能为多个码点。
+**不按 UTF-8 字节**；成功的重复请求和缓存命中请求也收费。免费试听页的静态示例不收合成费用。
 
 | 文本 | 字符数 | v4 上游扣积分 | 折合人民币（¥0.24/1000） |
 |---|---|---|---|
@@ -307,21 +308,20 @@ Key 创建页也只会显示这一个分组。
 
 Turbo/Flash 按 0.5 积分/字符并**向上取整**：1 字符扣 1 积分，3 字符扣 2 积分，长文本趋近 0.5。
 
-### 与 ElevenLabs 官方对比（同一口径：1 字符 = 1 credit 的 v4 档）
+### 与 ElevenLabs 官方 API 常规单价对比（2026-11-01 复核）
 
-| 官方档位 | 月费 | 额度 | 折合 $/百万字符 |
-|---|---|---|---|
-| Starter | $5 | 30k | 166.7 |
-| Creator | $22 | 121k | 181.8 |
-| Pro | $99 | 600k | 165.0 |
-| Scale | $299 | 1.8M | 166.1 |
-| Business | $990 | 6M | 165.0 |
+依据 [官方 API 定价页](https://elevenlabs.io/pricing/api) 的按字符常规价，不使用旧 Creative 套餐额度或首月促销推算。
+[2026-10-30 汇率](https://api.frankfurter.dev/v1/latest?base=USD&symbols=CNY)：1 USD = 6.6529 CNY。
 
-官方 Turbo/Flash 按 0.5 credit/字符计，折合约 $82.5–91/百万字符。
-本站按官方价 **2 折**：v4 ¥240.9/百万字符（$33.0），Turbo ¥120.45/百万字符（$16.5）。
-首月促销价（Starter $1/30k、Creator $11/121k）属于短期价，不参与常态对比。
+| 档位 | 官方 / 1000 字符 | 本站 / 1000 字符 | 低于官方约 |
+|---|---:|---:|---:|
+| v4 / v3 / Multilingual 标准档 | $0.08 ≈ ¥0.532232 | ¥0.2409 | 54.74% |
+| v4 Turbo / v3 Conversational / Flash-Turbo | $0.04 ≈ ¥0.266116 | ¥0.12045 | 54.74% |
 
-### 真实上游成本与 2 折定价
+宣传口径为“较官方 API 常规单价省约 55%”，相当于约 4.5 折；此前“官方 2 折”缺少正确对照，已更正。官方税费、首月促销及企业议价不包含在此比较中。
+
+
+### 真实上游历史成本估算
 
 上游按积分进货：一张 **$5.68 / 300,000 积分**的兑换码，折合 **$18.93 / 百万积分**。
 v4 实测 1 积分/字符，Turbo 0.5 积分/字符，因此成本：
@@ -542,7 +542,7 @@ systemctl list-timers anx-monitor.timer
   （distortion 0.9、swirl 0.6、speed 0.3、粒子上限 240 万像素）
 - 布局照搬 contest_hei：居中 1120px 圆角卡片，左侧 1.06fr 品牌区、右侧 0.94fr 表单列；
   移动端隐藏左栏，表单自带返回首页入口
-- 文案替换为语音站：12 个中文音色、OpenAI/ElevenLabs 双协议、官方价 2 折与充值说明
+- 文案为 12 个中文音色、OpenAI/ElevenLabs 兼容接口与每 1000 字符起价；免登录试听，QQ 邮箱验证注册，无强制邀请码
 - 源码：`auth-layout.tsx`、`ocean-backdrop.tsx`、`ocean-canvas.tsx`、`ocean-auth.css`；
   新增依赖 `@paper-design/shaders-react@0.0.82`
 
@@ -573,3 +573,15 @@ nginx 配置（`/etc/nginx/sites-available/anxforever.shop`）要点：
 `/api/status` 200；`/v1/models` 13 个；语音调用 200；`/v1/voices` 200；试听 MP3 正常；
 充值下单返回 `zpayz.cn/submit.php`；伪造回调返回 `fail`。
 旧配置备份在 `/root/anxforever.shop.bak-<时间戳>`，前端旧产物备份在 `/opt/new-api-web.bak-<时间戳>`。
+
+## 站点检查修正（2026-11-01）
+
+- 试听导航改为完整页面导航：原 SPA 链接进入 `/voices` 会呈现 404，静态试听页和音频本身正常。
+- 语音卡片、表格、详情页显示单一输入字符单价，每 1000 字符；不再展示错误的输出 Token 费用。Gemini 的 ¥0.044/次计费独立显示。
+- 语音 API 示例使用 `/v1/audio/speech`，兼容别名明确映射；公开入口说明移除没有当前在售模型对应的协议推荐。
+- 邀请奖励在事务内原子占用名额：第十次仍有双方奖励，第十一次仅普通注册赠送；额度上限/数据库错误不再被当成邀请满额吞掉。发奖日志使用真实已提交金额。
+- 单笔 301125 配额的邀请奖励可以全额转入余额，取消满一单位余额的门槛；转入成功后同步额度缓存，失败不改变钱包。
+- 实测 7 字符语音：v4 首次与缓存命中各扣 843 配额，v4-turbo 各扣 422 配额；同音频哈希证实命中缓存，不能宣传“缓存免费”。
+- 修复别名计数差异：同一 7 字符输入，`gpt-4o-mini-tts` 原先误按 5 token 扣 301 配额；显式映射与预扣前计数修正后，与 `tts-1` 一样按 7 字符扣 422 配额，`tts-1-hd` 扣 843 配额。
+- 隔离实例通过真实 HTTP 注册第十/第十一位用户，分别到账 903375 / 602250；单笔 301125 转入成功，重复转入被拒，实时余额正确。测试使用独立数据库，不写真实用户数据。
+- 宣传图使用浅白雾面风格，重点是每 1000 字符价格、注册赠约 5000 标准档字符和约 18 分钟音频；时长明确按约 280 中文字符/分钟估算，二维码指向免费试听页。

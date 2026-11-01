@@ -1,77 +1,54 @@
+import { useTranslation } from 'react-i18next'
+
 export function PricingBillingNotes() {
+  const { t } = useTranslation()
+
   return (
     <section className='bg-card/60 mx-auto mt-5 max-w-4xl rounded-xl border p-4 text-sm sm:mt-6 sm:p-5'>
-      <h2 className='text-base font-semibold'>计费明细</h2>
-      <ul className='text-muted-foreground mt-3 list-disc space-y-1.5 pl-5 leading-relaxed'>
+      <h2 className='text-base font-semibold'>
+        {t('Billing details', { defaultValue: '计费明细' })}
+      </h2>
+      <ul className='text-muted-foreground mt-3 list-disc space-y-2 pl-5 leading-relaxed'>
         <li>
-          按 Unicode 字符计费：1 个汉字、1 个英文字母、1 个标点、1 个
-          emoji 都算 1 字符；不按 token 或 UTF-8 字节计算。
+          {t('Speech billing counts input Unicode code points, including spaces and newlines. A combined emoji or accented character can contain multiple code points. This is not a token or UTF-8 byte count.', { defaultValue: '语音按输入文本的 Unicode 码点计费，空格、换行也计入；组合 emoji 或组合重音字符可能包含多个码点。不按 token 或 UTF-8 字节计数。' })}
         </li>
         <li>
-          只对输入文本扣费，输出音频不另计费；相同文本命中缓存时不重复扣费。
+          {t('Speech prices in the model list are per 1,000 input characters. Output audio is not charged separately. Every successful request is billed, including repeated text and cache hits.', { defaultValue: '模型列表中的语音价格均为每 1,000 输入字符的价格，输出音频不另计费。每次成功请求均计费，重复文本、命中缓存也会扣费。' })}
         </li>
         <li>
-          余额 ¥1 等于 ¥1，按量扣费、无有效期；充值 ¥1 起，支付宝到账后即可使用。
+          {t('Gemini is billed per request at the price displayed on its card; speech character counting does not apply.', { defaultValue: 'Gemini 按次计费，以其模型卡片显示的价格为准，不适用语音字符计费规则。' })}
         </li>
       </ul>
 
-      <div className='mt-4 overflow-x-auto'>
-        <table className='w-full min-w-[560px] border-collapse text-left'>
-          <thead>
-            <tr className='border-b'>
-              <th className='py-2 pr-3 font-medium'>档位</th>
-              <th className='py-2 pr-3 font-medium'>模型</th>
-              <th className='py-2 pr-3 text-right font-medium'>价格</th>
-              <th className='py-2 text-right font-medium'>单次上限</th>
-            </tr>
-          </thead>
-          <tbody className='text-muted-foreground'>
-            <tr className='border-b border-dashed'>
-              <td className='py-2 pr-3 align-top'>标准</td>
-              <td className='py-2 pr-3'>
-                <code>eleven-v4</code> / <code>eleven-v3</code> /{' '}
-                <code>eleven-multilingual-v2</code> /{' '}
-                <code>eleven-storytel-v2</code> / <code>tts-1-hd</code>
-              </td>
-              <td className='py-2 pr-3 text-right whitespace-nowrap'>
-                ¥0.24 / 1000 字符
-              </td>
-              <td className='py-2 text-right whitespace-nowrap'>
-                5,000–10,000
-              </td>
-            </tr>
-            <tr>
-              <td className='py-2 pr-3 align-top'>半价</td>
-              <td className='py-2 pr-3'>
-                <code>eleven-v4-turbo</code> /{' '}
-                <code>eleven-v3-conversational</code> /{' '}
-                <code>eleven-flash-v2.5</code> /{' '}
-                <code>eleven-turbo-v2.5</code> / <code>tts-1</code> /{' '}
-                <code>gpt-4o-mini-tts</code>
-              </td>
-              <td className='py-2 pr-3 text-right whitespace-nowrap'>
-                ¥0.12 / 1000 字符
-              </td>
-              <td className='py-2 text-right whitespace-nowrap'>
-                5,000–40,000
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <h3 className='mt-4 font-medium'>
+        {t('Speech input limits per request', { defaultValue: '语音单次输入上限' })}
+      </h3>
+      <dl className='text-muted-foreground mt-2 space-y-3 break-words'>
+        <div className='grid gap-1 sm:grid-cols-[1fr_auto] sm:gap-4'>
+          <dt><code>eleven-v3</code> / <code>eleven-v3-conversational</code></dt>
+          <dd>{t('5,000 characters', { defaultValue: '5,000 字符' })}</dd>
+        </div>
+        <div className='grid gap-1 sm:grid-cols-[1fr_auto] sm:gap-4'>
+          <dt><code>eleven-v4</code> / <code>eleven-v4-turbo</code> / <code>eleven-multilingual-v2</code> / <code>eleven-storytel-v2</code></dt>
+          <dd>{t('10,000 characters', { defaultValue: '10,000 字符' })}</dd>
+        </div>
+        <div className='grid gap-1 sm:grid-cols-[1fr_auto] sm:gap-4'>
+          <dt><code>eleven-flash-v2.5</code> / <code>eleven-turbo-v2.5</code></dt>
+          <dd>{t('40,000 characters', { defaultValue: '40,000 字符' })}</dd>
+        </div>
+      </dl>
 
-      <div className='text-muted-foreground mt-4 space-y-1.5 leading-relaxed'>
+      <div className='text-muted-foreground mt-4 space-y-2 leading-relaxed break-words'>
         <p>
-          注册赠送 <strong className='text-foreground'>¥1.20 额度</strong>
-          （按 v4 约 5,000 字符，Turbo/Flash 约 10,000 字符）。
+          {t('Compatibility aliases: tts-1 and gpt-4o-mini-tts use eleven-v4-turbo; tts-1-hd uses eleven-v4. All three have a 10,000-character limit and are not native OpenAI speech models.', { defaultValue: '兼容别名：tts-1、gpt-4o-mini-tts 映射到 eleven-v4-turbo；tts-1-hd 映射到 eleven-v4。三个别名均限 10,000 字符，并非 OpenAI 原生语音模型。' })}
         </p>
         <p>
-          邀请好友注册，<strong className='text-foreground'>双方各得 ¥0.60</strong>
-          （按 v4 约 2,500 字符）；每人最多 10 次邀请奖励。
+          {t('Signup credit is approximately ¥1.20. A rewarded referral gives each person approximately ¥0.60. Each inviter can receive rewards for up to 10 referrals in total; later invitees can still register and receive the normal signup credit.', { defaultValue: '注册赠送约 ¥1.20 额度；符合奖励条件的邀请，双方各得约 ¥0.60。每位邀请人累计最多获得 10 次邀请奖励；之后被邀请人仍可正常注册并获得普通注册赠送额度。' })}
         </p>
         <p>
-          <code>eleven-turbo-v2</code> 与 <code>eleven-flash-v2</code>{' '}
-          不支持中文语言码，已下架，不会出现在可选列表中。
+          <a href='/voices' className='text-primary underline underline-offset-4'>
+            {t('Listen to voices and copy voice IDs', { defaultValue: '试听音色并复制 Voice ID' })}
+          </a>
         </p>
       </div>
     </section>

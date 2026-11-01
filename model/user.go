@@ -115,6 +115,18 @@ type User struct {
 	LastLoginAt      int64                      `json:"last_login_at" gorm:"default:0;column:last_login_at"`
 	AuthVersion      int64                      `json:"-" gorm:"type:bigint;not null;default:1;column:auth_version"`
 	AdminPermissions map[string]map[string]bool `json:"admin_permissions,omitempty" gorm:"-:all"`
+
+	registrationRewards registrationRewards
+}
+
+// registrationRewards carries the actual transaction awards to post-commit logs.
+// It is not persisted and is reset whenever the account is inserted again.
+type registrationRewards struct {
+	signupQuota  int
+	inviteeQuota int
+	inviterQuota int
+	inviterID    int
+	affCode      string
 }
 
 func (user *User) ToBaseUser() *UserBase {
@@ -535,36 +547,60 @@ func HardDeleteUserById(id int) error {
 	return user.HardDelete()
 }
 
-func inviteUserWithTx(tx *gorm.DB, inviterId int, quota int) error {
-	if quota == 0 {
+// inviteUserWithTx reserves one rewarded referral before either account receives
+// its bonus. A false result means the inviter has exhausted the reward cap.
+func inviteUserWithTx(tx *gorm.DB, inviterId, inviterQuota, inviteeQuota int) (bool, error) {
+	if inviterQuota == 0 && inviteeQuota == 0 {
 		var inviter User
-		return tx.Select("id").First(&inviter, inviterId).Error
+		if err := lockForUpdate(tx).Select("aff_count").First(&inviter, inviterId).Error; err != nil {
+			return false, err
+		}
+		return inviter.AffCount < common.MaxInviteCountPerUser, nil
+	}
+
+	query := tx.Model(&User{}).Where("id = ? AND aff_count < ?", inviterId, common.MaxInviteCountPerUser)
+	updates := map[string]interface{}{"aff_count": gorm.Expr("aff_count + ?", 1)}
+	maxCurrentQuota := common.MaxQuota - 1
+	if inviterQuota > 0 {
+		var err error
+		maxCurrentQuota, err = topUpQuotaMaxCurrent(inviterQuota)
+		if err != nil {
+			return false, err
+		}
+		query = query.Where("aff_quota <= ? AND aff_history <= ?", maxCurrentQuota, maxCurrentQuota)
+		updates["aff_quota"] = gorm.Expr("aff_quota + ?", inviterQuota)
+		updates["aff_history"] = gorm.Expr("aff_history + ?", inviterQuota)
+	}
+	result := query.Updates(updates)
+	if result.Error != nil {
+		return false, result.Error
+	}
+	if result.RowsAffected == 1 {
+		return true, nil
+	}
+
+	// A current locking read distinguishes a genuinely exhausted cap from a
+	// missing inviter or wallet overflow, including MySQL REPEATABLE READ.
+	var inviter User
+	if err := lockForUpdate(tx).Select("aff_count", "aff_quota", "aff_history").First(&inviter, inviterId).Error; err != nil {
+		return false, err
+	}
+	if inviter.AffCount >= common.MaxInviteCountPerUser {
+		return false, nil
+	}
+	if inviterQuota > 0 && (inviter.AffQuota > maxCurrentQuota || inviter.AffHistoryQuota > maxCurrentQuota) {
+		return false, ErrTopUpQuotaLimitExceeded
+	}
+	return false, ErrDatabase
+}
+
+func (user *User) TransferAffQuotaToQuota(quota int) error {
+	if quota <= 0 {
+		return errors.New("转移额度必须大于 0！")
 	}
 	maxCurrentQuota, err := topUpQuotaMaxCurrent(quota)
 	if err != nil {
 		return err
-	}
-	result := tx.Model(&User{}).
-		Where("id = ? AND aff_quota <= ? AND aff_history <= ? AND aff_count < ?",
-			inviterId, maxCurrentQuota, maxCurrentQuota, common.MaxInviteCountPerUser).
-		Updates(map[string]interface{}{
-			"aff_count":   gorm.Expr("aff_count + ?", 1),
-			"aff_quota":   gorm.Expr("aff_quota + ?", quota),
-			"aff_history": gorm.Expr("aff_history + ?", quota),
-		})
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected != 1 {
-		return ErrInviteLimitReached
-	}
-	return nil
-}
-
-func (user *User) TransferAffQuotaToQuota(quota int) error {
-	// 检查quota是否小于最小额度
-	if float64(quota) < common.QuotaPerUnit {
-		return fmt.Errorf("转移额度最小为%s！", logger.LogQuota(common.QuotaFromFloat(common.QuotaPerUnit)))
 	}
 
 	// 开始数据库事务
@@ -575,7 +611,7 @@ func (user *User) TransferAffQuotaToQuota(quota int) error {
 	defer tx.Rollback() // 确保在函数退出时事务能回滚
 
 	// 加锁查询用户以确保数据一致性
-	err := lockForUpdate(tx).First(user, user.Id).Error
+	err = lockForUpdate(tx).First(user, user.Id).Error
 	if err != nil {
 		return err
 	}
@@ -583,6 +619,9 @@ func (user *User) TransferAffQuotaToQuota(quota int) error {
 	// 再次检查用户的AffQuota是否足够
 	if user.AffQuota < quota {
 		return errors.New("邀请额度不足！")
+	}
+	if user.Quota > maxCurrentQuota {
+		return ErrTopUpQuotaLimitExceeded
 	}
 
 	// 更新用户额度
@@ -594,8 +633,11 @@ func (user *User) TransferAffQuotaToQuota(quota int) error {
 		return err
 	}
 
-	// 提交事务
-	return tx.Commit().Error
+	if err := tx.Commit().Error; err != nil {
+		return err
+	}
+	syncCreditUserQuotaCache(user.Id, quota, "affiliate transfer")
+	return nil
 }
 
 func (user *User) prepareForInsert(tx *gorm.DB) error {
@@ -670,32 +712,34 @@ func (user *User) Insert(inviterId int) error {
 	return nil
 }
 
-func (user *User) finishInsert(inviterId int) {
-	// 用户创建成功后，根据角色初始化边栏配置
-	// 需要重新获取用户以确保有正确的ID和Role
+func (user *User) finishInsert(_ int) {
+	// Require the same persisted account: a rolled-back ID can be reused.
+	rewards := user.registrationRewards
+	if rewards.affCode == "" {
+		return
+	}
 	var createdUser User
-	if err := DB.Where("username = ?", user.Username).First(&createdUser).Error; err == nil {
-		// 生成基于角色的默认边栏配置
-		defaultSidebarConfig := generateDefaultSidebarConfigForRole(createdUser.Role)
-		if defaultSidebarConfig != "" {
-			currentSetting := createdUser.GetSetting()
-			currentSetting.SidebarModules = defaultSidebarConfig
-			createdUser.SetSetting(currentSetting)
-			createdUser.Update(false)
-			common.SysLog(fmt.Sprintf("为新用户 %s (角色: %d) 初始化边栏配置", createdUser.Username, createdUser.Role))
-		}
+	if err := DB.Where("id = ? AND aff_code = ?", user.Id, rewards.affCode).First(&createdUser).Error; err != nil {
+		return
+	}
+	user.registrationRewards = registrationRewards{}
+	defaultSidebarConfig := generateDefaultSidebarConfigForRole(createdUser.Role)
+	if defaultSidebarConfig != "" {
+		currentSetting := createdUser.GetSetting()
+		currentSetting.SidebarModules = defaultSidebarConfig
+		createdUser.SetSetting(currentSetting)
+		createdUser.Update(false)
+		common.SysLog(fmt.Sprintf("为新用户 %s (角色: %d) 初始化边栏配置", createdUser.Username, createdUser.Role))
 	}
 
-	if common.QuotaForNewUser > 0 {
-		RecordLog(user.Id, LogTypeSystem, fmt.Sprintf("新用户注册赠送 %s", logger.LogQuota(common.QuotaForNewUser)))
+	if rewards.signupQuota > 0 {
+		RecordLog(user.Id, LogTypeSystem, fmt.Sprintf("新用户注册赠送 %s", logger.LogQuota(rewards.signupQuota)))
 	}
-	if inviterId != 0 && operation_setting.IsPaymentComplianceConfirmed() {
-		if common.QuotaForInvitee > 0 {
-			RecordLog(user.Id, LogTypeSystem, fmt.Sprintf("使用邀请码赠送 %s", logger.LogQuota(common.QuotaForInvitee)))
-		}
-		if common.QuotaForInviter > 0 {
-			RecordLog(inviterId, LogTypeSystem, fmt.Sprintf("邀请用户赠送 %s", logger.LogQuota(common.QuotaForInviter)))
-		}
+	if rewards.inviteeQuota > 0 {
+		RecordLog(user.Id, LogTypeSystem, fmt.Sprintf("使用邀请码赠送 %s", logger.LogQuota(rewards.inviteeQuota)))
+	}
+	if rewards.inviterQuota > 0 {
+		RecordLog(rewards.inviterID, LogTypeSystem, fmt.Sprintf("邀请用户赠送 %s", logger.LogQuota(rewards.inviterQuota)))
 	}
 }
 
@@ -707,6 +751,7 @@ func (user *User) FinishInsert(inviterId int) {
 // Invitation redemption and OAuth binding must commit with these writes; finalizers
 // only configure the sidebar and record logs after that transaction succeeds.
 func (user *User) InsertWithTx(tx *gorm.DB, inviterId int) error {
+	user.registrationRewards = registrationRewards{}
 	return withNormalizedEmailLock(tx, user.Email, func(tx *gorm.DB) error {
 		if err := user.prepareForInsert(tx); err != nil {
 			return err
@@ -715,27 +760,28 @@ func (user *User) InsertWithTx(tx *gorm.DB, inviterId int) error {
 			return errors.New("新用户奖励额度超出有效范围")
 		}
 		user.Quota = common.QuotaForNewUser
-		rewardReferral := inviterId != 0 && operation_setting.IsPaymentComplianceConfirmed()
-		if rewardReferral {
-			var inviter User
-			if err := tx.Select("aff_count").First(&inviter, inviterId).Error; err != nil {
-				return err
-			}
-			if inviter.AffCount >= common.MaxInviteCountPerUser {
-				rewardReferral = false
-				inviterId = 0
-			}
-		}
 		user.InviterId = inviterId
-		inviteeQuota, inviterQuota := common.QuotaForInvitee, common.QuotaForInviter
-		if rewardReferral {
+		rewards := registrationRewards{signupQuota: user.Quota}
+		if inviterId != 0 && operation_setting.IsPaymentComplianceConfirmed() {
+			inviteeQuota, inviterQuota := common.QuotaForInvitee, common.QuotaForInviter
 			if inviteeQuota < 0 || inviteeQuota >= common.MaxQuota || inviterQuota < 0 || inviterQuota >= common.MaxQuota {
 				return errors.New("邀请奖励额度超出有效范围")
 			}
-			if inviteeQuota > common.MaxQuota-1-user.Quota {
-				return ErrTopUpQuotaLimitExceeded
+			rewarded, err := inviteUserWithTx(tx, inviterId, inviterQuota, inviteeQuota)
+			if err != nil {
+				return err
 			}
-			user.Quota += inviteeQuota
+			if rewarded {
+				if inviteeQuota > common.MaxQuota-1-user.Quota {
+					return ErrTopUpQuotaLimitExceeded
+				}
+				user.Quota += inviteeQuota
+				rewards.inviteeQuota = inviteeQuota
+				rewards.inviterQuota = inviterQuota
+				rewards.inviterID = inviterId
+			} else {
+				user.InviterId = 0
+			}
 		}
 		user.AffCode = common.GetRandomString(4)
 
@@ -748,11 +794,8 @@ func (user *User) InsertWithTx(tx *gorm.DB, inviterId int) error {
 		if err := tx.Create(user).Error; err != nil {
 			return err
 		}
-		if rewardReferral && (inviteeQuota > 0 || inviterQuota > 0) {
-			if err := inviteUserWithTx(tx, inviterId, inviterQuota); err != nil && !errors.Is(err, ErrInviteLimitReached) {
-				return err
-			}
-		}
+		rewards.affCode = user.AffCode
+		user.registrationRewards = rewards
 		return nil
 	})
 }
@@ -760,30 +803,7 @@ func (user *User) InsertWithTx(tx *gorm.DB, inviterId int) error {
 // FinalizeOAuthUserCreation performs post-transaction tasks for OAuth user creation.
 // This should be called after the transaction commits successfully.
 func (user *User) FinalizeOAuthUserCreation(inviterId int) {
-	// 用户创建成功后，根据角色初始化边栏配置
-	var createdUser User
-	if err := DB.Where("id = ?", user.Id).First(&createdUser).Error; err == nil {
-		defaultSidebarConfig := generateDefaultSidebarConfigForRole(createdUser.Role)
-		if defaultSidebarConfig != "" {
-			currentSetting := createdUser.GetSetting()
-			currentSetting.SidebarModules = defaultSidebarConfig
-			createdUser.SetSetting(currentSetting)
-			createdUser.Update(false)
-			common.SysLog(fmt.Sprintf("为新用户 %s (角色: %d) 初始化边栏配置", createdUser.Username, createdUser.Role))
-		}
-	}
-
-	if common.QuotaForNewUser > 0 {
-		RecordLog(user.Id, LogTypeSystem, fmt.Sprintf("新用户注册赠送 %s", logger.LogQuota(common.QuotaForNewUser)))
-	}
-	if inviterId != 0 && operation_setting.IsPaymentComplianceConfirmed() {
-		if common.QuotaForInvitee > 0 {
-			RecordLog(user.Id, LogTypeSystem, fmt.Sprintf("使用邀请码赠送 %s", logger.LogQuota(common.QuotaForInvitee)))
-		}
-		if common.QuotaForInviter > 0 {
-			RecordLog(inviterId, LogTypeSystem, fmt.Sprintf("邀请用户赠送 %s", logger.LogQuota(common.QuotaForInviter)))
-		}
-	}
+	user.finishInsert(inviterId)
 }
 
 func (user *User) Update(updatePassword bool) error {

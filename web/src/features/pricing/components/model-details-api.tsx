@@ -46,7 +46,7 @@ import {
   formatRateLimit,
   type SupportedParameter,
 } from '../lib/mock-stats'
-import { replaceModelInPath } from '../lib/model-helpers'
+import { isCharacterBasedModel, replaceModelInPath } from '../lib/model-helpers'
 import type { PricingModel } from '../types'
 
 // ---------------------------------------------------------------------------
@@ -423,11 +423,54 @@ function buildImageSample(lang: Lang, ctx: SampleContext): string {
   ].join('\n')
 }
 
+function buildSpeechSample(lang: Lang, ctx: SampleContext): string {
+  const url = `${ctx.baseUrl}${ctx.endpointPath}`
+  const body = JSON.stringify({ model: ctx.modelName, input: '你好，欢迎使用语音合成。', voice: 'alloy' }, null, 2)
+  if (lang === 'curl') {
+    return [
+      `curl '${url}' \\`,
+      `  -H "Authorization: Bearer $${ctx.apiKeyEnv}" \\`,
+      `  -H 'Content-Type: application/json' \\`,
+      `  -d '${body}' \\`,
+      '  --output speech.mp3',
+    ].join('\n')
+  }
+  if (lang === 'python') {
+    return [
+      'import json, os, urllib.request',
+      'from pathlib import Path',
+      '',
+      `payload = ${body}`,
+      `request = urllib.request.Request('${url}',`,
+      "    data=json.dumps(payload).encode('utf-8'),",
+      `    headers={'Authorization': 'Bearer ' + os.environ['${ctx.apiKeyEnv}'],`,
+      "             'Content-Type': 'application/json'})",
+      'with urllib.request.urlopen(request) as response:',
+      "    Path('speech.mp3').write_bytes(response.read())",
+    ].join('\n')
+  }
+  return [
+    "import { writeFile } from 'node:fs/promises'",
+    '',
+    `const response = await fetch('${url}', {`,
+    "  method: 'POST',",
+    '  headers: {',
+    `    Authorization: 'Bearer ' + process.env.${ctx.apiKeyEnv},`,
+    "    'Content-Type': 'application/json',",
+    '  },',
+    `  body: JSON.stringify(${body}),`,
+    '})',
+    'if (!response.ok) throw new Error(await response.text())',
+    "await writeFile('speech.mp3', Buffer.from(await response.arrayBuffer()))",
+  ].join('\n')
+}
+
 function buildSample(
   lang: Lang,
   endpointType: string,
   ctx: SampleContext
 ): string {
+  if (ctx.endpointPath === '/v1/audio/speech') return buildSpeechSample(lang, ctx)
   if (endpointType === 'anthropic') return buildAnthropicSample(lang, ctx)
   if (endpointType === 'gemini') return buildGeminiSample(lang, ctx)
   if (endpointType === 'embeddings' || endpointType === 'jina-rerank') {
@@ -462,6 +505,9 @@ function CodeSamplesSection(props: {
   }, [status])
 
   const endpoints = useMemo(() => {
+    if (isCharacterBasedModel(props.model)) {
+      return [{ type: 'openai', path: '/v1/audio/speech', method: 'POST' }]
+    }
     const types = props.model.supported_endpoint_types || []
     return types
       .map((type) => {
@@ -545,6 +591,14 @@ function CodeSamplesSection(props: {
         </code>{' '}
         {t('with the API key from your token settings.')}
       </p>
+      {isCharacterBasedModel(props.model) && (
+        <p className='text-muted-foreground mt-2 text-xs'>
+          {t('Speech returns MP3 audio. Set NEW_API_KEY before running these samples.', { defaultValue: '语音接口返回 MP3 音频。运行示例前请设置 NEW_API_KEY 环境变量。' })}{' '}
+          <a href='/voices' className='text-primary underline underline-offset-4'>
+            {t('Browse voices', { defaultValue: '试听音色' })}
+          </a>
+        </p>
+      )}
     </section>
   )
 }
@@ -556,8 +610,14 @@ function CodeSamplesSection(props: {
 function SupportedParametersSection(props: { model: PricingModel }) {
   const { t } = useTranslation()
   const params = useMemo(
-    () => buildSupportedParameters(props.model),
-    [props.model]
+    (): SupportedParameter[] => isCharacterBasedModel(props.model)
+      ? [
+          { name: 'model', type: 'string', required: true, descriptionKey: t('Speech model name from the pricing list', { defaultValue: '价格列表中的语音模型名称' }) },
+          { name: 'input', type: 'string', required: true, descriptionKey: t('Input text; character limits are listed in billing details', { defaultValue: '输入文本；字符上限见计费明细' }) },
+          { name: 'voice', type: 'string', descriptionKey: t('Voice ID or preset name from the voice catalog', { defaultValue: '音色目录中的 Voice ID 或预设名称' }) },
+        ]
+      : buildSupportedParameters(props.model),
+    [props.model, t]
   )
 
   if (params.length === 0) return null

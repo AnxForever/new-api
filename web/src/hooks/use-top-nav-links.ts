@@ -87,7 +87,7 @@ export function useTopNavLinks(): TopNavLink[] {
   }
 
   // Voice previews (static page served by nginx)
-  links.push({ title: '试听', href: '/voices' })
+  links.push({ title: '试听', href: '/voices', external: true })
 
   // Docs (supports external links)
   if (modules?.docs !== false) {

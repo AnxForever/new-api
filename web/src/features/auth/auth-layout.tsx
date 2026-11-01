@@ -17,9 +17,9 @@ type AuthLayoutProps = {
 }
 
 const perks = [
-  { icon: Star, title: '12 个中文音色', detail: '甜系少女、低沉男声、ASMR 与动漫音色，注册即可试听' },
-  { icon: Package, title: '双协议兼容', detail: 'OpenAI /audio/speech 与 ElevenLabs TTS，一行 Base URL 接入' },
-  { icon: RefreshCw, title: '官方价 2 折', detail: 'v4 ¥0.024 / 100 字符，充 ¥1 到账 ¥1' },
+  { icon: Star, title: '12 个中文音色', detail: '甜系少女、低沉男声、ASMR 与动漫音色，免登录试听' },
+  { icon: Package, title: '双协议兼容', detail: '支持 OpenAI /audio/speech 与 ElevenLabs TTS 接口' },
+  { icon: RefreshCw, title: '约 ¥0.12 / 1000 字符起', detail: 'Turbo/Flash 档实扣 ¥0.12045，充 ¥1 到账 ¥1' },
 ]
 
 export function AuthLayout({ children }: AuthLayoutProps) {

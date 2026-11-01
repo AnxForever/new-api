@@ -131,7 +131,11 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	// Avoid building huge CombineText (strings.Join) when token counting and sensitive check are both disabled.
 	var meta *types.TokenCountMeta
 	if needSensitiveCheck || needCountToken {
-		meta = request.GetTokenCountMeta()
+		meta, err = mappedAudioTokenCountMeta(c, relayInfo, request)
+		if err != nil {
+			newAPIError = types.NewError(err, types.ErrorCodeChannelModelMappedError, types.ErrOptionWithSkipRetry())
+			return
+		}
 	} else {
 		meta = fastTokenCountMetaForPricing(request)
 	}
@@ -266,6 +270,19 @@ func addUsedChannel(c *gin.Context, channelId int) {
 	useChannel := c.GetStringSlice("use_channel")
 	useChannel = append(useChannel, fmt.Sprintf("%d", channelId))
 	c.Set("use_channel", useChannel)
+}
+
+// A compatibility name can use a different billing unit from its speech provider.
+// Resolve the channel mapping before pre-consumption without mutating the client request.
+func mappedAudioTokenCountMeta(c *gin.Context, info *relaycommon.RelayInfo, request dto.Request) (*types.TokenCountMeta, error) {
+	if audio, ok := request.(*dto.AudioRequest); ok && c.GetString("model_mapping") != "" {
+		mapped := *audio
+		if err := helper.ModelMappedHelper(c, info, &mapped); err != nil {
+			return nil, err
+		}
+		return mapped.GetTokenCountMeta(), nil
+	}
+	return request.GetTokenCountMeta(), nil
 }
 
 func fastTokenCountMetaForPricing(request dto.Request) *types.TokenCountMeta {

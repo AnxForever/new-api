@@ -29,10 +29,7 @@ import {
   parseQuotaFromDollars,
   quotaUnitsToDollars,
 } from '@/lib/format'
-import {
-  DEFAULT_CURRENCY_CONFIG,
-  useSystemConfigStore,
-} from '@/stores/system-config-store'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 interface TransferDialogProps {
   open: boolean
@@ -50,15 +47,11 @@ export function TransferDialog({
   transferring,
 }: TransferDialogProps) {
   const { t } = useTranslation()
-  const currencyConfig = useSystemConfigStore((state) => state.config.currency)
-  const minimumQuota = Math.ceil(
-    currencyConfig.quotaPerUnit > 0
-      ? currencyConfig.quotaPerUnit
-      : DEFAULT_CURRENCY_CONFIG.quotaPerUnit
-  )
+  useSystemConfigStore((state) => state.config.currency)
+  const minimumQuota = 1
   const minimumAmount = quotaUnitsToDollars(minimumQuota)
   const maximumAmount = quotaUnitsToDollars(availableQuota)
-  const [amount, setAmount] = useState(minimumAmount)
+  const [amount, setAmount] = useState(maximumAmount)
   const transferQuota = parseQuotaFromDollars(amount)
   const canTransfer =
     Number.isFinite(amount) &&
@@ -68,9 +61,9 @@ export function TransferDialog({
   useEffect(() => {
     if (open) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
-      setAmount(minimumAmount)
+      setAmount(maximumAmount)
     }
-  }, [minimumAmount, open])
+  }, [maximumAmount, open])
 
   const handleConfirm = async () => {
     if (!canTransfer) return
@@ -139,7 +132,7 @@ export function TransferDialog({
             className='font-mono text-lg'
           />
           <p className='text-muted-foreground text-xs'>
-            {t('Minimum:')} {formatQuota(minimumQuota)}
+            单次邀请获得的奖励即可转入余额。
           </p>
         </div>
       </div>

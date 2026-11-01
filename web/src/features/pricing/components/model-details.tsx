@@ -67,7 +67,7 @@ import {
   isDynamicPricingModel,
 } from '../lib/dynamic-price'
 import { parseTags } from '../lib/filters'
-import { getAvailableGroups, isTokenBasedModel } from '../lib/model-helpers'
+import { getAvailableGroups, isCharacterBasedModel, isTokenBasedModel } from '../lib/model-helpers'
 import { formatFixedPrice, formatGroupPrice } from '../lib/price'
 import type {
   ModelCapability,
@@ -575,6 +575,7 @@ function PriceSection(props: {
 }) {
   const { t } = useTranslation()
   const isTokenBased = isTokenBasedModel(props.model)
+  const isCharacterBased = isCharacterBasedModel(props.model)
   const tokenUnitLabel = props.tokenUnit === 'K' ? '1K' : '1M'
   const baseGroupKey = '_base'
   const baseGroupRatioMap = { [baseGroupKey]: 1 }
@@ -586,10 +587,12 @@ function PriceSection(props: {
     groupRatioMultiplier: 1,
   })
 
-  const primaryPriceTypes: { label: string; type: PriceType }[] = [
-    { label: t('Input'), type: 'input' },
-    { label: t('Output'), type: 'output' },
-  ]
+  const primaryPriceTypes: { label: string; type: PriceType }[] = isCharacterBased
+    ? [{ label: t('Input'), type: 'input' }]
+    : [
+        { label: t('Input'), type: 'input' },
+        { label: t('Output'), type: 'output' },
+      ]
   const secondaryPriceTypes: {
     label: string
     type: PriceType
@@ -725,21 +728,21 @@ function PriceSection(props: {
     )
   }
 
-  const secondaryItems = secondaryPriceTypes.filter((p) => p.available)
+  const secondaryItems = isCharacterBased ? [] : secondaryPriceTypes.filter((p) => p.available)
   const renderPrice = (type: PriceType) => (
     <>
       {formatGroupPrice(
         props.model,
         baseGroupKey,
         type,
-        props.tokenUnit,
+        isCharacterBased ? 'K' : props.tokenUnit,
         props.showRechargePrice,
         props.priceRate,
         props.usdExchangeRate,
         baseGroupRatioMap
       )}
       <span className='text-muted-foreground/40 ml-1 text-xs font-normal'>
-        / {tokenUnitLabel}
+        / {isCharacterBased ? t('1,000 input characters', { defaultValue: '1,000 输入字符' }) : tokenUnitLabel}
       </span>
     </>
   )
@@ -747,7 +750,7 @@ function PriceSection(props: {
   return (
     <section>
       <SectionTitle>{t('Base Price')}</SectionTitle>
-      <div className='grid grid-cols-2 gap-2'>
+      <div className={isCharacterBased ? 'grid gap-2' : 'grid grid-cols-2 gap-2'}>
         {primaryPriceTypes.map((item) => (
           <div key={item.type} className='bg-muted/20 rounded-lg border p-3'>
             <div className='text-muted-foreground text-xs'>{item.label}</div>
@@ -757,6 +760,11 @@ function PriceSection(props: {
           </div>
         ))}
       </div>
+      {isCharacterBased && (
+        <p className='text-muted-foreground mt-2 text-xs'>
+          {t('Output audio is not charged separately.', { defaultValue: '输出音频不另计费。' })}
+        </p>
+      )}
       {secondaryItems.length > 0 && (
         <div className='bg-muted/20 mt-3 rounded-lg border px-3 py-2.5'>
           <div className='space-y-1.5'>
@@ -868,6 +876,7 @@ function GroupPricingSection(props: {
   )
 
   const isTokenBased = isTokenBasedModel(props.model)
+  const isCharacterBased = isCharacterBasedModel(props.model)
   const tokenUnitLabel = props.tokenUnit === 'K' ? '1K' : '1M'
 
   const extraPriceTypes = useMemo(() => {
@@ -1026,7 +1035,7 @@ function GroupPricingSection(props: {
       props.model,
       group,
       type,
-      props.tokenUnit,
+      isCharacterBased ? 'K' : props.tokenUnit,
       showRechargePrice,
       props.priceRate,
       props.usdExchangeRate,
@@ -1076,14 +1085,14 @@ function GroupPricingSection(props: {
                   cellClassName: 'py-2.5 text-right font-mono',
                   cell: (group: string) => renderGroupPrice(group, 'input'),
                 },
-                {
+                ...(!isCharacterBased ? [{
                   id: 'output',
                   header: t('Output'),
                   className: `${thClass} text-right`,
                   cellClassName: 'py-2.5 text-right font-mono',
                   cell: (group: string) => renderGroupPrice(group, 'output'),
-                },
-                ...extraPriceTypes.map((ep) => ({
+                }] : []),
+                ...(isCharacterBased ? [] : extraPriceTypes).map((ep) => ({
                   id: ep.type,
                   header: ep.label,
                   className: `${thClass} text-right`,
@@ -1105,7 +1114,9 @@ function GroupPricingSection(props: {
       <div className='-mx-4 sm:mx-0'>
         {isTokenBased && (
           <p className='text-muted-foreground/40 mt-1.5 px-4 text-[10px] sm:px-0'>
-            {t('Prices shown per')} {tokenUnitLabel} tokens
+            {isCharacterBased
+              ? t('Per 1,000 input characters; output audio is not charged separately.', { defaultValue: '每 1,000 输入字符；输出音频不另计费。' })
+              : `${t('Prices shown per')} ${tokenUnitLabel} tokens`}
           </p>
         )}
       </div>

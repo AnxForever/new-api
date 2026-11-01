@@ -115,7 +115,10 @@ var TelegramBotName = ""
 var QuotaForNewUser = 20000
 var QuotaForInviter = 50000
 var QuotaForInvitee = 10000
-var MaxInviteCountPerUser = 10
+
+// MaxInviteCountPerUser limits lifetime rewarded referrals, not account creation.
+const MaxInviteCountPerUser = 10
+
 var ChannelDisableThreshold = 5.0
 var AutomaticDisableChannelEnabled = false
 var AutomaticEnableChannelEnabled = false

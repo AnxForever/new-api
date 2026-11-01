@@ -107,3 +107,7 @@ export function replaceModelInPath(path: string, modelName: string): string {
 export function isTokenBasedModel(model: PricingModel): boolean {
   return model.quota_type === QUOTA_TYPE_VALUES.TOKEN
 }
+
+export function isCharacterBasedModel(model: PricingModel): boolean {
+  return isTokenBasedModel(model) && /^(eleven[-_]|tts-1(?:-hd)?$|gpt-4o-mini-tts$)/i.test(model.model_name)
+}

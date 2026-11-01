@@ -36,7 +36,9 @@ export function SignIn() {
             </span>
           </span>
           <span className='text-muted font-mono text-[10px] tracking-[0.18em] uppercase'>
-            {authMode === 'login' ? t('Secure access') : t('Invite only')}
+            {authMode === 'login'
+              ? t('Secure access')
+              : status?.register_invitation_code_enabled ? t('Invite only') : t('Sign up')}
           </span>
         </div>
 
@@ -80,7 +82,9 @@ export function SignIn() {
         <p className='text-muted max-w-sm text-sm leading-relaxed'>
           {authMode === 'login'
             ? t('Sign in to your account to continue')
-            : t('Register with your invitation code to get started')}
+            : status?.register_invitation_code_enabled
+              ? t('Register with your invitation code to get started')
+              : '使用 QQ 邮箱验证后即可注册，无需邀请码。'}
         </p>
       </div>
 
