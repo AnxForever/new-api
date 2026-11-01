@@ -277,16 +277,16 @@ Key 创建页也只会显示这一个分组。
 
 | 项 | 值 |
 |---|---|
-| 计费倍率 | v4 / v3 / multilingual / storytel：15.753425；turbo / flash / conversational：7.876712 |
-| 折合人民币 | ¥230 / 百万字符（标准），¥115 / 百万字符（Turbo/Flash），分组倍率 1 |
-| 显示货币 | `QuotaDisplayType=CNY`、`DisplayInCurrencyEnabled=true` |
-| 注册赠送 | `QuotaForNewUser=57500`；500000 配额 = $1，故 57500 ≈ **¥0.84 面值**，真实成本约 ¥0.50 |
-| 赠送可合成 | v4 约 3,650 字符（≈3.6 分钟音频）；turbo 约 7,300 字符（≈7.3 分钟） |
+| 计费倍率 | v4 / v3 / multilingual / storytel：120.45；turbo / flash / conversational：60.225（`USDExchangeRate=1`） |
+| 折合人民币 | ¥240.9 / 百万字符（标准），¥120.45 / 百万字符（Turbo/Flash），均为官方价 2 折 |
+| 显示货币 | `QuotaDisplayType=CNY`、`USDExchangeRate=1`、`Price=1`：**充值 ¥1 = 余额 ¥1 = 500,000 配额** |
+| 注册赠送 | `QuotaForNewUser=439642` ≈ **¥0.879 面值**，真实成本约 ¥0.50 |
+| 赠送可合成 | v4 约 3,650 字符（≈13 分钟音频）；turbo 约 7,300 字符（≈26 分钟） |
 | 注册方式 | QQ 邮箱 + 邮箱验证码；`EmailVerificationEnabled=true`、`EmailDomainRestrictionEnabled=true`、`EmailDomainWhitelist=["qq.com"]` |
 | 邀请码 | `RegisterInvitationCodeEnabled=false`（开放 QQ 邮箱注册，可随时再开） |
 
-按金额设赠送额度：`配额 = 人民币金额 ÷ 7.3 × 500000`。例如 ¥0.5 → 34247、¥1 → 68493、¥2 → 136986。
-当前 57500 是为了在新倍率下仍送约 3,650 个 v4 字符。
+按金额设赠送额度：`配额 = 人民币金额 × 500000`。例如 ¥0.5 → 250000、¥1 → 500000、¥2 → 1000000。
+当前 439642 是为了送约 3,650 个 v4 字符。
 后台路径：系统设置 → 运营设置 → 新用户注册赠送额度。
 
 模型库已写入 10 个 TTS 模型的描述、标签与启用状态（模型管理 → 模型），描述里带每百万字符价格。
@@ -302,18 +302,18 @@ Key 创建页也只会显示这一个分组。
 | Business | $990 | 6M | 165.0 |
 
 官方 Turbo/Flash 按 0.5 credit/字符计，折合约 $82.5–91/百万字符。
-本站 v4 档 $31.5、Turbo 档 $15.75（按 7.3 汇率），分别约为官方的 **1/5.2** 与 **1/10.5**。
+本站按官方价 **2 折**：v4 ¥240.9/百万字符（$33.0），Turbo ¥120.45/百万字符（$16.5）。
 首月促销价（Starter $1/30k、Creator $11/121k）属于短期价，不参与常态对比。
 
-### 真实上游成本与 40% 毛利定价
+### 真实上游成本与 2 折定价
 
 上游按积分进货：一张 **$5.68 / 300,000 积分**的兑换码，折合 **$18.93 / 百万积分**。
 v4 实测 1 积分/字符，Turbo 0.5 积分/字符，因此成本：
 
 | 档位 | 成本 / 百万字符 | 售价 | 毛利 | 毛利率 |
 |---|---|---|---|---|
-| v4 | $18.93 ≈ ¥138.2 | ¥230 | ¥91.8 | 40% |
-| Turbo | $9.47 ≈ ¥69.1 | ¥115 | ¥45.9 | 40% |
+| v4 | $18.93 ≈ ¥138.2 | ¥240.9 | ¥102.7 | 42.6% |
+| Turbo | $9.47 ≈ ¥69.1 | ¥120.45 | ¥51.35 | 42.6% |
 
 注意：若折扣码断供、只能按官网 ₫399,000 / 300,000 积分（≈$51/百万积分）进货，
 v4 成本会升到 ¥372 / 百万字符，现价将无法覆盖，需要同步涨价。
@@ -510,9 +510,9 @@ systemctl list-timers anx-monitor.timer
 复用旧商城 GATEWAYB 的商户号接入 New API 内置易支付（`submit.php`）：
 
 - `PayAddress` = GATEWAYB 网关根地址，`EpayId` / `EpayKey` = 同一套 PID / 密钥
-- `PayMethods` = 支付宝；`Price=7.3`、`MinTopUp=1`、`CustomCallbackAddress=https://anxforever.shop`
+- `PayMethods` = 支付宝；`Price=1`、`USDExchangeRate=1`、`MinTopUp=1`、`CustomCallbackAddress=https://anxforever.shop`
 - 合规确认标记 `payment_setting.compliance_*` 直接写入数据库（该接口只允许面板会话，不允许 access token）
-- 金额语义：请求 amount 为美元，支付 ¥ = amount × 7.3，入账配额 = amount × 500000
+- 金额语义：请求 amount 即人民币金额；支付 ¥ = amount，入账余额 = amount × 500000 配额 = ¥amount
 
 实测：下单后网关 302 跳转 `https://api.z-pay.cn/pay.html` 收银台；伪造签名回调返回 `fail`，
 合法签名回调返回 `success` 并加 500,000 配额，重复回调不重复加账。测试订单与配额已回滚。
