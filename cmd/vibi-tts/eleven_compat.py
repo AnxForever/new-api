@@ -10,6 +10,7 @@ only.
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import logging
 import os
@@ -155,7 +156,22 @@ class Handler(BaseHTTPRequestHandler):
             self.fail(400, "text is required")
             return
         model = MODEL_MAP.get(str(request.get("model_id") or "").strip(), DEFAULT_MODEL)
-        payload = json.dumps({"model": model, "input": text, "voice": voice_id}).encode()
+        translated = {"model": model, "input": text, "voice": voice_id}
+        settings = request.get("voice_settings") if isinstance(request.get("voice_settings"), dict) else None
+        language = str(request.get("language_code") or "").strip()
+        extra = {}
+        if settings:
+            translated["voice_settings"] = settings
+            extra["settings"] = settings
+        if language:
+            translated["language_code"] = language
+            extra["language"] = language
+        if extra:
+            blob = base64.urlsafe_b64encode(
+                json.dumps(extra, separators=(",", ":"), ensure_ascii=False).encode()
+            ).decode().rstrip("=")
+            translated["voice"] = f"{voice_id}~s~{blob}"
+        payload = json.dumps(translated).encode()
 
         relay = self.newapi.rstrip("/") + "/v1/audio/speech"
         req = urllib.request.Request(
@@ -175,7 +191,8 @@ class Handler(BaseHTTPRequestHandler):
                 detail = json.loads(body).get("error", {}).get("message") or body.decode("utf-8", "replace")
             except ValueError:
                 detail = body.decode("utf-8", "replace")
-            self.fail(502, detail[:300], "upstream_error")
+            status = 400 if exc.code in (400, 422) else 429 if exc.code == 429 else 502
+            self.fail(status, detail[:300], "invalid_request" if status == 400 else "upstream_error")
             return
         except (urllib.error.URLError, socket.timeout) as exc:
             self.fail(504, str(exc), "timeout")

@@ -446,3 +446,28 @@ nginx 用 `alias` 直接出 `audio/mpeg`；**不要在该 location 里用 `try_f
 跨境链路上近 2MB 是“跳转慢”的主因，不是服务端处理慢。已做：`/static/` 改为
 `Cache-Control: public, max-age=2592000, immutable`，二次访问走本地缓存；gzip 正常（`index.js` 5.15MB → 1.47MB）。
 当前 nginx 1.18 没有 brotli 模块、apt 也没有 `libnginx-mod-brotli`，进一步只能靠 CDN 或前端拆包。
+
+## 音色参数 voice_settings（2026-11-01）
+
+ElevenLabs 客户端可以按官方文档传 `voice_settings`，现已透传到上游：
+
+| 字段 | 范围 | 说明 |
+|---|---|---|
+| `stability` | 0–1 | 稳定性 |
+| `similarity_boost` | 0–1 | 相似度 |
+| `style` | 0–1 | 风格强度（部分模型支持） |
+| `use_speaker_boost` | bool | 音色增强 |
+| `speed` | 0.7–1.2 | 语速，超范围返回 400 |
+
+实现要点：
+
+- **New API 会丢弃非 OpenAI 字段**，所以兼容层把 `voice_settings` 和 `language_code`
+  编码成 base64url 附加在 `voice` 参数后（`<voice_id>~s~<blob>`），适配器解码后还原；
+  上游真正请求用的是清理后的音色 ID。
+- 缓存键包含音色、语言、文本和**完整 settings JSON**，不同参数不会命中同一份音频。
+- OpenAI 路径的顶层 `speed`（0.25–4）会被夹到 0.7–1.2 后同样生效。
+- `language_code` 现在按请求生效，不再固定 `zh`；不传才回退默认值。
+
+实测（17 字中文、eleven_v4）：`speed=0.7` → 5.33 秒 / 128,566 字节；
+`speed=1.0` → 3.63 秒 / 58,141 字节；`speed=1.5` → 400
+`speed must be between 0.7 and 1.2`。

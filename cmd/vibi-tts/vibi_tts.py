@@ -13,6 +13,7 @@ plain python3 install.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import logging
@@ -91,6 +92,62 @@ USER_AGENT = (
 )
 MAX_BODY = 1 << 20
 MAX_AUDIO = 32 << 20
+
+
+VOICE_BLOB_SEP = "~s~"
+
+
+def split_voice_param(raw: str) -> tuple[str, dict]:
+    """New API drops unknown body fields, so settings ride inside `voice`."""
+    if VOICE_BLOB_SEP not in raw:
+        return raw, {}
+    token, blob = raw.split(VOICE_BLOB_SEP, 1)
+    if not token or len(blob) > 1024:
+        raise ValueError("invalid voice settings blob")
+    try:
+        padded = blob + "=" * (-len(blob) % 4)
+        data = json.loads(base64.urlsafe_b64decode(padded.encode()))
+    except (ValueError, TypeError):
+        raise ValueError("invalid voice settings blob")
+    if not isinstance(data, dict):
+        raise ValueError("invalid voice settings blob")
+    return token, data
+
+
+def normalize_voice_settings(raw) -> dict:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError("voice_settings must be an object")
+    out = {}
+    for key in ("stability", "similarity_boost", "style"):
+        if key in raw:
+            try:
+                value = float(raw[key])
+            except (TypeError, ValueError):
+                raise ValueError(f"{key} must be a number")
+            if not 0.0 <= value <= 1.0:
+                raise ValueError(f"{key} must be between 0 and 1")
+            out[key] = round(value, 3)
+    if "use_speaker_boost" in raw:
+        out["use_speaker_boost"] = bool(raw["use_speaker_boost"])
+    if raw.get("speed") is not None:
+        try:
+            speed = float(raw["speed"])
+        except (TypeError, ValueError):
+            raise ValueError("speed must be a number")
+        if not 0.7 <= speed <= 1.2:
+            raise ValueError("speed must be between 0.7 and 1.2")
+        out["speed"] = round(speed, 3)
+    return out
+
+
+def clamp_speed(raw) -> float:
+    try:
+        speed = float(raw)
+    except (TypeError, ValueError):
+        raise ValueError("speed must be a number")
+    return round(min(1.2, max(0.7, speed)), 3)
 
 
 class TaskFailed(Exception):
@@ -235,19 +292,17 @@ class Client:
         except (urllib.error.URLError, socket.timeout) as exc:
             raise RuntimeError(str(exc)) from exc
 
-    def submit(self, target: Upstream, model: str, voice: str, text: str) -> str:
+    def submit(self, target: Upstream, model: str, voice: str, text: str, settings: dict | None = None, language: str | None = None) -> str:
         url = f"{target.base_url}/v1/text-to-speech/{urllib.parse.quote(voice)}"
-        status, payload = self.request(
-            "POST",
-            url,
-            target.api_key,
-            {
-                "text": text,
-                "model_id": model,
-                "provider": "elevenlabs",
-                "language_code": self.cfg.language,
-            },
-        )
+        body = {
+            "text": text,
+            "model_id": model,
+            "provider": "elevenlabs",
+            "language_code": language or self.cfg.language,
+        }
+        if settings:
+            body["voice_settings"] = settings
+        status, payload = self.request("POST", url, target.api_key, body)
         if status != 202:
             raise RuntimeError(f"status {status}: {trim(payload)}")
         task_id = json.loads(payload or b"{}").get("id")
@@ -355,20 +410,24 @@ class Server:
             self.health_at = time.time()
             return self.health_ok, self.health_detail
 
-    def submit_with_failover(self, model: str, voice: str, text: str) -> tuple[str, Upstream]:
+    def submit_with_failover(self, model: str, voice: str, text: str, settings: dict | None = None, language: str | None = None) -> tuple[str, Upstream]:
         try:
-            return self.client.submit(self.cfg.primary, model, voice, text), self.cfg.primary
+            return self.client.submit(self.cfg.primary, model, voice, text, settings, language), self.cfg.primary
         except (RuntimeError, ValueError) as exc:
             if not self.cfg.fallback.configured:
                 raise
             LOG.warning("primary submit failed (%s), trying fallback", exc)
-            return self.client.submit(self.cfg.fallback, model, voice, text), self.cfg.fallback
+            return self.client.submit(self.cfg.fallback, model, voice, text, settings, language), self.cfg.fallback
 
     # ---- request path ----------------------------------------------------
-    def synthesize(self, model_alias: str, voice: str, text: str) -> tuple[bytes, str]:
+    def synthesize(self, model_alias: str, voice: str, text: str, settings: dict | None = None, language: str | None = None) -> tuple[bytes, str]:
         model = MODEL_ALIASES[model_alias.lower().strip()]
+        settings = settings or {}
+        lang = language or self.cfg.language
         key = hashlib.sha256(
-            "\x00".join([model, voice, self.cfg.language, text]).encode()
+            "\x00".join(
+                [model, voice, lang, text, json.dumps(settings, sort_keys=True, separators=(",", ":"))]
+            ).encode()
         ).hexdigest()
 
         cached = self.cache_get(key)
@@ -381,7 +440,7 @@ class Server:
             cached = self.cache_get(key)  # another request may have filled it
             if cached:
                 return cached, "cache"
-            task_id, target = self.submit_with_failover(model, voice, text)
+            task_id, target = self.submit_with_failover(model, voice, text, settings, language)
             audio_url, credits = self.client.poll(target, task_id)
             data = self.client.audio(audio_url)
             self.cache_put(key, data)
@@ -468,11 +527,26 @@ class Handler(BaseHTTPRequestHandler):
         if len(text) > MODEL_LIMITS.get(model, 10000):
             self.send_error_json(400, f"input exceeds {MODEL_LIMITS[model]} characters for {model}")
             return
-        voice = self.app.cfg.resolve_voice(str(req.get("voice") or ""))
+        raw_voice = str(req.get("voice") or "")
+        try:
+            voice_token, embedded = split_voice_param(raw_voice)
+            settings = normalize_voice_settings(embedded.get("settings"))
+            explicit = normalize_voice_settings(req.get("voice_settings"))
+            settings.update(explicit)
+            if req.get("speed") is not None:
+                settings["speed"] = clamp_speed(req.get("speed"))
+            language = str(embedded.get("language") or req.get("language_code") or "").strip()
+            if language and not re.fullmatch(r"[A-Za-z][A-Za-z-]{1,9}", language):
+                raise ValueError("invalid language_code")
+        except ValueError as exc:
+            self.send_error_json(400, str(exc))
+            return
+        voice = self.app.cfg.resolve_voice(voice_token)
 
         started = time.time()
         try:
-            audio, source = self.app.synthesize(alias, voice, text)
+            audio, source = self.app.synthesize(alias, voice, text, settings, language or None)
+
         except Busy as exc:
             self.send_error_json(429, str(exc))
             return
@@ -490,8 +564,10 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         LOG.info(
-            "speech ok model=%s chars=%d bytes=%d source=%s ms=%d",
-            model, len(text), len(audio), source, int((time.time() - started) * 1000),
+            "speech ok model=%s chars=%d bytes=%d source=%s settings=%s ms=%d",
+            model, len(text), len(audio), source,
+            json.dumps(settings, sort_keys=True) if settings else "-",
+            int((time.time() - started) * 1000),
         )
         self.send_response(200)
         self.send_header("Content-Type", "audio/mpeg")
