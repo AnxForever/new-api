@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { DEFAULT_CONFIG, DEFAULT_PARAMETER_ENABLED } from '../../constants'
 import type { Message, ParameterEnabled, PlaygroundConfig } from '../../types'
+import { isAudioModelName } from '../options/playground-option-utils'
 import {
   loadConfig,
   loadMessages,
@@ -29,7 +30,14 @@ export type MessageStateUpdater =
   | ((previousMessages: Message[]) => Message[])
 
 export function getInitialPlaygroundConfig(): PlaygroundConfig {
-  return { ...DEFAULT_CONFIG, ...loadConfig() }
+  const config = { ...DEFAULT_CONFIG, ...loadConfig() }
+  // A speech model stored as the chat model (e.g. from before the chat picker
+  // started hiding TTS models) would fail every chat request. Drop it so the
+  // picker falls back to the first real chat model once the list loads.
+  if (isAudioModelName(config.model)) {
+    config.model = ''
+  }
+  return config
 }
 
 export function getInitialParameterEnabled(): ParameterEnabled {

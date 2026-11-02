@@ -172,8 +172,28 @@ func (c ChannelInfo) Value() (driver.Value, error) {
 }
 
 // Scan implements sql.Scanner interface
+//
+// SQLite returns TEXT columns as string and BLOB columns as []byte, so a
+// ChannelInfo stored by different write paths can arrive as either type.
+// Accepting only []byte made every row written as TEXT fail with
+// "unexpected end of JSON input" (and aborted GetChannel for those channels).
 func (c *ChannelInfo) Scan(value interface{}) error {
-	bytesValue, _ := value.([]byte)
+	var bytesValue []byte
+	switch v := value.(type) {
+	case nil:
+		*c = ChannelInfo{}
+		return nil
+	case []byte:
+		bytesValue = v
+	case string:
+		bytesValue = []byte(v)
+	default:
+		return fmt.Errorf("unsupported channel_info value type %T", value)
+	}
+	if len(bytesValue) == 0 {
+		*c = ChannelInfo{}
+		return nil
+	}
 	return common.Unmarshal(bytesValue, c)
 }
 

@@ -215,6 +215,62 @@ func TestGetUserModelsFiltersByRequestedGroup(t *testing.T) {
 	require.Empty(t, decodeUserModelsResponse(t, vipRecorder))
 }
 
+func TestGetUserModelsExcludesAudioModelsForChatPurpose(t *testing.T) {
+	db := setupModelListControllerTestDB(t)
+	require.NoError(t, db.Create(&model.User{
+		Id:       1004,
+		Username: "playground-tts-user",
+		Password: "password",
+		Group:    "default",
+		Status:   common.UserStatusEnabled,
+	}).Error)
+	require.NoError(t, db.Create(&[]model.Ability{
+		{Group: "default", Model: "zz-chat-model", ChannelId: 1, Enabled: true},
+		{Group: "default", Model: "eleven-v3", ChannelId: 2, Enabled: true},
+		{Group: "default", Model: "tts-1", ChannelId: 2, Enabled: true},
+	}).Error)
+	require.NoError(t, db.Create(&[]model.Model{
+		{ModelName: "zz-chat-model", Tags: "聊天"},
+		{ModelName: "eleven-v3", Tags: "语音,TTS"},
+		{ModelName: "tts-1", Tags: "语音,TTS"},
+	}).Error)
+
+	chatRecorder := httptest.NewRecorder()
+	chatContext, _ := gin.CreateTestContext(chatRecorder)
+	chatContext.Request = httptest.NewRequest(http.MethodGet, "/api/user/models?group=default&purpose=chat", nil)
+	chatContext.Set("id", 1004)
+
+	GetUserModels(chatContext)
+
+	require.ElementsMatch(t, []string{"zz-chat-model"}, decodeUserModelsResponse(t, chatRecorder))
+
+	// The voice picker only offers speech models.
+	audioRecorder := httptest.NewRecorder()
+	audioContext, _ := gin.CreateTestContext(audioRecorder)
+	audioContext.Request = httptest.NewRequest(http.MethodGet, "/api/user/models?group=default&purpose=audio", nil)
+	audioContext.Set("id", 1004)
+
+	GetUserModels(audioContext)
+
+	require.ElementsMatch(t,
+		[]string{"eleven-v3", "tts-1"},
+		decodeUserModelsResponse(t, audioRecorder),
+	)
+
+	// Without purpose=chat, audio models remain visible for audio API callers.
+	allRecorder := httptest.NewRecorder()
+	allContext, _ := gin.CreateTestContext(allRecorder)
+	allContext.Request = httptest.NewRequest(http.MethodGet, "/api/user/models?group=default", nil)
+	allContext.Set("id", 1004)
+
+	GetUserModels(allContext)
+
+	require.ElementsMatch(t,
+		[]string{"zz-chat-model", "eleven-v3", "tts-1"},
+		decodeUserModelsResponse(t, allRecorder),
+	)
+}
+
 func TestGetUserModelsExpandsAutoGroupsInConfiguredOrder(t *testing.T) {
 	originalAutoGroups := setting.AutoGroups2JsonString()
 	originalUsableGroups := setting.UserUsableGroups2JSONString()

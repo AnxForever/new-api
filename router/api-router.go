@@ -89,6 +89,14 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.GET("/self/groups", controller.GetUserGroups)
 				selfRoute.GET("/self", controller.GetSelf)
 				selfRoute.GET("/models", controller.GetUserModels)
+				// Voice-cloning management for the playground. Listing and
+				// cloning require a real user session; the adapter keeps the
+				// upstream key.
+				selfRoute.GET("/voices", controller.GetUserVoices)
+				selfRoute.GET("/voices/library", controller.GetUserVoiceLibrary)
+				selfRoute.POST("/voices/clone", middleware.UserCriticalRateLimit("voice-clone"), controller.CloneUserVoice)
+				selfRoute.DELETE("/voices/:id", controller.DeleteUserVoice)
+				selfRoute.POST("/voices/:id/retry", controller.RetryUserVoice)
 				selfRoute.PUT("/self", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.UpdateSelf)
 				selfRoute.DELETE("/self", controller.DeleteSelf)
 				selfRoute.GET("/token", middleware.CriticalRateLimit(), middleware.UserCriticalRateLimit("access-token"), middleware.DisableCache(), controller.GenerateAccessToken)

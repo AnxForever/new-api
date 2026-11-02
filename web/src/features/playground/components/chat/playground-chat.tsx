@@ -52,6 +52,8 @@ interface PlaygroundChatProps {
   onRegenerateMessage?: (message: MessageType) => void
   onEditMessage?: (message: MessageType) => void
   onDeleteMessage?: (message: MessageType) => void
+  onSpeakMessage?: (content: string, key: string) => void
+  speakingKey?: string | null
   onSelectPrompt?: (prompt: string) => void
   isGenerating?: boolean
   isLoadingMessages?: boolean
@@ -68,6 +70,8 @@ export function PlaygroundChat({
   onRegenerateMessage,
   onEditMessage,
   onDeleteMessage,
+  onSpeakMessage,
+  speakingKey = null,
   onSelectPrompt,
   isGenerating = false,
   isLoadingMessages = false,
@@ -155,6 +159,12 @@ export function PlaygroundChat({
                   onToggleSource={handleToggleMessageSource}
                   onEdit={onEditMessage}
                   onDelete={onDeleteMessage}
+                  onSpeak={
+                    onSpeakMessage
+                      ? () => onSpeakMessage(content, message.key)
+                      : undefined
+                  }
+                  isSpeaking={speakingKey === message.key}
                   isSourceVisible={isSourceVisible}
                   isGenerating={isGenerating}
                   alwaysVisible={alwaysShowActions}

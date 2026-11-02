@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import re
+import socket
 import threading
 import time
 import urllib.error
@@ -82,7 +83,79 @@ VOICE_PRESETS = {
     "asmr": {"id": "Z5oklYidFFuqcVQNGzYK", "name": "ASMR · 耳语男声", "gender": "male"},
     "anime": {"id": "BT0SH7Hb8NRPpT5xbCgg", "name": "Lulu · 活泼动漫", "gender": "female"},
 }
-VOICE_ID_RE = re.compile(r"^[A-Za-z0-9]{12,}$")
+# ElevenLabs voice ids are short alphanumeric strings; MiniMax clones are
+# UUIDs, so hyphens have to be accepted here or a cloned voice silently falls
+# back to the default one.
+VOICE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{7,63}$")
+CLONE_ID_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I
+)
+
+# Cloned voices live in the upstream's MiniMax provider, which needs its own
+# model id and provider flag; the ElevenLabs model aliases do not apply.
+MINIMAX_PROVIDER = "minimax"
+MINIMAX_MODEL = "speech-2.8-hd"
+# MiniMax rejects the ElevenLabs tuning keys but supports these instead.
+MINIMAX_SETTINGS = ("speed", "pitch", "vol")
+
+# Upstream returns language names (the web UI's language tags) rather than
+# codes. MiniMax accepts short codes, so translate the common ones and fall
+# back to the adapter-wide default when the tag is unknown.
+LANGUAGE_CODES = {
+    "english": "en",
+    "american english": "en",
+    "british english": "en",
+    "chinese": "zh",
+    "chinese (mandarin)": "zh",
+    "mandarin": "zh",
+    "cantonese": "yue",
+    "japanese": "ja",
+    "korean": "ko",
+    "vietnamese": "vi",
+    "thai": "th",
+    "indonesian": "id",
+    "malay": "ms",
+    "filipino": "fil",
+    "spanish": "es",
+    "french": "fr",
+    "german": "de",
+    "italian": "it",
+    "portuguese": "pt",
+    "russian": "ru",
+    "ukrainian": "uk",
+    "polish": "pl",
+    "dutch": "nl",
+    "turkish": "tr",
+    "arabic": "ar",
+    "persian": "fa",
+    "hebrew": "he",
+    "hindi": "hi",
+    "tamil": "ta",
+    "urdu": "ur",
+    "greek": "el",
+    "czech": "cs",
+    "slovak": "sk",
+    "slovenian": "sl",
+    "croatian": "hr",
+    "bulgarian": "bg",
+    "romanian": "ro",
+    "hungarian": "hu",
+    "swedish": "sv",
+    "danish": "da",
+    "finnish": "fi",
+    "norwegian": "no",
+}
+
+
+def language_code_for(tag: str, default: str) -> str:
+    name = (tag or "").strip().lower()
+    if not name:
+        return default
+    code = LANGUAGE_CODES.get(name)
+    if code:
+        return code
+    first = name.split(" (", 1)[0].strip()
+    return LANGUAGE_CODES.get(first, default)
 
 
 
@@ -92,6 +165,20 @@ USER_AGENT = (
 )
 MAX_BODY = 1 << 20
 MAX_AUDIO = 32 << 20
+MAX_VOICE_UPLOAD = 32 << 20
+# The cloned-voice list is optional decoration for the catalog; never let a
+# slow upstream (or the egress proxy) hold /v1/voices past this deadline.
+VOICE_LIST_TIMEOUT = 8
+# Browsing the ElevenLabs libraries is optional as well: the shared catalog can
+# take 10s+ through the egress proxy, so allow a longer deadline and keep
+# results for an hour. The studio reuses these lists across sessions.
+LIBRARY_TIMEOUT = 25
+LIBRARY_CACHE_TTL = 3600
+LIBRARY_CACHE_MAX = 64
+LIBRARY_SOURCES = {
+    "default": "/v1/default-voices",
+    "shared": "/v1/shared-voices",
+}
 
 
 VOICE_BLOB_SEP = "~s~"
@@ -139,6 +226,24 @@ def normalize_voice_settings(raw) -> dict:
         if not 0.7 <= speed <= 1.2:
             raise ValueError("speed must be between 0.7 and 1.2")
         out["speed"] = round(speed, 3)
+    # MiniMax/CapCut accept pitch and volume; ElevenLabs ignores them, so they
+    # are validated here and only forwarded for the MiniMax provider.
+    if raw.get("pitch") is not None:
+        try:
+            pitch = int(raw["pitch"])
+        except (TypeError, ValueError):
+            raise ValueError("pitch must be an integer")
+        if not -12 <= pitch <= 12:
+            raise ValueError("pitch must be between -12 and 12")
+        out["pitch"] = pitch
+    if raw.get("vol") is not None:
+        try:
+            vol = float(raw["vol"])
+        except (TypeError, ValueError):
+            raise ValueError("vol must be a number")
+        if not 0.01 <= vol <= 10.0:
+            raise ValueError("vol must be between 0.01 and 10")
+        out["vol"] = round(vol, 3)
     return out
 
 
@@ -223,6 +328,7 @@ class Config:
                         self.voice_map[str(alias).lower()] = entry
                 LOG.info("loaded %d extra voice aliases from %s", len(extra), map_path)
         self.language = env("VIBI_LANGUAGE_CODE", "zh")
+        self.minimax_model = env("VIBI_MINIMAX_MODEL", MINIMAX_MODEL)
         self.cache_dir = Path(env("VIBI_CACHE_DIR", "cache"))
         self.cache_ttl = env_seconds("VIBI_CACHE_TTL", 168 * 3600)
         self.max_in_flight = env_int("VIBI_MAX_IN_FLIGHT", 4)
@@ -276,32 +382,60 @@ class Client:
         self.opener = urllib.request.build_opener(*handlers)
         self.cfg = cfg
 
-    def request(self, method: str, url: str, api_key: str, body: dict | None = None) -> tuple[int, bytes]:
+    def request(self, method: str, url: str, api_key: str, body: dict | None = None,
+                timeout: float | None = None) -> tuple[int, bytes]:
         data = json.dumps(body).encode() if body is not None else None
-        req = urllib.request.Request(url, data=data, method=method)
+        return self.raw(
+            method, url, api_key, data,
+            "application/json" if data is not None else None,
+            timeout,
+        )
+
+    def raw(
+        self,
+        method: str,
+        url: str,
+        api_key: str,
+        body: bytes | None = None,
+        content_type: str | None = None,
+        timeout: float | None = None,
+    ) -> tuple[int, bytes]:
+        req = urllib.request.Request(url, data=body, method=method)
         req.add_header("xi-api-key", api_key)
         req.add_header("Accept", "application/json")
         req.add_header("User-Agent", USER_AGENT)
-        if data is not None:
-            req.add_header("Content-Type", "application/json")
+        if body is not None and content_type:
+            req.add_header("Content-Type", content_type)
         try:
-            with self.opener.open(req, timeout=self.cfg.request_timeout) as resp:
+            with self.opener.open(req, timeout=timeout or self.cfg.request_timeout) as resp:
                 return resp.status, resp.read(MAX_BODY)
         except urllib.error.HTTPError as exc:
             return exc.code, exc.read(MAX_BODY)
         except (urllib.error.URLError, socket.timeout) as exc:
             raise RuntimeError(str(exc)) from exc
 
-    def submit(self, target: Upstream, model: str, voice: str, text: str, settings: dict | None = None, language: str | None = None) -> str:
+    def submit(self, target: Upstream, provider: str, model: str, voice: str, text: str, settings: dict | None = None, language: str | None = None) -> str:
         url = f"{target.base_url}/v1/text-to-speech/{urllib.parse.quote(voice)}"
         body = {
             "text": text,
             "model_id": model,
-            "provider": "elevenlabs",
+            "provider": provider,
             "language_code": language or self.cfg.language,
         }
+        # voice_settings are an ElevenLabs concept; MiniMax uses speed/pitch/vol
+        # and rejects the ElevenLabs keys, so only forward what each provider
+        # understands.
         if settings:
-            body["voice_settings"] = settings
+            if provider == "elevenlabs":
+                body["voice_settings"] = settings
+            else:
+                tuning = {
+                    key: settings[key]
+                    for key in MINIMAX_SETTINGS
+                    if key in settings
+                }
+                if tuning:
+                    body["voice_settings"] = tuning
         status, payload = self.request("POST", url, target.api_key, body)
         if status != 202:
             raise RuntimeError(f"status {status}: {trim(payload)}")
@@ -368,6 +502,12 @@ class Server:
         self.health_at = 0.0
         self.health_ok = False
         self.health_detail = ""
+        self.voice_lock = threading.Lock()
+        self.voice_at = 0.0
+        self.voice_cache: list[dict] = []
+        self.voice_error = ""
+        self.library_lock = threading.Lock()
+        self.library_cache: dict[str, tuple[float, dict]] = {}
         cfg.cache_dir.mkdir(parents=True, exist_ok=True)
 
     # ---- cache -----------------------------------------------------------
@@ -410,23 +550,239 @@ class Server:
             self.health_at = time.time()
             return self.health_ok, self.health_detail
 
-    def submit_with_failover(self, model: str, voice: str, text: str, settings: dict | None = None, language: str | None = None) -> tuple[str, Upstream]:
+    # ---- cloned voices ---------------------------------------------------
+    def cloned_voices(self, force: bool = False) -> tuple[list[dict], str]:
+        """Return the account's cloned MiniMax voices, cached briefly.
+
+        The list changes while a clone is processing, so it is cached for a
+        short window rather than indefinitely.
+        """
+        with self.voice_lock:
+            if not force and time.time() - self.voice_at < 15:
+                return self.voice_cache, self.voice_error
+
+        target = self.cfg.primary
+        error = ""
+        voices: list[dict] = []
         try:
-            return self.client.submit(self.cfg.primary, model, voice, text, settings, language), self.cfg.primary
+            status, payload = self.client.request(
+                "GET",
+                f"{target.base_url}/v1/minimax/voices/",
+                target.api_key,
+                timeout=VOICE_LIST_TIMEOUT,
+            )
+            if status != 200:
+                raise RuntimeError(f"status {status}")
+            data = json.loads(payload or b"{}")
+            raw = data.get("voices") if isinstance(data, dict) else None
+            if not isinstance(raw, list):
+                raise RuntimeError("unexpected voice list payload")
+            for item in raw:
+                if isinstance(item, dict) and item.get("id"):
+                    voices.append(item)
+        except (RuntimeError, ValueError) as exc:
+            error = str(exc)
+            LOG.warning("cloned voice list unavailable: %s", error)
+
+        with self.voice_lock:
+            # A successful refresh always wins, including an empty list: the
+            # last cloned voice being deleted has to disappear from the
+            # catalog. Only a failed refresh keeps the previous good list, so
+            # a transient upstream hiccup does not hide existing voices.
+            if not error:
+                self.voice_cache = voices
+                self.voice_error = ""
+            else:
+                error = error or self.voice_error
+                self.voice_error = error
+            self.voice_at = time.time()
+            return self.voice_cache, self.voice_error
+
+    def voice_profile(self, voice_id: str) -> dict | None:
+        if "-" not in voice_id:
+            return None
+        voices, _ = self.cloned_voices()
+        for item in voices:
+            if str(item.get("id")) == voice_id:
+                return item
+        return None
+
+    def invalidate_voices(self) -> None:
+        with self.voice_lock:
+            self.voice_at = 0.0
+
+    def catalog(self) -> dict:
+        presets = self.cfg.voice_catalog()
+        for item in presets:
+            item["source"] = "preset"
+            item["status"] = "ready"
+        cloned, error = self.cloned_voices()
+        for item in cloned:
+            presets.append(
+                {
+                    "voice_id": str(item.get("id")),
+                    "name": str(item.get("voice_name") or item.get("id")),
+                    "labels": {
+                        "gender": str(item.get("gender") or ""),
+                        "language": str(item.get("language_tag") or ""),
+                    },
+                    "aliases": [],
+                    "source": "cloned",
+                    "status": str(item.get("status") or ""),
+                }
+            )
+        payload = {"voices": presets, "default_voice_id": self.cfg.voice}
+        if error:
+            payload["cloned_error"] = error
+        return payload
+
+    def library(
+        self,
+        source: str,
+        search: str = "",
+        page: int = 0,
+        page_size: int = 30,
+        gender: str = "",
+        language: str = "",
+    ) -> dict:
+        """Browse the ElevenLabs default/shared voice libraries.
+
+        The upstream returns many fields the studio does not use; normalise to
+        the same shape as the local catalog so the frontend has one renderer.
+        A short cache keeps search keystrokes from turning into upstream calls.
+        """
+        base = LIBRARY_SOURCES[source]
+        params = {"page_size": str(page_size)}
+        if search:
+            params["search"] = search
+        if source == "shared":
+            params["page"] = str(page)
+            params["sort"] = "trending"
+            if gender:
+                params["gender"] = gender
+            if language:
+                params["required_languages"] = language
+        query = urllib.parse.urlencode(sorted(params.items()))
+        cache_key = f"{source}?{query}"
+        now = time.time()
+        with self.library_lock:
+            cached = self.library_cache.get(cache_key)
+            if cached and cached[0] > now:
+                return cached[1]
+
+        target = self.cfg.primary
+        try:
+            status, payload = self.client.request(
+                "GET",
+                f"{target.base_url}{base}?{query}",
+                target.api_key,
+                timeout=LIBRARY_TIMEOUT,
+            )
+            if status != 200:
+                raise RuntimeError(f"status {status}")
+            data = json.loads(payload or b"{}")
+            raw = data.get("voices") if isinstance(data, dict) else None
+            if not isinstance(raw, list):
+                raise RuntimeError("unexpected voice library payload")
+        except Exception:
+            # A stale list beats an empty picker: the catalog changes slowly and
+            # the proxy is the usual failure point.
+            with self.library_lock:
+                stale = self.library_cache.get(cache_key)
+            if stale:
+                return stale[1]
+            raise
+        voices = []
+        for item in raw:
+            if not isinstance(item, dict) or not item.get("voice_id"):
+                continue
+            voices.append(
+                {
+                    "voice_id": str(item["voice_id"]),
+                    "name": str(item.get("name") or item["voice_id"]),
+                    "description": str(item.get("description") or ""),
+                    "preview_url": str(item.get("preview_url") or ""),
+                    "labels": {
+                        "gender": str(item.get("gender") or ""),
+                        "language": str(item.get("language") or ""),
+                        "accent": str(item.get("accent") or ""),
+                        "age": str(item.get("age") or ""),
+                        "use_case": str(item.get("use_case") or ""),
+                    },
+                    "source": "library",
+                }
+            )
+        result = {
+            "voices": voices,
+            "page": page,
+            # The premade library endpoint has no page parameter, so asking
+            # for "more" would just repeat the first page.
+            "has_more": bool(data.get("has_more")) if source == "shared" else False,
+            "source": source,
+        }
+        with self.library_lock:
+            if len(self.library_cache) >= LIBRARY_CACHE_MAX:
+                oldest = min(
+                    self.library_cache, key=lambda key: self.library_cache[key][0]
+                )
+                self.library_cache.pop(oldest, None)
+            self.library_cache[cache_key] = (now + LIBRARY_CACHE_TTL, result)
+        return result
+
+    def proxy_voice(self, method: str, path: str, body: bytes | None = None,
+                    content_type: str | None = None) -> tuple[int, bytes]:
+        target = self.cfg.primary
+        upstream = "/v1/minimax/voices/" + path.strip("/")
+        return self.client.raw(
+            method,
+            f"{target.base_url}{upstream}",
+            target.api_key,
+            body,
+            content_type,
+            60,
+        )
+
+
+    def submit_with_failover(self, provider: str, model: str, voice: str, text: str, settings: dict | None = None, language: str | None = None) -> tuple[str, Upstream]:
+        try:
+            return self.client.submit(self.cfg.primary, provider, model, voice, text, settings, language), self.cfg.primary
         except (RuntimeError, ValueError) as exc:
             if not self.cfg.fallback.configured:
                 raise
             LOG.warning("primary submit failed (%s), trying fallback", exc)
-            return self.client.submit(self.cfg.fallback, model, voice, text, settings, language), self.cfg.fallback
+            return self.client.submit(self.cfg.fallback, provider, model, voice, text, settings, language), self.cfg.fallback
 
     # ---- request path ----------------------------------------------------
     def synthesize(self, model_alias: str, voice: str, text: str, settings: dict | None = None, language: str | None = None) -> tuple[bytes, str]:
         model = MODEL_ALIASES[model_alias.lower().strip()]
         settings = settings or {}
-        lang = language or self.cfg.language
+        provider = "elevenlabs"
+        model_id = model
+        lang = language
+        clone = self.voice_profile(voice)
+        if clone or CLONE_ID_RE.match(voice):
+            # Voices created through the voice-cloning API belong to the
+            # MiniMax provider, regardless of the ElevenLabs-style model name
+            # the client asked for.
+            provider = MINIMAX_PROVIDER
+            model_id = self.cfg.minimax_model
+            if not lang:
+                lang = language_code_for(
+                    str((clone or {}).get("language_tag") or ""), self.cfg.language
+                )
+            # MiniMax cannot use the ElevenLabs knobs, but speed applies to
+            # both providers. Drop values that equal the provider defaults so
+            # an untouched studio request behaves exactly like before.
+            defaults = {"speed": 1.0, "pitch": 0, "vol": 1.0}
+            settings = {
+                key: value
+                for key, value in settings.items()
+                if key in MINIMAX_SETTINGS and value != defaults.get(key)
+            }
+        lang = lang or self.cfg.language
         key = hashlib.sha256(
             "\x00".join(
-                [model, voice, lang, text, json.dumps(settings, sort_keys=True, separators=(",", ":"))]
+                [provider, model_id, voice, lang, text, json.dumps(settings, sort_keys=True, separators=(",", ":"))]
             ).encode()
         ).hexdigest()
 
@@ -440,11 +796,11 @@ class Server:
             cached = self.cache_get(key)  # another request may have filled it
             if cached:
                 return cached, "cache"
-            task_id, target = self.submit_with_failover(model, voice, text, settings, language)
+            task_id, target = self.submit_with_failover(provider, model_id, voice, text, settings, lang)
             audio_url, credits = self.client.poll(target, task_id)
             data = self.client.audio(audio_url)
             self.cache_put(key, data)
-            return data, f"upstream credits={credits}"
+            return data, f"upstream provider={provider} credits={credits}"
         finally:
             self.slots.release()
 
@@ -475,15 +831,100 @@ class Handler(BaseHTTPRequestHandler):
     def send_error_json(self, status: int, message: str) -> None:
         self.send_json(status, {"error": {"message": message, "type": "upstream_error"}})
 
-    def do_GET(self) -> None:  # noqa: N802
-        if self.path.split("?")[0].rstrip("/") in ("/v1/voices", "/v1/audio/voices"):
-            self.send_json(
-                200,
-                {
-                    "voices": self.app.cfg.voice_catalog(),
-                    "default_voice_id": self.app.cfg.voice,
-                },
+    def send_upstream(self, status: int, payload: bytes) -> None:
+        """Relay an upstream JSON response, wrapping non-JSON errors."""
+        try:
+            json.loads(payload or b"{}")
+        except (ValueError, UnicodeDecodeError):
+            self.send_error_json(502, trim(payload) or f"upstream status {status}")
+            return
+        body = payload or b"{}"
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def body_bytes(self, limit: int) -> bytes | None:
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return None
+        if length <= 0 or length > limit:
+            return None
+        return self.rfile.read(length)
+
+    def handle_clone(self) -> None:
+        content_type = self.headers.get("Content-Type") or ""
+        if not content_type.startswith("multipart/form-data"):
+            self.send_error_json(400, "multipart/form-data required")
+            return
+        body = self.body_bytes(MAX_VOICE_UPLOAD)
+        if body is None:
+            self.send_error_json(413, f"voice sample must be smaller than {MAX_VOICE_UPLOAD // (1 << 20)}MB")
+            return
+        try:
+            status, payload = self.app.proxy_voice(
+                "POST", "clone", body, content_type
             )
+        except RuntimeError as exc:
+            self.send_error_json(502, str(exc))
+            return
+        if 200 <= status < 300:
+            self.app.invalidate_voices()
+        LOG.info("voice clone request -> upstream status=%d", status)
+        self.send_upstream(status, payload)
+
+    def library_params(self) -> tuple[str, str, int, int, str, str]:
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+
+        def one(name: str, default: str = "") -> str:
+            values = query.get(name)
+            return (values[0] if values else default).strip()
+
+        source = one("source", "default").lower()
+        if source not in LIBRARY_SOURCES:
+            raise ValueError("unknown voice library")
+        try:
+            page = int(one("page", "0"))
+            page_size = int(one("page_size", "30"))
+        except ValueError:
+            raise ValueError("page and page_size must be integers")
+        return (
+            source,
+            one("search")[:100],
+            min(1000, max(0, page)),
+            min(100, max(1, page_size)),
+            one("gender")[:20],
+            one("language")[:20],
+        )
+
+    def do_GET(self) -> None:  # noqa: N802
+        route = self.path.split("?")[0].rstrip("/")
+        if route in ("/v1/voices", "/v1/audio/voices"):
+            self.send_json(200, self.app.catalog())
+            return
+        if route == "/v1/voices/processing":
+            try:
+                status, payload = self.app.proxy_voice("GET", "processing")
+            except RuntimeError as exc:
+                self.send_error_json(502, str(exc))
+                return
+            self.send_upstream(status, payload)
+            return
+        if route == "/v1/voices/library":
+            try:
+                payload = self.app.library(
+                    *self.library_params()
+                )
+            except ValueError as exc:
+                self.send_error_json(400, str(exc))
+                return
+            except (RuntimeError, json.JSONDecodeError) as exc:
+                LOG.warning("voice library unavailable: %s", exc)
+                self.send_error_json(502, str(exc))
+                return
+            self.send_json(200, payload)
             return
         if self.path.startswith("/healthz"):
             payload = {
@@ -501,8 +942,46 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.send_error_json(404, "not found")
 
+    def do_DELETE(self) -> None:  # noqa: N802
+        route = self.path.split("?")[0].rstrip("/")
+        prefix = "/v1/voices/"
+        if not route.startswith(prefix):
+            self.send_error_json(404, "not found")
+            return
+        voice_id = route[len(prefix):].strip("/")
+        if not voice_id or "/" in voice_id:
+            self.send_error_json(400, "invalid voice id")
+            return
+        try:
+            status, payload = self.app.proxy_voice("DELETE", voice_id)
+        except RuntimeError as exc:
+            self.send_error_json(502, str(exc))
+            return
+        if 200 <= status < 300:
+            self.app.invalidate_voices()
+        self.send_upstream(status, payload)
+
     def do_POST(self) -> None:  # noqa: N802
-        if not self.path.startswith("/v1/audio/speech"):
+        route = self.path.split("?")[0].rstrip("/")
+        if route == "/v1/voices/clone":
+            self.handle_clone()
+            return
+        prefix = "/v1/voices/"
+        if route.startswith(prefix) and route.endswith("/retry"):
+            voice_id = route[len(prefix): -len("/retry")].strip("/")
+            if not voice_id or "/" in voice_id:
+                self.send_error_json(400, "invalid voice id")
+                return
+            try:
+                status, payload = self.app.proxy_voice("POST", f"{voice_id}/retry")
+            except RuntimeError as exc:
+                self.send_error_json(502, str(exc))
+                return
+            if 200 <= status < 300:
+                self.app.invalidate_voices()
+            self.send_upstream(status, payload)
+            return
+        if not route.startswith("/v1/audio/speech"):
             self.send_error_json(404, "not found")
             return
         length = int(self.headers.get("Content-Length") or 0)

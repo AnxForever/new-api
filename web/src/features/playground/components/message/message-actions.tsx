@@ -23,7 +23,9 @@ import {
   FileCode2,
   MoreHorizontal,
   RefreshCw,
+  Square,
   Trash2,
+  Volume2,
   type LucideIcon,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -56,6 +58,8 @@ interface MessageActionsProps {
   onToggleSource?: (message: Message) => void
   onEdit?: (message: Message) => void
   onDelete?: (message: Message) => void
+  onSpeak?: (message: Message) => void
+  isSpeaking?: boolean
   isSourceVisible?: boolean
   isGenerating?: boolean
   alwaysVisible?: boolean
@@ -78,6 +82,8 @@ export function MessageActions({
   onToggleSource,
   onEdit,
   onDelete,
+  onSpeak,
+  isSpeaking = false,
   isSourceVisible = false,
   isGenerating = false,
   alwaysVisible = false,
@@ -116,6 +122,16 @@ export function MessageActions({
         ? MESSAGE_ACTION_LABELS.COPIED
         : MESSAGE_ACTION_LABELS.COPY,
       onClick: handleCopy,
+    })
+  }
+
+  if (isAssistant && hasContent && !isLoading && onSpeak) {
+    actions.push({
+      icon: isSpeaking ? Square : Volume2,
+      label: isSpeaking
+        ? MESSAGE_ACTION_LABELS.STOP_READING
+        : MESSAGE_ACTION_LABELS.READ_ALOUD,
+      onClick: () => onSpeak(message),
     })
   }
 

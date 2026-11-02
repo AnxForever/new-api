@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import {
   Activity,
+  AudioLines,
   Box,
   CreditCard,
   FileText,
@@ -60,6 +61,11 @@ export function useSidebarData(): SidebarData {
             title: t('Playground'),
             url: '/playground',
             icon: FlaskConical,
+          },
+          {
+            title: t('Voice Studio'),
+            url: '/voice-studio',
+            icon: AudioLines,
           },
           {
             title: t('Chat'),

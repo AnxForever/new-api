@@ -193,7 +193,8 @@ curl -sS -o /dev/null -w '%{http_code}\n' -A 'Mozilla/5.0 Chrome/131.0' \
 ## 上线清单（anxforever.shop → New API，商城迁到 ai 子域）
 
 当前 DNS：`anxforever.shop` 已指向 `47.80.16.126`；`ai.anxforever.shop` 尚不存在（NXDOMAIN）。
-本机 SSH 到该主机被拒（`Connection closed ... port 22`），以下步骤需要在服务器控制台或可登录的网络里执行。
+该主机的 SSH 不通（`Connection closed ... port 22`），所有远端操作走云助手：
+`python migrate/swas_exec.py "命令"` 或 `--file` / `--py-file`（见 `migrate/README.md`）。
 
 1. **DNS**：新增 `ai` A 记录 → `47.80.16.126`，TTL 600。
 2. **适配器**（与 New API 同机）：
@@ -291,6 +292,25 @@ Key 创建页也只会显示这一个分组。
 后台路径：系统设置 → 运营设置 → 新用户注册赠送额度。
 
 模型库包含 8 个文字转语音模型和 3 个兼容别名；兼容名的描述与供应商均指向实际 ElevenLabs 通道，不能误标为 OpenAI 原生模型。
+
+### 分组自愈与巡检（2026-11-02）
+
+后台用户表的「分组」列显示的是 `users.group` 原值，不做显示名映射。分组名只有在
+`GroupRatio` 里存在，或被至少一个启用渠道提供时才可用；否则账号能登录，但请求
+找不到可用渠道。
+
+- 注册兜底：`User.BeforeCreate` 只有在配置的默认分组存在于 `GroupRatio` 时才采用它，
+  否则回退到 `default`（或第一个已配置分组），默认分组配错不会再批量制造不可用账号。
+- 启动自愈：master 节点在 `InitOptionMap()` 之后调用 `RepairInvalidUserGroups()`，
+  把既无倍率也无启用渠道的分组里的用户迁回可用分组；仍有渠道的分组保持原样。
+- 监控：`anx_monitor.py` 增加「用户停在无效分组」告警，日报增加「无效分组」一行；
+  `ALERT_EMAIL` 支持逗号分隔多个收件人；`/healthz?deep=1` 的探测超时放宽到 25 秒，
+  避免上游慢时误报适配器不可达。
+- 一次性修复旧库（新二进制尚未上线时）：把 `scripts/monitor/repair_user_groups.py`
+  传到服务器（例如 `/opt/anx-monitor/`），先
+  `python3 repair_user_groups.py --dry-run` 看清单，去掉 `--dry-run` 执行。
+  脚本会先备份 SQLite，并同步修正无效的
+  `general_setting.default_user_group`；改完重启 new-api，让用户分组缓存失效。
 
 ### 计费单位：字符（含实测）
 
@@ -463,7 +483,7 @@ nginx 用 `alias` 直接出 `audio/mpeg`；**不要在该 location 里用 `try_f
 `Cache-Control: public, max-age=2592000, immutable`，二次访问走本地缓存；gzip 正常（`index.js` 5.15MB → 1.47MB）。
 当前 nginx 1.18 没有 brotli 模块、apt 也没有 `libnginx-mod-brotli`，进一步只能靠 CDN 或前端拆包。
 
-## 音色参数 voice_settings（2026-11-01）
+## 音色参数 voice_settings（2026-11-01，2026-11-02 接入工作台）
 
 ElevenLabs 客户端可以按官方文档传 `voice_settings`，现已透传到上游：
 
@@ -474,19 +494,107 @@ ElevenLabs 客户端可以按官方文档传 `voice_settings`，现已透传到�
 | `style` | 0–1 | 风格强度（部分模型支持） |
 | `use_speaker_boost` | bool | 音色增强 |
 | `speed` | 0.7–1.2 | 语速，超范围返回 400 |
+| `pitch` / `vol` | -12–12 / 0.01–10 | MiniMax 与 CapCut 专用，ElevenLabs 会忽略 |
 
 实现要点：
 
 - **New API 会丢弃非 OpenAI 字段**，所以兼容层把 `voice_settings` 和 `language_code`
   编码成 base64url 附加在 `voice` 参数后（`<voice_id>~s~<blob>`），适配器解码后还原；
   上游真正请求用的是清理后的音色 ID。
-- 缓存键包含音色、语言、文本和**完整 settings JSON**，不同参数不会命中同一份音频。
+- `/v1/audio/speech` 的 `dto.AudioRequest` 现已增加 `voice_settings` 字段并原样转发上游，
+  因此音色工坊可以直接在 OpenAI 形状的请求里带参数，不需要走兼容层。
+- 音色工坊的「音色微调」面板把稳定性、相似度、风格、音色增强、语速保存在本地配置里，
+  生成语音和游乐场自动朗读共用；参数不同会生成不同的缓存键，不会误命中旧音频。
+- 克隆音色由 MiniMax 合成，**只接受 speed**（其余参数会被适配器过滤），工作台里对应的
+  滑块会置灰，只保留语速可调。
 - OpenAI 路径的顶层 `speed`（0.25–4）会被夹到 0.7–1.2 后同样生效。
 - `language_code` 现在按请求生效，不再固定 `zh`；不传才回退默认值。
 
 实测（17 字中文、eleven_v4）：`speed=0.7` → 5.33 秒 / 128,566 字节；
 `speed=1.0` → 3.63 秒 / 58,141 字节；`speed=1.5` → 400
 `speed must be between 0.7 and 1.2`。
+
+### 上游音色库（已接入）
+
+Vibi 公开文档（`https://vibi.pro/docs`）里还有两个 ElevenLabs 音色库接口，音色工坊的
+「浏览音色库」弹窗直接调用它们，可选音色从内置 12 个扩展到官方预置 21 个 + 社区共享库：
+
+| 接口 | 内容 |
+|---|---|
+| `GET /v1/default-voices` | ElevenLabs 官方预置音色，带 `preview_url`（实测返回全部 21 个，上游忽略 `page_size`） |
+| `GET /v1/shared-voices` | ElevenLabs 社区音色库，支持搜索/分页/性别/语言筛选，每页最多 100 |
+
+实现链路：
+
+- 适配器新增 `GET /v1/voices/library?source=default|shared&search=&page=&page_size=`，
+  把上游字段统一成与本地目录相同的形状（`voice_id/name/description/preview_url/labels/source`），
+  并按查询串缓存 5 分钟，避免搜索框每次输入都打上游。
+- New API 新增 `GET /api/user/voices/library`（会话鉴权），把请求转给同一个语音渠道；
+  不暴露供应商 key。
+- 前端弹窗支持预置/社区切换、搜索（350ms 防抖）、试听、分页「加载更多」；选中的音色
+  以 `libraryVoice` 存在本地配置里，音色选择器会显示「来自音色库」分组，刷新后仍保留。
+- 社区音色 ID 已实测可直接合成（`200` + MP3），无需先「添加到我的音色」；试听 URL 是
+  上游公开 CDN，浏览器直接播放。上游走代理时偶发 SSL EOF，重新试听/重试即可。
+
+上游**没有** ElevenLabs 的 Voice Design（用文字描述生成音色）接口，自定义音色的唯一路径
+仍是上传样本克隆（`/v1/minimax/voices/clone`）。MiniMax 系统音色库 `/v1/minimax/system-voices`
+也已验证可读，但它需要 `provider: "minimax"` 与语言名，当前未接入 UI。
+
+## 音色工坊与自定义音色（2026-11-02）
+
+侧边栏的「音色工坊」(`/voice-studio`) 是音色管理的独立页面：输入文本（上限 10,000 字），
+选模型与音色，生成后可播放、下载、回看最近几条结果；下方列出所有预设与克隆音色，
+可上传样本克隆、删除自己上传的音色、查看处理状态。「音色微调」面板提供稳定性、
+相似度、风格、音色增强与语速五个 ElevenLabs 参数（克隆音色只有语速生效），
+参数随音色选择保存在本地，游乐场朗读回复时复用；音色目录为空时会显示原因和「重试」。
+
+游乐场保持纯聊天：模型选择器只列聊天模型（`purpose=chat` 已过滤 TTS 模型）。
+聊天消息气泡上有「Read aloud」，另有「自动朗读回复」开关；音色在音色工坊里选，
+两处共用同一份本地配置，所以工坊里选好的音色就是游乐场朗读用的音色。
+如果聊天请求仍然指定了语音模型（例如升级前残留在 localStorage 的旧选择），
+前端会直接提示并拒绝发送，后端 `playgroundRelay` 也会返回明确的 400，而不是上游的 `openai_error`。
+
+### 请求路径
+
+| 用途 | 路径 | 鉴权 |
+|---|---|---|
+| 语音合成 | `POST /pg/audio/speech` | 控制台会话（`UserAuth`），走正常计费 |
+| 我的模型（语音） | `GET /api/user/models?purpose=audio` | 会话 |
+| 音色目录 | `GET /api/user/voices?model=&group=` | 会话 |
+| 音色库浏览 | `GET /api/user/voices/library?model=&group=&source=default\|shared&search=&page=` | 会话 |
+| 克隆音色 | `POST /api/user/voices/clone`（multipart，≤32 MB） | 会话，`UserCriticalRateLimit` |
+| 删除音色 | `DELETE /api/user/voices/:id` | 会话 |
+| 重试克隆 | `POST /api/user/voices/:id/retry` | 会话 |
+
+`/pg/audio/speech` 与 `/v1/audio/speech` 共用 `OpenaiTTSHandler`，区别只在鉴权：
+前者用登录会话并自动扣费，后者用 API Token，因此不给用户单独发 key 也能在音色工坊里用。
+`GetUserModels` 的 `purpose` 过滤支持 `chat` 与 `audio`；`audio` 只返回支持语音的模型。
+
+### 自定义音色的实现要点
+
+- 上游音色接口是 `/v1/minimax/voices/*`（Vibi 网页用的就是这套，未写进公开文档）。
+  适配器新增 `GET /v1/voices`（预设 + 克隆合并）、`POST /v1/voices/clone`、
+  `DELETE /v1/voices/{id}`、`POST /v1/voices/{id}/retry`，克隆与删除后立即失效 15 秒目录缓存。
+- 克隆后的音色是 **MiniMax 通道**的，合成时必须带 `provider: "minimax"`、
+  `model_id: "speech-2.8-hd"` 和两字母 `language_code`（如 `zh` / `en`），不能沿用
+  ElevenLabs 的 `voice_settings`。适配器按 UUID 形态识别克隆音色并自动切换，
+  对外仍然接受 `eleven-v4` 之类的模型名。
+- 克隆状态 `processing → done / failed`，前端在还有处理中音色时每 4 秒刷新一次目录。
+- 音色是**全局共享**的：`user_voices` 表只记录“谁传的”，所有登录用户都能选到已完成的克隆音色；
+  删除/重试只允许上传者本人或管理员，未登记归属的历史音色仅管理员可动。
+- 计费与 `/v1/audio/speech` 相同，按输入 Unicode 码点数计费；播放、下载不额外计费。
+
+### 排障
+
+```sh
+# 适配器视角：预设 + 克隆
+curl -s http://127.0.0.1:8090/v1/voices | head -c 400
+# 上游克隆队列
+curl -s -H "xi-api-key: $VIBI_API_KEY" https://api.vibi.pro/v1/minimax/voices/
+```
+
+克隆失败最常见的原因是样本太短或人声不明显（上游报 `No voice detected`）；
+建议 10 秒以上、单人、无背景音乐的录音。
 
 ## 监控与告警（2026-11-01）
 
@@ -509,8 +617,8 @@ ElevenLabs 客户端可以按官方文档传 `voice_settings`，现已透传到�
 配置与验证：
 
 ```sh
-# 收件人：默认取 storefront .env 的 ADMIN_EMAIL，也可在 /etc/anx-monitor.env 覆盖
-echo 'ALERT_EMAIL=you@qq.com' >> /etc/anx-monitor.env
+# 收件人：默认取 storefront .env 的 ADMIN_EMAIL，也可在 /etc/anx-monitor.env 覆盖；多个地址用逗号分隔
+echo 'ALERT_EMAIL=anxforever@qq.com' >> /etc/anx-monitor.env
 # 阈值覆盖（同上文件）
 # NEW_USERS_10M=8 NEW_USERS_60M=25 CALLS_10M=300 ERRORS_10M=25 DISK_PERCENT=85
 python3 /opt/anx-monitor/anx_monitor.py --dry-run   # 只打印，不发信
@@ -548,7 +656,21 @@ systemctl list-timers anx-monitor.timer
 
 ### 构建与部署
 
-New API 二进制内嵌前端，但重打 Go 包再上传 134MB 不现实，所以改为 nginx 直接托管 SPA：
+New API 二进制内嵌前端，但 nginx 实际托管的是 `/opt/new-api-web`（不是二进制里的内嵌资源）。
+因此**只发二进制会出现「后端更新了、页面没更新」**；`scripts/deploy-seoul.ps1` 现在会同时：
+
+1. 构建 `web/dist` 与 linux/amd64 二进制；
+2. 把两者分别上传到 R2；
+3. 在服务器上备份并替换 `/opt/new-api-web` 与 `/opt/new-api/new-api`；
+4. 重启 new-api、健康检查、`nginx -t && systemctl reload nginx`。
+
+```powershell
+powershell -File scripts/deploy-seoul.ps1 -Note "what changed"
+powershell -File scripts/deploy-seoul.ps1 -SkipWeb -Note "backend only"
+powershell -File scripts/deploy-seoul.ps1 -Binary .\new-api-linux-amd64 -DryRun
+```
+
+手工兜底步骤（脚本不可用时）：
 
 ```sh
 cd web && bun run build                 # 产物在 web/dist
@@ -585,3 +707,19 @@ nginx 配置（`/etc/nginx/sites-available/anxforever.shop`）要点：
 - 修复别名计数差异：同一 7 字符输入，`gpt-4o-mini-tts` 原先误按 5 token 扣 301 配额；显式映射与预扣前计数修正后，与 `tts-1` 一样按 7 字符扣 422 配额，`tts-1-hd` 扣 843 配额。
 - 隔离实例通过真实 HTTP 注册第十/第十一位用户，分别到账 903375 / 602250；单笔 301125 转入成功，重复转入被拒，实时余额正确。测试使用独立数据库，不写真实用户数据。
 - 宣传图使用浅白雾面风格，重点是每 1000 字符价格、注册赠约 5000 标准档字符和约 18 分钟音频；时长明确按约 280 中文字符/分钟估算，二维码指向免费试听页。
+
+## 音色工坊交互升级（2026-11-02）
+
+- 下拉框显示名：Base UI 的 `SelectValue` 只从 `items` 映射取标签，不读已挂载的选项；
+  音色/模型/分组三个下拉补上 `items` 后，触发框不再显示原始 UUID。
+- 模型能力矩阵（`lib/voice/voice-model-capabilities.ts`）：
+  `eleven-v4` / `v4-turbo` / `tts-1` 系列只保留稳定性与相似度，情绪靠 `[whispers]` 等音频标签；
+  `eleven-v3` 支持风格、语速与音频标签；Flash/Turbo 为低延迟会弱化部分表现参数。
+  UI 会禁用模型不支持的滑杆并给出对应提示，避免"调了没效果"。
+- 克隆音色（MiniMax）新增音调 `pitch`（-12~12）与音量 `vol`（0.1~2）滑杆；
+  前端只在选中克隆音色时发送这三个字段，ElevenLabs 音色仍发完整的 `voice_settings`。
+- 朗读范围 `speechFilter`：全部文本 / 只读引号内台词 / 忽略 `*动作描写*` / 两者叠加。
+  仅作用于聊天朗读（自动朗读与消息喇叭按钮），工坊生成不受影响；参数随音色保存在 localStorage。
+- 音色库共享库新增性别与语言筛选（`gender=female|male`、`language=en|zh|...`），
+  预置库不发送这两个参数；面板与适配器的 `library()` 已支持，属于纯前端补齐。
+- 本次只发布 `web/dist`，`new-api` 未重启；构建产物入口 `index.92b690c8dd.js`（随后续发布变化）。

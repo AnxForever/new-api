@@ -1,0 +1,528 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
+import type { TFunction } from 'i18next'
+import { Loader2, Play, RotateCcw, Search, Square } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { Dialog } from '@/components/dialog'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { useAudioPlayback } from '@/hooks/use-audio-playback'
+import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
+
+import { describeSpeechError, getUserVoiceLibrary } from '../../api'
+import { formatVoiceLabels } from '../../lib/voice/voice-library-labels'
+import type { VoiceLibraryItem } from '../../types'
+
+const PAGE_SIZE = 30
+const DEBOUNCE_MS = 350
+const ANY = 'any'
+
+const GENDER_ITEMS = [
+  { value: ANY, labelKey: 'Any gender' },
+  { value: 'female', labelKey: 'Female' },
+  { value: 'male', labelKey: 'Male' },
+] as const
+
+const LANGUAGE_ITEMS = [
+  { value: ANY, labelKey: 'Any language' },
+  { value: 'zh', labelKey: 'Chinese' },
+  { value: 'en', labelKey: 'English' },
+  { value: 'ja', labelKey: 'Japanese' },
+  { value: 'ko', labelKey: 'Korean' },
+  { value: 'es', labelKey: 'Spanish' },
+  { value: 'fr', labelKey: 'French' },
+  { value: 'de', labelKey: 'German' },
+] as const
+
+type LibrarySource = 'default' | 'shared'
+
+const LIBRARY_STALE_MS = 60 * 60 * 1000
+const LIBRARY_GC_MS = 4 * 60 * 60 * 1000
+
+interface LibraryQueryParams {
+  sessionId: string
+  model: string
+  group: string
+  source: LibrarySource
+  search?: string
+  gender?: string
+  language?: string
+}
+
+function libraryQueryKey(params: LibraryQueryParams) {
+  return [
+    'voice-library',
+    params.sessionId,
+    params.model,
+    params.group,
+    params.source,
+    params.search ?? '',
+    params.gender,
+    params.language,
+  ] as const
+}
+
+function fetchLibraryPage(
+  params: LibraryQueryParams,
+  page: number,
+  signal?: AbortSignal
+) {
+  return getUserVoiceLibrary(
+    {
+      model: params.model,
+      group: params.group,
+      source: params.source,
+      search: params.search,
+      gender: params.gender,
+      language: params.language,
+      page,
+      pageSize: PAGE_SIZE,
+    },
+    signal
+  )
+}
+
+interface VoiceLibraryDialogProps {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  model: string
+  group: string
+  onSelect: (voice: VoiceLibraryItem) => void
+}
+
+function labelLine(item: VoiceLibraryItem, t: TFunction): string {
+  return formatVoiceLabels(item.labels, t)
+}
+
+export function VoiceLibraryDialog({
+  open,
+  onOpenChange,
+  model,
+  group,
+  onSelect,
+}: VoiceLibraryDialogProps) {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const sessionId = useAuthStore(
+    (state) => state.auth.session?.sid ?? 'anonymous'
+  )
+  const [source, setSource] = useState<LibrarySource>('default')
+  const [search, setSearch] = useState('')
+  const [query, setQuery] = useState('')
+  const [gender, setGender] = useState<string>(ANY)
+  const [language, setLanguage] = useState<string>(ANY)
+  const [error, setError] = useState('')
+  const { playback, play, stop: stopPreview } = useAudioPlayback()
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setQuery(search.trim()), DEBOUNCE_MS)
+    return () => window.clearTimeout(timer)
+  }, [search])
+
+  // Premade voices arrive as one small catalog; search it locally instead of
+  // fetching the same upstream list for every search term.
+  const librarySearch = source === 'shared' ? query : ''
+  const libraryGender =
+    source === 'shared' && gender !== ANY ? gender : undefined
+  const libraryLanguage =
+    source === 'shared' && language !== ANY ? language : undefined
+  const queryKey = useMemo(
+    () =>
+      libraryQueryKey({
+        sessionId,
+        model,
+        group,
+        source,
+        search: librarySearch,
+        gender: libraryGender,
+        language: libraryLanguage,
+      }),
+    [
+      sessionId,
+      model,
+      group,
+      source,
+      librarySearch,
+      libraryGender,
+      libraryLanguage,
+    ]
+  )
+  const library = useInfiniteQuery({
+    queryKey,
+    queryFn: ({ pageParam, signal }) =>
+      fetchLibraryPage(
+        {
+          sessionId,
+          model,
+          group,
+          source,
+          search: librarySearch,
+          gender: libraryGender,
+          language: libraryLanguage,
+        },
+        pageParam,
+        signal
+      ),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage) =>
+      lastPage.has_more ? lastPage.page + 1 : undefined,
+    enabled: open && Boolean(model),
+    staleTime: LIBRARY_STALE_MS,
+    gcTime: LIBRARY_GC_MS,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  })
+
+  // The community library is slow upstream (seconds, not milliseconds), so warm
+  // the premade catalog as soon as the studio knows which model it serves and
+  // start the shared first page in the background while the user browses.
+  useEffect(() => {
+    if (!model || sessionId === 'anonymous') return
+    const params: LibraryQueryParams = {
+      sessionId,
+      model,
+      group,
+      source: 'default',
+      search: '',
+    }
+    void queryClient.prefetchInfiniteQuery({
+      queryKey: libraryQueryKey(params),
+      queryFn: ({ pageParam, signal }) =>
+        fetchLibraryPage(params, pageParam, signal),
+      initialPageParam: 0,
+      staleTime: LIBRARY_STALE_MS,
+      gcTime: LIBRARY_GC_MS,
+      retry: false,
+    })
+  }, [group, model, queryClient, sessionId])
+
+  useEffect(() => {
+    if (!open || !model || sessionId === 'anonymous') return
+    const params: LibraryQueryParams = {
+      sessionId,
+      model,
+      group,
+      source: 'shared',
+      search: '',
+    }
+    void queryClient.prefetchInfiniteQuery({
+      queryKey: libraryQueryKey(params),
+      queryFn: ({ pageParam, signal }) =>
+        fetchLibraryPage(params, pageParam, signal),
+      initialPageParam: 0,
+      staleTime: LIBRARY_STALE_MS,
+      gcTime: LIBRARY_GC_MS,
+      retry: false,
+    })
+  }, [group, model, open, queryClient, sessionId])
+  const voices = useMemo(() => {
+    const items = library.data?.pages.flatMap((page) => page.voices) ?? []
+    const unique = [
+      ...new Map(items.map((item) => [item.voice_id, item])).values(),
+    ]
+    const term = search.trim().toLocaleLowerCase()
+    if (source !== 'default' || !term) return unique
+    return unique.filter((item) =>
+      [item.name, item.description, ...Object.values(item.labels ?? {})]
+        .filter(Boolean)
+        .join(' ')
+        .toLocaleLowerCase()
+        .includes(term)
+    )
+  }, [library.data, source, search])
+  const loading = library.isFetching
+
+  useEffect(() => {
+    stopPreview()
+  }, [open, model, group, source, search, gender, language, stopPreview])
+
+  useEffect(() => {
+    if (!open) return
+    return () => {
+      void queryClient.cancelQueries({ queryKey, exact: true })
+    }
+  }, [open, queryClient, queryKey])
+
+  useEffect(() => {
+    let current = true
+    setError('')
+    if (library.error) {
+      void describeSpeechError(library.error).then((message) => {
+        if (current) setError(message)
+      })
+    }
+    return () => {
+      current = false
+    }
+  }, [library.error])
+
+  const togglePreview = (item: VoiceLibraryItem) => {
+    if (!item.preview_url) return
+    if (playback.key === item.voice_id && playback.status !== 'error') {
+      stopPreview()
+      return
+    }
+    play(item.preview_url, item.voice_id)
+  }
+
+  const handleSelect = (item: VoiceLibraryItem) => {
+    stopPreview()
+    onSelect(item)
+    onOpenChange(false)
+  }
+
+  const changeSource = (next: LibrarySource) => {
+    if (next === source) return
+    stopPreview()
+    setSource(next)
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) stopPreview()
+        onOpenChange(next)
+      }}
+      title={t('Voice library')}
+      description={t(
+        'Preview voices from the ElevenLabs library, then use one in the studio.'
+      )}
+      contentClassName='sm:max-w-2xl'
+      bodyClassName='space-y-3'
+      footer={
+        <Button variant='outline' onClick={() => onOpenChange(false)}>
+          {t('Close')}
+        </Button>
+      }
+    >
+      <div className='flex flex-wrap items-center gap-2'>
+        <div className='bg-muted/40 flex rounded-lg border p-0.5'>
+          {(
+            [
+              ['default', t('ElevenLabs premade')],
+              ['shared', t('Community library')],
+            ] as const
+          ).map(([value, label]) => (
+            <button
+              aria-pressed={source === value}
+              className={cn(
+                'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                source === value
+                  ? 'bg-background text-foreground shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+              key={value}
+              type='button'
+              onClick={() => changeSource(value)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className='relative min-w-48 flex-1'>
+          <Search className='text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2' />
+          <Input
+            aria-label={t('Search voices...')}
+            className='h-8 pl-8'
+            maxLength={100}
+            placeholder={t('Search voices...')}
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+        </div>
+      </div>
+
+      {source === 'shared' ? (
+        <div className='flex flex-wrap items-center gap-2'>
+          <Select
+            items={GENDER_ITEMS.map((item) => ({
+              value: item.value,
+              label: t(item.labelKey),
+            }))}
+            value={gender}
+            onValueChange={(value) => value && setGender(value)}
+          >
+            <SelectTrigger size='sm' className='w-36'>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {GENDER_ITEMS.map((item) => (
+                <SelectItem key={item.value} value={item.value}>
+                  {t(item.labelKey)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select
+            items={LANGUAGE_ITEMS.map((item) => ({
+              value: item.value,
+              label: t(item.labelKey),
+            }))}
+            value={language}
+            onValueChange={(value) => value && setLanguage(value)}
+          >
+            <SelectTrigger size='sm' className='w-40'>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {LANGUAGE_ITEMS.map((item) => (
+                <SelectItem key={item.value} value={item.value}>
+                  {t(item.labelKey)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      ) : null}
+
+      <div
+        aria-busy={loading}
+        className='max-h-[55vh] space-y-2 overflow-y-auto overscroll-contain pr-1'
+      >
+        {voices.map((item) => {
+          const active =
+            playback.key === item.voice_id &&
+            (playback.status === 'loading' || playback.status === 'playing')
+          const failed =
+            playback.key === item.voice_id && playback.status === 'error'
+          let previewLabel = t('Preview voice: {{name}}', { name: item.name })
+          let previewIcon = <Play className='size-4' />
+          if (active) {
+            previewLabel = t('Stop preview: {{name}}', { name: item.name })
+            previewIcon =
+              playback.status === 'loading' ? (
+                <Loader2 className='size-4 animate-spin' />
+              ) : (
+                <Square className='size-4' />
+              )
+          } else if (failed) {
+            previewLabel = t('Retry preview: {{name}}', { name: item.name })
+            previewIcon = <RotateCcw className='size-4' />
+          }
+          return (
+            <div
+              aria-label={item.name}
+              role='group'
+              className={cn(
+                'flex items-start gap-3 rounded-xl border p-3 transition-colors',
+                active && 'border-primary/40 bg-primary/5'
+              )}
+              key={item.voice_id}
+            >
+              <div className='min-w-0 flex-1'>
+                <p className='truncate text-sm font-medium'>{item.name}</p>
+                {item.description ? (
+                  <p className='text-muted-foreground mt-0.5 line-clamp-2 text-xs'>
+                    {item.description}
+                  </p>
+                ) : null}
+                {labelLine(item, t) ? (
+                  <p className='text-muted-foreground mt-1 text-xs'>
+                    {labelLine(item, t)}
+                  </p>
+                ) : null}
+                {active ? (
+                  <p role='status' className='text-primary mt-1 text-xs'>
+                    {playback.status === 'loading'
+                      ? t('Loading preview...')
+                      : t('Playing preview')}
+                  </p>
+                ) : null}
+                {failed ? (
+                  <p role='status' className='text-destructive mt-1 text-xs'>
+                    {t(
+                      'Preview unavailable. Try again or choose another voice.'
+                    )}
+                  </p>
+                ) : null}
+              </div>
+              <Button
+                aria-label={previewLabel}
+                aria-pressed={active}
+                disabled={!item.preview_url}
+                size='icon'
+                variant='ghost'
+                onClick={() => togglePreview(item)}
+              >
+                {previewIcon}
+              </Button>
+              <Button size='sm' onClick={() => handleSelect(item)}>
+                {t('Use')}
+              </Button>
+            </div>
+          )
+        })}
+
+        {loading ? (
+          <div className='text-muted-foreground flex items-center justify-center gap-2 py-6 text-sm'>
+            <Loader2 className='size-4 animate-spin' />
+            {t('Loading...')}
+          </div>
+        ) : null}
+
+        {!loading && error ? (
+          <div className='text-muted-foreground flex flex-col items-center gap-2 rounded-xl border border-dashed p-6 text-center text-sm'>
+            <span>{error}</span>
+            <Button
+              size='sm'
+              variant='outline'
+              onClick={() => {
+                if (library.isFetchNextPageError) void library.fetchNextPage()
+                else void library.refetch()
+              }}
+            >
+              {t('Retry')}
+            </Button>
+          </div>
+        ) : null}
+
+        {!loading && !error && voices.length === 0 ? (
+          <p className='text-muted-foreground rounded-xl border border-dashed p-6 text-center text-sm'>
+            {t('No matching voices.')}
+          </p>
+        ) : null}
+
+        {!loading && !error && library.hasNextPage ? (
+          <div className='flex justify-center pt-1'>
+            <Button
+              size='sm'
+              variant='outline'
+              onClick={() => void library.fetchNextPage()}
+            >
+              {t('Load more')}
+            </Button>
+          </div>
+        ) : null}
+      </div>
+    </Dialog>
+  )
+}

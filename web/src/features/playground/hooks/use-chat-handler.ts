@@ -33,6 +33,7 @@ import {
   hasChatCompletionChoice,
   isAssistantMessageFinal,
   isAssistantMessagePending,
+  isAudioModelName,
 } from '../lib'
 import type { Message, PlaygroundConfig, ParameterEnabled } from '../types'
 import { useStreamRequest } from './use-stream-request'
@@ -348,13 +349,35 @@ export function useChatHandler({
   // Send chat request (stream or non-stream based on config)
   const sendChat = useCallback(
     (messages: Message[]) => {
+      if (isAudioModelName(config.model)) {
+        const message = t(
+          'This is a speech synthesis model. Open Voice Studio to use it.'
+        )
+        toast.error(message)
+        onMessageUpdate((prev) =>
+          updateAssistantMessageWithError(
+            prev,
+            message,
+            'invalid_model',
+            t(ERROR_MESSAGES.API_REQUEST_ERROR)
+          )
+        )
+        return
+      }
       if (config.stream) {
         sendStreamingChat(messages)
       } else {
         sendNonStreamingChat(messages)
       }
     },
-    [config.stream, sendStreamingChat, sendNonStreamingChat]
+    [
+      config.model,
+      config.stream,
+      sendStreamingChat,
+      sendNonStreamingChat,
+      onMessageUpdate,
+      t,
+    ]
   )
 
   // Stop generation

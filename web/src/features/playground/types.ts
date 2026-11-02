@@ -17,6 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 // Message types
+import type { SpeechFilter } from './lib/voice/speech-text'
+
 export type MessageRole = 'user' | 'assistant' | 'system'
 
 export type MessageStatus = 'loading' | 'streaming' | 'complete' | 'error'
@@ -148,4 +150,78 @@ export interface GroupOption {
   value: string
   ratio: number
   desc?: string
+}
+
+// Voice mode
+export type PlaygroundMode = 'chat' | 'voice'
+
+export interface VoiceOption {
+  voice_id: string
+  name: string
+  labels: {
+    gender?: string
+    language?: string
+  }
+  aliases?: string[]
+  source: 'preset' | 'cloned' | string
+  status: string
+  owned_by_me?: boolean
+  can_delete?: boolean
+}
+
+export interface VoiceCatalog {
+  voices: VoiceOption[]
+  default_voice_id?: string
+  cloned_error?: string
+}
+
+export interface VoiceLibraryItem {
+  voice_id: string
+  name: string
+  description?: string
+  preview_url?: string
+  labels?: {
+    gender?: string
+    language?: string
+    accent?: string
+    age?: string
+    use_case?: string
+  }
+  source?: string
+}
+
+export interface VoiceLibraryPage {
+  voices: VoiceLibraryItem[]
+  page: number
+  has_more: boolean
+  source: string
+}
+
+export interface VoiceSettings {
+  stability: number
+  similarityBoost: number
+  style: number
+  useSpeakerBoost: boolean
+  speed: number
+  /** MiniMax clone tuning (cloned voices only). */
+  pitch: number
+  vol: number
+}
+
+export interface VoiceConfig {
+  model: string
+  voiceId: string
+  autoSpeak: boolean
+  settings: VoiceSettings
+  speechFilter: SpeechFilter
+  libraryVoice?: VoiceLibraryItem
+}
+
+export interface VoiceGeneration {
+  key: string
+  text: string
+  model: string
+  voiceName: string
+  url: string
+  createdAt: number
 }
