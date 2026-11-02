@@ -49,6 +49,11 @@ import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 
 import type { usePlaygroundVoice } from '../../hooks/use-playground-voice'
+import {
+  isSpeechSegmentationMode,
+  SEGMENT_CHAR_OPTIONS,
+  segmentSpeechText,
+} from '../../lib/voice/speech-segments'
 import { isSpeechFilter } from '../../lib/voice/speech-text'
 import {
   getVoiceModelCapabilities,
@@ -59,6 +64,7 @@ import {
   type VoiceModelTier,
 } from '../../lib/voice/voice-model-options'
 import type { GroupOption, VoiceOption } from '../../types'
+import { PronunciationEditor } from './playground-voice-pronunciations'
 import { VoiceCloneDialog } from './voice-clone-dialog'
 import { VoiceLibraryDialog } from './voice-library-dialog'
 
@@ -170,11 +176,14 @@ export function PlaygroundVoice({
     isCatalogLoading,
     isGenerating,
     generations,
+    batchProgress,
     speakingKey,
     updateConfig,
     updateSettings,
     selectLibraryVoice,
     generate,
+    generateBatch,
+    cancelBatch,
     playGeneration,
     stopAudio,
     removeVoice,
@@ -192,6 +201,25 @@ export function PlaygroundVoice({
   )
 
   const latest = generations[0]
+  const segments = useMemo(
+    () => segmentSpeechText(text, config.segmentChars, config.segmentationMode),
+    [text, config.segmentChars, config.segmentationMode]
+  )
+  const segmentCharItems = useMemo(
+    () =>
+      SEGMENT_CHAR_OPTIONS.map((value) => ({
+        value: String(value),
+        label: t('{{value}} characters', { value: value.toLocaleString() }),
+      })),
+    [t]
+  )
+  const segmentationModeItems = useMemo(
+    () => [
+      { value: 'auto', label: t('Split by sentence') },
+      { value: 'line', label: t('One segment per line') },
+    ],
+    [t]
+  )
   const canGenerate =
     !!config.model &&
     !!config.voiceId &&
@@ -320,6 +348,63 @@ export function PlaygroundVoice({
             onChange={(event) => setText(event.target.value)}
           />
 
+          <div className='mt-2 flex flex-wrap items-center gap-2 text-xs'>
+            <span className='text-muted-foreground'>
+              {t('Long text segments')}
+            </span>
+            <Select
+              items={segmentCharItems}
+              value={String(config.segmentChars)}
+              onValueChange={(value) => {
+                const parsed = Number(value)
+                if (Number.isFinite(parsed)) {
+                  updateConfig('segmentChars', parsed)
+                }
+              }}
+            >
+              <SelectTrigger size='sm' className='w-32'>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {SEGMENT_CHAR_OPTIONS.map((value) => (
+                  <SelectItem key={value} value={String(value)}>
+                    {t('{{value}} characters', {
+                      value: value.toLocaleString(),
+                    })}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select
+              items={segmentationModeItems}
+              value={config.segmentationMode}
+              onValueChange={(value) => {
+                if (value && isSpeechSegmentationMode(value)) {
+                  updateConfig('segmentationMode', value)
+                }
+              }}
+            >
+              <SelectTrigger size='sm' className='w-40'>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {segmentationModeItems.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <span className='text-muted-foreground tabular-nums'>
+              {t('Segments')}: {segments.length}
+            </span>
+            {segments.length > 1 ? (
+              <span className='text-muted-foreground'>
+                {t('Each segment becomes a separate audio clip.')}
+              </span>
+            ) : null}
+          </div>
+
           <div className='mt-3 flex flex-wrap items-center gap-2 border-t pt-3'>
             {groups.length > 1 && (
               <Select
@@ -447,17 +532,37 @@ export function PlaygroundVoice({
               </Button>
             ) : null}
 
+            {batchProgress ? (
+              <span className='text-muted-foreground text-xs tabular-nums'>
+                {t('Generating segment {{done}} / {{total}}', batchProgress)}
+              </span>
+            ) : null}
+
+            {batchProgress ? (
+              <Button size='sm' variant='outline' onClick={cancelBatch}>
+                <Square className='size-4' />
+                {t('Cancel batch')}
+              </Button>
+            ) : null}
+
             <Button
               size='sm'
               disabled={!canGenerate}
-              onClick={() => void generate(text)}
+              onClick={() => {
+                if (segments.length > 1) void generateBatch(segments)
+                else void generate(text)
+              }}
             >
               {isGenerating ? (
                 <Loader2 className='size-4 animate-spin' />
               ) : (
                 <Play className='size-4' />
               )}
-              {t('Generate speech')}
+              {segments.length > 1
+                ? t('Generate all segments ({{count}})', {
+                    count: segments.length,
+                  })
+                : t('Generate speech')}
             </Button>
           </div>
 
@@ -616,6 +721,10 @@ export function PlaygroundVoice({
                   )}
                 </div>
                 <p className='text-muted-foreground text-xs'>{tuningNote}</p>
+                <PronunciationEditor
+                  rules={config.pronunciations}
+                  onChange={(rules) => updateConfig('pronunciations', rules)}
+                />
                 <div className='flex justify-end'>
                   <Button
                     size='sm'
@@ -653,7 +762,12 @@ export function PlaygroundVoice({
       {latest ? (
         <div className='bg-muted/20 rounded-2xl border p-4'>
           <div className='mb-2 flex items-center justify-between gap-2'>
-            <p className='truncate text-sm font-medium'>{latest.voiceName}</p>
+            <p className='truncate text-sm font-medium'>
+              {latest.voiceName}
+              {latest.segmentIndex
+                ? ` · ${latest.segmentIndex}/${latest.segmentTotal}`
+                : ''}
+            </p>
             <div className='flex items-center gap-1'>
               <a
                 className='text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-xs'
@@ -715,6 +829,9 @@ export function PlaygroundVoice({
                   <p className='truncate text-sm'>{item.text}</p>
                   <p className='text-muted-foreground text-xs'>
                     {item.voiceName}
+                    {item.segmentIndex
+                      ? ` · ${item.segmentIndex}/${item.segmentTotal}`
+                      : ''}
                   </p>
                 </div>
                 <a

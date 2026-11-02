@@ -31,6 +31,13 @@ import {
   synthesizeSpeech,
 } from '../api'
 import { STORAGE_KEYS } from '../constants'
+import {
+  applyPronunciations,
+  DEFAULT_SEGMENT_CHARS,
+  isSpeechSegmentationMode,
+  normalizePronunciationRules,
+  SEGMENT_CHAR_OPTIONS,
+} from '../lib/voice/speech-segments'
 import { filterSpeechText, isSpeechFilter } from '../lib/voice/speech-text'
 import type {
   Message,
@@ -59,6 +66,9 @@ const DEFAULT_VOICE_CONFIG: VoiceConfig = {
   autoSpeak: false,
   settings: DEFAULT_VOICE_SETTINGS,
   speechFilter: 'all',
+  pronunciations: [],
+  segmentChars: DEFAULT_SEGMENT_CHARS,
+  segmentationMode: 'auto',
 }
 
 function clampSetting(
@@ -102,7 +112,7 @@ function parseVoiceSettings(raw: unknown): VoiceSettings {
 }
 
 const PROCESSING_POLL_MS = 4_000
-const MAX_GENERATIONS = 12
+const MAX_GENERATIONS = 24
 
 function parseLibraryVoice(raw: unknown): VoiceLibraryItem | undefined {
   if (!raw || typeof raw !== 'object') return undefined
@@ -134,6 +144,15 @@ function loadVoiceConfig(): VoiceConfig {
         ? parsed.speechFilter
         : 'all',
       libraryVoice: parseLibraryVoice(parsed.libraryVoice),
+      pronunciations: normalizePronunciationRules(parsed.pronunciations),
+      segmentChars: (SEGMENT_CHAR_OPTIONS as readonly number[]).includes(
+        Number(parsed.segmentChars)
+      )
+        ? Number(parsed.segmentChars)
+        : DEFAULT_SEGMENT_CHARS,
+      segmentationMode: isSpeechSegmentationMode(parsed.segmentationMode)
+        ? parsed.segmentationMode
+        : 'auto',
     }
   } catch {
     return DEFAULT_VOICE_CONFIG
@@ -182,6 +201,11 @@ export function usePlaygroundVoice({
   const [isCatalogLoading, setIsCatalogLoading] = useState(false)
   const [isGenerating, setIsGenerating] = useState(false)
   const [generations, setGenerations] = useState<VoiceGeneration[]>([])
+  const [batchProgress, setBatchProgress] = useState<{
+    done: number
+    total: number
+  } | null>(null)
+  const batchCancelRef = useRef(false)
   const { playback, play: playUrl, stop: stopAudio } = useAudioPlayback()
   const speakingKey =
     playback.status === 'loading' || playback.status === 'playing'
@@ -340,7 +364,12 @@ export function usePlaygroundVoice({
 
   const synthesize = useCallback(
     async (text: string): Promise<Blob | null> => {
-      const content = text.trim()
+      // Apply the user's pronunciation overrides before the length check so a
+      // rule that expands an acronym is billed as what is actually spoken.
+      const content = applyPronunciations(
+        text.trim(),
+        config.pronunciations
+      ).trim()
       if (!content) return null
       if (!config.model || !config.voiceId) {
         toast.error(t('Select a speech model and a voice first'))
@@ -368,7 +397,45 @@ export function usePlaygroundVoice({
         return null
       }
     },
-    [config.model, config.voiceId, config.settings, currentVoice?.source, t]
+    [
+      config.model,
+      config.voiceId,
+      config.settings,
+      config.pronunciations,
+      currentVoice?.source,
+      t,
+    ]
+  )
+
+  const addGeneration = useCallback(
+    (
+      content: string,
+      blob: Blob,
+      segment?: { index: number; total: number }
+    ): VoiceGeneration => {
+      const url = URL.createObjectURL(blob)
+      objectUrlsRef.current.add(url)
+      const generation: VoiceGeneration = {
+        key: crypto.randomUUID(),
+        text: content,
+        model: config.model,
+        voiceName: currentVoice?.name ?? config.voiceId,
+        url,
+        createdAt: Date.now(),
+        segmentIndex: segment?.index,
+        segmentTotal: segment?.total,
+      }
+      setGenerations((prev) => {
+        const next = [generation, ...prev]
+        for (const dropped of next.slice(MAX_GENERATIONS)) {
+          URL.revokeObjectURL(dropped.url)
+          objectUrlsRef.current.delete(dropped.url)
+        }
+        return next.slice(0, MAX_GENERATIONS)
+      })
+      return generation
+    },
+    [config.model, config.voiceId, currentVoice?.name]
   )
 
   const generate = useCallback(
@@ -379,38 +446,63 @@ export function usePlaygroundVoice({
       try {
         const blob = await synthesize(content)
         if (!blob) return
-        const url = URL.createObjectURL(blob)
-        objectUrlsRef.current.add(url)
-        const generation: VoiceGeneration = {
-          key: crypto.randomUUID(),
-          text: content,
-          model: config.model,
-          voiceName: currentVoice?.name ?? config.voiceId,
-          url,
-          createdAt: Date.now(),
-        }
-        setGenerations((prev) => {
-          const next = [generation, ...prev]
-          for (const dropped of next.slice(MAX_GENERATIONS)) {
-            URL.revokeObjectURL(dropped.url)
-            objectUrlsRef.current.delete(dropped.url)
-          }
-          return next.slice(0, MAX_GENERATIONS)
-        })
-        playUrl(url, generation.key)
+        const generation = addGeneration(content, blob)
+        playUrl(generation.url, generation.key)
       } finally {
         setIsGenerating(false)
       }
     },
-    [
-      config.model,
-      config.voiceId,
-      currentVoice?.name,
-      isGenerating,
-      playUrl,
-      synthesize,
-    ]
+    [addGeneration, isGenerating, playUrl, synthesize]
   )
+
+  const generateBatch = useCallback(
+    async (texts: string[]) => {
+      // Cap a single batch so a short-lived object URL per clip stays bounded.
+      const segments = texts
+        .map((item) => item.trim())
+        .filter(Boolean)
+        .slice(0, MAX_GENERATIONS)
+      if (segments.length === 0 || isGenerating) return
+      batchCancelRef.current = false
+      setIsGenerating(true)
+      setBatchProgress({ done: 0, total: segments.length })
+      const batchKeys: string[] = []
+      try {
+        for (let index = 0; index < segments.length; index++) {
+          if (batchCancelRef.current) break
+          const blob = await synthesize(segments[index])
+          if (!blob) break
+          const generation = addGeneration(segments[index], blob, {
+            index: index + 1,
+            total: segments.length,
+          })
+          batchKeys.push(generation.key)
+          setBatchProgress({ done: index + 1, total: segments.length })
+        }
+        if (batchKeys.length > 1) {
+          // Segments were prepended one by one, so the list would read n…1.
+          // Restore script order at the front so playback starts at part 1.
+          setGenerations((prev) => {
+            const byKey = new Map(prev.map((item) => [item.key, item]))
+            const ordered = batchKeys.flatMap((key) => {
+              const item = byKey.get(key)
+              return item ? [item] : []
+            })
+            const rest = prev.filter((item) => !batchKeys.includes(item.key))
+            return [...ordered, ...rest].slice(0, MAX_GENERATIONS)
+          })
+        }
+      } finally {
+        setIsGenerating(false)
+        setBatchProgress(null)
+      }
+    },
+    [addGeneration, isGenerating, synthesize]
+  )
+
+  const cancelBatch = useCallback(() => {
+    batchCancelRef.current = true
+  }, [])
 
   const speak = useCallback(
     async (text: string, key: string) => {
@@ -491,8 +583,11 @@ export function usePlaygroundVoice({
     isCatalogLoading,
     isGenerating,
     generations,
+    batchProgress,
     speakingKey,
     generate,
+    generateBatch,
+    cancelBatch,
     speak,
     playGeneration: playUrl,
     stopAudio,

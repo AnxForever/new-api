@@ -17,6 +17,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 // Message types
+import type {
+  PronunciationRule,
+  SpeechSegmentationMode,
+} from './lib/voice/speech-segments'
 import type { SpeechFilter } from './lib/voice/speech-text'
 
 export type MessageRole = 'user' | 'assistant' | 'system'
@@ -217,6 +221,10 @@ export interface VoiceConfig {
   settings: VoiceSettings
   speechFilter: SpeechFilter
   libraryVoice?: VoiceLibraryItem
+  /** Literal replacements applied before synthesis (e.g. GPT → G P T). */
+  pronunciations: PronunciationRule[]
+  segmentChars: number
+  segmentationMode: SpeechSegmentationMode
 }
 
 export interface VoiceGeneration {
@@ -226,4 +234,6 @@ export interface VoiceGeneration {
   voiceName: string
   url: string
   createdAt: number
+  segmentIndex?: number
+  segmentTotal?: number
 }

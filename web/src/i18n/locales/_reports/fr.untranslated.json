@@ -13,6 +13,8 @@
   "Enter the text you want to hear...": "Enter the text you want to hear...",
   "Preview unavailable. Try again or choose another voice.": "Preview unavailable. Try again or choose another voice.",
   "Preview voices from the ElevenLabs library, then use one in the studio.": "Preview voices from the ElevenLabs library, then use one in the studio.",
+  "Replace words just before synthesis, for example GPT → G P T. The editor text is not changed.": "Replace words just before synthesis, for example GPT → G P T. The editor text is not changed.",
+  "Text to replace": "Text to replace",
   "These settings are saved with your voice choice and also apply to playground read-aloud.": "These settings are saved with your voice choice and also apply to playground read-aloud.",
   "Applies to chat read-aloud only.": "Applies to chat read-aloud only; replies that match nothing are skipped.",
   "Cloned voices only support speed, pitch and volume.": "Cloned voices only support speed, pitch and volume.",
