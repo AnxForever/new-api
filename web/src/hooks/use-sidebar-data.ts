@@ -31,8 +31,6 @@ import {
   HeartPulse,
   ServerCog,
   Settings,
-  Ticket,
-  TicketCheck,
   User,
   Users,
   Wallet,
@@ -141,16 +139,6 @@ export function useSidebarData(): SidebarData {
             title: t('Users'),
             url: '/users',
             icon: Users,
-          },
-          {
-            title: t('Redemption Codes'),
-            url: '/redemption-codes',
-            icon: Ticket,
-          },
-          {
-            title: t('Invitation Codes'),
-            url: '/invitation-codes',
-            icon: TicketCheck,
           },
           {
             title: t('Model Health'),

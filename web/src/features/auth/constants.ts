@@ -31,7 +31,6 @@ export const registerFormSchema = z
   .object({
     username: z.string().min(1, 'Please enter your username'),
     email: z.string().optional(),
-    invitationCode: z.string().optional(), // 二创：邀请码注册
     password: z
       .string()
       .min(1, 'Please enter your password')
