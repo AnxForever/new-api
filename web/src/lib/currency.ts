@@ -525,6 +525,27 @@ export function formatQuotaWithCurrency(
 }
 
 /**
+ * Convert a raw quota value into a numeric amount in the configured display
+ * currency. Use this for chart series and arithmetic; use
+ * formatQuotaWithCurrency() when rendering text.
+ */
+export function quotaToDisplayAmount(quota: number | null | undefined): number {
+  if (quota == null || Number.isNaN(quota)) return 0
+  const { config } = getCurrencyDisplay()
+  const amountUSD = quota / config.quotaPerUnit
+  switch (config.quotaDisplayType) {
+    case 'CNY':
+      return amountUSD * config.usdExchangeRate
+    case 'CUSTOM':
+      return amountUSD * config.customCurrencyExchangeRate
+    case 'TOKENS':
+    case 'USD':
+    default:
+      return amountUSD
+  }
+}
+
+/**
  * Get the current currency label for UI display.
  *
  * Returns a simple string label representing the current display currency.

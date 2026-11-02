@@ -27,5 +27,9 @@
   "No cloned voice yet. Upload a sample to create one.": "No cloned voice yet. Upload a sample to create one.",
   "The cloned voice is removed for everyone on this site. This cannot be undone.": "The cloned voice is removed for everyone on this site. This cannot be undone.",
   "Online topup is not enabled. Please contact administrator.": "Online topup is not enabled. Please contact administrator.",
-  "Register with an email address.": "Register with an email address."
+  "Register with an email address.": "Register with an email address.",
+  "Failed to load business data": "Failed to load business data",
+  "Revenue and consumption trend": "Revenue and consumption trend",
+  "Daily top-up revenue and the value of consumed quota. Revenue only counts successful top-ups.": "Daily top-up revenue and the value of consumed quota. Revenue only counts successful top-ups.",
+  "Among users registered in this period, how many paid or called a model.": "Among users registered in this period, how many paid or called a model."
 }

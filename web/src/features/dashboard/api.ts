@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { api } from '@/lib/api'
 
 import type {
+  BusinessOverview,
   FlowQuotaDataItem,
   QuotaDataItem,
   UptimeGroupResult,
@@ -49,6 +50,22 @@ export async function getUserQuotaDates(
     { params }
   )
   return res.data
+}
+
+// ----------------------------------------------------------------------------
+// Business Dashboard
+// ----------------------------------------------------------------------------
+
+export async function getBusinessOverview(params: {
+  start_timestamp: number
+  end_timestamp: number
+  tz_offset: number
+}) {
+  const res = await api.get<{ success: boolean; data: BusinessOverview }>(
+    '/api/data/business',
+    { params }
+  )
+  return res.data.data
 }
 
 // ----------------------------------------------------------------------------

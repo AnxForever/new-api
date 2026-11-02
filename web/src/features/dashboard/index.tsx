@@ -78,6 +78,10 @@ const PERFORMANCE_MODEL_FALLBACK_KEYS = [
   'primary-model',
   'secondary-model',
 ] as const
+const ADMIN_ONLY_DASHBOARD_SECTIONS = new Set<DashboardSectionId>([
+  'users',
+  'business',
+])
 
 const LazyLogStatCards = lazy(() =>
   import('./components/models/log-stat-cards').then((m) => ({
@@ -112,6 +116,12 @@ const LazyUserCharts = lazy(() =>
 const LazyFlowCharts = lazy(() =>
   import('./components/flow/flow-charts').then((m) => ({
     default: m.FlowCharts,
+  }))
+)
+
+const LazyBusinessDashboard = lazy(() =>
+  import('./components/business/business-dashboard').then((m) => ({
+    default: m.BusinessDashboard,
   }))
 )
 
@@ -181,6 +191,19 @@ function PerformanceOverviewFallback() {
   )
 }
 
+function BusinessDashboardFallback() {
+  return (
+    <div className='space-y-3'>
+      <div className='grid gap-3 sm:grid-cols-2 xl:grid-cols-4'>
+        {['revenue', 'consumption', 'users', 'paying'].map((key) => (
+          <Skeleton key={key} className='h-28 w-full rounded-xl' />
+        ))}
+      </div>
+      <Skeleton className='h-80 w-full rounded-xl' />
+    </div>
+  )
+}
+
 const SECTION_META: Record<DashboardSectionId, { titleKey: string }> = {
   overview: {
     titleKey: 'Overview',
@@ -193,6 +216,9 @@ const SECTION_META: Record<DashboardSectionId, { titleKey: string }> = {
   },
   users: {
     titleKey: 'User Analytics',
+  },
+  business: {
+    titleKey: 'Business',
   },
 }
 
@@ -253,7 +279,9 @@ export function Dashboard() {
   const visibleSections = useMemo(
     () =>
       DASHBOARD_SECTION_IDS.filter(
-        (section) => section !== 'overview' && (section !== 'users' || isAdmin)
+        (section) =>
+          section !== 'overview' &&
+          (!ADMIN_ONLY_DASHBOARD_SECTIONS.has(section) || isAdmin)
       ),
     [isAdmin]
   )
@@ -413,6 +441,13 @@ export function Dashboard() {
                   filters={modelFilters}
                   sensitiveVisible={flowSensitiveVisible}
                 />
+              </Suspense>
+            </FadeIn>
+          )}
+          {activeSection === 'business' && (
+            <FadeIn>
+              <Suspense fallback={<BusinessDashboardFallback />}>
+                <LazyBusinessDashboard />
               </Suspense>
             </FadeIn>
           )}

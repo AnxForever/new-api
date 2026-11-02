@@ -274,3 +274,59 @@ export interface FAQItem {
   question: string
   answer: string
 }
+
+// ============================================================================
+// Business Dashboard Types
+// ============================================================================
+
+export interface BusinessSummary {
+  /** Money actually collected from successful top-ups, in display currency. */
+  revenue: number
+  topup_orders: number
+  /** Quota credited by successful top-ups. */
+  topup_quota: number
+  consumed_quota: number
+  requests: number
+  new_users: number
+  paying_users: number
+  active_users: number
+  /** Users registered in the range who have paid. */
+  new_paying_users: number
+  /** Users registered in the range who have called a model. */
+  new_active_users: number
+  /** Current unused balance across all active users, in quota units. */
+  outstanding_quota: number
+  average_order: number
+}
+
+export interface BusinessDaily {
+  date: string
+  revenue: number
+  topup_quota: number
+  consumed_quota: number
+  requests: number
+  new_users: number
+}
+
+export interface BusinessTopModel {
+  model_name: string
+  quota: number
+  count: number
+}
+
+export interface BusinessTopUser {
+  user_id: number
+  username: string
+  quota: number
+  count: number
+}
+
+export interface BusinessOverview {
+  start_timestamp: number
+  end_timestamp: number
+  timezone_offset: number
+  summary: BusinessSummary
+  daily: BusinessDaily[]
+  top_models: BusinessTopModel[]
+  top_users: BusinessTopUser[]
+}
