@@ -35,8 +35,12 @@ export const MESSAGE_STATUS = {
 // API endpoints
 export const API_ENDPOINTS = {
   CHAT_COMPLETIONS: '/pg/chat/completions',
+  SPEECH: '/pg/audio/speech',
   USER_MODELS: '/api/user/models',
   USER_GROUPS: '/api/user/self/groups',
+  USER_VOICES: '/api/user/voices',
+  USER_VOICE_LIBRARY: '/api/user/voices/library',
+  USER_VOICE_CLONE: '/api/user/voices/clone',
 } as const
 
 // Default group — uses 'default' as the safe fallback; auto-group is
@@ -70,6 +74,8 @@ export const STORAGE_KEYS = {
   CONFIG: 'playground_config',
   MESSAGES: 'playground_messages',
   PARAMETER_ENABLED: 'playground_parameter_enabled',
+  VOICE: 'playground_voice',
+  MODE: 'playground_mode',
 } as const
 
 // Error messages
@@ -98,6 +104,8 @@ export const MESSAGE_ACTION_LABELS = {
   SHOW_SOURCE: 'Show source',
   EDIT: 'Edit',
   DELETE: 'Delete',
+  READ_ALOUD: 'Read aloud',
+  STOP_READING: 'Stop reading',
   NO_CONTENT: 'No content to copy',
   WAIT_GENERATION: 'Please wait for the current generation to complete',
 } as const

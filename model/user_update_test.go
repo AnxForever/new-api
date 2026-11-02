@@ -437,6 +437,26 @@ func TestEditUserPersistsUsableGroupsAndBumpsAuthVersion(t *testing.T) {
 	assert.Greater(t, reStored.AuthVersion, versionAfterGrant, "收回授权应再次递增鉴权版本")
 }
 
+// usable_groups 在历史数据里可能是 NULL；扫描成 string 会报错并刷日志。
+// 这里要求 NULL 等同于“没有额外授权”，而不是每次读分组都记一条错误。
+func TestGetUserGrantedGroupsHandlesNull(t *testing.T) {
+	setupUserUpdateTestState(t)
+
+	user := User{
+		Username:    "grant-null-user",
+		Password:    "unused-password-hash",
+		Role:        common.RoleCommonUser,
+		Status:      common.UserStatusEnabled,
+		Group:       "default",
+		AuthVersion: 1,
+		AffCode:     "grant-null-aff",
+	}
+	require.NoError(t, DB.Create(&user).Error)
+	require.NoError(t, DB.Exec("UPDATE users SET usable_groups = NULL WHERE id = ?", user.Id).Error)
+
+	assert.Equal(t, "", GetUserGrantedGroups(user.Id))
+}
+
 // 只改无关字段（备注）时不应因 usable_groups 未变而误升鉴权版本。
 func TestEditUserWithoutGroupChangeKeepsAuthVersion(t *testing.T) {
 	setupUserUpdateTestState(t)

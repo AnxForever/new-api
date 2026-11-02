@@ -16,6 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { AudioLines } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+
+import { Switch } from '@/components/ui/switch'
+
 import { PlaygroundChat } from './components/chat/playground-chat'
 import { PlaygroundInput } from './components/input/playground-input'
 import {
@@ -23,9 +28,11 @@ import {
   usePlaygroundConversation,
   usePlaygroundOptions,
   usePlaygroundState,
+  usePlaygroundVoice,
 } from './hooks'
 
 export function Playground() {
+  const { t } = useTranslation()
   const {
     config,
     parameterEnabled,
@@ -74,8 +81,38 @@ export function Playground() {
     updateConfig,
   })
 
+  const voice = usePlaygroundVoice({ group: config.group, messages })
+  const voiceReady = !!voice.config.model && !!voice.config.voiceId
+
+  const handleSpeakMessage = (content: string, key: string) => {
+    void voice.speak(content, key)
+  }
+
   return (
     <div className='relative flex size-full min-h-0 flex-col overflow-hidden'>
+      <div className='flex shrink-0 items-center justify-center gap-3 pt-3'>
+        {voiceReady ? (
+          <label className='text-muted-foreground flex items-center gap-2 text-xs'>
+            <Switch
+              size='sm'
+              checked={voice.config.autoSpeak}
+              onCheckedChange={(checked) =>
+                voice.updateConfig('autoSpeak', checked)
+              }
+            />
+            {t('Read replies aloud')}
+          </label>
+        ) : (
+          <a
+            className='text-muted-foreground hover:text-foreground flex items-center gap-1.5 text-xs underline-offset-4 hover:underline'
+            href='/voice-studio'
+          >
+            <AudioLines className='size-3.5' />
+            {t('Configure a voice to read replies aloud')}
+          </a>
+        )}
+      </div>
+
       {/* Full-width scroll container: scrolling works even over side whitespace */}
       <div className='flex min-h-0 flex-1 flex-col overflow-hidden'>
         <PlaygroundChat
@@ -85,6 +122,8 @@ export function Playground() {
           onEditMessage={handleEditMessage}
           onDeleteMessage={handleDeleteMessage}
           onSelectPrompt={handleSendMessage}
+          onSpeakMessage={handleSpeakMessage}
+          speakingKey={voice.speakingKey}
           isGenerating={isGenerating}
           editingKey={editingMessageKey}
           onCancelEdit={handleEditOpenChange}

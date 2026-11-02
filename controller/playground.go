@@ -13,6 +13,17 @@ import (
 )
 
 func Playground(c *gin.Context) {
+	playgroundRelay(c, types.RelayFormatOpenAI)
+}
+
+// PlaygroundAudio is the voice-mode counterpart of Playground. It shares the
+// dashboard-session auth of the chat playground and relays an OpenAI speech
+// request, so TTS from the playground is billed exactly like /v1/audio/speech.
+func PlaygroundAudio(c *gin.Context) {
+	playgroundRelay(c, types.RelayFormatOpenAIAudio)
+}
+
+func playgroundRelay(c *gin.Context, relayFormat types.RelayFormat) {
 	var newAPIError *types.NewAPIError
 
 	defer func() {
@@ -29,9 +40,22 @@ func Playground(c *gin.Context) {
 		return
 	}
 
-	relayInfo, err := relaycommon.GenRelayInfo(c, types.RelayFormatOpenAI, nil, nil)
+	relayInfo, err := relaycommon.GenRelayInfo(c, relayFormat, nil, nil)
 	if err != nil {
 		newAPIError = types.NewError(err, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
+		return
+	}
+
+	// The chat playground must not send chat completions to a speech channel.
+	// The model picker already hides audio-only models, but a selection
+	// persisted before that filter existed would otherwise surface as an
+	// opaque upstream "openai_error".
+	if relayFormat != types.RelayFormatOpenAIAudio && model.IsAudioOnlyModel(relayInfo.OriginModelName, "") {
+		newAPIError = types.NewError(
+			errors.New("语音合成模型不能用于聊天，请到「音色工坊」页面使用"),
+			types.ErrorCodeInvalidRequest,
+			types.ErrOptionWithSkipRetry(),
+		)
 		return
 	}
 
@@ -52,5 +76,5 @@ func Playground(c *gin.Context) {
 	}
 	_ = middleware.SetupContextForToken(c, tempToken)
 
-	Relay(c, types.RelayFormatOpenAI)
+	Relay(c, relayFormat)
 }

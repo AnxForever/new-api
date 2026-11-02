@@ -92,6 +92,10 @@ export function SidebarModulesSection({
         title: t('Playground'),
         description: t('Experiment with prompts and models in real time.'),
       },
+      voice: {
+        title: t('Voice Studio'),
+        description: t('Clone custom voices and turn text into speech.'),
+      },
       chat: {
         title: t('Chat'),
         description: t('Access previous conversations and start new ones.'),
@@ -137,10 +141,6 @@ export function SidebarModulesSection({
       models: {
         title: t('Models'),
         description: t('Manage catalog visibility and pricing.'),
-      },
-      redemption: {
-        title: t('Redeem codes'),
-        description: t('Create and review invite or credit codes.'),
       },
       user: {
         title: t('Users'),

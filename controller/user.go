@@ -675,10 +675,30 @@ func GetUserModels(c *gin.Context) {
 			groupsToQuery = []string{group}
 		}
 	}
+	models := service.GetGroupsEnabledModels(groupsToQuery)
+	// The playground is a chat UI, so audio-only models cannot serve its
+	// /pg/chat/completions requests. Keep them out of the chat model picker;
+	// they stay usable through /v1/audio/speech. The voice picker asks for the
+	// opposite: purpose=audio returns only speech models.
+	purpose := c.Query("purpose")
+	if purpose == "chat" || purpose == "audio" {
+		if audioModels, err := model.GetAudioOnlyModelNames(); err != nil {
+			common.SysError("failed to load audio-only models: " + err.Error())
+		} else {
+			filtered := make([]string, 0, len(models))
+			for _, modelName := range models {
+				_, audioOnly := audioModels[modelName]
+				if (purpose == "chat" && !audioOnly) || (purpose == "audio" && audioOnly) {
+					filtered = append(filtered, modelName)
+				}
+			}
+			models = filtered
+		}
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
-		"data":    service.GetGroupsEnabledModels(groupsToQuery),
+		"data":    models,
 	})
 }
 

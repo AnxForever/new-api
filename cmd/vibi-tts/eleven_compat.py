@@ -84,7 +84,11 @@ class Handler(BaseHTTPRequestHandler):
         with urllib.request.urlopen(self.adapter + "/v1/voices", timeout=10) as resp:
             data = json.load(resp)
         for voice in data.get("voices", []):
-            voice["preview_url"] = f"/voices/previews/{voice['voice_id']}.mp3?v=2"
+            # Cloned voices have no static preview file; only presets do.
+            if voice.get("source") != "cloned":
+                voice["preview_url"] = (
+                    f"/voices/previews/{voice['voice_id']}.mp3?v=2"
+                )
         return data
 
     def do_GET(self) -> None:  # noqa: N802

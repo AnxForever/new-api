@@ -1,0 +1,836 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import {
+  ChevronDown,
+  Download,
+  LibraryBig,
+  Loader2,
+  Mic,
+  Play,
+  Plus,
+  SlidersHorizontal,
+  Square,
+  Trash2,
+  Volume2,
+} from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { ConfirmDialog } from '@/components/confirm-dialog'
+import { Button } from '@/components/ui/button'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Slider } from '@/components/ui/slider'
+import { Switch } from '@/components/ui/switch'
+import { Textarea } from '@/components/ui/textarea'
+import { cn } from '@/lib/utils'
+
+import type { usePlaygroundVoice } from '../../hooks/use-playground-voice'
+import { isSpeechFilter } from '../../lib/voice/speech-text'
+import {
+  getVoiceModelCapabilities,
+  type VoiceModelCapabilities,
+} from '../../lib/voice/voice-model-capabilities'
+import {
+  groupVoiceModels,
+  type VoiceModelTier,
+} from '../../lib/voice/voice-model-options'
+import type { GroupOption, VoiceOption } from '../../types'
+import { VoiceCloneDialog } from './voice-clone-dialog'
+import { VoiceLibraryDialog } from './voice-library-dialog'
+
+interface PlaygroundVoiceProps {
+  voice: ReturnType<typeof usePlaygroundVoice>
+  groups: GroupOption[]
+  group: string
+  onGroupChange: (group: string) => void
+}
+
+function voiceStatusLabel(
+  voice: VoiceOption,
+  t: (key: string) => string
+): string | null {
+  if (voice.status === 'processing') return t('Processing')
+  if (voice.status === 'failed') return t('Failed')
+  return null
+}
+
+interface TuningSliderProps {
+  label: string
+  value: number
+  min: number
+  max: number
+  step: number
+  disabled?: boolean
+  format: (value: number) => string
+  onChange: (value: number) => void
+}
+
+function TuningSlider({
+  label,
+  value,
+  min,
+  max,
+  step,
+  disabled,
+  format,
+  onChange,
+}: TuningSliderProps) {
+  return (
+    <div className={cn('space-y-1.5', disabled && 'opacity-50')}>
+      <div className='flex items-center justify-between text-xs'>
+        <span className='font-medium'>{label}</span>
+        <span className='text-muted-foreground tabular-nums'>
+          {format(value)}
+        </span>
+      </div>
+      <Slider
+        disabled={disabled}
+        max={max}
+        min={min}
+        step={step}
+        value={[value]}
+        onValueChange={(next) => {
+          const first = Array.isArray(next) ? next[0] : next
+          if (typeof first === 'number') onChange(first)
+        }}
+      />
+    </div>
+  )
+}
+
+function voiceTuningNote(
+  caps: VoiceModelCapabilities,
+  isCloned: boolean,
+  t: (key: string) => string
+): string {
+  if (isCloned) {
+    return t('Cloned voices only support speed, pitch and volume.')
+  }
+  if (!caps.style && !caps.speed) {
+    return t(
+      'This model only applies stability and similarity. Add audio tags like [whispers] or [laughs] to the text for emotion.'
+    )
+  }
+  if (caps.audioTags) {
+    return t(
+      'This model supports audio tags like [whispers] or [laughs]; write them into the text.'
+    )
+  }
+  if (caps.latencyFirst) {
+    return t('Flash and Turbo models trade some expression for lower latency.')
+  }
+  return t(
+    'These settings are saved with your voice choice and also apply to playground read-aloud.'
+  )
+}
+
+export function PlaygroundVoice({
+  voice,
+  groups,
+  group,
+  onGroupChange,
+}: PlaygroundVoiceProps) {
+  const { t } = useTranslation()
+  const [text, setText] = useState('')
+  const [cloneOpen, setCloneOpen] = useState(false)
+  const [libraryOpen, setLibraryOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [pendingDelete, setPendingDelete] = useState<VoiceOption | null>(null)
+  const [isDeleting, setIsDeleting] = useState(false)
+
+  const {
+    config,
+    models,
+    catalog,
+    currentVoice,
+    isCatalogLoading,
+    isGenerating,
+    generations,
+    speakingKey,
+    updateConfig,
+    updateSettings,
+    selectLibraryVoice,
+    generate,
+    playGeneration,
+    stopAudio,
+    removeVoice,
+    cloneVoice,
+    reloadCatalog,
+  } = voice
+
+  const presets = useMemo(
+    () => catalog.voices.filter((item) => item.source !== 'cloned'),
+    [catalog.voices]
+  )
+  const cloned = useMemo(
+    () => catalog.voices.filter((item) => item.source === 'cloned'),
+    [catalog.voices]
+  )
+
+  const latest = generations[0]
+  const canGenerate =
+    !!config.model &&
+    !!config.voiceId &&
+    text.trim().length > 0 &&
+    !isGenerating
+  // Cloned voices are synthesized by the MiniMax provider: speed, pitch and
+  // volume work, while the ElevenLabs expressiveness knobs do not.
+  const isCloned = currentVoice?.source === 'cloned'
+  const caps = getVoiceModelCapabilities(config.model)
+  const tuning = config.settings
+  const speechFilterItems = useMemo(
+    () => [
+      { value: 'all', label: t('All text') },
+      { value: 'quotes', label: t('Quotes only') },
+      { value: 'no-actions', label: t('Skip *actions*') },
+      { value: 'quotes-no-actions', label: t('Quotes, skip actions') },
+    ],
+    [t]
+  )
+  const tuningNote = voiceTuningNote(caps, isCloned, t)
+  const hasVoices = catalog.voices.length > 0
+  const selectedLibraryVoice =
+    config.libraryVoice?.voice_id === config.voiceId
+      ? config.libraryVoice
+      : undefined
+  const showLibraryVoice =
+    !!selectedLibraryVoice &&
+    !catalog.voices.some(
+      (item) => item.voice_id === selectedLibraryVoice.voice_id
+    )
+  // Base UI resolves the trigger label from this map, not from the mounted
+  // items (the popup is only rendered when open). Without it the trigger
+  // would print the raw voice id.
+  const voiceItems = useMemo(() => {
+    const items: { value: string; label: string }[] = []
+    if (selectedLibraryVoice && showLibraryVoice) {
+      items.push({
+        value: selectedLibraryVoice.voice_id,
+        label: selectedLibraryVoice.name,
+      })
+    }
+    for (const item of presets) {
+      items.push({ value: item.voice_id, label: item.name })
+    }
+    for (const item of cloned) {
+      const status = voiceStatusLabel(item, t)
+      items.push({
+        value: item.voice_id,
+        label: status ? `${item.name} · ${status}` : item.name,
+      })
+    }
+    // Keep a label for a voice that is no longer in the catalog (for example
+    // while the catalog request is failing) instead of falling back to the id.
+    if (
+      config.voiceId &&
+      !items.some((item) => item.value === config.voiceId)
+    ) {
+      items.push({
+        value: config.voiceId,
+        label: currentVoice?.name ?? config.voiceId,
+      })
+    }
+    return items
+  }, [
+    cloned,
+    config.voiceId,
+    currentVoice?.name,
+    presets,
+    selectedLibraryVoice,
+    showLibraryVoice,
+    t,
+  ])
+  const modelGroups = useMemo(() => groupVoiceModels(models), [models])
+  const modelItems = useMemo(
+    () =>
+      modelGroups.flatMap((group) =>
+        group.items.map((item) => ({ value: item.value, label: item.label }))
+      ),
+    [modelGroups]
+  )
+  const tierLabels: Record<VoiceModelTier, string> = {
+    recommended: t('Recommended'),
+    standard: t('Standard quality'),
+    value: t('Half price'),
+    compat: t('OpenAI compatible'),
+    other: t('Other'),
+  }
+  const groupItems = useMemo(
+    () => groups.map((item) => ({ value: item.value, label: item.label })),
+    [groups]
+  )
+
+  const handleDelete = async () => {
+    if (!pendingDelete) return
+    setIsDeleting(true)
+    const ok = await removeVoice(pendingDelete.voice_id)
+    setIsDeleting(false)
+    if (ok) setPendingDelete(null)
+  }
+
+  return (
+    <div className='mx-auto flex w-full max-w-7xl flex-1 flex-col gap-5 overflow-y-auto px-4 py-6 md:px-8'>
+      <div className='space-y-1'>
+        <h2 className='flex items-center gap-2 text-lg font-semibold'>
+          <Volume2 className='size-5' />
+          {t('Voice studio')}
+        </h2>
+        <p className='text-muted-foreground text-sm'>
+          {t(
+            'Turn text into speech with a preset voice, or clone your own voice from a short recording.'
+          )}
+        </p>
+      </div>
+
+      {models.length === 0 ? (
+        <div className='text-muted-foreground rounded-xl border border-dashed p-8 text-center text-sm'>
+          {t('No speech model is available in this group yet.')}
+        </div>
+      ) : (
+        <div className='bg-background/95 rounded-2xl border p-4 shadow-[0_18px_60px_-32px_rgba(0,0,0,0.45)]'>
+          <Textarea
+            className='min-h-48 resize-none border-0 bg-transparent px-1 text-base shadow-none focus-visible:ring-0 md:min-h-60 md:text-base'
+            maxLength={10000}
+            placeholder={t('Enter the text you want to hear...')}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+          />
+
+          <div className='mt-3 flex flex-wrap items-center gap-2 border-t pt-3'>
+            {groups.length > 1 && (
+              <Select
+                items={groupItems}
+                value={group}
+                onValueChange={(value) => value && onGroupChange(value)}
+              >
+                <SelectTrigger size='sm' className='w-28'>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {groups.map((item) => (
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+
+            <Select
+              items={modelItems}
+              value={config.model}
+              onValueChange={(value) => value && updateConfig('model', value)}
+            >
+              <SelectTrigger size='sm' className='w-60'>
+                <SelectValue placeholder={t('Speech model')} />
+              </SelectTrigger>
+              <SelectContent className='min-w-80'>
+                {modelGroups.map((group) => (
+                  <SelectGroup key={group.tier}>
+                    <SelectLabel>{tierLabels[group.tier]}</SelectLabel>
+                    {group.items.map((item) => (
+                      <SelectItem
+                        className='items-start py-2'
+                        key={item.value}
+                        value={item.value}
+                      >
+                        <span className='flex min-w-0 flex-col gap-0.5 whitespace-normal'>
+                          <span className='text-sm font-medium'>
+                            {item.label}
+                          </span>
+                          {item.description ? (
+                            <span className='text-muted-foreground text-xs leading-snug font-normal'>
+                              {t(item.description)}
+                            </span>
+                          ) : null}
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                ))}
+              </SelectContent>
+            </Select>
+
+            <Select
+              items={voiceItems}
+              value={config.voiceId}
+              onValueChange={(value) => value && updateConfig('voiceId', value)}
+            >
+              <SelectTrigger size='sm' className='w-52'>
+                <SelectValue placeholder={t('Voice')} />
+              </SelectTrigger>
+              <SelectContent>
+                {selectedLibraryVoice && showLibraryVoice ? (
+                  <SelectGroup>
+                    <SelectLabel>{t('From library')}</SelectLabel>
+                    <SelectItem value={selectedLibraryVoice.voice_id}>
+                      {selectedLibraryVoice.name}
+                    </SelectItem>
+                  </SelectGroup>
+                ) : null}
+                {presets.length > 0 && (
+                  <SelectGroup>
+                    <SelectLabel>{t('Preset voices')}</SelectLabel>
+                    {presets.map((item) => (
+                      <SelectItem key={item.voice_id} value={item.voice_id}>
+                        {item.name}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                )}
+                {cloned.length > 0 && (
+                  <SelectGroup>
+                    <SelectLabel>{t('Cloned voices')}</SelectLabel>
+                    {cloned.map((item) => (
+                      <SelectItem
+                        key={item.voice_id}
+                        value={item.voice_id}
+                        disabled={item.status === 'failed'}
+                      >
+                        {item.name}
+                        {voiceStatusLabel(item, t)
+                          ? ` · ${voiceStatusLabel(item, t)}`
+                          : ''}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                )}
+              </SelectContent>
+            </Select>
+
+            <Button
+              disabled={!config.model}
+              size='sm'
+              variant='outline'
+              onClick={() => setLibraryOpen(true)}
+            >
+              <LibraryBig className='size-4' />
+              {t('Browse library')}
+            </Button>
+
+            {isCatalogLoading && (
+              <Loader2 className='text-muted-foreground size-4 animate-spin' />
+            )}
+
+            <span className='text-muted-foreground ml-auto text-xs tabular-nums'>
+              {text.length.toLocaleString()} / 10,000
+            </span>
+
+            {speakingKey ? (
+              <Button size='sm' variant='outline' onClick={stopAudio}>
+                <Square className='size-4' />
+                {t('Stop')}
+              </Button>
+            ) : null}
+
+            <Button
+              size='sm'
+              disabled={!canGenerate}
+              onClick={() => void generate(text)}
+            >
+              {isGenerating ? (
+                <Loader2 className='size-4 animate-spin' />
+              ) : (
+                <Play className='size-4' />
+              )}
+              {t('Generate speech')}
+            </Button>
+          </div>
+
+          {!hasVoices && !isCatalogLoading ? (
+            <div className='text-muted-foreground mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-dashed px-3 py-2 text-xs'>
+              {t('No voices available for this model.')}
+              <Button
+                className='h-6 px-2'
+                size='sm'
+                variant='ghost'
+                onClick={() => void reloadCatalog()}
+              >
+                {t('Retry')}
+              </Button>
+            </div>
+          ) : null}
+
+          <div className='mt-3 rounded-xl border'>
+            <button
+              className='flex w-full items-center gap-2 px-3 py-2 text-left text-sm font-medium'
+              type='button'
+              onClick={() => setSettingsOpen((open) => !open)}
+            >
+              <SlidersHorizontal className='size-4' />
+              {t('Voice tuning')}
+              <ChevronDown
+                className={cn(
+                  'ml-auto size-4 transition-transform',
+                  settingsOpen && 'rotate-180'
+                )}
+              />
+            </button>
+            {settingsOpen ? (
+              <div className='space-y-4 border-t px-3 py-3'>
+                <div className='flex flex-wrap items-center justify-between gap-2'>
+                  <div>
+                    <p className='text-xs font-medium'>{t('Speech scope')}</p>
+                    <p className='text-muted-foreground text-[11px]'>
+                      {t('Applies to chat read-aloud only.')}
+                    </p>
+                  </div>
+                  <Select
+                    items={speechFilterItems}
+                    value={config.speechFilter}
+                    onValueChange={(value) => {
+                      if (value && isSpeechFilter(value)) {
+                        updateConfig('speechFilter', value)
+                      }
+                    }}
+                  >
+                    <SelectTrigger size='sm' className='w-44'>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {speechFilterItems.map((item) => (
+                        <SelectItem key={item.value} value={item.value}>
+                          {item.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-3'>
+                  {isCloned ? (
+                    <>
+                      <TuningSlider
+                        format={(value) => `${value.toFixed(2)}x`}
+                        label={t('Speed')}
+                        max={1.2}
+                        min={0.7}
+                        step={0.05}
+                        value={tuning.speed}
+                        onChange={(value) => updateSettings({ speed: value })}
+                      />
+                      <TuningSlider
+                        format={(value) =>
+                          value > 0 ? `+${value}` : `${value}`
+                        }
+                        label={t('Pitch')}
+                        max={12}
+                        min={-12}
+                        step={1}
+                        value={tuning.pitch}
+                        onChange={(value) => updateSettings({ pitch: value })}
+                      />
+                      <TuningSlider
+                        format={(value) => `${value.toFixed(2)}x`}
+                        label={t('Volume')}
+                        max={2}
+                        min={0.1}
+                        step={0.05}
+                        value={tuning.vol}
+                        onChange={(value) => updateSettings({ vol: value })}
+                      />
+                    </>
+                  ) : (
+                    <>
+                      <TuningSlider
+                        format={(value) => `${Math.round(value * 100)}%`}
+                        label={t('Stability')}
+                        max={1}
+                        min={0}
+                        step={0.05}
+                        value={tuning.stability}
+                        onChange={(value) =>
+                          updateSettings({ stability: value })
+                        }
+                      />
+                      <TuningSlider
+                        format={(value) => `${Math.round(value * 100)}%`}
+                        label={t('Similarity')}
+                        max={1}
+                        min={0}
+                        step={0.05}
+                        value={tuning.similarityBoost}
+                        onChange={(value) =>
+                          updateSettings({ similarityBoost: value })
+                        }
+                      />
+                      <TuningSlider
+                        disabled={!caps.style}
+                        format={(value) => `${Math.round(value * 100)}%`}
+                        label={t('Style')}
+                        max={1}
+                        min={0}
+                        step={0.05}
+                        value={tuning.style}
+                        onChange={(value) => updateSettings({ style: value })}
+                      />
+                      <TuningSlider
+                        disabled={!caps.speed}
+                        format={(value) => `${value.toFixed(2)}x`}
+                        label={t('Speed')}
+                        max={1.2}
+                        min={0.7}
+                        step={0.05}
+                        value={tuning.speed}
+                        onChange={(value) => updateSettings({ speed: value })}
+                      />
+                      <div className='space-y-1.5'>
+                        <div className='flex items-center justify-between text-xs'>
+                          <span className='font-medium'>
+                            {t('Speaker boost')}
+                          </span>
+                          <Switch
+                            checked={tuning.useSpeakerBoost}
+                            size='sm'
+                            onCheckedChange={(checked) =>
+                              updateSettings({ useSpeakerBoost: checked })
+                            }
+                          />
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+                <p className='text-muted-foreground text-xs'>{tuningNote}</p>
+                <div className='flex justify-end'>
+                  <Button
+                    size='sm'
+                    variant='ghost'
+                    onClick={() =>
+                      updateSettings({
+                        stability: 0.5,
+                        similarityBoost: 0.75,
+                        style: 0,
+                        useSpeakerBoost: true,
+                        speed: 1,
+                        pitch: 0,
+                        vol: 1,
+                      })
+                    }
+                  >
+                    {t('Reset')}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+          </div>
+
+          {currentVoice?.labels?.language ? (
+            <p className='text-muted-foreground mt-2 text-xs'>
+              {t('Voice language')}: {currentVoice.labels.language}
+              {currentVoice.labels.gender
+                ? ` · ${currentVoice.labels.gender}`
+                : ''}
+            </p>
+          ) : null}
+        </div>
+      )}
+
+      {latest ? (
+        <div className='bg-muted/20 rounded-2xl border p-4'>
+          <div className='mb-2 flex items-center justify-between gap-2'>
+            <p className='truncate text-sm font-medium'>{latest.voiceName}</p>
+            <div className='flex items-center gap-1'>
+              <a
+                className='text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-xs'
+                download={`speech-${latest.createdAt}.mp3`}
+                href={latest.url}
+              >
+                <Download className='size-4' />
+                {t('Download')}
+              </a>
+              <Button
+                size='icon'
+                variant='ghost'
+                onClick={() => {
+                  if (speakingKey === latest.key) stopAudio()
+                  else playGeneration(latest.url, latest.key)
+                }}
+              >
+                {speakingKey === latest.key ? (
+                  <Square className='size-4' />
+                ) : (
+                  <Play className='size-4' />
+                )}
+              </Button>
+            </div>
+          </div>
+          <p className='text-muted-foreground mb-2 line-clamp-2 text-sm'>
+            {latest.text}
+          </p>
+          <audio className='w-full' controls src={latest.url} />
+        </div>
+      ) : null}
+
+      {generations.length > 1 ? (
+        <div className='space-y-2'>
+          <p className='text-sm font-medium'>{t('Recent generations')}</p>
+          <div className='space-y-1'>
+            {generations.slice(1).map((item) => (
+              <div
+                className='hover:bg-muted/40 flex items-center gap-2 rounded-lg border px-3 py-2'
+                key={item.key}
+              >
+                <Button
+                  size='icon'
+                  variant='ghost'
+                  className='size-7 shrink-0'
+                  aria-label={t('Play')}
+                  onClick={() => {
+                    if (speakingKey === item.key) stopAudio()
+                    else playGeneration(item.url, item.key)
+                  }}
+                >
+                  {speakingKey === item.key ? (
+                    <Square className='size-4' />
+                  ) : (
+                    <Play className='size-4' />
+                  )}
+                </Button>
+                <div className='min-w-0 flex-1'>
+                  <p className='truncate text-sm'>{item.text}</p>
+                  <p className='text-muted-foreground text-xs'>
+                    {item.voiceName}
+                  </p>
+                </div>
+                <a
+                  className='text-muted-foreground hover:text-foreground'
+                  download={`speech-${item.createdAt}.mp3`}
+                  href={item.url}
+                >
+                  <Download className='size-4' />
+                </a>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      <div className='space-y-3'>
+        <div className='flex items-center justify-between gap-2'>
+          <div>
+            <p className='text-sm font-medium'>{t('Custom voices')}</p>
+            <p className='text-muted-foreground text-xs'>
+              {t(
+                'Cloned voices are shared with every user of this site and billed like preset voices.'
+              )}
+            </p>
+          </div>
+          <Button
+            size='sm'
+            variant='outline'
+            disabled={!config.model}
+            onClick={() => setCloneOpen(true)}
+          >
+            <Plus className='size-4' />
+            {t('Clone a voice')}
+          </Button>
+        </div>
+
+        {catalog.cloned_error ? (
+          <p className='text-muted-foreground rounded-lg border border-dashed p-3 text-xs'>
+            {t('Cloned voices are temporarily unavailable:')}{' '}
+            {catalog.cloned_error}
+          </p>
+        ) : null}
+
+        {cloned.length === 0 ? (
+          <div className='text-muted-foreground rounded-xl border border-dashed p-6 text-center text-sm'>
+            <Mic className='mx-auto mb-2 size-5' />
+            {t('No cloned voice yet. Upload a sample to create one.')}
+          </div>
+        ) : (
+          <div className='grid gap-2 sm:grid-cols-2 xl:grid-cols-3'>
+            {cloned.map((item) => {
+              const status = voiceStatusLabel(item, t)
+              return (
+                <div
+                  className='flex items-center gap-3 rounded-xl border p-3'
+                  key={item.voice_id}
+                >
+                  <div className='bg-muted flex size-9 shrink-0 items-center justify-center rounded-full'>
+                    <Mic className='size-4' />
+                  </div>
+                  <div className='min-w-0 flex-1'>
+                    <p className='truncate text-sm font-medium'>{item.name}</p>
+                    <p className='text-muted-foreground truncate text-xs'>
+                      {item.labels?.language || t('Unknown language')}
+                      {item.labels?.gender ? ` · ${item.labels.gender}` : ''}
+                      {status ? ` · ${status}` : ''}
+                    </p>
+                  </div>
+                  {item.status === 'processing' ? (
+                    <Loader2 className='text-muted-foreground size-4 animate-spin' />
+                  ) : null}
+                  {item.can_delete ? (
+                    <Button
+                      size='icon'
+                      variant='ghost'
+                      aria-label={t('Delete voice')}
+                      onClick={() => setPendingDelete(item)}
+                    >
+                      <Trash2 className='size-4' />
+                    </Button>
+                  ) : null}
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+
+      <VoiceCloneDialog
+        open={cloneOpen}
+        onOpenChange={setCloneOpen}
+        onClone={cloneVoice}
+      />
+
+      <VoiceLibraryDialog
+        group={group}
+        model={config.model}
+        open={libraryOpen}
+        onOpenChange={setLibraryOpen}
+        onSelect={selectLibraryVoice}
+      />
+
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingDelete(null)
+        }}
+        title={t('Delete this voice?')}
+        desc={t(
+          'The cloned voice is removed for everyone on this site. This cannot be undone.'
+        )}
+        destructive
+        confirmText={t('Delete')}
+        isLoading={isDeleting}
+        handleConfirm={() => void handleDelete()}
+      />
+    </div>
+  )
+}

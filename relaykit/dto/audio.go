@@ -17,6 +17,10 @@ type AudioRequest struct {
 	Speed          *float64        `json:"speed,omitempty"`
 	StreamFormat   string          `json:"stream_format,omitempty"`
 	Metadata       json.RawMessage `json:"metadata,omitempty"`
+	// VoiceSettings carries provider-specific tuning (ElevenLabs stability,
+	// similarity_boost, style, use_speaker_boost). Upstreams that do not know
+	// the field ignore it; the speech adapter translates it per provider.
+	VoiceSettings json.RawMessage `json:"voice_settings,omitempty"`
 	// vllm-omini
 	TaskType                json.RawMessage `json:"task_type,omitempty"`
 	Language                json.RawMessage `json:"language,omitempty"`

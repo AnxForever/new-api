@@ -37,6 +37,10 @@ DEFAULTS = {
     "COOLDOWN_SECONDS": "1800",
 }
 
+# /healthz?deep=1 会同步探测上游，适配器自身允许等待 20 秒。监控若只等 5 秒，
+# 上游稍慢就会被误报成「适配器不可达」。
+HEALTH_TIMEOUT_SECONDS = 25.0
+
 
 def env_file(path: Path) -> dict[str, str]:
     out: dict[str, str] = {}
@@ -145,13 +149,41 @@ def collect(con: sqlite3.Connection) -> dict:
         name: service_active(name)
         for name in ("new-api", "vibi-tts", "vibi-eleven", "nginx")
     }
-    adapter_ok, adapter_detail = http_ok("http://127.0.0.1:8090/healthz?deep=1")
+    adapter_ok, adapter_detail = http_ok(
+        "http://127.0.0.1:8090/healthz?deep=1", timeout=HEALTH_TIMEOUT_SECONDS
+    )
     facade_ok, facade_detail = http_ok("http://127.0.0.1:8091/healthz")
     upstream_ok = False
     try:
         upstream_ok = bool(json.loads(adapter_detail).get("upstream_ok"))
     except ValueError:
         upstream_ok = False
+
+    # 用户分组必须能在 GroupRatio 里查到倍率，或至少被某个启用渠道提供；
+    # 两者都没有时，账号存在但任何请求都找不到可用渠道。
+    ratio_raw = option(con, "GroupRatio") or option(con, "group_ratio_setting.group_ratio")
+    try:
+        priced_groups = set(json.loads(ratio_raw)) if ratio_raw else set()
+    except (TypeError, ValueError):
+        priced_groups = set()
+    routable_groups = {
+        row[0]
+        for row in con.execute(
+            'select distinct "group" from abilities where enabled=1'
+        ).fetchall()
+        if row[0]
+    }
+    invalid_groups = []
+    if priced_groups:
+        for group, count in con.execute(
+            'select "group", count(*) from users group by "group"'
+        ).fetchall():
+            name = (group or "").strip()
+            if name not in priced_groups and name not in routable_groups:
+                invalid_groups.append({"group": name or "(空)", "users": count})
+    configured_default = option(con, "general_setting.default_user_group")
+    # 注册兜底只认 GroupRatio；只有渠道、没有倍率的分组不算有效默认值。
+    default_group_ok = not configured_default or configured_default in priced_groups
 
     return {
         "now": now,
@@ -174,6 +206,9 @@ def collect(con: sqlite3.Connection) -> dict:
         "upstream_ok": upstream_ok,
         "adapter_detail": adapter_detail,
         "facade_ok": facade_ok,
+        "invalid_groups": invalid_groups,
+        "configured_default": configured_default,
+        "default_group_ok": default_group_ok,
     }
 
 
@@ -204,7 +239,8 @@ def evaluate(metrics: dict, thresholds: dict) -> list[dict]:
                 "key": "adapter-down",
                 "cooldown": 300,
                 "subject": "语音适配器不可达",
-                "body": "http://127.0.0.1:8090/healthz 不可达:\n" + metrics["adapter_detail"],
+                "body": "http://127.0.0.1:8090/healthz?deep=1 不可达:\n"
+                + metrics["adapter_detail"],
             }
         )
     if not metrics["facade_ok"]:
@@ -264,6 +300,36 @@ def evaluate(metrics: dict, thresholds: dict) -> list[dict]:
                 ),
             }
         )
+    if not metrics["default_group_ok"]:
+        alerts.append(
+            {
+                "key": "invalid-default-group",
+                "cooldown": 3600,
+                "subject": "默认用户分组无效",
+                "body": (
+                    f"general_setting.default_user_group = {metrics['configured_default']!r}，"
+                    "不在 GroupRatio 中。新用户会被注册兜底放到可用分组，"
+                    "但请把该设置改成 default。"
+                ),
+            }
+        )
+    if metrics["invalid_groups"]:
+        groups = ", ".join(
+            f"{item['group']}×{item['users']}" for item in metrics["invalid_groups"]
+        )
+        alerts.append(
+            {
+                "key": "invalid-user-groups",
+                "cooldown": 3600,
+                "subject": "用户停在无效分组",
+                "body": (
+                    "以下分组的用户既没有分组倍率，也没有启用的渠道，"
+                    "调用会找不到可用渠道:\n"
+                    + groups
+                    + "\n\n把用户改回 default，或为该分组补齐倍率与渠道。"
+                ),
+            }
+        )
     if metrics["disk_percent"] >= thresholds["DISK_PERCENT"]:
         alerts.append(
             {
@@ -294,10 +360,14 @@ def send_mail(con: sqlite3.Connection, subject: str, body: str) -> bool:
         or storefront.get("ADMIN_EMAIL")
         or user
     )
+    recipients = [item.strip() for item in recipient.split(",") if item.strip()]
+    if not recipients:
+        log("mail skipped: ALERT_EMAIL is empty")
+        return False
 
     message = EmailMessage()
     message["From"] = sender
-    message["To"] = recipient
+    message["To"] = ", ".join(recipients)
     message["Subject"] = "[Anx 监控] " + subject
     message.set_content(body + "\n\n— anx-monitor")
     context = ssl.create_default_context()
@@ -314,13 +384,22 @@ def send_mail(con: sqlite3.Connection, subject: str, body: str) -> bool:
     except (smtplib.SMTPException, OSError) as exc:
         log(f"mail failed: {type(exc).__name__}: {exc}")
         return False
-    log(f"mail sent to {recipient}: {subject}")
+    log(f"mail sent to {', '.join(recipients)}: {subject}")
     return True
 
 
 def summary_body(metrics: dict) -> str:
     quota_cny = metrics["quota_60m"] / 500000 * 7.3
     models = ", ".join(f"{name}×{count}" for name, count in metrics["models_60m"]) or "无"
+    invalid = (
+        ", ".join(
+            f"{item['group']}×{item['users']}" for item in metrics["invalid_groups"]
+        )
+        or "无"
+    )
+    default_group = metrics["configured_default"] or "default"
+    if not metrics["default_group_ok"]:
+        default_group += " (无效)"
     return (
         f"用户总数: {metrics['total_users']}\n"
         f"近 24 小时新增: {metrics['new_24h']}\n"
@@ -328,6 +407,8 @@ def summary_body(metrics: dict) -> str:
         f"近 1 小时活跃用户: {metrics['active_users_60m']}\n"
         f"近 1 小时消耗配额: {metrics['quota_60m']} (约 ¥{quota_cny:.2f} 面值)\n"
         f"热门模型: {models}\n"
+        f"默认分组: {default_group}\n"
+        f"无效分组: {invalid}\n"
         f"磁盘: {metrics['disk_percent']}%"
     )
 

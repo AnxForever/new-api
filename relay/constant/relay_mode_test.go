@@ -13,6 +13,9 @@ func TestPath2RelayMode(t *testing.T) {
 	}{
 		{path: "/v1/alpha/search", want: RelayModeAlphaSearch},
 		{path: "/v1/alpha/search?foo=1", want: RelayModeAlphaSearch},
+		{path: "/v1/audio/speech", want: RelayModeAudioSpeech},
+		// The playground mirrors /v1 under /pg; audio must map the same way.
+		{path: "/pg/audio/speech", want: RelayModeAudioSpeech},
 	}
 	for _, tt := range tests {
 		t.Run(tt.path, func(t *testing.T) {

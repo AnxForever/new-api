@@ -109,6 +109,37 @@ func GetAllModels(offset int, limit int) ([]*Model, error) {
 	return models, err
 }
 
+// GetAudioOnlyModelNames returns model names whose metadata marks them as
+// speech/TTS models. Chat UIs use this to keep audio-only models out of the
+// chat model picker; the models themselves stay usable through /v1/audio/speech.
+func GetAudioOnlyModelNames() (map[string]struct{}, error) {
+	var rows []struct {
+		ModelName string
+		Tags      string
+	}
+	if err := DB.Model(&Model{}).Select("model_name", "tags").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	names := make(map[string]struct{})
+	for _, row := range rows {
+		if IsAudioOnlyModel(row.ModelName, row.Tags) {
+			names[row.ModelName] = struct{}{}
+		}
+	}
+	return names, nil
+}
+
+// IsAudioOnlyModel reports whether a model is a speech/TTS model. Tags are the
+// primary signal (the model catalog marks them 语音/TTS); the name patterns
+// cover audio models that have not been tagged yet.
+func IsAudioOnlyModel(name string, tags string) bool {
+	if strings.Contains(tags, "语音") || strings.Contains(strings.ToLower(tags), "tts") {
+		return true
+	}
+	lowerName := strings.ToLower(name)
+	return strings.Contains(lowerName, "tts") || strings.HasPrefix(lowerName, "eleven-")
+}
+
 func GetBoundChannelsByModelsMap(modelNames []string) (map[string][]BoundChannel, error) {
 	result := make(map[string][]BoundChannel)
 	if len(modelNames) == 0 {

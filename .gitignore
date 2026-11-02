@@ -45,6 +45,10 @@ go.work.sum
 # 本地部署记录与凭证，切勿提交
 deploy/
 
+# R2 上传工具：wrangler.toml 含上传 token，.wrangler 是本地状态
+r2-uploader/wrangler.toml
+r2-uploader/.wrangler/
+
 # 本地验证截图，切勿提交。
 # 仓库根目录不存放任何图片资源（真正的图片在 docs/images、electron、web/public），
 # 所以这里整层忽略，避免验证截图又被顺手 git add 进来。
@@ -66,3 +70,7 @@ new-api-linux-amd64
 claude-code-channel-package
 claude-code-channel-package.zip
 docs/claude-code-channel.md
+
+# Python 字节码缓存
+__pycache__/
+*.pyc
