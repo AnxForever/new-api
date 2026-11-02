@@ -327,6 +327,16 @@ func InitResources() error {
 	}
 	model.InitOptionMap()
 
+	// 分组倍率表加载完成后才能判断用户分组是否可用。把历史遗留的无效分组迁回
+	// 默认分组，避免账号存在却永远没有可用渠道。
+	if common.IsMasterNode {
+		if moved, err := model.RepairInvalidUserGroups(); err != nil {
+			common.SysError("failed to repair invalid user groups: " + err.Error())
+		} else if moved > 0 {
+			common.SysLog(fmt.Sprintf("repaired %d users stranded in unusable groups", moved))
+		}
+	}
+
 	// 清理旧的磁盘缓存文件
 	common.CleanupOldCacheFiles()
 

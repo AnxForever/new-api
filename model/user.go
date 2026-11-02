@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/bytedance/gopkg/util/gopool"
 	"gorm.io/gorm"
@@ -694,9 +695,15 @@ func ensureEmailAvailableWithTx(tx *gorm.DB, email string, excludeUserID int) er
 // BeforeCreate 为未指定分组的新用户填入站点配置的默认分组。放在钩子里而不是各个
 // 注册入口，是因为除了账号密码注册，OAuth 绑定与管理员建号也会创建用户，逐个入口
 // 设置容易漏掉一条路径。
+//
+// 默认分组一旦被配置成 GroupRatio 里不存在的名字，新用户就会落入没有倍率、也没有
+// 渠道能力的分组，注册即不可用。因此这里只在配置值确实存在于倍率表时才采用它。
 func (user *User) BeforeCreate(tx *gorm.DB) error {
 	if strings.TrimSpace(user.Group) == "" {
-		user.Group = operation_setting.GetDefaultUserGroup()
+		user.Group = usableUserGroup(ratio_setting.GetGroupRatioCopy())
+		if user.Group == "" {
+			user.Group = operation_setting.GetDefaultUserGroup()
+		}
 	}
 	return nil
 }
@@ -1274,8 +1281,11 @@ func GetUserGrantedGroups(id int) string {
 		return ""
 	}
 	var granted string
+	// usable_groups is NULL for users who were never granted extra groups
+	// (including rows created before the column existed). Scanning NULL into a
+	// string fails on SQLite, so coalesce it to the empty string.
 	if err := DB.Model(&User{}).Where("id = ?", id).
-		Limit(1).Pluck("usable_groups", &granted).Error; err != nil {
+		Limit(1).Pluck("COALESCE(usable_groups, '')", &granted).Error; err != nil {
 		common.SysError("failed to read granted groups for user: " + err.Error())
 		return ""
 	}

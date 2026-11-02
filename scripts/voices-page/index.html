@@ -82,19 +82,49 @@ Voice   : alloy / onyx / girlfriend / boyfriend …</pre>
       card.className = 'card';
       const labels = v.labels || {};
       const gender = labels.gender === 'male' ? '男声' : labels.gender === 'female' ? '女声' : '';
-      const aliases = (v.aliases || []).map((a) => `<span class="alias">${a}</span>`).join('');
-      card.innerHTML = `
-        <div class="row">
-          <span class="name">${v.name}</span>
-          <span class="tag">${gender}${labels.language ? ' · ' + labels.language.toUpperCase() : ''}</span>
-        </div>
-        <div class="aliases">${aliases}</div>
-        <audio controls preload="none" src="${v.preview_url || `/voices/previews/${encodeURIComponent(v.voice_id)}.mp3?v=2`}"></audio>`;
+      const row = document.createElement('div');
+      row.className = 'row';
+      const name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = v.name || v.voice_id;
+      const tag = document.createElement('span');
+      tag.className = 'tag';
+      tag.textContent = gender + (typeof labels.language === 'string' ? ' · ' + labels.language.toUpperCase() : '');
+      row.append(name, tag);
+      const aliases = document.createElement('div');
+      aliases.className = 'aliases';
+      for (const value of Array.isArray(v.aliases) ? v.aliases : []) {
+        if (typeof value !== 'string') continue;
+        const alias = document.createElement('span');
+        alias.className = 'alias';
+        alias.textContent = value;
+        aliases.appendChild(alias);
+      }
+      card.append(row, aliases);
+      let preview = '';
+      if (typeof v.preview_url === 'string' && v.preview_url.trim()) {
+        try {
+          const url = new URL(v.preview_url, location.href);
+          if (url.protocol === 'http:' || url.protocol === 'https:') preview = v.preview_url;
+        } catch {}
+      }
+      if (preview) {
+        const audio = document.createElement('audio');
+        audio.controls = true;
+        audio.preload = 'none';
+        audio.src = preview;
+        card.appendChild(audio);
+      } else {
+        const unavailable = document.createElement('div');
+        unavailable.className = 'muted preview-unavailable';
+        unavailable.textContent = '暂无试听音频';
+        card.appendChild(unavailable);
+      }
       grid.appendChild(card);
     }
     if (!voices.length) grid.innerHTML = '<div class="loading">暂无音色</div>';
   } catch (err) {
-    grid.innerHTML = '<div class="loading">音色加载失败：' + err.message + '</div>';
+    grid.textContent = '音色加载失败：' + err.message;
   }
 })();
 </script>

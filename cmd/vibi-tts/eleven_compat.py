@@ -63,9 +63,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_json(self, status: int, payload: dict) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode()
+        if status >= 400:
+            self.close_connection = True
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(body)
 
@@ -145,7 +149,11 @@ class Handler(BaseHTTPRequestHandler):
             self.fail(401, "missing xi-api-key", "invalid_api_key")
             return
 
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            self.fail(400, "invalid request body length")
+            return
         if length <= 0 or length > MAX_BODY:
             self.fail(400, "invalid request body")
             return

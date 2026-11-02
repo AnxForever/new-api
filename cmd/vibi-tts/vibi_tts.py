@@ -822,9 +822,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_json(self, status: int, payload: dict) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode()
+        # Error paths can return before consuming the request body. Reusing
+        # that socket would parse its unread JSON as the next request line.
+        if status >= 400:
+            self.close_connection = True
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(body)
 
@@ -981,10 +987,17 @@ class Handler(BaseHTTPRequestHandler):
                 self.app.invalidate_voices()
             self.send_upstream(status, payload)
             return
-        if not route.startswith("/v1/audio/speech"):
+        if route in ("/v1/chat/completions", "/v1/completions", "/v1/responses", "/v1/messages"):
+            self.send_error_json(400, "Speech synthesis requires POST /v1/audio/speech with input and voice; chat requests are not supported.")
+            return
+        if route != "/v1/audio/speech":
             self.send_error_json(404, "not found")
             return
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            self.send_error_json(400, "invalid request body length")
+            return
         if length <= 0 or length > MAX_BODY:
             self.send_error_json(400, "invalid request body")
             return
