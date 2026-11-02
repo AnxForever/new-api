@@ -288,16 +288,6 @@ func UpdateOption(c *gin.Context) {
 			common.ApiErrorT(c, "Cannot enable Turnstile verification. Enter the Turnstile settings first.")
 			return
 		}
-	case "RegisterInvitationCodeEnabled":
-		// 二创：邀请码是带额度的准入凭证，码空间有限，注册接口一旦失去
-		// 人机校验就可能被高速枚举，因此开启邀请码注册强制要求 Turnstile。
-		if option.Value == "true" && !common.TurnstileCheckEnabled {
-			c.JSON(http.StatusOK, gin.H{
-				"success": false,
-				"message": "无法启用邀请码注册，请先启用 Turnstile 校验，防止邀请码被暴力枚举！",
-			})
-			return
-		}
 	case "TelegramOAuthEnabled":
 		if option.Value == "true" && !system_setting.GetTelegramSettings().IsConfigured() {
 			c.JSON(http.StatusOK, gin.H{

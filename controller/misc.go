@@ -54,8 +54,6 @@ func GetStatus(c *gin.Context) {
 		"email_domain_restriction_enabled": common.EmailDomainRestrictionEnabled,
 		"email_domain_whitelist":           common.EmailDomainWhitelist,
 		"oauth_register_enabled":           common.OAuthRegistrationAllowed(),
-		// 二创：前端据此决定是否展示并强制填写邀请码字段
-		"register_invitation_code_enabled": common.RegisterInvitationCodeEnabled,
 		"github_oauth":                     common.GitHubOAuthEnabled,
 		"github_client_id":                 common.GitHubClientId,
 		"discord_oauth":                    system_setting.GetDiscordSettings().Enabled,

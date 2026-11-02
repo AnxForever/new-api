@@ -21,19 +21,19 @@ func setupQQRegistrationPolicy(t *testing.T) {
 	register, passwordRegister := common.RegisterEnabled, common.PasswordRegisterEnabled
 	verify, restrict, alias := common.EmailVerificationEnabled, common.EmailDomainRestrictionEnabled, common.EmailAliasRestrictionEnabled
 	domains := common.EmailDomainWhitelist
-	invitation, defaultToken := common.RegisterInvitationCodeEnabled, constant.GenerateDefaultToken
+	defaultToken := constant.GenerateDefaultToken
 	newUser, inviter, invitee := common.QuotaForNewUser, common.QuotaForInviter, common.QuotaForInvitee
 	common.RegisterEnabled, common.PasswordRegisterEnabled = true, true
 	common.EmailVerificationEnabled, common.EmailDomainRestrictionEnabled = true, true
 	common.EmailAliasRestrictionEnabled = false
 	common.EmailDomainWhitelist = []string{"qq.com"}
-	common.RegisterInvitationCodeEnabled, constant.GenerateDefaultToken = false, false
+	constant.GenerateDefaultToken = false
 	common.QuotaForNewUser, common.QuotaForInviter, common.QuotaForInvitee = 0, 0, 0
 	t.Cleanup(func() {
 		common.RegisterEnabled, common.PasswordRegisterEnabled = register, passwordRegister
 		common.EmailVerificationEnabled, common.EmailDomainRestrictionEnabled, common.EmailAliasRestrictionEnabled = verify, restrict, alias
 		common.EmailDomainWhitelist = domains
-		common.RegisterInvitationCodeEnabled, constant.GenerateDefaultToken = invitation, defaultToken
+		constant.GenerateDefaultToken = defaultToken
 		common.QuotaForNewUser, common.QuotaForInviter, common.QuotaForInvitee = newUser, inviter, invitee
 	})
 }

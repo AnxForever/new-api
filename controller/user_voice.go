@@ -64,7 +64,7 @@ func resolveVoiceChannel(c *gin.Context, modelName string) (*model.Channel, erro
 	if requested := c.Query("group"); requested != "" && requested != "auto" {
 		userCache, err := model.GetUserCache(c.GetInt("id"))
 		if err == nil {
-			if _, ok := service.GetUserUsableGroups(userCache.Group, userCache.UsableGroups)[requested]; ok {
+			if _, ok := service.GetUserUsableGroups(userCache.Group)[requested]; ok {
 				group = requested
 			}
 		}

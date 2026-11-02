@@ -115,15 +115,3 @@ const (
 	MsgChannelUpstreamUpdateFailedChannels  = "channel.upstream_update_failed_channels"
 	MsgChannelUpstreamUpdateMoreOmitted     = "channel.upstream_update_more_omitted"
 )
-
-// Validation and invitation-code messages used by the site's invitation flow.
-const (
-	MsgInvalidParams = "common.invalid_params"
-	MsgInvalidId     = "common.invalid_id"
-
-	MsgInvitationCodeCountInvalid     = "invitation.count_invalid"
-	MsgInvitationCodeQuotaInvalid     = "invitation.quota_invalid"
-	MsgInvitationCodeRemarkTooLong    = "invitation.remark_too_long"
-	MsgInvitationCodeStatusNotAllowed = "invitation.status_not_allowed"
-	MsgInvitationCodeGroupInvalid     = "invitation.group_invalid"
-)

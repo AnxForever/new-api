@@ -49,7 +49,7 @@ func readRewardUser(t *testing.T, db *gorm.DB, id int) User {
 }
 
 func TestRegistrationRewardsCommitOnceAcrossCreationPaths(t *testing.T) {
-	for _, path := range []string{"password", "invitation", "oauth"} {
+	for _, path := range []string{"password", "oauth"} {
 		t.Run(path, func(t *testing.T) {
 			db := useRegistrationRewardDB(t)
 			inviter := seedRewardInviter(t, db)
@@ -58,12 +58,6 @@ func TestRegistrationRewardsCommitOnceAcrossCreationPaths(t *testing.T) {
 			switch path {
 			case "password":
 				require.NoError(t, user.Insert(inviter.Id))
-			case "invitation":
-				seedInvitationCode(t, db, "ANX-REWARD", 2500, InvitationCodeStatusActive)
-				granted, err := RegisterUserWithInvitationCode(user, inviter.Id, "ANX-REWARD")
-				require.NoError(t, err)
-				assert.Equal(t, 2500, granted)
-				wantQuota += granted
 			case "oauth":
 				require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
 					return user.InsertWithTx(tx, inviter.Id)
@@ -96,23 +90,6 @@ func TestRegistrationRewardsCommitOnceAcrossCreationPaths(t *testing.T) {
 			assert.Equal(t, 1, owner.AffCount)
 		})
 	}
-}
-
-func TestRegistrationRewardsRollBackWithRejectedInvitation(t *testing.T) {
-	db := useRegistrationRewardDB(t)
-	inviter := seedRewardInviter(t, db)
-	seedInvitationCode(t, db, "ANX-REJECT", 2500, InvitationCodeStatusUsed)
-	user := &User{Username: "rejected-invitee"}
-
-	_, err := RegisterUserWithInvitationCode(user, inviter.Id, "ANX-REJECT")
-	require.ErrorIs(t, err, ErrInvitationCodeInvalid)
-	var count int64
-	require.NoError(t, db.Model(&User{}).Where("username = ?", user.Username).Count(&count).Error)
-	assert.Zero(t, count)
-	owner := readRewardUser(t, db, inviter.Id)
-	assert.Zero(t, owner.AffQuota)
-	assert.Zero(t, owner.AffHistoryQuota)
-	assert.Zero(t, owner.AffCount)
 }
 
 func TestRegistrationRewardsRollBackWithOuterTransaction(t *testing.T) {
@@ -235,46 +212,6 @@ func TestRegistrationRewardsEnforceAffiliateCeilings(t *testing.T) {
 	}
 }
 
-func TestRegistrationRewardsRollbackCodeAndReferrerAtWalletCeiling(t *testing.T) {
-	for _, overflow := range []bool{false, true} {
-		name := "exact-ceiling"
-		if overflow {
-			name = "overflow"
-		}
-		t.Run(name, func(t *testing.T) {
-			db := useRegistrationRewardDB(t)
-			inviter := seedRewardInviter(t, db)
-			common.QuotaForNewUser = common.MaxWalletQuota - common.QuotaForInvitee - 2500
-			if overflow {
-				common.QuotaForNewUser++
-			}
-			code := seedInvitationCode(t, db, "ANX-CEILNG", 2500, InvitationCodeStatusActive)
-			user := &User{Username: "ceiling-invitee"}
-			_, err := RegisterUserWithInvitationCode(user, inviter.Id, code.Code)
-			var storedCode InvitationCode
-			require.NoError(t, db.First(&storedCode, code.Id).Error)
-			owner := readRewardUser(t, db, inviter.Id)
-			if overflow {
-				require.ErrorIs(t, err, ErrTopUpQuotaLimitExceeded)
-				assert.Equal(t, InvitationCodeStatusActive, storedCode.Status)
-				assert.Zero(t, storedCode.UsedBy)
-				assert.Zero(t, storedCode.UsedAt)
-				assert.Zero(t, owner.AffQuota)
-				assert.Zero(t, owner.AffHistoryQuota)
-				assert.Zero(t, owner.AffCount)
-				var count int64
-				require.NoError(t, db.Model(&User{}).Where("username = ?", user.Username).Count(&count).Error)
-				assert.Zero(t, count)
-			} else {
-				require.NoError(t, err)
-				assert.Equal(t, common.MaxWalletQuota, readRewardUser(t, db, user.Id).Quota)
-				assert.Equal(t, InvitationCodeStatusUsed, storedCode.Status)
-				assert.Equal(t, 50000, owner.AffQuota)
-			}
-		})
-	}
-}
-
 func TestRegistrationRewardsRejectInvalidAmounts(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -340,47 +277,6 @@ func TestRegistrationRewardsWithoutReferralGiveNoBonus(t *testing.T) {
 	assert.Zero(t, stored.InviterId)
 }
 
-func TestRegistrationRewardsConcurrentInvitationHasOneWinner(t *testing.T) {
-	db := useRegistrationRewardDB(t)
-	inviter := seedRewardInviter(t, db)
-	code := seedInvitationCode(t, db, "ANX-RACING", 2500, InvitationCodeStatusActive)
-	const attempts = 8
-	start := make(chan struct{})
-	results := make(chan error, attempts)
-	var wg sync.WaitGroup
-	for i := range attempts {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			<-start
-			user := &User{Username: "race-invitee-" + strconv.Itoa(i)}
-			_, err := RegisterUserWithInvitationCode(user, inviter.Id, code.Code)
-			results <- err
-		}()
-	}
-	close(start)
-	wg.Wait()
-	close(results)
-	winners := 0
-	for err := range results {
-		if err == nil {
-			winners++
-		}
-	}
-	require.Equal(t, 1, winners)
-	var count int64
-	require.NoError(t, db.Model(&User{}).Where("inviter_id = ?", inviter.Id).Count(&count).Error)
-	assert.EqualValues(t, 1, count)
-	owner := readRewardUser(t, db, inviter.Id)
-	assert.Equal(t, 50000, owner.AffQuota)
-	assert.Equal(t, 50000, owner.AffHistoryQuota)
-	assert.Equal(t, 1, owner.AffCount)
-	var storedCode InvitationCode
-	require.NoError(t, db.First(&storedCode, code.Id).Error)
-	assert.Equal(t, InvitationCodeStatusUsed, storedCode.Status)
-	assert.Equal(t, 12500, readRewardUser(t, db, storedCode.UsedBy).Quota)
-}
-
 func TestReferralRewardStopsAtInviteLimit(t *testing.T) {
 	for _, rewards := range []struct {
 		name    string
@@ -391,7 +287,7 @@ func TestReferralRewardStopsAtInviteLimit(t *testing.T) {
 		{"invitee only", 10000, 0},
 		{"inviter only", 0, 50000},
 	} {
-		for _, path := range []string{"password", "invitation", "oauth"} {
+		for _, path := range []string{"password", "oauth"} {
 			t.Run(rewards.name+"/"+path, func(t *testing.T) {
 				db := useRegistrationRewardDB(t)
 				inviter := seedRewardInviter(t, db)
@@ -403,14 +299,6 @@ func TestReferralRewardStopsAtInviteLimit(t *testing.T) {
 					switch path {
 					case "password":
 						require.NoError(t, user.Insert(inviter.Id))
-					case "invitation":
-						code := seedInvitationCode(t, db, fmt.Sprintf("ANX-CAP-%d", i), 0, InvitationCodeStatusActive)
-						_, err := RegisterUserWithInvitationCode(user, inviter.Id, code.Code)
-						require.NoError(t, err)
-						var storedCode InvitationCode
-						require.NoError(t, db.First(&storedCode, code.Id).Error)
-						assert.Equal(t, InvitationCodeStatusUsed, storedCode.Status)
-						assert.Equal(t, user.Id, storedCode.UsedBy)
 					case "oauth":
 						require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
 							return user.InsertWithTx(tx, inviter.Id)
@@ -532,7 +420,7 @@ func TestRegistrationRewardsLogsUseCommittedAmounts(t *testing.T) {
 	assert.Equal(t, user.Id, logs[0].UserId)
 	assert.Equal(t, "New user sign-up bonus "+logger.FormatQuota(1000), logs[0].Content)
 	assert.Equal(t, user.Id, logs[1].UserId)
-	assert.Equal(t, "Invitation code bonus "+logger.FormatQuota(10000), logs[1].Content)
+	assert.Equal(t, "Referral sign-up bonus "+logger.FormatQuota(10000), logs[1].Content)
 	assert.Equal(t, inviter.Id, logs[2].UserId)
 	assert.Equal(t, "Bonus for inviting a user "+logger.FormatQuota(50000), logs[2].Content)
 }

@@ -50,7 +50,7 @@ export function SignUp() {
           {t('Create an account')}
         </h1>
         <p className='text-muted max-w-sm text-sm leading-relaxed'>
-          {t('Register with an email address. No invitation code required.')}
+          {t('Register with an email address.')}
         </p>
         <p className='text-muted mt-3 text-xs leading-relaxed'>
           {t('Already have an account?')}{' '}

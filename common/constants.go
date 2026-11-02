@@ -74,7 +74,6 @@ var WeChatAuthEnabled = false
 var TelegramOAuthEnabled = false
 var TurnstileCheckEnabled = false
 var RegisterEnabled = true
-var RegisterInvitationCodeEnabled = false // 二创：邀请码注册开关（开启后注册必须携带有效邀请码）
 
 var EmailDomainRestrictionEnabled = true // 是否启用邮箱域名限制
 var EmailAliasRestrictionEnabled = false // 是否启用邮箱别名限制

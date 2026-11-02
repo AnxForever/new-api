@@ -14,7 +14,7 @@ func RegistrationEmailVerificationRequired() bool {
 // OAuthRegistrationAllowed only controls account creation. Existing users can
 // continue to sign in or bind providers after completing the registration flow.
 func OAuthRegistrationAllowed() bool {
-	return RegisterEnabled && !RegistrationEmailVerificationRequired() && !RegisterInvitationCodeEnabled
+	return RegisterEnabled && !RegistrationEmailVerificationRequired()
 }
 
 // ValidateRegistrationEmail is shared by verification delivery and registration,

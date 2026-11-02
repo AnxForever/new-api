@@ -46,7 +46,6 @@ export const userSchema = z.object({
   used_quota: z.number(),
   request_count: z.number(),
   group: z.string(),
-  usable_groups: z.string().optional(),
   aff_code: z.string().optional(),
   aff_count: z.number().optional(),
   aff_quota: z.number().optional(),
@@ -125,7 +124,6 @@ export interface UserFormData {
   role?: number // Only used when creating user
   quota?: number // Only used when updating user
   group?: string // Only used when updating user
-  usable_groups?: string // 逗号分隔，管理员逐个勾选的额外可用分组
   remark?: string // Only used when updating user
   admin_permissions?: AdminPermissionMatrix
 }

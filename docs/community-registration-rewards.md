@@ -30,12 +30,12 @@
 ## 发放规则与原子性
 
 - 邀请奖励在**建号同一事务**内写入：被邀请人额度进入新账号余额，邀请人奖励写入
-  `aff_quota` / `aff_history` / `aff_count`。邀请码核销、账号创建、奖励入账三者全成或全败。
+  `aff_quota` / `aff_history` / `aff_count`。账号创建与奖励入账全成或全败。
 - 事务后的收尾函数（`FinishInsert` / `FinalizeOAuthUserCreation`）只做侧边栏配置与日志，
   **不再发放额度**，因此重复调用不会重复发奖。
 - 签到在**单事务**内完成「当天唯一记录 + 余额入账」，依赖 `(user_id, checkin_date)` 唯一索引
   阻止并发重复领取；入账失败会连同签到记录一起回滚。
-- 奖励入账复用充值的额度上限校验（`common.MaxQuota`），达到上限时注册失败而不是静默丢奖。
+- 奖励入账复用充值的额度上限校验（`common.MaxWalletQuota`），达到上限时注册失败而不是静默丢奖。
 - `QuotaForInviter` / `QuotaForInvitee` 仍受**支付合规确认**约束：未确认合规时邀请奖励为 0。
 
 ## 后台校验

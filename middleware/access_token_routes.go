@@ -127,12 +127,8 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"PUT /api/user/":                                   accessTokenScopeRule("user:write"),
 	"DELETE /api/user/:id":                             accessTokenScopeRule("user:write"),
 
-	// Custom invitation-code administration and monitoring routes.
-	"GET /api/invitation-code/":           accessTokenSessionRule,
-	"POST /api/invitation-code/":          accessTokenSessionRule,
-	"PUT /api/invitation-code/:id/status": accessTokenSessionRule,
-	"DELETE /api/invitation-code/:id":     accessTokenSessionRule,
-	"GET /api/upstream_health":            accessTokenSessionRule,
+	// Custom monitoring routes.
+	"GET /api/upstream_health": accessTokenSessionRule,
 
 	// Public model health snapshot.
 	"GET /api/model_health":              accessTokenAnyRule,

@@ -80,7 +80,7 @@ export function SignIn() {
         <p className='text-muted max-w-sm text-sm leading-relaxed'>
           {authMode === 'login'
             ? t('Sign in to your account to continue')
-            : t('Register with an email address. No invitation code required.')}
+            : t('Register with an email address.')}
         </p>
       </div>
 

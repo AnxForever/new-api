@@ -278,16 +278,6 @@ func Register(c *gin.Context) {
 	affCode := user.AffCode // this code is the inviter's code, not the user's own code
 	inviterId, _ := model.GetUserIdByAffCode(affCode)
 
-	// 二创：邀请码注册。启用时邀请码必填，校验与核销都在建号事务内完成。
-	invitationCodeInput := ""
-	if common.RegisterInvitationCodeEnabled {
-		invitationCodeInput = strings.TrimSpace(user.InvitationCode)
-		if invitationCodeInput == "" {
-			common.ApiErrorMsg(c, "请输入邀请码")
-			return
-		}
-	}
-
 	cleanUser := model.User{
 		Username:    user.Username,
 		Password:    user.Password,
@@ -299,22 +289,12 @@ func Register(c *gin.Context) {
 		cleanUser.Email = user.Email
 	}
 
-	// 建号、核销邀请码、叠加额度在同一事务内完成：核销失败（含被并发抢占）
-	// 会连同刚建的用户一起回滚，保证一码只能换出一个账号。
-	if _, err := model.RegisterUserWithInvitationCode(&cleanUser, inviterId, invitationCodeInput); err != nil {
-		switch {
-		case errors.Is(err, model.ErrInvitationCodeInvalid):
-			// 枚举告警：无效尝试必须留痕，否则扫号可以无感知地进行。
-			// 记录的码是攻击者自己的输入，不会泄露有效码。
-			logger.LogWarn(c.Request.Context(), fmt.Sprintf(
-				"invalid invitation code attempt: username=%s ip=%s code=%s",
-				cleanUser.Username, c.ClientIP(), model.NormalizeInvitationCode(invitationCodeInput)))
-			common.ApiErrorMsg(c, "邀请码无效或已被使用")
-		case errors.Is(err, model.ErrEmailAlreadyTaken):
+	if err := cleanUser.Insert(inviterId); err != nil {
+		if errors.Is(err, model.ErrEmailAlreadyTaken) {
 			common.ApiErrorT(c, "Email address is already in use")
-		default:
-			common.ApiError(c, err)
+			return
 		}
+		common.ApiError(c, err)
 		return
 	}
 	insertedUser := cleanUser
@@ -644,7 +624,7 @@ func GetUserModels(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	groups := service.GetUserUsableGroups(user.Group, user.UsableGroups)
+	groups := service.GetUserUsableGroups(user.Group)
 	group := c.Query("group")
 	var groupsToQuery []string
 	switch {
@@ -654,7 +634,7 @@ func GetUserModels(c *gin.Context) {
 		}
 	case group == "auto":
 		if _, ok := groups[group]; ok {
-			groupsToQuery = service.GetUserAutoGroup(user.Group, user.UsableGroups)
+			groupsToQuery = service.GetUserAutoGroup(user.Group)
 		}
 	default:
 		if _, ok := groups[group]; ok {

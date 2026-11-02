@@ -376,7 +376,6 @@ func migrateDB() error {
 		&CasbinRule{},
 		&AuthzRole{},
 		&UserAccessToken{},
-		&InvitationCode{},
 		&UserVoice{},
 	)
 	if err != nil {

@@ -11,28 +11,24 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// 3: UserBase 增加 UsableGroups（逐用户可用分组授权）。旧版本缓存缺该字段，
-// 必须让读取方判定为过期并重新回源，否则已授权的分组会被误判为无权访问。
-const userCacheSchemaVersion = 3
+// 4: 移除逐用户可用分组授权字段，强制旧缓存回源重建。
+const userCacheSchemaVersion = 4
 
 type UserBase struct {
-	Id    int    `json:"id"`
-	Group string `json:"group"`
-	// UsableGroups 随缓存一起下发，避免鉴权热路径为了判断分组权限回查数据库。
-	UsableGroups string `json:"usable_groups"`
-	Email        string `json:"email"`
-	Quota        int    `json:"quota"`
-	Status       int    `json:"status"`
-	Role         int    `json:"role"`
-	Username     string `json:"username"`
-	Setting      string `json:"setting"`
-	AuthVersion  int64  `json:"-"`
-	CacheSchema  int    `json:"-"`
+	Id          int    `json:"id"`
+	Group       string `json:"group"`
+	Email       string `json:"email"`
+	Quota       int    `json:"quota"`
+	Status      int    `json:"status"`
+	Role        int    `json:"role"`
+	Username    string `json:"username"`
+	Setting     string `json:"setting"`
+	AuthVersion int64  `json:"-"`
+	CacheSchema int    `json:"-"`
 }
 
 func (user *UserBase) WriteContext(c *gin.Context) {
 	common.SetContextKey(c, constant.ContextKeyUserGroup, user.Group)
-	common.SetContextKey(c, constant.ContextKeyUserUsableGroups, user.UsableGroups)
 	common.SetContextKey(c, constant.ContextKeyUserQuota, user.Quota)
 	common.SetContextKey(c, constant.ContextKeyUserStatus, user.Status)
 	common.SetContextKey(c, constant.ContextKeyUserEmail, user.Email)
