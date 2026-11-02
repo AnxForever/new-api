@@ -146,7 +146,7 @@ export function VoiceCloneDialog({
         />
         <p className='text-muted-foreground text-xs'>
           {t(
-            'A quiet recording of 10-60 seconds works best. MP3, WAV and M4A are supported; the file must be under 32 MB.'
+            'Record 10 seconds to 5 minutes of quiet speech; 30 seconds or more works best. MP3, WAV and M4A are supported, and the file must be under 20 MB.'
           )}
         </p>
       </div>

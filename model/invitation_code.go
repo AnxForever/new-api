@@ -279,8 +279,10 @@ func RegisterUserWithInvitationCode(user *User, inviterId int, code string) (int
 	}
 	if granted > 0 {
 		user.Quota += granted
-		RecordLog(user.Id, LogTypeSystem, fmt.Sprintf("使用邀请码 %s 注册赠送 %s",
-			NormalizeInvitationCode(code), logger.LogQuota(granted)))
+		RecordLog(user.Id, LogTypeSystem, common.NewMessage("Invitation code {{code}} sign-up bonus {{quota}}", map[string]any{
+			"code":  NormalizeInvitationCode(code),
+			"quota": logger.FormatQuota(granted),
+		}))
 	}
 	return granted, nil
 }

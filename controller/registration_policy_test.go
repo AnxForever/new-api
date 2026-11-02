@@ -123,10 +123,10 @@ func TestQQRegistrationBlocksNewOAuthAccountsButKeepsExistingLogin(t *testing.T)
 	context, _ := gin.CreateTestContext(httptest.NewRecorder())
 	provider := &oauth.GitHubProvider{}
 
-	user, err := findOrCreateOAuthUser(context, provider, &oauth.OAuthUser{ProviderUserID: "1001"}, "")
+	user, _, err := findOrCreateOAuthUser(context, provider, &oauth.OAuthUser{ProviderUserID: "1001"}, &oauth.OAuthToken{}, "")
 	require.NoError(t, err)
 	assert.Equal(t, existing.Id, user.Id)
-	user, err = findOrCreateOAuthUser(context, provider, &oauth.OAuthUser{ProviderUserID: "1002", Email: "new@qq.com"}, "")
+	user, _, err = findOrCreateOAuthUser(context, provider, &oauth.OAuthUser{ProviderUserID: "1002", Email: "new@qq.com"}, &oauth.OAuthToken{}, "")
 	assert.Nil(t, user)
 	assert.IsType(t, &OAuthRegistrationRestrictedError{}, err)
 	var count int64

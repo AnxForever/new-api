@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -83,7 +82,7 @@ func (a *TaskAdaptor) Init(info *relaycommon.RelayInfo) {
 }
 
 func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycommon.RelayInfo) *taskdto.TaskError {
-	if err := relaycommon.ValidateBasicTaskRequest(c, info, constant.TaskActionGenerate); err != nil {
+	if err := relaycommon.ValidateBasicTaskRequest(c, info, constant.TaskActionImageToVideo); err != nil {
 		return err
 	}
 	req, err := relaycommon.GetTaskRequest(c)
@@ -94,7 +93,7 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 		return service.TaskErrorWrapperLocal(
 			errors.New("prompt is required"), "prompt_required", http.StatusBadRequest)
 	}
-	info.Action = constant.TaskActionGenerate
+	info.Action = constant.TaskActionImageToVideo
 	return nil
 }
 
@@ -163,38 +162,35 @@ func (a *TaskAdaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, req
 	return channel.DoTaskApiRequest(a, c, info, requestBody)
 }
 
-func (a *TaskAdaptor) DoResponse(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo) (taskID string, taskData []byte, taskErr *taskdto.TaskError) {
+func (a *TaskAdaptor) ParseResponse(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo) (*channel.TaskSubmitResponse, *taskdto.TaskError) {
 	responseBody, err := io.ReadAll(resp.Body)
 	if err != nil {
-		taskErr = service.TaskErrorWrapper(err, "read_response_body_failed", http.StatusInternalServerError)
-		return
+		return nil, service.TaskErrorWrapper(err, "read_response_body_failed", http.StatusInternalServerError)
 	}
 
 	var submitted submitResult
 	if err := decodeToolResult(responseBody, &submitted); err != nil {
-		taskErr = service.TaskErrorWrapper(err, "unmarshal_response_failed", http.StatusInternalServerError)
-		return
+		return nil, service.TaskErrorWrapper(err, "unmarshal_response_failed", http.StatusInternalServerError)
 	}
 	if !submitted.Success || submitted.RunID == "" {
 		reason := taskcommon.DefaultString(submitted.Message, "run_preset did not return a run id")
-		taskErr = service.TaskErrorWrapperLocal(errors.New(reason), "task_failed", http.StatusBadRequest)
-		return
+		return nil, service.TaskErrorWrapperLocal(errors.New(reason), "task_failed", http.StatusBadRequest)
 	}
 
-	ov := dto.NewOpenAIVideo()
-	ov.ID = info.PublicTaskID
-	ov.TaskID = info.PublicTaskID
-	ov.CreatedAt = time.Now().Unix()
-	ov.Model = info.OriginModelName
-	c.JSON(http.StatusOK, ov)
-	return submitted.RunID, responseBody, nil
+	return &channel.TaskSubmitResponse{
+		UpstreamTaskID: submitted.RunID,
+		TaskData:       responseBody,
+	}, nil
 }
 
 // FetchTask 轮询一次运行状态。任务完成后额外解析产物直链，
 // 因为 get_run_status 只返回 file id，而 ParseTaskResult 拿不到凭据再发请求。
-func (a *TaskAdaptor) FetchTask(baseUrl, key string, body map[string]any, proxy string) (*http.Response, error) {
-	runID, ok := body["task_id"].(string)
-	if !ok || runID == "" {
+func (a *TaskAdaptor) FetchTask(baseUrl, key string, task *model.Task, proxy string) (*http.Response, error) {
+	if task == nil {
+		return nil, errors.New("invalid task")
+	}
+	runID := task.GetUpstreamTaskID()
+	if runID == "" {
 		return nil, errors.New("invalid task_id")
 	}
 
@@ -223,7 +219,7 @@ func (a *TaskAdaptor) FetchTask(baseUrl, key string, body map[string]any, proxy 
 	}, nil
 }
 
-func (a *TaskAdaptor) ParseTaskResult(respBody []byte) (*relaycommon.TaskInfo, error) {
+func (a *TaskAdaptor) ParseTaskResult(_ *model.Task, _ *http.Response, respBody []byte) (*relaycommon.TaskInfo, error) {
 	var poll pollResult
 	if err := common.Unmarshal(respBody, &poll); err != nil {
 		return nil, errors.Wrap(err, "failed to unmarshal response body")

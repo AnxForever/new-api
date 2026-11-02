@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 
@@ -20,7 +21,7 @@ import (
 
 // The voice-cloning endpoints proxy to the speech adapter. Clones and their
 // samples only ever transit this process; the adapter keeps the provider key.
-const maxVoiceUploadBytes = 32 << 20
+const maxVoiceUploadBytes = 20 << 20
 
 var voiceProxyClient = &http.Client{
 	Timeout:       90 * time.Second,
@@ -68,7 +69,7 @@ func resolveVoiceChannel(c *gin.Context, modelName string) (*model.Channel, erro
 			}
 		}
 	}
-	channel, err := model.GetChannel(group, modelName, 0, "/v1/audio/speech")
+	channel, err := model.GetChannel(group, modelName, 0, []dto.ChannelFilter{{Kind: dto.FilterRequestPath, RequestPath: "/v1/audio/speech"}})
 	if err != nil {
 		return nil, fmt.Errorf("查询语音渠道失败: %w", err)
 	}

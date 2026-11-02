@@ -109,7 +109,7 @@ func TestCheckinRewardsEnforceWalletCeilingAndPermitRetry(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			db := useCheckinRewardDB(t)
 			useUserCacheMiniRedis(t)
-			initial := common.MaxQuota - 1 - 2500
+			initial := common.MaxWalletQuota - 2500
 			if overflow {
 				initial++
 			}
@@ -119,7 +119,7 @@ func TestCheckinRewardsEnforceWalletCeilingAndPermitRetry(t *testing.T) {
 			if !overflow {
 				require.NoError(t, err)
 				assert.Equal(t, 2500, checkin.QuotaAwarded)
-				assert.Equal(t, common.MaxQuota-1, readRewardUser(t, db, user.Id).Quota)
+				assert.Equal(t, common.MaxWalletQuota, readRewardUser(t, db, user.Id).Quota)
 				assertCheckinRewardCount(t, db, user.Id, 1)
 				return
 			}

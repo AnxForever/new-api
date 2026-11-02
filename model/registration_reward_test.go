@@ -208,7 +208,7 @@ func TestRegistrationRewardsEnforceAffiliateCeilings(t *testing.T) {
 				db := useRegistrationRewardDB(t)
 				inviter := seedRewardInviter(t, db)
 				increment := common.QuotaForInviter
-				initial := common.MaxQuota - 1 - increment
+				initial := common.MaxWalletQuota - increment
 				if atLimit {
 					initial++
 				}
@@ -228,7 +228,7 @@ func TestRegistrationRewardsEnforceAffiliateCeilings(t *testing.T) {
 				if atLimit {
 					assert.Equal(t, initial, stored)
 				} else {
-					assert.Equal(t, common.MaxQuota-1, stored)
+					assert.Equal(t, common.MaxWalletQuota, stored)
 				}
 			})
 		}
@@ -244,7 +244,7 @@ func TestRegistrationRewardsRollbackCodeAndReferrerAtWalletCeiling(t *testing.T)
 		t.Run(name, func(t *testing.T) {
 			db := useRegistrationRewardDB(t)
 			inviter := seedRewardInviter(t, db)
-			common.QuotaForNewUser = common.MaxQuota - 1 - common.QuotaForInvitee - 2500
+			common.QuotaForNewUser = common.MaxWalletQuota - common.QuotaForInvitee - 2500
 			if overflow {
 				common.QuotaForNewUser++
 			}
@@ -267,7 +267,7 @@ func TestRegistrationRewardsRollbackCodeAndReferrerAtWalletCeiling(t *testing.T)
 				assert.Zero(t, count)
 			} else {
 				require.NoError(t, err)
-				assert.Equal(t, common.MaxQuota-1, readRewardUser(t, db, user.Id).Quota)
+				assert.Equal(t, common.MaxWalletQuota, readRewardUser(t, db, user.Id).Quota)
 				assert.Equal(t, InvitationCodeStatusUsed, storedCode.Status)
 				assert.Equal(t, 50000, owner.AffQuota)
 			}
@@ -283,12 +283,12 @@ func TestRegistrationRewardsRejectInvalidAmounts(t *testing.T) {
 		inviter int
 	}{
 		{"negative signup", -1, 10000, 50000},
-		{"overflow signup", common.MaxQuota, 10000, 50000},
+		{"overflow signup", common.MaxWalletQuota, 10000, 50000},
 		{"negative invitee", 0, -1, 50000},
-		{"overflow invitee", 0, common.MaxQuota, 50000},
+		{"overflow invitee", 0, common.MaxWalletQuota, 50000},
 		{"negative inviter", 0, 10000, -1},
-		{"overflow inviter", 0, 10000, common.MaxQuota},
-		{"combined wallet overflow", common.MaxQuota - 10000, 10000, 50000},
+		{"overflow inviter", 0, 10000, common.MaxWalletQuota},
+		{"combined wallet overflow", common.MaxWalletQuota - 10000 + 1, 10000, 50000},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -427,7 +427,7 @@ func TestReferralRewardStopsAtInviteLimit(t *testing.T) {
 						var logs []Log
 						require.NoError(t, db.Where("user_id = ?", user.Id).Find(&logs).Error)
 						require.Len(t, logs, 1)
-						assert.Equal(t, "新用户注册赠送 "+logger.LogQuota(1000), logs[0].Content)
+						assert.Equal(t, "New user sign-up bonus "+logger.FormatQuota(1000), logs[0].Content)
 					}
 					assert.Equal(t, stored.Quota, user.Quota)
 					assert.Equal(t, stored.InviterId, user.InviterId)
@@ -530,11 +530,11 @@ func TestRegistrationRewardsLogsUseCommittedAmounts(t *testing.T) {
 	require.NoError(t, db.Order("id").Find(&logs).Error)
 	require.Len(t, logs, 3)
 	assert.Equal(t, user.Id, logs[0].UserId)
-	assert.Equal(t, "新用户注册赠送 "+logger.LogQuota(1000), logs[0].Content)
+	assert.Equal(t, "New user sign-up bonus "+logger.FormatQuota(1000), logs[0].Content)
 	assert.Equal(t, user.Id, logs[1].UserId)
-	assert.Equal(t, "使用邀请码赠送 "+logger.LogQuota(10000), logs[1].Content)
+	assert.Equal(t, "Invitation code bonus "+logger.FormatQuota(10000), logs[1].Content)
 	assert.Equal(t, inviter.Id, logs[2].UserId)
-	assert.Equal(t, "邀请用户赠送 "+logger.LogQuota(50000), logs[2].Content)
+	assert.Equal(t, "Bonus for inviting a user "+logger.FormatQuota(50000), logs[2].Content)
 }
 
 func TestRegistrationRewardsRollbackAndReuseDoNotLogStaleAwards(t *testing.T) {
@@ -566,7 +566,7 @@ func TestRegistrationRewardsRollbackAndReuseDoNotLogStaleAwards(t *testing.T) {
 	require.NoError(t, db.Find(&logs).Error)
 	require.Len(t, logs, 1)
 	assert.Equal(t, user.Id, logs[0].UserId)
-	assert.Equal(t, "新用户注册赠送 "+logger.LogQuota(1000), logs[0].Content)
+	assert.Equal(t, "New user sign-up bonus "+logger.FormatQuota(1000), logs[0].Content)
 }
 
 func TestRegistrationRewardsRollBackAtOAuthBindingFailure(t *testing.T) {
@@ -648,8 +648,8 @@ func TestTransferAffiliateRewardBoundaries(t *testing.T) {
 		{"zero", 700, 0, true, false},
 		{"negative", 700, -1, true, false},
 		{"insufficient", 700, gift + 1, true, false},
-		{"exact wallet ceiling", common.MaxQuota - 1 - gift, gift, false, false},
-		{"wallet overflow", common.MaxQuota - gift, gift, true, true},
+		{"exact wallet ceiling", common.MaxWalletQuota - gift, gift, false, false},
+		{"wallet overflow", common.MaxWalletQuota - gift + 1, gift, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := useRegistrationRewardDB(t)

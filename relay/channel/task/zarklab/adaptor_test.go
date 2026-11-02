@@ -143,7 +143,7 @@ func TestParseTaskResultStatusMapping(t *testing.T) {
 				ResolvedURL: "https://example.invalid/a.png",
 			})
 			require.NoError(t, err)
-			info, err := a.ParseTaskResult(body)
+			info, err := a.ParseTaskResult(nil, nil, body)
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, info.Status)
 			if tc.want == model.TaskStatusSuccess {
@@ -155,7 +155,7 @@ func TestParseTaskResultStatusMapping(t *testing.T) {
 	t.Run("未知状态应报错而非静默通过", func(t *testing.T) {
 		body, err := common.Marshal(pollResult{Status: "teleporting"})
 		require.NoError(t, err)
-		_, err = a.ParseTaskResult(body)
+		_, err = a.ParseTaskResult(nil, nil, body)
 		require.Error(t, err)
 	})
 }

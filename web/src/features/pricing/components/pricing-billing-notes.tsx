@@ -43,7 +43,7 @@ export function PricingBillingNotes() {
           {t('Compatibility aliases: tts-1 and gpt-4o-mini-tts use eleven-v4-turbo; tts-1-hd uses eleven-v4. All three have a 10,000-character limit and are not native OpenAI speech models.', { defaultValue: '兼容别名：tts-1、gpt-4o-mini-tts 映射到 eleven-v4-turbo；tts-1-hd 映射到 eleven-v4。三个别名均限 10,000 字符，并非 OpenAI 原生语音模型。' })}
         </p>
         <p>
-          {t('Signup credit is approximately ¥1.20. A rewarded referral gives each person approximately ¥0.60. Each inviter can receive rewards for up to 10 referrals in total; later invitees can still register and receive the normal signup credit.', { defaultValue: '注册赠送约 ¥1.20 额度；符合奖励条件的邀请，双方各得约 ¥0.60。每位邀请人累计最多获得 10 次邀请奖励；之后被邀请人仍可正常注册并获得普通注册赠送额度。' })}
+          {t('New accounts receive 5,000 standard characters of speech credit at signup. When an invited friend registers, both people receive 2,500 standard characters, and each inviter can earn this reward for up to 10 referrals. Turbo and Flash models cost less per character than standard models, so the same credit covers more characters on those models.', { defaultValue: '新账号注册即赠 5,000 标准字符的语音额度；好友通过邀请注册后，邀请人与被邀请人各得 2,500 标准字符。每位邀请人最多累计获得 10 次邀请奖励。Turbo / Flash 系列模型每字符价格低于标准模型，同样额度可合成更多字符。' })}
         </p>
         <p>
           <a href='/voices' className='text-primary underline underline-offset-4'>

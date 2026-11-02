@@ -6,6 +6,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/relay"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
@@ -23,7 +24,7 @@ func TestMappedSpeechBillingCountsCharactersBeforeConsumption(t *testing.T) {
 	common.SetContextKey(ctx, constant.ContextKeyOriginalModel, "gpt-4o-mini-tts")
 	request := &dto.AudioRequest{Model: "gpt-4o-mini-tts", Input: "声音价格核查。 😀\n"}
 	info := &relaycommon.RelayInfo{OriginModelName: request.Model, RelayFormat: types.RelayFormatOpenAIAudio}
-	meta, err := mappedAudioTokenCountMeta(ctx, info, request)
+	meta, err := relay.MappedAudioTokenCountMeta(ctx, info, request)
 	require.NoError(t, err)
 	count, err := service.EstimateRequestToken(ctx, meta, info)
 	require.NoError(t, err)
@@ -35,7 +36,7 @@ func TestMappedSpeechBillingCountsCharactersBeforeConsumption(t *testing.T) {
 func TestUnmappedOpenAISpeechPreservesTokenBilling(t *testing.T) {
 	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 	request := &dto.AudioRequest{Model: "gpt-4o-mini-tts", Input: "声音价格核查。"}
-	meta, err := mappedAudioTokenCountMeta(ctx, &relaycommon.RelayInfo{}, request)
+	meta, err := relay.MappedAudioTokenCountMeta(ctx, &relaycommon.RelayInfo{}, request)
 	require.NoError(t, err)
 	require.Equal(t, types.TokenTypeTokenizer, meta.TokenType)
 }
@@ -45,6 +46,6 @@ func TestMappedSpeechRejectsCyclesBeforeConsumption(t *testing.T) {
 	ctx.Set("model_mapping", `{"gpt-4o-mini-tts":"alias","alias":"gpt-4o-mini-tts"}`)
 	request := &dto.AudioRequest{Model: "gpt-4o-mini-tts", Input: "test"}
 	info := &relaycommon.RelayInfo{OriginModelName: request.Model}
-	_, err := mappedAudioTokenCountMeta(ctx, info, request)
+	_, err := relay.MappedAudioTokenCountMeta(ctx, info, request)
 	require.ErrorContains(t, err, "model_mapping_contains_cycle")
 }

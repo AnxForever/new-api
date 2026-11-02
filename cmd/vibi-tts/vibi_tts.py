@@ -165,7 +165,7 @@ USER_AGENT = (
 )
 MAX_BODY = 1 << 20
 MAX_AUDIO = 32 << 20
-MAX_VOICE_UPLOAD = 32 << 20
+MAX_VOICE_UPLOAD = 20 << 20
 # The cloned-voice list is optional decoration for the catalog; never let a
 # slow upstream (or the egress proxy) hold /v1/voices past this deadline.
 VOICE_LIST_TIMEOUT = 8
