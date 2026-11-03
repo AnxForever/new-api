@@ -214,5 +214,67 @@ class MinimaxRoutingTests(unittest.TestCase):
             mod.normalize_language("not a language")
 
 
+class CapcutLibraryTests(unittest.TestCase):
+    def tearDown(self):
+        for key in ("VIBI_API_KEY", "VIBI_CACHE_DIR"):
+            os.environ.pop(key, None)
+
+    def test_capcut_voices_are_normalised_and_preview_is_proxied(self):
+        server, client = make_library_server(
+            {
+                "voice_list": [
+                    {
+                        "voice_id": "7102355709945188865",
+                        "name": "Cute Female",
+                        "language": "vi",
+                        "gender": "",
+                        "platform": "sami",
+                        "tags": ["越南语"],
+                        "preview_url": "https://api.vibi.pro/v1/capcut/voices/1/preview",
+                    }
+                ],
+                "total": 1,
+                "has_more": False,
+            }
+        )
+        payload = server.library("capcut", page=0, gender="Female", language="vi")
+        self.assertIn("page=1", client.urls[0])
+        self.assertIn("language=vi", client.urls[0])
+        self.assertIn("gender=Female", client.urls[0])
+        voice = payload["voices"][0]
+        self.assertEqual(voice["provider"], "capcut")
+        self.assertEqual(voice["labels"]["language"], "Vietnamese")
+        self.assertTrue(voice["preview_proxied"])
+        self.assertEqual(voice["preview_url"], "")
+
+
+class TaskRouteTests(unittest.TestCase):
+    def test_routes_are_mapped(self):
+        route = mod.Handler.task_route
+        self.assertEqual(route("/v1/history"), ("tts", "", "list"))
+        self.assertEqual(
+            route("/v1/history/abc"), ("tts", "abc", "detail")
+        )
+        self.assertEqual(
+            route("/v1/history/abc/audio"), ("tts", "abc", "audio")
+        )
+        self.assertEqual(
+            route("/v1/speech-to-text/abc"), ("stt", "abc", "detail")
+        )
+        self.assertEqual(
+            route("/v1/aidubbing/history/abc/srt"), ("dubbing", "abc", "srt")
+        )
+        self.assertEqual(
+            route("/v1/voice-changer/history/abc/retry"),
+            ("changer", "abc", "retry"),
+        )
+        self.assertIsNone(route("/v1/voices/library"))
+
+    def test_task_ids_are_validated(self):
+        self.assertTrue(mod.Handler.valid_task_id("a3a91c39-b886-42b4-a84c-26dbdc12e648"))
+        self.assertFalse(mod.Handler.valid_task_id("../../etc/passwd"))
+        self.assertFalse(mod.Handler.valid_task_id("short"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -142,7 +142,7 @@ func upstreamVoiceMessage(status int, payload []byte) string {
 // no provider key is exposed to the browser.
 func GetUserVoiceLibrary(c *gin.Context) {
 	source := strings.TrimSpace(c.Query("source"))
-	if source != "default" && source != "shared" && source != "minimax" {
+	if source != "default" && source != "shared" && source != "minimax" && source != "capcut" {
 		common.ApiErrorMsg(c, "不支持的音色库")
 		return
 	}
@@ -180,6 +180,58 @@ func GetUserVoiceLibrary(c *gin.Context) {
 		return
 	}
 	common.ApiSuccess(c, library)
+}
+
+// GetUserVoicePreview streams a protected library preview (CapCut serves its
+// samples with the account key, so the browser cannot load them directly).
+func GetUserVoicePreview(c *gin.Context) {
+	if strings.TrimSpace(c.Query("source")) != "capcut" {
+		common.ApiErrorMsg(c, "不支持的试听来源")
+		return
+	}
+	voiceID := strings.TrimSpace(c.Query("voice_id"))
+	if voiceID == "" || len(voiceID) > 64 || strings.ContainsAny(voiceID, "/?#") {
+		common.ApiErrorMsg(c, "无效的音色")
+		return
+	}
+	channel, err := resolveVoiceChannel(c, c.Query("model"))
+	if err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	path := "/v1/voices/preview?source=capcut&voice_id=" + url.QueryEscape(voiceID)
+	streamVoiceAdapterFile(c, channel, path)
+}
+
+// streamVoiceAdapterFile relays a binary adapter response without buffering it
+// in memory.
+func streamVoiceAdapterFile(c *gin.Context, channel *model.Channel, path string) {
+	baseURL := strings.TrimRight(channel.GetBaseURL(), "/")
+	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodGet, baseURL+path, nil)
+	if err != nil {
+		common.ApiErrorMsg(c, "请求上游失败")
+		return
+	}
+	req.Header.Set("Authorization", "Bearer "+channel.GetKeys()[0])
+	resp, err := voiceProxyClient.Do(req)
+	if err != nil {
+		common.ApiErrorMsg(c, "读取上游音频失败: "+err.Error())
+		return
+	}
+	defer service.CloseResponseBodyGracefully(resp)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		payload, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		common.ApiErrorMsg(c, upstreamVoiceMessage(resp.StatusCode, payload))
+		return
+	}
+	contentType := resp.Header.Get("Content-Type")
+	if contentType == "" {
+		contentType = "audio/mpeg"
+	}
+	c.Header("Content-Type", contentType)
+	c.Header("Cache-Control", "private, max-age=3600")
+	c.Status(http.StatusOK)
+	_, _ = io.Copy(c.Writer, resp.Body)
 }
 
 func GetUserVoices(c *gin.Context) {

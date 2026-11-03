@@ -452,13 +452,20 @@ export function usePlaygroundVoice({
         toast.error(t('Select a speech model and a voice first'))
         return null
       }
-      // Cloned voices and MiniMax system voices are rendered by MiniMax,
-      // which understands speed, pitch and volume but not the ElevenLabs
-      // expressiveness knobs. MiniMax also needs the voice's own language.
-      const isMinimax =
-        currentVoice?.source === 'cloned' ||
-        currentVoice?.provider === 'minimax'
-      const settings = isMinimax
+      // Cloned voices, MiniMax system voices and CapCut voices are rendered
+      // by their own providers, which understand speed/pitch/volume but not
+      // the ElevenLabs expressiveness knobs. MiniMax and CapCut also need the
+      // voice's own language.
+      let provider: string | undefined
+      if (currentVoice?.source === 'cloned') {
+        provider = 'minimax'
+      } else if (
+        currentVoice?.provider === 'minimax' ||
+        currentVoice?.provider === 'capcut'
+      ) {
+        provider = currentVoice.provider
+      }
+      const settings = provider
         ? {
             speed: config.settings.speed,
             pitch: config.settings.pitch,
@@ -466,7 +473,7 @@ export function usePlaygroundVoice({
           }
         : config.settings
       const language =
-        currentVoice?.provider === 'minimax'
+        provider === 'minimax' || provider === 'capcut'
           ? config.libraryVoice?.labels?.language
           : undefined
       try {
@@ -475,7 +482,8 @@ export function usePlaygroundVoice({
           content,
           config.voiceId,
           settings,
-          language
+          language,
+          provider
         )
       } catch (error) {
         toast.error(await describeSpeechError(error))

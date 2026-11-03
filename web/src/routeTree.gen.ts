@@ -56,6 +56,7 @@ import { Route as AuthenticatedUsageLogsSectionRouteImport } from './routes/_aut
 import { Route as AuthenticatedUsageLogsAuditRouteImport } from './routes/_authenticated/usage-logs/audit'
 import { Route as AuthenticatedUsersIndexRouteImport } from './routes/_authenticated/users/index'
 import { Route as AuthenticatedVoiceStudioIndexRouteImport } from './routes/_authenticated/voice-studio/index'
+import { Route as AuthenticatedVoiceToolsIndexRouteImport } from './routes/_authenticated/voice-tools/index'
 import { Route as AuthenticatedWalletIndexRouteImport } from './routes/_authenticated/wallet/index'
 import { Route as PricingModelIdIndexRouteImport } from './routes/pricing/$modelId/index'
 import { Route as AuthenticatedSystemSettingsAuthIndexRouteImport } from './routes/_authenticated/system-settings/auth/index'
@@ -327,6 +328,12 @@ const AuthenticatedVoiceStudioIndexRoute =
     path: '/voice-studio/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedVoiceToolsIndexRoute =
+  AuthenticatedVoiceToolsIndexRouteImport.update({
+    id: '/voice-tools/',
+    path: '/voice-tools/',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedWalletIndexRoute =
   AuthenticatedWalletIndexRouteImport.update({
     id: '/wallet/',
@@ -481,6 +488,7 @@ export interface FileRoutesByFullPath {
   '/usage-logs/': typeof AuthenticatedUsageLogsIndexRoute
   '/users/': typeof AuthenticatedUsersIndexRoute
   '/voice-studio/': typeof AuthenticatedVoiceStudioIndexRoute
+  '/voice-tools/': typeof AuthenticatedVoiceToolsIndexRoute
   '/wallet/': typeof AuthenticatedWalletIndexRoute
   '/pricing/$modelId/': typeof PricingModelIdIndexRoute
   '/system-settings/auth/$section': typeof AuthenticatedSystemSettingsAuthSectionRoute
@@ -545,6 +553,7 @@ export interface FileRoutesByTo {
   '/usage-logs': typeof AuthenticatedUsageLogsIndexRoute
   '/users': typeof AuthenticatedUsersIndexRoute
   '/voice-studio': typeof AuthenticatedVoiceStudioIndexRoute
+  '/voice-tools': typeof AuthenticatedVoiceToolsIndexRoute
   '/wallet': typeof AuthenticatedWalletIndexRoute
   '/pricing/$modelId': typeof PricingModelIdIndexRoute
   '/system-settings/auth/$section': typeof AuthenticatedSystemSettingsAuthSectionRoute
@@ -613,6 +622,7 @@ export interface FileRoutesById {
   '/_authenticated/usage-logs/': typeof AuthenticatedUsageLogsIndexRoute
   '/_authenticated/users/': typeof AuthenticatedUsersIndexRoute
   '/_authenticated/voice-studio/': typeof AuthenticatedVoiceStudioIndexRoute
+  '/_authenticated/voice-tools/': typeof AuthenticatedVoiceToolsIndexRoute
   '/_authenticated/wallet/': typeof AuthenticatedWalletIndexRoute
   '/pricing/$modelId/': typeof PricingModelIdIndexRoute
   '/_authenticated/system-settings/auth/$section': typeof AuthenticatedSystemSettingsAuthSectionRoute
@@ -680,6 +690,7 @@ export interface FileRouteTypes {
     | '/usage-logs/'
     | '/users/'
     | '/voice-studio/'
+    | '/voice-tools/'
     | '/wallet/'
     | '/pricing/$modelId/'
     | '/system-settings/auth/$section'
@@ -744,6 +755,7 @@ export interface FileRouteTypes {
     | '/usage-logs'
     | '/users'
     | '/voice-studio'
+    | '/voice-tools'
     | '/wallet'
     | '/pricing/$modelId'
     | '/system-settings/auth/$section'
@@ -811,6 +823,7 @@ export interface FileRouteTypes {
     | '/_authenticated/usage-logs/'
     | '/_authenticated/users/'
     | '/_authenticated/voice-studio/'
+    | '/_authenticated/voice-tools/'
     | '/_authenticated/wallet/'
     | '/pricing/$modelId/'
     | '/_authenticated/system-settings/auth/$section'
@@ -1181,6 +1194,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedVoiceStudioIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/voice-tools/': {
+      id: '/_authenticated/voice-tools/'
+      path: '/voice-tools'
+      fullPath: '/voice-tools/'
+      preLoaderRoute: typeof AuthenticatedVoiceToolsIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/wallet/': {
       id: '/_authenticated/wallet/'
       path: '/wallet'
@@ -1424,6 +1444,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedUsageLogsIndexRoute: typeof AuthenticatedUsageLogsIndexRoute
   AuthenticatedUsersIndexRoute: typeof AuthenticatedUsersIndexRoute
   AuthenticatedVoiceStudioIndexRoute: typeof AuthenticatedVoiceStudioIndexRoute
+  AuthenticatedVoiceToolsIndexRoute: typeof AuthenticatedVoiceToolsIndexRoute
   AuthenticatedWalletIndexRoute: typeof AuthenticatedWalletIndexRoute
 }
 
@@ -1451,6 +1472,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedUsageLogsIndexRoute: AuthenticatedUsageLogsIndexRoute,
   AuthenticatedUsersIndexRoute: AuthenticatedUsersIndexRoute,
   AuthenticatedVoiceStudioIndexRoute: AuthenticatedVoiceStudioIndexRoute,
+  AuthenticatedVoiceToolsIndexRoute: AuthenticatedVoiceToolsIndexRoute,
   AuthenticatedWalletIndexRoute: AuthenticatedWalletIndexRoute,
 }
 

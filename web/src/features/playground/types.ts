@@ -198,6 +198,8 @@ export interface VoiceLibraryItem {
   /** Upstream provider behind a library voice; MiniMax voices need their own
    * language and tuning settings. */
   provider?: string
+  /** Preview must go through the authenticated proxy instead of a CDN URL. */
+  preview_proxied?: boolean
 }
 
 export interface VoiceLibraryPage {

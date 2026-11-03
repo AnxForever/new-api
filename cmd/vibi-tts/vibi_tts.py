@@ -106,6 +106,9 @@ MINIMAX_PROVIDER = "minimax"
 MINIMAX_MODEL = "speech-2.8-hd"
 # MiniMax rejects the ElevenLabs tuning keys but supports these instead.
 MINIMAX_SETTINGS = ("speed", "pitch", "vol")
+# CapCut understands speed and pitch; volume is not part of its API.
+CAPCUT_SETTINGS = ("speed", "pitch")
+CAPCUT_MODEL = "capcut"
 
 # Upstream returns language names (the web UI's language tags) rather than
 # codes. MiniMax accepts short codes, so translate the common ones and fall
@@ -228,6 +231,49 @@ def minimax_library_voice(item: dict) -> dict | None:
     }
 
 
+CAPCUT_LANGUAGE_NAMES = {
+    "zh": "Chinese",
+    "en": "English",
+    "id": "Indonesian",
+    "ja": "Japanese",
+    "pt": "Portuguese",
+    "es": "Spanish",
+    "th": "Thai",
+    "vi": "Vietnamese",
+}
+
+
+def capcut_library_voice(item: dict) -> dict | None:
+    """Normalise a CapCut system voice.
+
+    CapCut previews are served by the upstream with the account key, so they
+    cannot be played in the browser directly. The adapter serves them through
+    its own preview route and flags the item so New API can point at the
+    authenticated proxy.
+    """
+    voice_id = str(item.get("voice_id") or "").strip()
+    if not voice_id:
+        return None
+    code = str(item.get("language") or "").strip().lower()
+    tags = [str(tag).strip() for tag in (item.get("tags") or []) if str(tag).strip()]
+    return {
+        "voice_id": voice_id,
+        "name": str(item.get("name") or voice_id),
+        "description": str(item.get("platform") or ""),
+        "preview_url": "",
+        "preview_proxied": True,
+        "labels": {
+            "gender": str(item.get("gender") or ""),
+            "language": CAPCUT_LANGUAGE_NAMES.get(code, code),
+            "accent": str(item.get("accent") or ""),
+            "age": str(item.get("age") or ""),
+            "use_case": " / ".join(tags),
+        },
+        "source": "capcut",
+        "provider": "capcut",
+    }
+
+
 
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -236,6 +282,10 @@ USER_AGENT = (
 MAX_BODY = 1 << 20
 MAX_AUDIO = 32 << 20
 MAX_VOICE_UPLOAD = 20 << 20
+# Dubbing accepts uploads up to 2 GB in 50 MB chunks; streaming a whole chunk
+# through the adapter is fine, but anything larger is rejected outright.
+MAX_UPLOAD = 64 << 20
+MAX_RESULT_FILE = 512 << 20
 # The cloned-voice list is optional decoration for the catalog; never let a
 # slow upstream (or the egress proxy) hold /v1/voices past this deadline.
 VOICE_LIST_TIMEOUT = 8
@@ -249,12 +299,56 @@ LIBRARY_SOURCES = {
     "default": "/v1/default-voices",
     "shared": "/v1/shared-voices",
     "minimax": "/v1/minimax/system-voices",
+    "capcut": "/v1/capcut/system-voices",
 }
 # MiniMax system voices are numeric (15 digits), while ElevenLabs ids and
 # cloned MiniMax UUIDs are alphanumeric; the shape tells the providers apart.
 SYSTEM_VOICE_RE = re.compile(r"^\d{10,20}$")
 MINIMAX_GENDERS = {"female", "male"}
 MINIMAX_AGES = {"young", "middle-aged", "old", "child"}
+
+# Async task families exposed by the upstream. Each owns a detail endpoint, an
+# optional retry endpoint and a delete endpoint; the adapter proxies all three
+# so New API never talks to the provider directly.
+TASK_ROUTES = {
+    "tts": {
+        "list": "/v1/history",
+        "detail": "/v1/history/{id}",
+        "retry": "/v1/history/{id}/retry",
+        "delete": "/v1/history/{id}",
+        "files": {"audio": "audio_url"},
+    },
+    "stt": {
+        "list": "/v1/speech-to-text",
+        "detail": "/v1/speech-to-text/{id}",
+        "retry": None,
+        "delete": "/v1/speech-to-text/{id}",
+        "files": {},
+    },
+    "dubbing": {
+        "list": "/v1/aidubbing/history",
+        "detail": "/v1/aidubbing/history/{id}",
+        "retry": "/v1/aidubbing/history/{id}/retry",
+        "delete": "/v1/aidubbing/history/{id}",
+        "files": {"audio": "audio_url", "srt": "srt_url"},
+    },
+    "changer": {
+        "list": "/v1/voice-changer/history",
+        "detail": "/v1/voice-changer/history/{id}",
+        "retry": "/v1/voice-changer/history/{id}/retry",
+        "delete": "/v1/voice-changer/history/{id}",
+        "files": {"audio": "audio_url"},
+    },
+}
+# Unary POST proxies: the body is either JSON or raw multipart.
+PROXY_ROUTES = {
+    "dialogue": ("/v1/dialogue", "json"),
+    "speech-to-text": ("/v1/speech-to-text", "multipart"),
+    "aidubbing/upload/init": ("/v1/aidubbing/upload/init", "json"),
+    "aidubbing/upload/chunk": ("/v1/aidubbing/upload/chunk", "multipart"),
+    "aidubbing/upload/complete": ("/v1/aidubbing/upload/complete", "multipart"),
+    "voice-changer": ("/v1/voice-changer", "multipart"),
+}
 
 
 VOICE_BLOB_SEP = "~s~"
@@ -509,11 +603,10 @@ class Client:
             if provider == "elevenlabs":
                 body["voice_settings"] = settings
             else:
-                tuning = {
-                    key: settings[key]
-                    for key in MINIMAX_SETTINGS
-                    if key in settings
-                }
+                allowed = (
+                    CAPCUT_SETTINGS if provider == "capcut" else MINIMAX_SETTINGS
+                )
+                tuning = {key: settings[key] for key in allowed if key in settings}
                 if tuning:
                     body["voice_settings"] = tuning
         status, payload = self.request("POST", url, target.api_key, body)
@@ -557,6 +650,21 @@ class Client:
         if not data:
             raise RuntimeError("empty audio body")
         return data
+
+    def fetch_file(self, url: str, max_bytes: int = MAX_RESULT_FILE) -> tuple[str, bytes]:
+        """Download a result file (audio, video or subtitle) verbatim."""
+        req = urllib.request.Request(url)
+        req.add_header("User-Agent", USER_AGENT)
+        with self.opener.open(
+            req, timeout=max(self.cfg.request_timeout, 60)
+        ) as resp:
+            content_type = resp.headers.get("Content-Type", "application/octet-stream")
+            data = resp.read(max_bytes + 1)
+        if len(data) > max_bytes:
+            raise RuntimeError("result file exceeds the adapter limit")
+        if not data:
+            raise RuntimeError("empty result body")
+        return content_type, data
 
 
 def trim(payload: bytes) -> str:
@@ -748,6 +856,13 @@ class Server:
             params["page"] = str(page)
             if language:
                 params["language"] = language
+        elif source == "capcut":
+            # CapCut pages from 1 and accepts ISO language codes plus gender.
+            params["page"] = str(page + 1)
+            if language:
+                params["language"] = language
+            if gender:
+                params["gender"] = gender
         query = urllib.parse.urlencode(sorted(params.items()))
         cache_key = f"{source}?{query}"
         now = time.time()
@@ -767,7 +882,7 @@ class Server:
             if status != 200:
                 raise RuntimeError(f"status {status}")
             data = json.loads(payload or b"{}")
-            if source == "minimax":
+            if source in ("minimax", "capcut"):
                 raw = data.get("voice_list") if isinstance(data, dict) else None
             else:
                 raw = data.get("voices") if isinstance(data, dict) else None
@@ -787,6 +902,11 @@ class Server:
                 continue
             if source == "minimax":
                 normalized = minimax_library_voice(item)
+                if normalized:
+                    voices.append(normalized)
+                continue
+            if source == "capcut":
+                normalized = capcut_library_voice(item)
                 if normalized:
                     voices.append(normalized)
                 continue
@@ -844,6 +964,71 @@ class Server:
             content_type,
             60,
         )
+
+    # ---- async task proxies ---------------------------------------------
+    def proxy_json(self, method: str, path: str, body: dict | None = None) -> tuple[int, bytes]:
+        target = self.cfg.primary
+        return self.client.request(
+            method, f"{target.base_url}{path}", target.api_key, body, 60
+        )
+
+    def proxy_raw(self, method: str, path: str, body: bytes | None,
+                  content_type: str | None) -> tuple[int, bytes]:
+        target = self.cfg.primary
+        return self.client.raw(
+            method,
+            f"{target.base_url}{path}",
+            target.api_key,
+            body,
+            content_type,
+            120,
+        )
+
+    def task_detail(self, kind: str, task_id: str) -> dict:
+        route = TASK_ROUTES[kind]
+        status, payload = self.proxy_json(
+            "GET", route["detail"].format(id=task_id)
+        )
+        if status != 200:
+            raise RuntimeError(f"status {status}: {trim(payload)}")
+        task = json.loads(payload or b"{}")
+        if not isinstance(task, dict):
+            raise RuntimeError("unexpected task payload")
+        return task
+
+    def trusted_result_url(self, url: str) -> bool:
+        parsed = urllib.parse.urlsplit(url or "")
+        base = urllib.parse.urlsplit(self.cfg.primary.base_url)
+        return (
+            parsed.scheme in ("http", "https")
+            and bool(parsed.hostname)
+            and parsed.hostname == base.hostname
+        )
+
+    def task_file(self, kind: str, task_id: str, name: str) -> tuple[str, bytes]:
+        route = TASK_ROUTES[kind]
+        field = route["files"].get(name)
+        if not field:
+            raise ValueError("unsupported file")
+        task = self.task_detail(kind, task_id)
+        result = task.get("result") or {}
+        url = str(result.get(field) or "")
+        if not url:
+            raise LookupError("task has no file yet")
+        if not self.trusted_result_url(url):
+            raise RuntimeError("result file is not served by the upstream host")
+        return self.client.fetch_file(url)
+
+    def capcut_preview(self, voice_id: str) -> tuple[str, bytes]:
+        target = self.cfg.primary
+        url = f"{target.base_url}/v1/capcut/voices/{urllib.parse.quote(voice_id)}/preview"
+        return self.client.fetch_file(url, MAX_AUDIO)
+
+    def languages(self, provider: str) -> tuple[int, bytes]:
+        path = "/v1/languages"
+        if provider:
+            path += "?" + urllib.parse.urlencode({"provider": provider})
+        return self.proxy_json("GET", path)
 
 
     def targets(self) -> list[Upstream]:
@@ -940,14 +1125,25 @@ class Server:
         raise RuntimeError("no upstream configured")
 
     # ---- request path ----------------------------------------------------
-    def synthesize(self, model_alias: str, voice: str, text: str, settings: dict | None = None, language: str | None = None) -> tuple[bytes, str]:
+    def synthesize(self, model_alias: str, voice: str, text: str, settings: dict | None = None, language: str | None = None, provider_hint: str | None = None) -> tuple[bytes, str]:
         model = MODEL_ALIASES[model_alias.lower().strip()]
         settings = settings or {}
         provider = "elevenlabs"
         model_id = model
         lang = language
         clone = self.voice_profile(voice)
-        if clone or CLONE_ID_RE.match(voice) or SYSTEM_VOICE_RE.match(voice):
+        if provider_hint == "capcut":
+            # CapCut voices are numeric like MiniMax system voices, so the
+            # caller's explicit provider wins over the shape heuristic.
+            provider = "capcut"
+            model_id = CAPCUT_MODEL
+            defaults = {"speed": 1.0, "pitch": 0}
+            settings = {
+                key: value
+                for key, value in settings.items()
+                if key in CAPCUT_SETTINGS and value != defaults.get(key)
+            }
+        elif provider_hint == "minimax" or clone or CLONE_ID_RE.match(voice) or SYSTEM_VOICE_RE.match(voice):
             # Voices created through the voice-cloning API and the numeric
             # MiniMax system voices belong to the MiniMax provider, regardless
             # of the ElevenLabs-style model name the client asked for.
@@ -1017,6 +1213,76 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_error_json(self, status: int, message: str) -> None:
         self.send_json(status, {"error": {"message": message, "type": "upstream_error"}})
+
+    def send_bytes(self, status: int, content_type: str, data: bytes) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type or "application/octet-stream")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "private, max-age=300")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def upstream_call(self, ok_status: int, call) -> None:
+        """Run a proxy call and relay its JSON, wrapping transport errors."""
+        try:
+            status, payload = call()
+        except (RuntimeError, ValueError, urllib.error.URLError) as exc:
+            self.send_error_json(502, str(exc))
+            return
+        self.send_upstream(status if status else ok_status, payload)
+
+    @staticmethod
+    def task_route(route: str) -> tuple[str, str, str] | None:
+        """Return (kind, task id, action) for an upstream task path."""
+        for prefix, kind in (
+            ("/v1/aidubbing/history", "dubbing"),
+            ("/v1/voice-changer/history", "changer"),
+            ("/v1/speech-to-text", "stt"),
+            ("/v1/history", "tts"),
+        ):
+            if route == prefix:
+                return kind, "", "list"
+            if not route.startswith(prefix + "/"):
+                continue
+            parts = route[len(prefix) + 1 :].split("/")
+            if len(parts) == 1 and parts[0]:
+                return kind, parts[0], "detail"
+            if len(parts) == 2 and parts[0] and parts[1] in ("audio", "srt", "retry"):
+                return kind, parts[0], parts[1]
+        return None
+
+    @staticmethod
+    def valid_task_id(task_id: str) -> bool:
+        return bool(re.fullmatch(r"[A-Za-z0-9_-]{8,64}", task_id or ""))
+
+    def handle_task_get(self, task: tuple[str, str, str]) -> None:
+        kind, task_id, action = task
+        if action == "list":
+            query = urllib.parse.urlsplit(self.path).query
+            path = TASK_ROUTES[kind]["list"]
+            if query:
+                path += "?" + query
+            self.upstream_call(200, lambda: self.app.proxy_json("GET", path))
+            return
+        if not self.valid_task_id(task_id):
+            self.send_error_json(400, "invalid task id")
+            return
+        try:
+            if action == "detail":
+                path = TASK_ROUTES[kind]["detail"].format(id=task_id)
+                self.upstream_call(200, lambda: self.app.proxy_json("GET", path))
+                return
+            if action in ("audio", "srt"):
+                content_type, data = self.app.task_file(kind, task_id, action)
+                self.send_bytes(200, content_type, data)
+                return
+        except LookupError as exc:
+            self.send_error_json(409, str(exc))
+            return
+        except (RuntimeError, urllib.error.URLError, ValueError) as exc:
+            self.send_error_json(502, str(exc))
+            return
+        self.send_error_json(404, "not found")
 
     def send_upstream(self, status: int, payload: bytes) -> None:
         """Relay an upstream JSON response, wrapping non-JSON errors."""
@@ -1113,6 +1379,34 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self.send_json(200, payload)
             return
+        if route == "/v1/languages":
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            provider = (query.get("provider") or [""])[0].strip().lower()
+            if provider not in ("", "elevenlabs", "minimax", "capcut"):
+                self.send_error_json(400, "unknown provider")
+                return
+            self.upstream_call(200, lambda: self.app.languages(provider))
+            return
+        if route == "/v1/voices/preview":
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+
+            def one(name: str) -> str:
+                return ((query.get(name) or [""])[0]).strip()
+
+            if one("source") != "capcut" or not self.valid_task_id(one("voice_id")):
+                self.send_error_json(400, "invalid preview request")
+                return
+            try:
+                content_type, data = self.app.capcut_preview(one("voice_id"))
+            except (RuntimeError, urllib.error.URLError) as exc:
+                self.send_error_json(502, str(exc))
+                return
+            self.send_bytes(200, content_type, data)
+            return
+        task = self.task_route(route)
+        if task:
+            self.handle_task_get(task)
+            return
         if self.path.startswith("/healthz"):
             payload = {
                 "ok": True,
@@ -1131,6 +1425,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_DELETE(self) -> None:  # noqa: N802
         route = self.path.split("?")[0].rstrip("/")
+        task = self.task_route(route)
+        if task and task[2] == "detail":
+            kind, task_id, _ = task
+            if not self.valid_task_id(task_id):
+                self.send_error_json(400, "invalid task id")
+                return
+            delete = TASK_ROUTES[kind]["delete"]
+            if not delete:
+                self.send_error_json(400, "tasks of this kind cannot be deleted")
+                return
+            path = delete.format(id=task_id)
+            self.upstream_call(200, lambda: self.app.proxy_json("DELETE", path))
+            return
         prefix = "/v1/voices/"
         if not route.startswith(prefix):
             self.send_error_json(404, "not found")
@@ -1150,6 +1457,57 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         route = self.path.split("?")[0].rstrip("/")
+        task = self.task_route(route)
+        if task and task[2] == "retry":
+            kind, task_id, _ = task
+            if not self.valid_task_id(task_id):
+                self.send_error_json(400, "invalid task id")
+                return
+            retry = TASK_ROUTES[kind]["retry"]
+            if not retry:
+                self.send_error_json(400, "tasks of this kind cannot be retried")
+                return
+            path = retry.format(id=task_id)
+            self.upstream_call(202, lambda: self.app.proxy_json("POST", path))
+            return
+        if route.startswith("/v1/"):
+            spec = PROXY_ROUTES.get(route[len("/v1/"):])
+        else:
+            spec = None
+        if spec:
+            upstream, body_kind = spec
+            if body_kind == "json":
+                length = int(self.headers.get("Content-Length") or 0)
+                body = None
+                if length > 0:
+                    if length > MAX_BODY:
+                        self.send_error_json(413, "request body is too large")
+                        return
+                    try:
+                        body = json.loads(self.rfile.read(length))
+                    except (ValueError, UnicodeDecodeError):
+                        self.send_error_json(400, "invalid JSON body")
+                        return
+                self.upstream_call(
+                    200, lambda: self.app.proxy_json("POST", upstream, body)
+                )
+                return
+            content_type = self.headers.get("Content-Type") or ""
+            if not content_type.startswith("multipart/form-data"):
+                self.send_error_json(400, "multipart/form-data required")
+                return
+            body = self.body_bytes(MAX_UPLOAD)
+            if body is None:
+                self.send_error_json(
+                    413,
+                    f"upload must be smaller than {MAX_UPLOAD // (1 << 20)}MB",
+                )
+                return
+            self.upstream_call(
+                202,
+                lambda: self.app.proxy_raw("POST", upstream, body, content_type),
+            )
+            return
         if route == "/v1/voices/clone":
             self.handle_clone()
             return
@@ -1204,6 +1562,9 @@ class Handler(BaseHTTPRequestHandler):
             language = normalize_language(
                 str(embedded.get("language") or req.get("language_code") or "")
             )
+            provider_hint = str(embedded.get("provider") or "").strip().lower()
+            if provider_hint not in ("", "elevenlabs", "minimax", "capcut"):
+                raise ValueError("invalid provider")
         except ValueError as exc:
             self.send_error_json(400, str(exc))
             return
@@ -1211,7 +1572,7 @@ class Handler(BaseHTTPRequestHandler):
 
         started = time.time()
         try:
-            audio, source = self.app.synthesize(alias, voice, text, settings, language or None)
+            audio, source = self.app.synthesize(alias, voice, text, settings, language or None, provider_hint or None)
 
         except Busy as exc:
             self.send_error_json(429, str(exc))

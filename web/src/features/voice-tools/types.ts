@@ -1,0 +1,72 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+export interface VoiceTaskResult {
+  audio_url?: string
+  srt_url?: string
+  text?: string
+  language_code?: string
+  transcription_id?: string
+}
+
+export interface VoiceTask {
+  /** TTS, dubbing and voice changer tasks use `id`; STT uses `task_id`. */
+  id?: string
+  task_id?: string
+  status?: string
+  progress?: number
+  provider?: string
+  text?: string
+  voice_id?: string
+  model_id?: string
+  name?: string
+  filename?: string
+  source_lang?: string
+  target_lang?: string
+  audio_duration_secs?: number
+  characters_used?: number
+  credits_deducted?: number
+  error?: string | null
+  detail_error?: string | null
+  result?: VoiceTaskResult
+  metadata?: Record<string, unknown>
+  created_at?: string
+  updated_at?: string
+}
+
+export type VoiceTaskKind = 'tts' | 'stt' | 'dubbing' | 'changer'
+
+export interface DialogueSpeaker {
+  provider: 'elevenlabs' | 'minimax' | 'capcut'
+  voice_id: string
+  model_id: string
+  language_code: string
+  voice_settings?: Record<string, number>
+}
+
+export function taskKey(task: VoiceTask): string {
+  return task.id ?? task.task_id ?? ''
+}
+
+export function taskLabel(task: VoiceTask): string {
+  const text = (task.text ?? '').trim()
+  if (text) return text.length > 80 ? `${text.slice(0, 80)}…` : text
+  if (task.filename) return task.filename
+  if (task.name) return task.name
+  return taskKey(task)
+}

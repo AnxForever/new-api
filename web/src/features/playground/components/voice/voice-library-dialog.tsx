@@ -90,7 +90,27 @@ const MINIMAX_LANGUAGE_ITEMS = [
   { value: 'Romanian', labelKey: 'Romanian' },
 ] as const
 
-type LibrarySource = 'default' | 'shared' | 'minimax'
+const CAPCUT_LANGUAGE_ITEMS = [
+  { value: ANY, labelKey: 'Any language' },
+  { value: 'zh', labelKey: 'Chinese' },
+  { value: 'en', labelKey: 'English' },
+  { value: 'vi', labelKey: 'Vietnamese' },
+  { value: 'id', labelKey: 'Indonesian' },
+  { value: 'ja', labelKey: 'Japanese' },
+  { value: 'ko', labelKey: 'Korean' },
+  { value: 'pt', labelKey: 'Portuguese' },
+  { value: 'es', labelKey: 'Spanish' },
+  { value: 'th', labelKey: 'Thai' },
+] as const
+
+// CapCut expects title-cased gender values; the shared library uses lowercase.
+const CAPCUT_GENDER_ITEMS = [
+  { value: ANY, labelKey: 'Any gender' },
+  { value: 'Female', labelKey: 'Female' },
+  { value: 'Male', labelKey: 'Male' },
+] as const
+
+type LibrarySource = 'default' | 'shared' | 'minimax' | 'capcut'
 
 const LIBRARY_STALE_MS = 60 * 60 * 1000
 const LIBRARY_GC_MS = 4 * 60 * 60 * 1000
@@ -292,6 +312,26 @@ export function VoiceLibraryDialog({
       gcTime: LIBRARY_GC_MS,
     })
   }, [group, model, open, queryClient, sessionId])
+
+  // CapCut voices are an upstream library like the other two; warm it too.
+  useEffect(() => {
+    if (!open || !model || sessionId === 'anonymous') return
+    const params: LibraryQueryParams = {
+      sessionId,
+      model,
+      group,
+      source: 'capcut',
+      search: '',
+    }
+    void queryClient.prefetchInfiniteQuery({
+      queryKey: libraryQueryKey(params),
+      queryFn: ({ pageParam, signal }) =>
+        fetchLibraryPage(params, pageParam, signal),
+      initialPageParam: 0,
+      staleTime: LIBRARY_STALE_MS,
+      gcTime: LIBRARY_GC_MS,
+    })
+  }, [group, model, open, queryClient, sessionId])
   const voices = useMemo(() => {
     const items = library.data?.pages.flatMap((page) => page.voices) ?? []
     const unique = [
@@ -333,13 +373,25 @@ export function VoiceLibraryDialog({
     }
   }, [library.error])
 
+  const previewUrl = (item: VoiceLibraryItem) => {
+    if (!item.preview_proxied) return item.preview_url
+    const params = new URLSearchParams({
+      model,
+      group,
+      source: 'capcut',
+      voice_id: item.voice_id,
+    })
+    return `/api/user/voices/preview?${params.toString()}`
+  }
+
   const togglePreview = (item: VoiceLibraryItem) => {
-    if (!item.preview_url) return
+    const url = previewUrl(item)
+    if (!url) return
     if (playback.key === item.voice_id && playback.status !== 'error') {
       stopPreview()
       return
     }
-    play(item.preview_url, item.voice_id)
+    play(url, item.voice_id)
   }
 
   const handleSelect = (item: VoiceLibraryItem) => {
@@ -358,8 +410,13 @@ export function VoiceLibraryDialog({
     setSource(next)
   }
 
-  const languageItems =
-    source === 'minimax' ? MINIMAX_LANGUAGE_ITEMS : LANGUAGE_ITEMS
+  let languageItems:
+    | typeof LANGUAGE_ITEMS
+    | typeof MINIMAX_LANGUAGE_ITEMS
+    | typeof CAPCUT_LANGUAGE_ITEMS = LANGUAGE_ITEMS
+  if (source === 'minimax') languageItems = MINIMAX_LANGUAGE_ITEMS
+  else if (source === 'capcut') languageItems = CAPCUT_LANGUAGE_ITEMS
+  const genderItems = source === 'capcut' ? CAPCUT_GENDER_ITEMS : GENDER_ITEMS
 
   return (
     <Dialog
@@ -370,7 +427,7 @@ export function VoiceLibraryDialog({
       }}
       title={t('Voice library')}
       description={t(
-        'Preview voices from the ElevenLabs and MiniMax libraries, then use one in the studio.'
+        'Preview voices from the ElevenLabs, MiniMax and CapCut libraries, then use one in the studio.'
       )}
       contentClassName='sm:max-w-2xl'
       bodyClassName='space-y-3'
@@ -387,6 +444,7 @@ export function VoiceLibraryDialog({
               ['default', t('ElevenLabs premade')],
               ['shared', t('Community library')],
               ['minimax', t('MiniMax system voices')],
+              ['capcut', t('CapCut voices')],
             ] as const
           ).map(([value, label]) => (
             <button
@@ -421,7 +479,7 @@ export function VoiceLibraryDialog({
       {source !== 'default' ? (
         <div className='flex flex-wrap items-center gap-2'>
           <Select
-            items={GENDER_ITEMS.map((item) => ({
+            items={genderItems.map((item) => ({
               value: item.value,
               label: t(item.labelKey),
             }))}
@@ -432,7 +490,7 @@ export function VoiceLibraryDialog({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {GENDER_ITEMS.map((item) => (
+              {genderItems.map((item) => (
                 <SelectItem key={item.value} value={item.value}>
                   {t(item.labelKey)}
                 </SelectItem>
@@ -525,7 +583,7 @@ export function VoiceLibraryDialog({
               <Button
                 aria-label={previewLabel}
                 aria-pressed={active}
-                disabled={!item.preview_url}
+                disabled={!item.preview_url && !item.preview_proxied}
                 size='icon'
                 variant='ghost'
                 onClick={() => togglePreview(item)}

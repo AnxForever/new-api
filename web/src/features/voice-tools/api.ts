@@ -1,0 +1,132 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { api } from '@/lib/api'
+
+import type { DialogueSpeaker, VoiceTask } from './types'
+
+const BASE = '/api/user/voice-tools'
+
+export async function listVoiceTasks(
+  kind: string,
+  page: number,
+  pageSize: number
+): Promise<{ tasks: VoiceTask[]; has_more: boolean }> {
+  const res = await api.get(`${BASE}/history`, {
+    params: { kind, page, page_size: pageSize },
+  })
+  const data = res.data?.data as
+    | { tasks?: VoiceTask[]; has_more?: boolean }
+    | undefined
+  return { tasks: data?.tasks ?? [], has_more: data?.has_more === true }
+}
+
+export async function getVoiceTask(
+  kind: string,
+  id: string
+): Promise<VoiceTask> {
+  const res = await api.get(`${BASE}/history/${encodeURIComponent(id)}`, {
+    params: { kind },
+  })
+  return res.data?.data as VoiceTask
+}
+
+export async function retryVoiceTask(kind: string, id: string): Promise<void> {
+  await api.post(`${BASE}/history/${encodeURIComponent(id)}/retry`, undefined, {
+    params: { kind },
+  })
+}
+
+export async function deleteVoiceTask(kind: string, id: string): Promise<void> {
+  await api.delete(`${BASE}/history/${encodeURIComponent(id)}`, {
+    params: { kind },
+  })
+}
+
+export function voiceTaskFileUrl(
+  kind: string,
+  id: string,
+  file: 'audio' | 'srt'
+): string {
+  return `${BASE}/history/${encodeURIComponent(id)}/${file}?kind=${kind}`
+}
+
+export async function listVoiceLanguages(
+  provider: string
+): Promise<Array<{ code: string; name: string }>> {
+  const res = await api.get(`${BASE}/languages`, { params: { provider } })
+  return (res.data?.data ?? []) as Array<{ code: string; name: string }>
+}
+
+export async function createDialogue(payload: {
+  text: string
+  speakers: Record<string, DialogueSpeaker>
+  pause_between_turns?: number
+  name?: string
+}): Promise<VoiceTask> {
+  const res = await api.post(`${BASE}/dialogue`, payload, { timeout: 60_000 })
+  return res.data?.data as VoiceTask
+}
+
+export async function createTranscription(form: FormData): Promise<VoiceTask> {
+  const res = await api.post(`${BASE}/stt`, form, { timeout: 300_000 })
+  return res.data?.data as VoiceTask
+}
+
+export async function initDubbingUpload(): Promise<{
+  upload_id: string
+  chunk_size: number
+}> {
+  const res = await api.post(`${BASE}/dubbing/upload/init`, undefined, {
+    timeout: 60_000,
+  })
+  const data = res.data?.data as
+    | { upload_id?: string; chunk_size?: number }
+    | undefined
+  if (!data?.upload_id) throw new Error('Unable to start upload')
+  return {
+    upload_id: data.upload_id,
+    chunk_size: data.chunk_size || 50 * 1024 * 1024,
+  }
+}
+
+export async function uploadDubbingChunk(
+  uploadId: string,
+  index: number,
+  chunk: Blob
+): Promise<void> {
+  const form = new FormData()
+  form.append('upload_id', uploadId)
+  form.append('index', String(index))
+  form.append('chunk', chunk)
+  await api.post(`${BASE}/dubbing/upload/chunk`, form, { timeout: 300_000 })
+}
+
+export async function completeDubbingUpload(
+  form: FormData
+): Promise<VoiceTask> {
+  const res = await api.post(`${BASE}/dubbing/upload/complete`, form, {
+    timeout: 300_000,
+  })
+  return res.data?.data as VoiceTask
+}
+
+export async function createVoiceChanger(form: FormData): Promise<VoiceTask> {
+  const res = await api.post(`${BASE}/changer`, form, { timeout: 300_000 })
+  return res.data?.data as VoiceTask
+}

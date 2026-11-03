@@ -96,7 +96,7 @@ export async function getUserVoiceLibrary(
   params: {
     model: string
     group: string
-    source: 'default' | 'shared' | 'minimax'
+    source: 'default' | 'shared' | 'minimax' | 'capcut'
     search?: string
     gender?: string
     language?: string
@@ -171,18 +171,39 @@ export async function deleteUserVoice(
  * it verbatim and the speech adapter translates the ElevenLabs knobs for the
  * upstream provider (cloned MiniMax voices honour speed, pitch and volume).
  */
+/**
+ * The adapters drop unknown body fields, so provider and language ride inside
+ * the `voice` value as a URL-safe base64 JSON blob (the `~s~` separator is the
+ * adapter's convention).
+ */
+function encodeVoiceBlob(payload: Record<string, unknown>): string {
+  const bytes = new TextEncoder().encode(JSON.stringify(payload))
+  let binary = ''
+  for (const byte of bytes) binary += String.fromCharCode(byte)
+  return btoa(binary)
+    .replaceAll('+', '-')
+    .replaceAll('/', '_')
+    .replace(/=+$/, '')
+}
+
 export async function synthesizeSpeech(
   model: string,
   input: string,
   voice: string,
   settings?: Partial<VoiceSettings>,
   language?: string,
+  provider?: string,
   signal?: AbortSignal
 ): Promise<Blob> {
+  const blob: Record<string, unknown> = {}
+  if (language) blob.language = language
+  if (provider) blob.provider = provider
   const payload: Record<string, unknown> = {
     model,
     input,
-    voice,
+    voice: Object.keys(blob).length
+      ? `${voice}~s~${encodeVoiceBlob(blob)}`
+      : voice,
     response_format: 'mp3',
   }
   if (language) payload.language_code = language

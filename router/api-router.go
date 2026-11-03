@@ -116,9 +116,29 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.DELETE("/voice-generations/:id/share", controller.UnshareVoiceGeneration)
 				selfRoute.GET("/voices", controller.GetUserVoices)
 				selfRoute.GET("/voices/library", controller.GetUserVoiceLibrary)
+				selfRoute.GET("/voices/preview", controller.GetUserVoicePreview)
 				selfRoute.POST("/voices/clone", middleware.UserCriticalRateLimit("voice-clone"), controller.CloneUserVoice)
 				selfRoute.DELETE("/voices/:id", controller.DeleteUserVoice)
 				selfRoute.POST("/voices/:id/retry", controller.RetryUserVoice)
+				// Advanced upstream speech tools. Every task belongs to the
+				// shared provider account, so these stay admin-only until
+				// pricing and per-user ownership exist.
+				voiceTools := selfRoute.Group("/voice-tools")
+				voiceTools.Use(middleware.AdminAuth())
+				{
+					voiceTools.GET("/history", controller.GetVoiceToolHistory)
+					voiceTools.GET("/history/:id", controller.GetVoiceToolTask)
+					voiceTools.GET("/history/:id/:file", controller.GetVoiceToolTaskFile)
+					voiceTools.POST("/history/:id/retry", controller.RetryVoiceToolTask)
+					voiceTools.DELETE("/history/:id", controller.DeleteVoiceToolTask)
+					voiceTools.GET("/languages", controller.GetVoiceToolLanguages)
+					voiceTools.POST("/dialogue", controller.CreateVoiceDialogue)
+					voiceTools.POST("/stt", controller.CreateVoiceTranscription)
+					voiceTools.POST("/dubbing/upload/init", controller.InitVoiceDubbingUpload)
+					voiceTools.POST("/dubbing/upload/chunk", controller.UploadVoiceDubbingChunk)
+					voiceTools.POST("/dubbing/upload/complete", controller.CompleteVoiceDubbingUpload)
+					voiceTools.POST("/changer", controller.CreateVoiceChanger)
+				}
 				selfRoute.PUT("/self", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.UpdateSelf)
 				selfRoute.DELETE("/self", middleware.DisableCache(), controller.DeleteSelf)
 				accessTokenRoute := selfRoute.Group("/access_tokens")

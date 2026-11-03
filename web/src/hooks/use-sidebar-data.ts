@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import {
   Activity,
   AudioLines,
+  AudioWaveform,
   Box,
   ClipboardList,
   CreditCard,
@@ -157,6 +158,11 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             title: t('Model Health'),
             url: '/upstream-health',
             icon: HeartPulse,
+          },
+          {
+            title: t('Voice Tools'),
+            url: '/voice-tools',
+            icon: AudioWaveform,
           },
           {
             title: t('Subscriptions'),

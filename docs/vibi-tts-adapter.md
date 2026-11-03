@@ -559,6 +559,74 @@ Vibi 公开文档（`https://vibi.pro/docs`）里还有两个 ElevenLabs 音色�
   再交给上游。微调面板对这类音色只发送 `speed/pitch/vol`。
 - 试听音频是上游 CDN 的 `sample_audio`，与 ElevenLabs 社区库一样浏览器直接播放。
 
+### CapCut 系统音色与语言列表（2026-11-03）
+
+`GET /v1/capcut/system-voices` 是上游的 CapCut 原生音色库，接入音色库弹窗的第四个标签页：
+
+- 适配器把上游字段规范化成 `provider: "capcut"`、`preview_proxied: true`，语言短码
+  （`zh`/`en`/`ja`…）转成与 MiniMax 一致的可读标签，供前端复用语言筛选。
+- **CapCut 试听不能直接播放上游 URL**：上游要求带 `xi-api-key` 请求头，浏览器打不开。
+  适配器新增 `capcut_preview()`，通过 `/v1/voices/preview?source=capcut&voice_id=&language=`
+  取回音频后同源转发；New API 侧为 `GET /api/user/voices/preview`。
+- CapCut 只接受 `speed`（0.5–2）与 `pitch`（-12–12），模型别名 `capcut`；
+  其它 `voice_settings` 会被适配器过滤。
+- `GET /v1/languages?provider=elevenlabs|minimax|capcut` 返回 `{code, name}` 列表，
+  前端用它生成语言下拉框。`normalize_language()` 先查完整标签映射，再接受
+  `[A-Za-z][A-Za-z-]{1,9}` 形式的短码，其它输入返回 400。
+
+### 上游任务与高级语音工具（2026-11-03）
+
+上游的 TTS 历史、转写、配音、变声、对白都挂在**同一个供应商账户**下，任务列表按账户
+共享，没有用户隔离。因此这些能力**只对管理员开放**，不参与 New API 计费，也不暴露给
+普通用户；音色库浏览和普通合成仍按字符计费，保持用户可用。入口是侧边栏
+**Admin → Voice Tools**（`/voice-tools`），前端页面为
+`web/src/features/voice-tools/`，后端为 `controller/voice_tools.go`。
+
+适配器路由：
+
+| 用途 | 上游/适配器路由 | 说明 |
+|---|---|---|
+| TTS 历史 | `GET /v1/history?page=&page_size=` | 任务列表 |
+| 任务详情 | `GET /v1/history/{id}` | 进度、结果、错误 |
+| 重试 / 删除 | `POST /v1/history/{id}/retry`、`DELETE /v1/history/{id}` | 仅 TTS/配音/变声 |
+| 结果文件 | `GET /v1/history/{id}/audio`、`/srt` | 音频与字幕 |
+| 语音转写 | `POST /v1/speech-to-text`（multipart） | `file`、`language_code`、`diarize` |
+| 转写任务 | `GET /v1/stt/tasks`、`GET /v1/stt/tasks/{id}` | 任务列表与详情 |
+| AI 配音 | `POST /v1/aidubbing/upload/init|chunk|complete` | 分片上传，`chunk_size` 由 init 返回 |
+| 配音任务 | `GET /v1/dubbing/tasks`、`/{id}`、`/{id}/audio`、`/{id}/srt`、`/{id}/retry`、`DELETE /{id}` | |
+| 变声 | `POST /v1/voice-changer`（multipart） | `audio`、`voice_id`、`model_id`、`remove_background_noise` |
+| 变声任务 | `GET /v1/changer/tasks`、`/{id}`、`/{id}/audio`、`/{id}/retry`、`DELETE /{id}` | |
+| 多人对白 | `POST /v1/dialogue`（JSON） | `text`、`speakers{speaker:{provider,voice_id,model_id,language_code}}`、`pause_between_turns` |
+| 语言列表 | `GET /v1/languages?provider=` | 与音色库共用 |
+
+任务路由的 `.kind` 由 `TASK_ROUTES` 统一映射为 `list/detail/retry/delete/audio/srt/files`，
+任务 ID 统一校验为 8–64 位 `[A-Za-z0-9_-]`；结果文件默认上限 512 MB，上传 64 MB。
+
+New API 管理端（全部套 `AdminAuth`，挂在 `/api/user/voice-tools`）：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/history?kind=tts\|stt\|dubbing\|changer&page=&page_size=` | 任务列表 |
+| GET | `/history/:id?kind=` | 任务详情 |
+| GET | `/history/:id/audio\|srt?kind=` | 结果文件（流式转发） |
+| POST | `/history/:id/retry?kind=` | 重试 |
+| DELETE | `/history/:id?kind=` | 删除任务及文件 |
+| GET | `/languages?provider=` | 语言列表 |
+| POST | `/stt`（multipart） | 转写 |
+| POST | `/dubbing/upload/init` / `chunk` / `complete` | 配音上传与启动 |
+| POST | `/changer`（multipart） | 变声 |
+| POST | `/dialogue`（JSON） | 多人对白 |
+
+实现要点：
+
+- `voice_tools.go` 用独立的 15 分钟超时客户端转发大文件，上传时直接流式读
+  `c.Request.Body` 并带上 `ContentLength`，不在内存里整块缓冲。
+- `voiceToolChannel` 默认模型 `eleven-v4`，由渠道配置覆盖；接口只做代理，
+  不写任务表、不扣配额，失败信息原样返回给管理员。
+- 前端 `VoiceTools` 页有五个标签：任务历史（分页、试听、字幕、重试、删除、
+  转写文本）、语音转写、AI 配音（分片上传进度）、变声、多人对白
+  （从 `Name: line` 脚本自动解析说话人，逐个配置音色）。
+
 ## 音色工坊与自定义音色（2026-11-02）
 
 侧边栏的「音色工坊」(`/voice-studio`) 是音色管理的独立页面：输入文本（上限 10,000 字），
