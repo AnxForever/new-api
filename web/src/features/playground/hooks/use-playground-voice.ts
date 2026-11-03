@@ -134,6 +134,7 @@ function parseLibraryVoice(raw: unknown): VoiceLibraryItem | undefined {
     labels:
       item.labels && typeof item.labels === 'object' ? item.labels : undefined,
     source: 'library',
+    provider: typeof item.provider === 'string' ? item.provider : undefined,
   }
 }
 
@@ -434,6 +435,7 @@ export function usePlaygroundVoice({
           },
           source: 'library',
           status: 'ready',
+          provider: config.libraryVoice.provider,
         }
       : undefined)
 
@@ -450,22 +452,30 @@ export function usePlaygroundVoice({
         toast.error(t('Select a speech model and a voice first'))
         return null
       }
-      // Cloned voices are rendered by MiniMax, which understands speed,
-      // pitch and volume but not the ElevenLabs expressiveness knobs.
-      const settings =
-        currentVoice?.source === 'cloned'
-          ? {
-              speed: config.settings.speed,
-              pitch: config.settings.pitch,
-              vol: config.settings.vol,
-            }
-          : config.settings
+      // Cloned voices and MiniMax system voices are rendered by MiniMax,
+      // which understands speed, pitch and volume but not the ElevenLabs
+      // expressiveness knobs. MiniMax also needs the voice's own language.
+      const isMinimax =
+        currentVoice?.source === 'cloned' ||
+        currentVoice?.provider === 'minimax'
+      const settings = isMinimax
+        ? {
+            speed: config.settings.speed,
+            pitch: config.settings.pitch,
+            vol: config.settings.vol,
+          }
+        : config.settings
+      const language =
+        currentVoice?.provider === 'minimax'
+          ? config.libraryVoice?.labels?.language
+          : undefined
       try {
         return await synthesizeSpeech(
           config.model,
           content,
           config.voiceId,
-          settings
+          settings,
+          language
         )
       } catch (error) {
         toast.error(await describeSpeechError(error))
@@ -478,6 +488,8 @@ export function usePlaygroundVoice({
       config.settings,
       config.pronunciations,
       currentVoice?.source,
+      currentVoice?.provider,
+      config.libraryVoice?.labels?.language,
       t,
     ]
   )

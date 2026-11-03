@@ -136,13 +136,13 @@ func upstreamVoiceMessage(status int, payload []byte) string {
 	return text
 }
 
-// GetUserVoiceLibrary proxies the upstream ElevenLabs voice libraries
-// (premade and shared) so the studio can offer voices beyond the curated
-// presets. It talks to the same adapter as the catalog, so no provider key is
-// exposed to the browser.
+// GetUserVoiceLibrary proxies the upstream voice libraries (ElevenLabs
+// premade/shared and the MiniMax system voices) so the studio can offer voices
+// beyond the curated presets. It talks to the same adapter as the catalog, so
+// no provider key is exposed to the browser.
 func GetUserVoiceLibrary(c *gin.Context) {
 	source := strings.TrimSpace(c.Query("source"))
-	if source != "default" && source != "shared" {
+	if source != "default" && source != "shared" && source != "minimax" {
 		common.ApiErrorMsg(c, "不支持的音色库")
 		return
 	}

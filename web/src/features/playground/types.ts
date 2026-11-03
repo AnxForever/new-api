@@ -171,6 +171,7 @@ export interface VoiceOption {
   aliases?: string[]
   source: 'preset' | 'cloned' | string
   status: string
+  provider?: string
   owned_by_me?: boolean
   can_delete?: boolean
 }
@@ -194,6 +195,9 @@ export interface VoiceLibraryItem {
     use_case?: string
   }
   source?: string
+  /** Upstream provider behind a library voice; MiniMax voices need their own
+   * language and tuning settings. */
+  provider?: string
 }
 
 export interface VoiceLibraryPage {

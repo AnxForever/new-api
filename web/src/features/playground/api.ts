@@ -96,7 +96,7 @@ export async function getUserVoiceLibrary(
   params: {
     model: string
     group: string
-    source: 'default' | 'shared'
+    source: 'default' | 'shared' | 'minimax'
     search?: string
     gender?: string
     language?: string
@@ -176,6 +176,7 @@ export async function synthesizeSpeech(
   input: string,
   voice: string,
   settings?: Partial<VoiceSettings>,
+  language?: string,
   signal?: AbortSignal
 ): Promise<Blob> {
   const payload: Record<string, unknown> = {
@@ -184,6 +185,7 @@ export async function synthesizeSpeech(
     voice,
     response_format: 'mp3',
   }
+  if (language) payload.language_code = language
   if (settings) {
     const voiceSettings: Record<string, number | boolean> = {}
     if (settings.stability !== undefined) {

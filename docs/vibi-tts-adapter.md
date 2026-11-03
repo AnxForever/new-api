@@ -539,8 +539,25 @@ Vibi 公开文档（`https://vibi.pro/docs`）里还有两个 ElevenLabs 音色�
   上游公开 CDN，浏览器直接播放。上游走代理时偶发 SSL EOF，重新试听/重试即可。
 
 上游**没有** ElevenLabs 的 Voice Design（用文字描述生成音色）接口，自定义音色的唯一路径
-仍是上传样本克隆（`/v1/minimax/voices/clone`）。MiniMax 系统音色库 `/v1/minimax/system-voices`
-也已验证可读，但它需要 `provider: "minimax"` 与语言名，当前未接入 UI。
+仍是上传样本克隆（`/v1/minimax/voices/clone`）。
+
+### MiniMax 系统音色库（2026-11-03）
+
+`GET /v1/minimax/system-voices` 是上游的 MiniMax 原生音色库（实测 669+ 个），与克隆音色
+同属 MiniMax 通道，计费方式一致。已接入音色库弹窗的第三个标签页：
+
+- 适配器 `source=minimax` 调上游 `?page=&page_size=&search=&language=`，把
+  `voice_list` 规范化成 `voice_id/name/description/preview_url/labels/provider`。
+  上游把语言、地区、性别、年龄、用途都塞在有序的 `tag_list` 里，适配器拆成
+  `labels.language/accent/gender/age/use_case` 供前端标签格式化复用。
+- **语言筛选必须传上游的完整标签**（`Chinese (Mandarin)`、`Cantonese`、`English`），
+  传 `zh`/`cn` 会静默返回 0 条；性别上游不支持筛选，适配器在当前页做本地过滤。
+- 系统音色 ID 是 15 位纯数字，适配器按 `^\d{10,20}$` 识别并自动切到
+  `provider: "minimax"` + `speech-2.8-hd`，无需用户改模型名。
+- 前端选中系统音色后会把该音色的语言标签作为 `language_code` 发送；适配器
+  `normalize_language()` 接受短码或完整标签（`Chinese (Mandarin)` → `zh`），
+  再交给上游。微调面板对这类音色只发送 `speed/pitch/vol`。
+- 试听音频是上游 CDN 的 `sample_audio`，与 ElevenLabs 社区库一样浏览器直接播放。
 
 ## 音色工坊与自定义音色（2026-11-02）
 
@@ -563,7 +580,7 @@ Vibi 公开文档（`https://vibi.pro/docs`）里还有两个 ElevenLabs 音色�
 | 语音合成 | `POST /pg/audio/speech` | 控制台会话（`UserAuth`），走正常计费 |
 | 我的模型（语音） | `GET /api/user/models?purpose=audio` | 会话 |
 | 音色目录 | `GET /api/user/voices?model=&group=` | 会话 |
-| 音色库浏览 | `GET /api/user/voices/library?model=&group=&source=default\|shared&search=&page=` | 会话 |
+| 音色库浏览 | `GET /api/user/voices/library?model=&group=&source=default\|shared\|minimax&search=&page=&gender=&language=` | 会话 |
 | 克隆音色 | `POST /api/user/voices/clone`（multipart，≤32 MB） | 会话，`UserCriticalRateLimit` |
 | 删除音色 | `DELETE /api/user/voices/:id` | 会话 |
 | 重试克隆 | `POST /api/user/voices/:id/retry` | 会话 |

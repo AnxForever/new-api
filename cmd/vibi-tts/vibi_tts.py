@@ -153,6 +153,10 @@ LANGUAGE_CODES = {
     "danish": "da",
     "finnish": "fi",
     "norwegian": "no",
+    "nynorsk": "no",
+    "catalan": "ca",
+    "afrikaans": "af",
+    "chinese (cantonese)": "yue",
 }
 
 
@@ -165,6 +169,63 @@ def language_code_for(tag: str, default: str) -> str:
         return code
     first = name.split(" (", 1)[0].strip()
     return LANGUAGE_CODES.get(first, default)
+
+
+def normalize_language(raw: str) -> str:
+    """Accept a short code or an upstream language label, return a short code."""
+    value = (raw or "").strip()
+    if not value:
+        return ""
+    # Labels such as "English" are short enough to look like codes, so consult
+    # the name map first; otherwise the upstream would receive a label where it
+    # expects a code.
+    code = LANGUAGE_CODES.get(value.lower())
+    if code:
+        return code
+    if re.fullmatch(r"[A-Za-z][A-Za-z-]{1,9}", value):
+        return value
+    raise ValueError("invalid language_code")
+
+
+def minimax_library_voice(item: dict) -> dict | None:
+    """Normalise an upstream MiniMax system voice to the library shape.
+
+    MiniMax tags everything into one ordered list: language, region, gender,
+    age and use cases. Split it so the studio's label formatter can render the
+    same fields it already shows for ElevenLabs voices.
+    """
+    voice_id = str(item.get("voice_id") or "").strip()
+    if not voice_id:
+        return None
+    tags = [str(tag).strip() for tag in (item.get("tag_list") or []) if str(tag).strip()]
+    language = tags[0] if tags else ""
+    gender = age = accent = ""
+    use_cases: list[str] = []
+    for index, tag in enumerate(tags[1:], start=1):
+        lowered = tag.lower()
+        if lowered in MINIMAX_GENDERS and not gender:
+            gender = tag
+        elif lowered in MINIMAX_AGES and not age:
+            age = tag
+        elif index == 1 and not accent:
+            accent = tag
+        else:
+            use_cases.append(tag)
+    return {
+        "voice_id": voice_id,
+        "name": str(item.get("voice_name") or voice_id),
+        "description": str(item.get("description") or ""),
+        "preview_url": str(item.get("sample_audio") or ""),
+        "labels": {
+            "gender": gender,
+            "language": language,
+            "accent": accent,
+            "age": age,
+            "use_case": " / ".join(use_cases),
+        },
+        "source": "minimax",
+        "provider": "minimax",
+    }
 
 
 
@@ -187,7 +248,13 @@ LIBRARY_CACHE_MAX = 64
 LIBRARY_SOURCES = {
     "default": "/v1/default-voices",
     "shared": "/v1/shared-voices",
+    "minimax": "/v1/minimax/system-voices",
 }
+# MiniMax system voices are numeric (15 digits), while ElevenLabs ids and
+# cloned MiniMax UUIDs are alphanumeric; the shape tells the providers apart.
+SYSTEM_VOICE_RE = re.compile(r"^\d{10,20}$")
+MINIMAX_GENDERS = {"female", "male"}
+MINIMAX_AGES = {"young", "middle-aged", "old", "child"}
 
 
 VOICE_BLOB_SEP = "~s~"
@@ -675,6 +742,12 @@ class Server:
                 params["gender"] = gender
             if language:
                 params["required_languages"] = language
+        elif source == "minimax":
+            # MiniMax filters by the exact language label ("Chinese
+            # (Mandarin)"), ignores `gender`, and pages with `page`.
+            params["page"] = str(page)
+            if language:
+                params["language"] = language
         query = urllib.parse.urlencode(sorted(params.items()))
         cache_key = f"{source}?{query}"
         now = time.time()
@@ -694,7 +767,10 @@ class Server:
             if status != 200:
                 raise RuntimeError(f"status {status}")
             data = json.loads(payload or b"{}")
-            raw = data.get("voices") if isinstance(data, dict) else None
+            if source == "minimax":
+                raw = data.get("voice_list") if isinstance(data, dict) else None
+            else:
+                raw = data.get("voices") if isinstance(data, dict) else None
             if not isinstance(raw, list):
                 raise RuntimeError("unexpected voice library payload")
         except Exception:
@@ -708,6 +784,11 @@ class Server:
         voices = []
         for item in raw:
             if not isinstance(item, dict) or not item.get("voice_id"):
+                continue
+            if source == "minimax":
+                normalized = minimax_library_voice(item)
+                if normalized:
+                    voices.append(normalized)
                 continue
             voices.append(
                 {
@@ -725,12 +806,21 @@ class Server:
                     "source": "library",
                 }
             )
+        if source == "minimax" and gender:
+            # The MiniMax endpoint has no gender filter; narrow the page here
+            # so the picker still honours the control.
+            wanted = gender.lower()
+            voices = [
+                voice
+                for voice in voices
+                if (voice["labels"]["gender"] or "").lower() == wanted
+            ]
         result = {
             "voices": voices,
             "page": page,
             # The premade library endpoint has no page parameter, so asking
             # for "more" would just repeat the first page.
-            "has_more": bool(data.get("has_more")) if source == "shared" else False,
+            "has_more": bool(data.get("has_more")) if source != "default" else False,
             "source": source,
         }
         with self.library_lock:
@@ -857,10 +947,10 @@ class Server:
         model_id = model
         lang = language
         clone = self.voice_profile(voice)
-        if clone or CLONE_ID_RE.match(voice):
-            # Voices created through the voice-cloning API belong to the
-            # MiniMax provider, regardless of the ElevenLabs-style model name
-            # the client asked for.
+        if clone or CLONE_ID_RE.match(voice) or SYSTEM_VOICE_RE.match(voice):
+            # Voices created through the voice-cloning API and the numeric
+            # MiniMax system voices belong to the MiniMax provider, regardless
+            # of the ElevenLabs-style model name the client asked for.
             provider = MINIMAX_PROVIDER
             model_id = self.cfg.minimax_model
             if not lang:
@@ -1111,9 +1201,9 @@ class Handler(BaseHTTPRequestHandler):
             settings.update(explicit)
             if req.get("speed") is not None:
                 settings["speed"] = clamp_speed(req.get("speed"))
-            language = str(embedded.get("language") or req.get("language_code") or "").strip()
-            if language and not re.fullmatch(r"[A-Za-z][A-Za-z-]{1,9}", language):
-                raise ValueError("invalid language_code")
+            language = normalize_language(
+                str(embedded.get("language") or req.get("language_code") or "")
+            )
         except ValueError as exc:
             self.send_error_json(400, str(exc))
             return

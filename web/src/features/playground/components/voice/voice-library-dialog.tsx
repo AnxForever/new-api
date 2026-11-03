@@ -61,7 +61,36 @@ const LANGUAGE_ITEMS = [
   { value: 'de', labelKey: 'German' },
 ] as const
 
-type LibrarySource = 'default' | 'shared'
+// MiniMax filters by the exact label the upstream stores in `tag_list`, so
+// these values must match it verbatim ("Chinese (Mandarin)", not "zh").
+const MINIMAX_LANGUAGE_ITEMS = [
+  { value: ANY, labelKey: 'Any language' },
+  { value: 'Chinese (Mandarin)', labelKey: 'Chinese (Mandarin)' },
+  { value: 'English', labelKey: 'English' },
+  { value: 'Cantonese', labelKey: 'Cantonese' },
+  { value: 'Japanese', labelKey: 'Japanese' },
+  { value: 'Korean', labelKey: 'Korean' },
+  { value: 'Spanish', labelKey: 'Spanish' },
+  { value: 'Portuguese', labelKey: 'Portuguese' },
+  { value: 'French', labelKey: 'French' },
+  { value: 'German', labelKey: 'German' },
+  { value: 'Italian', labelKey: 'Italian' },
+  { value: 'Russian', labelKey: 'Russian' },
+  { value: 'Indonesian', labelKey: 'Indonesian' },
+  { value: 'Vietnamese', labelKey: 'Vietnamese' },
+  { value: 'Thai', labelKey: 'Thai' },
+  { value: 'Turkish', labelKey: 'Turkish' },
+  { value: 'Hindi', labelKey: 'Hindi' },
+  { value: 'Arabic', labelKey: 'Arabic' },
+  { value: 'Malay', labelKey: 'Malay' },
+  { value: 'Filipino', labelKey: 'Filipino' },
+  { value: 'Dutch', labelKey: 'Dutch' },
+  { value: 'Polish', labelKey: 'Polish' },
+  { value: 'Ukrainian', labelKey: 'Ukrainian' },
+  { value: 'Romanian', labelKey: 'Romanian' },
+] as const
+
+type LibrarySource = 'default' | 'shared' | 'minimax'
 
 const LIBRARY_STALE_MS = 60 * 60 * 1000
 const LIBRARY_GC_MS = 4 * 60 * 60 * 1000
@@ -147,12 +176,13 @@ export function VoiceLibraryDialog({
   }, [search])
 
   // Premade voices arrive as one small catalog; search it locally instead of
-  // fetching the same upstream list for every search term.
-  const librarySearch = source === 'shared' ? query : ''
+  // fetching the same upstream list for every search term. Both the shared and
+  // MiniMax endpoints accept a server-side search.
+  const librarySearch = source === 'default' ? '' : query
   const libraryGender =
-    source === 'shared' && gender !== ANY ? gender : undefined
+    source !== 'default' && gender !== ANY ? gender : undefined
   const libraryLanguage =
-    source === 'shared' && language !== ANY ? language : undefined
+    source !== 'default' && language !== ANY ? language : undefined
   const queryKey = useMemo(
     () =>
       libraryQueryKey({
@@ -241,6 +271,27 @@ export function VoiceLibraryDialog({
       gcTime: LIBRARY_GC_MS,
     })
   }, [group, model, open, queryClient, sessionId])
+
+  // MiniMax system voices are the fast native catalog behind the same
+  // provider as cloned voices; warm its first page when the dialog opens.
+  useEffect(() => {
+    if (!open || !model || sessionId === 'anonymous') return
+    const params: LibraryQueryParams = {
+      sessionId,
+      model,
+      group,
+      source: 'minimax',
+      search: '',
+    }
+    void queryClient.prefetchInfiniteQuery({
+      queryKey: libraryQueryKey(params),
+      queryFn: ({ pageParam, signal }) =>
+        fetchLibraryPage(params, pageParam, signal),
+      initialPageParam: 0,
+      staleTime: LIBRARY_STALE_MS,
+      gcTime: LIBRARY_GC_MS,
+    })
+  }, [group, model, open, queryClient, sessionId])
   const voices = useMemo(() => {
     const items = library.data?.pages.flatMap((page) => page.voices) ?? []
     const unique = [
@@ -300,8 +351,15 @@ export function VoiceLibraryDialog({
   const changeSource = (next: LibrarySource) => {
     if (next === source) return
     stopPreview()
+    // Language values differ per source (codes vs upstream labels), so a
+    // selection made in one tab must not leak into another.
+    setGender(ANY)
+    setLanguage(ANY)
     setSource(next)
   }
+
+  const languageItems =
+    source === 'minimax' ? MINIMAX_LANGUAGE_ITEMS : LANGUAGE_ITEMS
 
   return (
     <Dialog
@@ -312,7 +370,7 @@ export function VoiceLibraryDialog({
       }}
       title={t('Voice library')}
       description={t(
-        'Preview voices from the ElevenLabs library, then use one in the studio.'
+        'Preview voices from the ElevenLabs and MiniMax libraries, then use one in the studio.'
       )}
       contentClassName='sm:max-w-2xl'
       bodyClassName='space-y-3'
@@ -328,6 +386,7 @@ export function VoiceLibraryDialog({
             [
               ['default', t('ElevenLabs premade')],
               ['shared', t('Community library')],
+              ['minimax', t('MiniMax system voices')],
             ] as const
           ).map(([value, label]) => (
             <button
@@ -359,7 +418,7 @@ export function VoiceLibraryDialog({
         </div>
       </div>
 
-      {source === 'shared' ? (
+      {source !== 'default' ? (
         <div className='flex flex-wrap items-center gap-2'>
           <Select
             items={GENDER_ITEMS.map((item) => ({
@@ -381,7 +440,7 @@ export function VoiceLibraryDialog({
             </SelectContent>
           </Select>
           <Select
-            items={LANGUAGE_ITEMS.map((item) => ({
+            items={languageItems.map((item) => ({
               value: item.value,
               label: t(item.labelKey),
             }))}
@@ -392,7 +451,7 @@ export function VoiceLibraryDialog({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {LANGUAGE_ITEMS.map((item) => (
+              {languageItems.map((item) => (
                 <SelectItem key={item.value} value={item.value}>
                   {t(item.labelKey)}
                 </SelectItem>
