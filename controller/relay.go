@@ -145,6 +145,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		newAPIError = types.NewError(
 			errors.New("语音合成模型不能用于聊天，请使用 /v1/audio/speech 接口"),
 			types.ErrorCodeInvalidRequest,
+			types.ErrOptionWithStatusCode(http.StatusBadRequest),
 			types.ErrOptionWithSkipRetry(),
 		)
 		return

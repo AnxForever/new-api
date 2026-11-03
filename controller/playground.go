@@ -3,6 +3,7 @@ package controller
 import (
 	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
@@ -56,6 +57,7 @@ func playgroundRelay(c *gin.Context, relayFormat types.RelayFormat) {
 		newAPIError = types.NewError(
 			errors.New("语音合成模型不能用于聊天，请到「音色工坊」页面使用"),
 			types.ErrorCodeInvalidRequest,
+			types.ErrOptionWithStatusCode(http.StatusBadRequest),
 			types.ErrOptionWithSkipRetry(),
 		)
 		return
