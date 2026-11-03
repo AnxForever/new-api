@@ -104,7 +104,7 @@ function HistoryPanel() {
 
   const query = useQuery({
     queryKey: ['voice-tools-history', kind, page],
-    queryFn: () => listVoiceTasks(kind, page + 1, PAGE_SIZE),
+    queryFn: () => listVoiceTasks(kind, page, PAGE_SIZE),
     refetchOnWindowFocus: false,
   })
   const tasks = query.data?.tasks ?? []
