@@ -49,6 +49,8 @@ export VIBI_VOICE_ID='hpp4J3VqNfWAUOO0d1Us'   # 默认音色，可换成任意 V
 | `VIBI_CACHE_TTL` | `168h` | 缓存有效期 |
 | `VIBI_MAX_IN_FLIGHT` | `4` | 同时在跑的上游任务数上限 |
 | `VIBI_QUEUE_TIMEOUT` | `10s` | 排队等待上限，超时返回 429 |
+| `VIBI_TASK_RETRIES` | `1` | 瞬时任务失败的重试次数（上限 5；确定性的错误不重试） |
+| `VIBI_TASK_RETRY_DELAY` | `1s` | 每次重试前的等待时间 |
 | `VIBI_FALLBACK_BASE_URL` / `VIBI_FALLBACK_API_KEY` | 空 | 备用上游（如 GenVoice），主上游提交失败时切换 |
 | `LISTEN_ADDR` | `127.0.0.1:8090` | 监听地址；只绑回环，由 New API 访问 |
 
@@ -113,9 +115,9 @@ export VIBI_VOICE_ID='hpp4J3VqNfWAUOO0d1Us'   # 默认音色，可换成任意 V
 | 音频缓存 | 同一模型+音色+语言+文本直接回文件，**不再扣上游积分** | `VIBI_CACHE_DIR`、`VIBI_CACHE_TTL`（默认 7 天） |
 | 并发闸门 | 超过上限的请求最多排队，等不到就返回 429 | `VIBI_MAX_IN_FLIGHT`（默认 4）、`VIBI_QUEUE_TIMEOUT`（默认 10s） |
 | 轮询退避 | 间隔按 1.5 倍增长，封顶 2s，减少无谓查询 | `VIBI_POLL_INTERVAL` |
-| 故障切换 | 主上游提交失败时自动改用备用上游 | `VIBI_FALLBACK_BASE_URL` + `VIBI_FALLBACK_API_KEY` |
+| 故障切换 | 主上游提交失败、或任务重试耗尽后，自动改用备用上游 | `VIBI_FALLBACK_BASE_URL` + `VIBI_FALLBACK_API_KEY` |
 | 健康探测 | `GET /healthz?deep=1` 探测上游读余额，结果缓存 30s | 无需配置 |
-| 错误语义 | 提交失败 502（可重试）、任务失败 502（上游退款）、超时 504（禁止重试） | — |
+| 错误语义 | 提交失败 502（可重试）、任务失败 502（上游退款）、超时 504（禁止重试） | `VIBI_TASK_RETRIES`、`VIBI_TASK_RETRY_DELAY` |
 
 ## 反代与部署拓扑
 

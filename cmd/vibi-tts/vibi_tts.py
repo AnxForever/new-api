@@ -90,6 +90,15 @@ VOICE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{7,63}$")
 CLONE_ID_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I
 )
+# Vibi reports most queue-side failures with a generic "please try again"
+# message; those are worth retrying. Errors such as an unknown voice or text
+# over the model limit are deterministic, and resubmitting only burns time.
+TRANSIENT_TASK_ERROR_RE = re.compile(
+    r"try again|temporar|timed? out|timeout|rate.?limit|too many|busy|"
+    r"internal|unavailable|overload|upstream",
+    re.I,
+)
+TRANSIENT_STATUS_RE = re.compile(r"status (?:429|5\d\d)\b")
 
 # Cloned voices live in the upstream's MiniMax provider, which needs its own
 # model id and provider flag; the ElevenLabs model aliases do not apply.
@@ -336,6 +345,10 @@ class Config:
         self.poll_interval = env_seconds("VIBI_POLL_INTERVAL", 0.4)
         self.poll_timeout = env_seconds("VIBI_POLL_TIMEOUT", 120)
         self.request_timeout = env_seconds("VIBI_REQUEST_TIMEOUT", 20)
+        # Failed tasks are refunded by the upstream, so a bounded resubmit is
+        # safe. Timeouts are never retried: the task may still finish and bill.
+        self.task_retries = min(env_int("VIBI_TASK_RETRIES", 1), 5)
+        self.task_retry_delay = env_seconds("VIBI_TASK_RETRY_DELAY", 1)
         self.proxy = env("VIBI_PROXY_URL") or env("HTTPS_PROXY")
         if self.fallback.base_url and not self.fallback.api_key:
             raise SystemExit("VIBI_FALLBACK_BASE_URL requires VIBI_FALLBACK_API_KEY")
@@ -743,14 +756,98 @@ class Server:
         )
 
 
-    def submit_with_failover(self, provider: str, model: str, voice: str, text: str, settings: dict | None = None, language: str | None = None) -> tuple[str, Upstream]:
-        try:
-            return self.client.submit(self.cfg.primary, provider, model, voice, text, settings, language), self.cfg.primary
-        except (RuntimeError, ValueError) as exc:
-            if not self.cfg.fallback.configured:
-                raise
-            LOG.warning("primary submit failed (%s), trying fallback", exc)
-            return self.client.submit(self.cfg.fallback, provider, model, voice, text, settings, language), self.cfg.fallback
+    def targets(self) -> list[Upstream]:
+        targets = [self.cfg.primary]
+        if self.cfg.fallback.configured:
+            targets.append(self.cfg.fallback)
+        return targets
+
+    @staticmethod
+    def transient_task_error(exc: Exception) -> bool:
+        return isinstance(exc, TaskFailed) and bool(
+            TRANSIENT_TASK_ERROR_RE.search(str(exc))
+        )
+
+    @staticmethod
+    def transient_request_error(exc: Exception) -> bool:
+        return isinstance(exc, urllib.error.URLError) or bool(
+            TRANSIENT_STATUS_RE.search(str(exc))
+        )
+
+    def generate(
+        self,
+        provider: str,
+        model: str,
+        voice: str,
+        text: str,
+        settings: dict | None = None,
+        language: str | None = None,
+    ) -> tuple[bytes, str]:
+        """Submit, poll and download, retrying transient failures.
+
+        The upstream refunds failed tasks, so resubmitting is safe; each retry
+        waits ``task_retry_delay``. A configured fallback upstream is used
+        once the primary exhausts its retries, which also covers failures that
+        happen after submission. Timeouts propagate immediately: the task may
+        still finish and charge credits, and a duplicate would bill twice.
+        """
+        last_error: Exception | None = None
+        targets = self.targets()
+        for target_index, target in enumerate(targets):
+            attempt = 0
+            while True:
+                try:
+                    task_id = self.client.submit(
+                        target, provider, model, voice, text, settings, language
+                    )
+                    audio_url, credits = self.client.poll(target, task_id)
+                    return (
+                        self.client.audio(audio_url),
+                        f"upstream provider={provider} credits={credits}",
+                    )
+                except TimeoutError:
+                    raise
+                except TaskFailed as exc:
+                    last_error = exc
+                    if self.transient_task_error(exc) and attempt < self.cfg.task_retries:
+                        attempt += 1
+                        LOG.warning(
+                            "transient task failure on %s (%s); retry %d/%d in %.1fs",
+                            target.base_url,
+                            exc,
+                            attempt,
+                            self.cfg.task_retries,
+                            self.cfg.task_retry_delay,
+                        )
+                        time.sleep(self.cfg.task_retry_delay)
+                        continue
+                    LOG.warning("task failed on %s: %s", target.base_url, exc)
+                    break
+                except (RuntimeError, ValueError, urllib.error.URLError) as exc:
+                    last_error = exc
+                    if (
+                        self.transient_request_error(exc)
+                        and attempt < self.cfg.task_retries
+                    ):
+                        attempt += 1
+                        LOG.warning(
+                            "transient upstream request failure on %s (%s); "
+                            "retry %d/%d in %.1fs",
+                            target.base_url,
+                            exc,
+                            attempt,
+                            self.cfg.task_retries,
+                            self.cfg.task_retry_delay,
+                        )
+                        time.sleep(self.cfg.task_retry_delay)
+                        continue
+                    LOG.warning("upstream request failed on %s: %s", target.base_url, exc)
+                    break
+            if target_index + 1 < len(targets):
+                LOG.warning("switching to fallback upstream after %s", last_error)
+        if last_error is not None:
+            raise last_error
+        raise RuntimeError("no upstream configured")
 
     # ---- request path ----------------------------------------------------
     def synthesize(self, model_alias: str, voice: str, text: str, settings: dict | None = None, language: str | None = None) -> tuple[bytes, str]:
@@ -796,11 +893,11 @@ class Server:
             cached = self.cache_get(key)  # another request may have filled it
             if cached:
                 return cached, "cache"
-            task_id, target = self.submit_with_failover(provider, model_id, voice, text, settings, lang)
-            audio_url, credits = self.client.poll(target, task_id)
-            data = self.client.audio(audio_url)
+            data, source = self.generate(
+                provider, model_id, voice, text, settings, lang
+            )
             self.cache_put(key, data)
-            return data, f"upstream provider={provider} credits={credits}"
+            return data, source
         finally:
             self.slots.release()
 
@@ -1082,8 +1179,9 @@ def main() -> int:
     app = Server(cfg)
     httpd = AppServer((host or "127.0.0.1", int(port)), app)
     LOG.info(
-        "listening on %s upstream=%s fallback=%s cache=%s inflight=%d",
+        "listening on %s upstream=%s fallback=%s cache=%s inflight=%d retries=%d delay=%.1fs",
         args.listen, cfg.primary.base_url, cfg.fallback.configured, cfg.cache_dir, cfg.max_in_flight,
+        cfg.task_retries, cfg.task_retry_delay,
     )
     httpd.serve_forever()
     return 0
