@@ -18,12 +18,15 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import {
   ChevronDown,
+  Cloud,
   Download,
   LibraryBig,
+  Link2Off,
   Loader2,
   Mic,
   Play,
   Plus,
+  Share2,
   SlidersHorizontal,
   Square,
   Trash2,
@@ -46,6 +49,7 @@ import {
 import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { toIntlLocale } from '@/i18n/languages'
 import { cn } from '@/lib/utils'
 
 import type { usePlaygroundVoice } from '../../hooks/use-playground-voice'
@@ -63,7 +67,7 @@ import {
   groupVoiceModels,
   type VoiceModelTier,
 } from '../../lib/voice/voice-model-options'
-import type { GroupOption, VoiceOption } from '../../types'
+import type { GroupOption, VoiceGeneration, VoiceOption } from '../../types'
 import { PronunciationEditor } from './playground-voice-pronunciations'
 import { VoiceCloneDialog } from './voice-clone-dialog'
 import { VoiceLibraryDialog } from './voice-library-dialog'
@@ -73,6 +77,17 @@ interface PlaygroundVoiceProps {
   groups: GroupOption[]
   group: string
   onGroupChange: (group: string) => void
+}
+
+interface GenerationPlayIconProps {
+  loading: boolean
+  speaking: boolean
+}
+
+function GenerationPlayIcon({ loading, speaking }: GenerationPlayIconProps) {
+  if (loading) return <Loader2 className='size-4 animate-spin' />
+  if (speaking) return <Square className='size-4' />
+  return <Play className='size-4' />
 }
 
 function voiceStatusLabel(
@@ -160,12 +175,15 @@ export function PlaygroundVoice({
   group,
   onGroupChange,
 }: PlaygroundVoiceProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const intlLocale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const [text, setText] = useState('')
   const [cloneOpen, setCloneOpen] = useState(false)
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<VoiceOption | null>(null)
+  const [pendingGeneration, setPendingGeneration] =
+    useState<VoiceGeneration | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
 
   const {
@@ -176,6 +194,8 @@ export function PlaygroundVoice({
     isCatalogLoading,
     isGenerating,
     generations,
+    isHistoryLoading,
+    loadingGenerationKey,
     batchProgress,
     speakingKey,
     updateConfig,
@@ -185,6 +205,10 @@ export function PlaygroundVoice({
     generateBatch,
     cancelBatch,
     playGeneration,
+    downloadGeneration,
+    shareGeneration,
+    unshareGeneration,
+    deleteGeneration,
     stopAudio,
     removeVoice,
     cloneVoice,
@@ -761,7 +785,7 @@ export function PlaygroundVoice({
 
       {latest ? (
         <div className='bg-muted/20 rounded-2xl border p-4'>
-          <div className='mb-2 flex items-center justify-between gap-2'>
+          <div className='mb-2 flex flex-wrap items-center justify-between gap-2'>
             <p className='truncate text-sm font-medium'>
               {latest.voiceName}
               {latest.segmentIndex
@@ -769,40 +793,88 @@ export function PlaygroundVoice({
                 : ''}
             </p>
             <div className='flex items-center gap-1'>
-              <a
-                className='text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-xs'
-                download={`speech-${latest.createdAt}.mp3`}
-                href={latest.url}
-              >
-                <Download className='size-4' />
-                {t('Download')}
-              </a>
               <Button
                 size='icon'
                 variant='ghost'
-                onClick={() => {
-                  if (speakingKey === latest.key) stopAudio()
-                  else playGeneration(latest.url, latest.key)
-                }}
+                aria-label={t('Download')}
+                onClick={() => void downloadGeneration(latest)}
               >
-                {speakingKey === latest.key ? (
-                  <Square className='size-4' />
-                ) : (
-                  <Play className='size-4' />
-                )}
+                <Download className='size-4' />
+              </Button>
+              <Button
+                size='icon'
+                variant='ghost'
+                aria-label={t('Copy share link')}
+                disabled={!latest.id}
+                onClick={() => void shareGeneration(latest)}
+              >
+                <Share2 className='size-4' />
+              </Button>
+              {latest.shareToken ? (
+                <Button
+                  size='icon'
+                  variant='ghost'
+                  aria-label={t('Stop sharing')}
+                  onClick={() => void unshareGeneration(latest)}
+                >
+                  <Link2Off className='size-4' />
+                </Button>
+              ) : null}
+              <Button
+                size='icon'
+                variant='ghost'
+                aria-label={t('Play')}
+                onClick={() => void playGeneration(latest)}
+              >
+                <GenerationPlayIcon
+                  loading={loadingGenerationKey === latest.key}
+                  speaking={speakingKey === latest.key}
+                />
+              </Button>
+              <Button
+                size='icon'
+                variant='ghost'
+                aria-label={t('Delete')}
+                onClick={() => setPendingGeneration(latest)}
+              >
+                <Trash2 className='size-4' />
               </Button>
             </div>
           </div>
           <p className='text-muted-foreground mb-2 line-clamp-2 text-sm'>
             {latest.text}
           </p>
-          <audio className='w-full' controls src={latest.url} />
+          {latest.url ? (
+            <audio className='w-full' controls src={latest.url} />
+          ) : (
+            <Button
+              size='sm'
+              variant='outline'
+              onClick={() => void playGeneration(latest)}
+            >
+              {loadingGenerationKey === latest.key ? (
+                <Loader2 className='size-4 animate-spin' />
+              ) : (
+                <Play className='size-4' />
+              )}
+              {t('Load audio')}
+            </Button>
+          )}
         </div>
       ) : null}
 
       {generations.length > 1 ? (
         <div className='space-y-2'>
-          <p className='text-sm font-medium'>{t('Recent generations')}</p>
+          <div className='flex items-center gap-2'>
+            <Cloud className='text-muted-foreground size-4' />
+            <p className='text-sm font-medium'>{t('History')}</p>
+            {isHistoryLoading ? (
+              <Loader2 className='text-muted-foreground size-3 animate-spin' />
+            ) : null}
+          </div>
+          <p className='text-muted-foreground text-xs'>
+            {t('Saved clips stay here across devices. Share one with a link.')}
+          </p>
           <div className='space-y-1'>
             {generations.slice(1).map((item) => (
               <div
@@ -814,16 +886,12 @@ export function PlaygroundVoice({
                   variant='ghost'
                   className='size-7 shrink-0'
                   aria-label={t('Play')}
-                  onClick={() => {
-                    if (speakingKey === item.key) stopAudio()
-                    else playGeneration(item.url, item.key)
-                  }}
+                  onClick={() => void playGeneration(item)}
                 >
-                  {speakingKey === item.key ? (
-                    <Square className='size-4' />
-                  ) : (
-                    <Play className='size-4' />
-                  )}
+                  <GenerationPlayIcon
+                    loading={loadingGenerationKey === item.key}
+                    speaking={speakingKey === item.key}
+                  />
                 </Button>
                 <div className='min-w-0 flex-1'>
                   <p className='truncate text-sm'>{item.text}</p>
@@ -832,18 +900,63 @@ export function PlaygroundVoice({
                     {item.segmentIndex
                       ? ` · ${item.segmentIndex}/${item.segmentTotal}`
                       : ''}
+                    {item.createdAt
+                      ? ` · ${new Date(item.createdAt).toLocaleString(
+                          intlLocale,
+                          { dateStyle: 'short', timeStyle: 'short' }
+                        )}`
+                      : ''}
                   </p>
                 </div>
-                <a
-                  className='text-muted-foreground hover:text-foreground'
-                  download={`speech-${item.createdAt}.mp3`}
-                  href={item.url}
+                <Button
+                  size='icon'
+                  variant='ghost'
+                  className='size-7 shrink-0'
+                  aria-label={t('Download')}
+                  onClick={() => void downloadGeneration(item)}
                 >
                   <Download className='size-4' />
-                </a>
+                </Button>
+                <Button
+                  size='icon'
+                  variant='ghost'
+                  className='size-7 shrink-0'
+                  aria-label={t('Copy share link')}
+                  disabled={!item.id}
+                  onClick={() => void shareGeneration(item)}
+                >
+                  <Share2 className='size-4' />
+                </Button>
+                {item.shareToken ? (
+                  <Button
+                    size='icon'
+                    variant='ghost'
+                    className='size-7 shrink-0'
+                    aria-label={t('Stop sharing')}
+                    onClick={() => void unshareGeneration(item)}
+                  >
+                    <Link2Off className='size-4' />
+                  </Button>
+                ) : null}
+                <Button
+                  size='icon'
+                  variant='ghost'
+                  className='size-7 shrink-0'
+                  aria-label={t('Delete')}
+                  onClick={() => setPendingGeneration(item)}
+                >
+                  <Trash2 className='size-4' />
+                </Button>
               </div>
             ))}
           </div>
+        </div>
+      ) : null}
+
+      {!latest && !isHistoryLoading ? (
+        <div className='text-muted-foreground rounded-2xl border border-dashed p-6 text-center text-sm'>
+          <Cloud className='mx-auto mb-2 size-5' />
+          {t('No saved clips yet. Generate speech to start your history.')}
         </div>
       ) : null}
 
@@ -932,6 +1045,25 @@ export function PlaygroundVoice({
         open={libraryOpen}
         onOpenChange={setLibraryOpen}
         onSelect={selectLibraryVoice}
+      />
+
+      <ConfirmDialog
+        open={pendingGeneration !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingGeneration(null)
+        }}
+        title={t('Delete this voice clip?')}
+        desc={t(
+          'The audio is removed from your history. Shared links stop working.'
+        )}
+        destructive
+        confirmText={t('Delete')}
+        isLoading={false}
+        handleConfirm={() => {
+          const target = pendingGeneration
+          setPendingGeneration(null)
+          if (target) void deleteGeneration(target)
+        }}
       />
 
       <ConfirmDialog

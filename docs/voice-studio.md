@@ -37,10 +37,41 @@ Claude → 克劳德
 
 词典同样作用于聊天回复的「朗读」功能，而不只是工坊里的生成。
 
+## 云端历史
+
+每次合成成功后，前端会把音频和元数据一起上传到
+`POST /api/user/voice-generations`，历史因此跨浏览器、跨设备保留：
+
+| 接口 | 鉴权 | 作用 |
+|---|---|---|
+| `GET /api/user/voice-generations` | 用户 | 最近 24 条元数据，不含音频字节 |
+| `POST /api/user/voice-generations` | 用户 | multipart 上传音频与文本、模型、音色、分段序号 |
+| `GET /api/user/voice-generations/:id/audio` | 用户（仅本人） | 下载音频；前端取回 Blob 后播放或导出 |
+| `DELETE /api/user/voice-generations/:id` | 用户（仅本人） | 删除记录与音频文件 |
+| `POST /api/user/voice-generations/:id/share` | 用户（仅本人） | 生成/复用分享 token |
+| `DELETE /api/user/voice-generations/:id/share` | 用户（仅本人） | 停止分享，旧链接立即失效 |
+| `GET /api/voice/share/:token/audio` | 公开 | 凭 token 播放分享的音频 |
+
+**存储位置**：音频不写数据库，默认放在 `/data/voice-history/<用户ID>/<uuid>.mp3`
+（检测到 `/data` 目录时，与官方 compose 的卷一致），否则退回工作目录下的
+`data/voice-history`。可用 `VOICE_HISTORY_DIR` 覆盖。多实例部署需要把该目录
+放在共享卷上，否则另一台实例会读不到音频。
+
+**限额**：单个音频最大 32 MB（与适配器的下载上限一致）；每个用户保留最近 60
+条，超出后服务端删除最旧的记录和文件。上传失败不会影响本次生成，音频仍可在
+当前页面播放，只是不会出现在云端历史里。
+
+**分享**：分享链接是 64 位十六进制随机 token，不带用户身份；所有者可以随时
+停止分享。token 只暴露音频，不暴露文本和其他记录。停止分享后，已经打开的页面
+仍可能播放浏览器缓存中的副本（`Cache-Control: private, max-age=3600`）。
+
 ## 相关代码
+
 
 - `web/src/features/playground/lib/voice/speech-segments.ts`：分段与替换的纯函数。
 - `web/src/features/playground/hooks/use-playground-voice.ts`：批量队列、进度与
   音频 URL 生命周期。
 - `web/src/features/playground/components/voice/playground-voice.tsx`：编辑器与
   分段控件。
+- `controller/voice_history.go`、`model/voice_generation.go`、
+  `service/voice_history.go`：云端历史的接口、元数据与文件存储。

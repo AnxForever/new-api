@@ -148,9 +148,11 @@ export function CommonLogsFilterBar<TData>(
 
   const searchState = useMemo<CommonLogDraft>(() => {
     const { start, end } = getDefaultTimeRange()
+    const allTime = searchParams.allTime === true
     const sourceValues = {
       startTime: searchParams.startTime,
       endTime: searchParams.endTime,
+      allTime: searchParams.allTime,
       channel: searchParams.channel,
       model: searchParams.model,
       token: searchParams.token,
@@ -160,11 +162,14 @@ export function CommonLogsFilterBar<TData>(
       upstreamRequestId: searchParams.upstreamRequestId,
       type: searchParams.type,
     }
+    const rangeStart = searchParams.startTime
+      ? new Date(searchParams.startTime)
+      : start
+    const rangeEnd = searchParams.endTime ? new Date(searchParams.endTime) : end
     const filters: CommonLogFilters = {
-      startTime: searchParams.startTime
-        ? new Date(searchParams.startTime)
-        : start,
-      endTime: searchParams.endTime ? new Date(searchParams.endTime) : end,
+      startTime: allTime ? undefined : rangeStart,
+      endTime: allTime ? undefined : rangeEnd,
+      allTime,
       channel: searchParams.channel || undefined,
       model: searchParams.model || undefined,
       token: searchParams.token || undefined,
@@ -181,6 +186,7 @@ export function CommonLogsFilterBar<TData>(
   }, [
     searchParams.startTime,
     searchParams.endTime,
+    searchParams.allTime,
     searchParams.channel,
     searchParams.model,
     searchParams.token,
@@ -201,9 +207,14 @@ export function CommonLogsFilterBar<TData>(
       setDraft((current) => {
         const base =
           current.sourceKey === searchState.sourceKey ? current : searchState
+        const nextFilters = { ...base.filters, [field]: value }
+        // Picking a concrete range means the all-time mode no longer applies.
+        if (field === 'startTime' || field === 'endTime') {
+          nextFilters.allTime = false
+        }
         return {
           sourceKey: searchState.sourceKey,
-          filters: { ...base.filters, [field]: value },
+          filters: nextFilters,
           logType: base.logType,
         }
       })
@@ -227,6 +238,27 @@ export function CommonLogsFilterBar<TData>(
       queryClient.invalidateQueries({ queryKey: ['usage-logs-stats'] })
     },
     [filters, logType, navigate, queryClient]
+  )
+
+  // The picker sends an empty range when the user clears both fields or picks
+  // "All time"; that must bypass the default window rather than restore it.
+  const handleRangeChange = useCallback(
+    ({ start: nextStart, end: nextEnd }: { start?: Date; end?: Date }) => {
+      const allTime = !nextStart && !nextEnd
+      const nextFilters: CommonLogFilters = {
+        ...filters,
+        startTime: nextStart,
+        endTime: nextEnd,
+        allTime,
+      }
+      setDraft({
+        sourceKey: searchState.sourceKey,
+        filters: nextFilters,
+        logType,
+      })
+      if (isMobile) handleApply(nextFilters)
+    },
+    [filters, handleApply, isMobile, logType, searchState.sourceKey]
   )
 
   const handleReset = useCallback(() => {
@@ -324,13 +356,8 @@ export function CommonLogsFilterBar<TData>(
       <CompactDateTimeRangePicker
         start={filters.startTime}
         end={filters.endTime}
-        onChange={({ start, end }) => {
-          handleChange('startTime', start)
-          handleChange('endTime', end)
-          if (isMobile) {
-            handleApply({ ...filters, startTime: start, endTime: end })
-          }
-        }}
+        allTime={filters.allTime}
+        onChange={handleRangeChange}
       />
     </LogsFilterField>
   )

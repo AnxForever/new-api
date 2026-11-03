@@ -80,6 +80,9 @@ export function isPerCallBilling(modelPrice?: number): boolean {
 export function getDefaultTimeRange(): { start: Date; end: Date } {
   const now = new Date()
   const start = new Date(now)
+  // A week-to-date default beats midnight-to-now: right after midnight (or on
+  // a quiet morning) the "today" window can look like older logs vanished.
+  start.setDate(start.getDate() - 6)
   start.setHours(0, 0, 0, 0)
   const end = new Date(now.getTime() + 3600 * 1000) // +1 hour
 
@@ -101,8 +104,11 @@ function buildTimeRangeParams(
   searchParams: Record<string, unknown>,
   useMilliseconds: boolean
 ): { start_timestamp?: number; end_timestamp?: number } {
+  const allTime = searchParams.allTime === true
   const hasTimeParams = searchParams.startTime ?? searchParams.endTime
-  const defaultTimeRange = !hasTimeParams ? getDefaultTimeRange() : null
+  // An explicit all-time request must not be re-capped by the default window.
+  const defaultTimeRange =
+    allTime || hasTimeParams ? null : getDefaultTimeRange()
 
   const convertTimestamp = (timestamp: number) =>
     useMilliseconds ? timestamp : timestampToSeconds(timestamp)

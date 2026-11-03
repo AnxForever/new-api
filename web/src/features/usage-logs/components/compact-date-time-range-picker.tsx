@@ -33,6 +33,8 @@ import { cn } from '@/lib/utils'
 interface CompactDateTimeRangePickerProps {
   start?: Date
   end?: Date
+  /** True when no lower bound is applied and every visible log is queried. */
+  allTime?: boolean
   onChange: (range: { start?: Date; end?: Date }) => void
   className?: string
 }
@@ -50,6 +52,7 @@ function fromInputValue(value: string): Date | undefined {
 export function CompactDateTimeRangePicker({
   start,
   end,
+  allTime,
   onChange,
   className,
 }: CompactDateTimeRangePickerProps) {
@@ -59,19 +62,21 @@ export function CompactDateTimeRangePicker({
   const [draftEnd, setDraftEnd] = useState(toInputValue(end))
 
   const label = useMemo(() => {
+    if (allTime) return t('All time')
     if (!start && !end) return t('Date Range')
     const startText = start ? dayjs(start).format('YYYY-MM-DD HH:mm:ss') : '-'
     const endText = end ? dayjs(end).format('YYYY-MM-DD HH:mm:ss') : '-'
     return `${startText} ~ ${endText}`
-  }, [end, start, t])
+  }, [allTime, end, start, t])
 
   const mobileLabel = useMemo(() => {
+    if (allTime) return t('All time')
     if (!start || !end) return label
     if (dayjs(start).isSame(end, 'day')) {
       return `${dayjs(start).format('MM/DD HH:mm:ss')}–${dayjs(end).format('HH:mm:ss')}`
     }
     return label
-  }, [start, end, label])
+  }, [allTime, end, label, start, t])
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (nextOpen) {
@@ -86,6 +91,13 @@ export function CompactDateTimeRangePicker({
       start: fromInputValue(draftStart),
       end: fromInputValue(draftEnd),
     })
+    setOpen(false)
+  }
+
+  const applyAllTime = () => {
+    setDraftStart('')
+    setDraftEnd('')
+    onChange({})
     setOpen(false)
   }
 
@@ -224,6 +236,15 @@ export function CompactDateTimeRangePicker({
               onClick={() => applyPreset('month')}
             >
               {t('Current month')}
+            </Button>
+            <Button
+              type='button'
+              variant='secondary'
+              size='sm'
+              className='h-7 flex-1 px-2 text-xs'
+              onClick={applyAllTime}
+            >
+              {t('All time')}
             </Button>
           </div>
 

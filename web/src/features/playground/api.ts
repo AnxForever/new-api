@@ -26,6 +26,7 @@ import type {
   ModelOption,
   GroupOption,
   VoiceCatalog,
+  VoiceGenerationRecord,
   VoiceLibraryPage,
   VoiceSettings,
 } from './types'
@@ -270,4 +271,145 @@ export async function getUserGroups(): Promise<GroupOption[]> {
     ratio: info.ratio,
     desc: info.desc,
   }))
+}
+
+/**
+ * Saved speech clips for the current user. Metadata only; audio is downloaded
+ * separately so the list stays cheap and can be fetched on every visit.
+ */
+export async function listVoiceGenerations(): Promise<VoiceGenerationRecord[]> {
+  const res = await api.get(API_ENDPOINTS.USER_VOICE_GENERATIONS, {
+    skipBusinessError: true,
+    skipErrorHandler: true,
+    disableDuplicate: true,
+  })
+  requireServerSuccess(res.data)
+  const data = res.data?.data
+  if (!Array.isArray(data)) return []
+  const records: VoiceGenerationRecord[] = []
+  for (const raw of data) {
+    if (!raw || typeof raw !== 'object') continue
+    const item = raw as Partial<VoiceGenerationRecord>
+    if (typeof item.id !== 'string' || !item.id) continue
+    records.push({
+      id: item.id,
+      text: typeof item.text === 'string' ? item.text : '',
+      model: typeof item.model === 'string' ? item.model : '',
+      voice_id: typeof item.voice_id === 'string' ? item.voice_id : '',
+      voice_name: typeof item.voice_name === 'string' ? item.voice_name : '',
+      segment_index: Number(item.segment_index) || 0,
+      segment_total: Number(item.segment_total) || 0,
+      share_token:
+        typeof item.share_token === 'string' ? item.share_token : undefined,
+      size_bytes: Number(item.size_bytes) || 0,
+      created_at: Number(item.created_at) || 0,
+    })
+  }
+  return records
+}
+
+export interface SaveVoiceGenerationInput {
+  blob: Blob
+  text: string
+  model: string
+  voiceId: string
+  voiceName: string
+  segmentIndex?: number
+  segmentTotal?: number
+}
+
+export async function saveVoiceGeneration(
+  input: SaveVoiceGenerationInput
+): Promise<VoiceGenerationRecord | null> {
+  const form = new FormData()
+  form.append('audio', input.blob, 'speech.mp3')
+  form.append('text', input.text)
+  form.append('model', input.model)
+  form.append('voice_id', input.voiceId)
+  form.append('voice_name', input.voiceName)
+  if (input.segmentIndex) {
+    form.append('segment_index', String(input.segmentIndex))
+  }
+  if (input.segmentTotal) {
+    form.append('segment_total', String(input.segmentTotal))
+  }
+  const res = await api.post(API_ENDPOINTS.USER_VOICE_GENERATIONS, form, {
+    skipBusinessError: true,
+    skipErrorHandler: true,
+    timeout: 180_000,
+  })
+  requireServerSuccess(res.data)
+  const item = res.data?.data
+  if (!item || typeof item !== 'object' || typeof item.id !== 'string') {
+    return null
+  }
+  return {
+    id: item.id,
+    text: typeof item.text === 'string' ? item.text : input.text,
+    model: typeof item.model === 'string' ? item.model : input.model,
+    voice_id: typeof item.voice_id === 'string' ? item.voice_id : input.voiceId,
+    voice_name:
+      typeof item.voice_name === 'string' ? item.voice_name : input.voiceName,
+    segment_index: Number(item.segment_index) || 0,
+    segment_total: Number(item.segment_total) || 0,
+    share_token:
+      typeof item.share_token === 'string' ? item.share_token : undefined,
+    size_bytes: Number(item.size_bytes) || input.blob.size,
+    created_at: Number(item.created_at) || Math.floor(Date.now() / 1000),
+  }
+}
+
+export async function getVoiceGenerationAudio(id: string): Promise<Blob> {
+  const res = await api.get(
+    `${API_ENDPOINTS.USER_VOICE_GENERATIONS}/${encodeURIComponent(id)}/audio`,
+    {
+      responseType: 'blob',
+      skipBusinessError: true,
+      skipErrorHandler: true,
+      disableDuplicate: true,
+      timeout: 120_000,
+    }
+  )
+  const blob = res.data as Blob
+  // Error envelopes can arrive with a 200 status; never hand JSON to <audio>.
+  if (blob.type.includes('json')) {
+    throw new Error('Audio is unavailable')
+  }
+  return blob
+}
+
+export async function deleteVoiceGeneration(id: string): Promise<void> {
+  const res = await api.delete(
+    `${API_ENDPOINTS.USER_VOICE_GENERATIONS}/${encodeURIComponent(id)}`,
+    { skipBusinessError: true, skipErrorHandler: true }
+  )
+  requireServerSuccess(res.data)
+}
+
+export async function shareVoiceGeneration(id: string): Promise<string> {
+  const res = await api.post(
+    `${API_ENDPOINTS.USER_VOICE_GENERATIONS}/${encodeURIComponent(id)}/share`,
+    undefined,
+    { skipBusinessError: true, skipErrorHandler: true }
+  )
+  requireServerSuccess(res.data)
+  const token = res.data?.data?.share_token
+  if (typeof token !== 'string' || !token) {
+    throw new Error('Share link was not created')
+  }
+  return token
+}
+
+export async function unshareVoiceGeneration(id: string): Promise<void> {
+  const res = await api.delete(
+    `${API_ENDPOINTS.USER_VOICE_GENERATIONS}/${encodeURIComponent(id)}/share`,
+    { skipBusinessError: true, skipErrorHandler: true }
+  )
+  requireServerSuccess(res.data)
+}
+
+export function voiceShareAudioUrl(token: string): string {
+  const path = `${API_ENDPOINTS.VOICE_SHARE}/${encodeURIComponent(token)}/audio`
+  if (typeof window === 'undefined') return path
+  return new URL(path, window.location.origin).toString()
 }

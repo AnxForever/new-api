@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
+import { useQuery } from '@tanstack/react-query'
 import { useEffect, useId, useMemo } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -34,6 +35,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Separator } from '@/components/ui/separator'
 import { Switch } from '@/components/ui/switch'
+import { getStatus } from '@/lib/api'
 
 import {
   SettingsForm,
@@ -57,6 +59,25 @@ const logSettingsSchema = z.object({
 })
 
 type LogSettingsFormValues = z.infer<typeof logSettingsSchema>
+
+function ErrorLogHint() {
+  const { t } = useTranslation()
+  const { data } = useQuery({
+    queryKey: ['status'],
+    queryFn: getStatus,
+    staleTime: 60_000,
+  })
+  if (!data || typeof data.error_log_enabled !== 'boolean') return null
+  return (
+    <p className='text-muted-foreground rounded-lg border border-dashed px-3 py-2 text-xs'>
+      {data.error_log_enabled
+        ? t('Failed requests are recorded as Error entries in Usage Logs.')
+        : t(
+            'Error logs are off. Set ERROR_LOG_ENABLED=true in the server environment and restart to record failed requests.'
+          )}
+    </p>
+  )
+}
 
 type LogSettingsSectionProps = {
   defaultValues: {
@@ -146,6 +167,7 @@ export function LogSettingsSection(props: LogSettingsSectionProps) {
                 </SettingsSwitchItem>
               )}
             />
+            <ErrorLogHint />
           </div>
 
           <Separator />

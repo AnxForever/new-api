@@ -106,12 +106,18 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"DELETE /api/user/oauth/bindings/:provider_id": accessTokenScopeRule("account_security:write"),
 
 	// Custom voice studio routes.
-	"GET /api/user/voices":            accessTokenScopeRule("profile:read"),
-	"GET /api/user/voices/library":    accessTokenScopeRule("profile:read"),
-	"POST /api/user/voices/clone":     accessTokenScopeRule("profile:write"),
-	"DELETE /api/user/voices/:id":     accessTokenScopeRule("profile:write"),
-	"POST /api/user/voices/:id/retry": accessTokenScopeRule("profile:write"),
-	"POST /pg/audio/speech":           accessTokenSessionRule,
+	"GET /api/user/voice-generations":              accessTokenScopeRule("profile:read"),
+	"POST /api/user/voice-generations":             accessTokenScopeRule("profile:write"),
+	"GET /api/user/voice-generations/:id/audio":    accessTokenScopeRule("profile:read"),
+	"DELETE /api/user/voice-generations/:id":       accessTokenScopeRule("profile:write"),
+	"POST /api/user/voice-generations/:id/share":   accessTokenScopeRule("profile:write"),
+	"DELETE /api/user/voice-generations/:id/share": accessTokenScopeRule("profile:write"),
+	"GET /api/user/voices":                         accessTokenScopeRule("profile:read"),
+	"GET /api/user/voices/library":                 accessTokenScopeRule("profile:read"),
+	"POST /api/user/voices/clone":                  accessTokenScopeRule("profile:write"),
+	"DELETE /api/user/voices/:id":                  accessTokenScopeRule("profile:write"),
+	"POST /api/user/voices/:id/retry":              accessTokenScopeRule("profile:write"),
+	"POST /pg/audio/speech":                        accessTokenSessionRule,
 
 	// router/api-router.go: /api/user (admin)
 	"GET /api/user/":                                   accessTokenScopeRule("user:read"),

@@ -229,11 +229,30 @@ export interface VoiceConfig {
 
 export interface VoiceGeneration {
   key: string
+  /** Server id once the clip is saved to cloud history. */
+  id?: string
   text: string
   model: string
+  voiceId?: string
   voiceName: string
-  url: string
+  /** Blob URL; absent until a cloud clip is fetched for playback. */
+  url?: string
   createdAt: number
   segmentIndex?: number
   segmentTotal?: number
+  shareToken?: string
+}
+
+/** Shape returned by /api/user/voice-generations. */
+export interface VoiceGenerationRecord {
+  id: string
+  text: string
+  model: string
+  voice_id: string
+  voice_name: string
+  segment_index: number
+  segment_total: number
+  share_token?: string
+  size_bytes: number
+  created_at: number
 }

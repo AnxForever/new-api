@@ -25,10 +25,17 @@ import { useAudioPlayback } from '@/hooks/use-audio-playback'
 import {
   cloneUserVoice,
   deleteUserVoice,
+  deleteVoiceGeneration,
   describeSpeechError,
+  getVoiceGenerationAudio,
   getUserModels,
   getUserVoices,
+  listVoiceGenerations,
+  saveVoiceGeneration,
+  shareVoiceGeneration,
   synthesizeSpeech,
+  unshareVoiceGeneration,
+  voiceShareAudioUrl,
 } from '../api'
 import { STORAGE_KEYS } from '../constants'
 import {
@@ -46,6 +53,7 @@ import type {
   VoiceCatalog,
   VoiceConfig,
   VoiceGeneration,
+  VoiceGenerationRecord,
   VoiceLibraryItem,
   VoiceSettings,
 } from '../types'
@@ -182,6 +190,49 @@ function saveMode(mode: PlaygroundMode): void {
   }
 }
 
+function historyGeneration(record: VoiceGenerationRecord): VoiceGeneration {
+  return {
+    key: record.id,
+    id: record.id,
+    text: record.text,
+    model: record.model,
+    voiceId: record.voice_id,
+    voiceName: record.voice_name || record.voice_id,
+    createdAt: record.created_at * 1000,
+    segmentIndex: record.segment_index || undefined,
+    segmentTotal: record.segment_total || undefined,
+    shareToken: record.share_token,
+  }
+}
+
+function mergeHistory(
+  current: VoiceGeneration[],
+  records: VoiceGenerationRecord[]
+): VoiceGeneration[] {
+  const known = new Set(current.map((item) => item.key))
+  const cloud = records
+    .map(historyGeneration)
+    .filter((item) => !known.has(item.key))
+  return [...current, ...cloud]
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .slice(0, MAX_GENERATIONS)
+}
+
+async function copyText(text: string): Promise<void> {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text)
+    return
+  }
+  const textarea = document.createElement('textarea')
+  textarea.value = text
+  textarea.style.position = 'fixed'
+  textarea.style.opacity = '0'
+  document.body.appendChild(textarea)
+  textarea.select()
+  document.execCommand('copy')
+  textarea.remove()
+}
+
 interface UsePlaygroundVoiceOptions {
   group: string
   messages: Message[]
@@ -201,6 +252,10 @@ export function usePlaygroundVoice({
   const [isCatalogLoading, setIsCatalogLoading] = useState(false)
   const [isGenerating, setIsGenerating] = useState(false)
   const [generations, setGenerations] = useState<VoiceGeneration[]>([])
+  const [isHistoryLoading, setIsHistoryLoading] = useState(true)
+  const [loadingGenerationKey, setLoadingGenerationKey] = useState<
+    string | null
+  >(null)
   const [batchProgress, setBatchProgress] = useState<{
     done: number
     total: number
@@ -294,6 +349,26 @@ export function usePlaygroundVoice({
       cancelled = true
     }
   }, [group])
+
+  // Cloud history survives reloads and devices; a failed request (anonymous,
+  // offline) just leaves the studio with this session's clips.
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      try {
+        const records = await listVoiceGenerations()
+        if (cancelled) return
+        setGenerations((prev) => mergeHistory(prev, records))
+      } catch {
+        // History is optional; never surface an error for it.
+      } finally {
+        if (!cancelled) setIsHistoryLoading(false)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const loadCatalog = useCallback(async () => {
     if (!config.model) return
@@ -419,6 +494,7 @@ export function usePlaygroundVoice({
         key: crypto.randomUUID(),
         text: content,
         model: config.model,
+        voiceId: config.voiceId,
         voiceName: currentVoice?.name ?? config.voiceId,
         url,
         createdAt: Date.now(),
@@ -428,14 +504,50 @@ export function usePlaygroundVoice({
       setGenerations((prev) => {
         const next = [generation, ...prev]
         for (const dropped of next.slice(MAX_GENERATIONS)) {
-          URL.revokeObjectURL(dropped.url)
-          objectUrlsRef.current.delete(dropped.url)
+          if (dropped.url) {
+            URL.revokeObjectURL(dropped.url)
+            objectUrlsRef.current.delete(dropped.url)
+          }
         }
         return next.slice(0, MAX_GENERATIONS)
       })
       return generation
     },
     [config.model, config.voiceId, currentVoice?.name]
+  )
+
+  const persistGeneration = useCallback(
+    async (generation: VoiceGeneration, blob: Blob) => {
+      if (!generation.model || !generation.voiceId) return
+      try {
+        const record = await saveVoiceGeneration({
+          blob,
+          text: generation.text,
+          model: generation.model,
+          voiceId: generation.voiceId,
+          voiceName: generation.voiceName,
+          segmentIndex: generation.segmentIndex,
+          segmentTotal: generation.segmentTotal,
+        })
+        if (!record) return
+        setGenerations((prev) =>
+          prev.map((item) =>
+            item.key === generation.key
+              ? {
+                  ...item,
+                  id: record.id,
+                  shareToken: record.share_token,
+                  createdAt: record.created_at * 1000,
+                }
+              : item
+          )
+        )
+      } catch {
+        // Saving is best-effort: the clip still plays from this session and
+        // simply will not appear on other devices.
+      }
+    },
+    []
   )
 
   const generate = useCallback(
@@ -447,12 +559,13 @@ export function usePlaygroundVoice({
         const blob = await synthesize(content)
         if (!blob) return
         const generation = addGeneration(content, blob)
-        playUrl(generation.url, generation.key)
+        if (generation.url) playUrl(generation.url, generation.key)
+        await persistGeneration(generation, blob)
       } finally {
         setIsGenerating(false)
       }
     },
-    [addGeneration, isGenerating, playUrl, synthesize]
+    [addGeneration, isGenerating, persistGeneration, playUrl, synthesize]
   )
 
   const generateBatch = useCallback(
@@ -477,6 +590,7 @@ export function usePlaygroundVoice({
             total: segments.length,
           })
           batchKeys.push(generation.key)
+          await persistGeneration(generation, blob)
           setBatchProgress({ done: index + 1, total: segments.length })
         }
         if (batchKeys.length > 1) {
@@ -497,12 +611,131 @@ export function usePlaygroundVoice({
         setBatchProgress(null)
       }
     },
-    [addGeneration, isGenerating, synthesize]
+    [addGeneration, isGenerating, persistGeneration, synthesize]
   )
 
   const cancelBatch = useCallback(() => {
     batchCancelRef.current = true
   }, [])
+
+  // Cloud records carry no audio URL until playback, so the first play or
+  // download fetches the blob and caches its object URL for this session.
+  const ensureGenerationUrl = useCallback(
+    async (generation: VoiceGeneration): Promise<string | null> => {
+      if (generation.url) return generation.url
+      if (!generation.id) return null
+      setLoadingGenerationKey(generation.key)
+      try {
+        const blob = await getVoiceGenerationAudio(generation.id)
+        const url = URL.createObjectURL(blob)
+        objectUrlsRef.current.add(url)
+        setGenerations((prev) =>
+          prev.map((item) =>
+            item.key === generation.key ? { ...item, url } : item
+          )
+        )
+        return url
+      } catch {
+        toast.error(t('Failed to load audio'))
+        return null
+      } finally {
+        setLoadingGenerationKey(null)
+      }
+    },
+    [t]
+  )
+
+  const playGeneration = useCallback(
+    async (generation: VoiceGeneration) => {
+      if (speakingKey === generation.key) {
+        stopAudio()
+        return
+      }
+      if (loadingGenerationKey === generation.key) return
+      const url = await ensureGenerationUrl(generation)
+      if (url) playUrl(url, generation.key)
+    },
+    [ensureGenerationUrl, loadingGenerationKey, playUrl, speakingKey, stopAudio]
+  )
+
+  const downloadGeneration = useCallback(
+    async (generation: VoiceGeneration) => {
+      const url = await ensureGenerationUrl(generation)
+      if (!url) return
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `speech-${generation.createdAt}.mp3`
+      link.rel = 'noopener'
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+    },
+    [ensureGenerationUrl]
+  )
+
+  const shareGeneration = useCallback(
+    async (generation: VoiceGeneration) => {
+      if (!generation.id) {
+        toast.error(t('Save the clip before sharing it'))
+        return
+      }
+      try {
+        const token =
+          generation.shareToken ?? (await shareVoiceGeneration(generation.id))
+        await copyText(voiceShareAudioUrl(token))
+        setGenerations((prev) =>
+          prev.map((item) =>
+            item.key === generation.key ? { ...item, shareToken: token } : item
+          )
+        )
+        toast.success(t('Share link copied'))
+      } catch {
+        toast.error(t('Failed to create share link'))
+      }
+    },
+    [t]
+  )
+
+  const unshareGeneration = useCallback(
+    async (generation: VoiceGeneration) => {
+      if (!generation.id) return
+      try {
+        await unshareVoiceGeneration(generation.id)
+        setGenerations((prev) =>
+          prev.map((item) =>
+            item.key === generation.key
+              ? { ...item, shareToken: undefined }
+              : item
+          )
+        )
+        toast.success(t('Sharing stopped'))
+      } catch {
+        toast.error(t('Failed to stop sharing'))
+      }
+    },
+    [t]
+  )
+
+  const deleteGeneration = useCallback(
+    async (generation: VoiceGeneration) => {
+      try {
+        if (generation.id) await deleteVoiceGeneration(generation.id)
+        if (speakingKey === generation.key) stopAudio()
+        setGenerations((prev) => {
+          const target = prev.find((item) => item.key === generation.key)
+          if (target?.url) {
+            URL.revokeObjectURL(target.url)
+            objectUrlsRef.current.delete(target.url)
+          }
+          return prev.filter((item) => item.key !== generation.key)
+        })
+        toast.success(t('Voice clip deleted'))
+      } catch {
+        toast.error(t('Failed to delete voice clip'))
+      }
+    },
+    [speakingKey, stopAudio, t]
+  )
 
   const speak = useCallback(
     async (text: string, key: string) => {
@@ -583,13 +816,19 @@ export function usePlaygroundVoice({
     isCatalogLoading,
     isGenerating,
     generations,
+    isHistoryLoading,
+    loadingGenerationKey,
     batchProgress,
     speakingKey,
     generate,
     generateBatch,
     cancelBatch,
     speak,
-    playGeneration: playUrl,
+    playGeneration,
+    downloadGeneration,
+    shareGeneration,
+    unshareGeneration,
+    deleteGeneration,
     stopAudio,
     removeVoice,
     cloneVoice,

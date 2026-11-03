@@ -35,6 +35,9 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.GET("/about", controller.GetAbout)
 		//apiRouter.GET("/midjourney", controller.GetMidjourney)
 		apiRouter.GET("/home_page_content", controller.GetHomePageContent)
+		// Public, capability-URL access to a shared speech clip. The owner can
+		// revoke it from the studio at any time.
+		apiRouter.GET("/voice/share/:token/audio", controller.GetSharedVoiceAudio)
 		apiRouter.GET("/pricing", middleware.HeaderNavModuleAuth("pricing"), controller.GetPricing)
 		perfMetricsRoute := apiRouter.Group("/perf-metrics")
 		perfMetricsRoute.Use(middleware.HeaderNavModulePublicOrUserAuth("pricing"))
@@ -103,6 +106,14 @@ func SetApiRouter(router *gin.Engine) {
 				// Voice-cloning management for the playground. Listing and
 				// cloning require a real user session; the adapter keeps the
 				// upstream key.
+				// Saved speech clips for the playground voice studio. Audio is
+				// stored outside the database and streamed by the two GET routes.
+				selfRoute.GET("/voice-generations", controller.ListVoiceGenerations)
+				selfRoute.POST("/voice-generations", controller.CreateVoiceGeneration)
+				selfRoute.GET("/voice-generations/:id/audio", controller.GetVoiceGenerationAudio)
+				selfRoute.DELETE("/voice-generations/:id", controller.DeleteVoiceGeneration)
+				selfRoute.POST("/voice-generations/:id/share", controller.ShareVoiceGeneration)
+				selfRoute.DELETE("/voice-generations/:id/share", controller.UnshareVoiceGeneration)
 				selfRoute.GET("/voices", controller.GetUserVoices)
 				selfRoute.GET("/voices/library", controller.GetUserVoiceLibrary)
 				selfRoute.POST("/voices/clone", middleware.UserCriticalRateLimit("voice-clone"), controller.CloneUserVoice)

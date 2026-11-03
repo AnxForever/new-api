@@ -42,6 +42,8 @@ export type LogCategory = 'common' | 'drawing' | 'task'
 export interface CommonFilters {
   startTime?: Date
   endTime?: Date
+  /** Ignore the default range and query every log the account may see. */
+  allTime?: boolean
   channel?: string
 }
 

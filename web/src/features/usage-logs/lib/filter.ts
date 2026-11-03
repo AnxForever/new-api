@@ -42,6 +42,7 @@ export function buildSearchParams(
   const baseParams: Record<string, unknown> = {
     ...(filters.startTime && { startTime: filters.startTime.getTime() }),
     ...(filters.endTime && { endTime: filters.endTime.getTime() }),
+    ...(filters.allTime && { allTime: true }),
     ...(filters.channel && { channel: filters.channel }),
   }
 
