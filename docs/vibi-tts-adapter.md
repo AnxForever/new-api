@@ -598,6 +598,7 @@ Vibi 公开文档（`https://vibi.pro/docs`）里还有两个 ElevenLabs 音色�
 | 变声任务 | `GET /v1/changer/tasks`、`/{id}`、`/{id}/audio`、`/{id}/retry`、`DELETE /{id}` | |
 | 多人对白 | `POST /v1/dialogue`（JSON） | `text`、`speakers{speaker:{provider,voice_id,model_id,language_code}}`、`pause_between_turns` |
 | 语言列表 | `GET /v1/languages?provider=` | 与音色库共用 |
+| 模型目录 | `GET /v1/models` | 上游 12 个模型的能力标记（TTS / 变声、最大字符数、计费系数） |
 
 任务路由的 `.kind` 由 `TASK_ROUTES` 统一映射为 `list/detail/retry/delete/audio/srt/files`，
 任务 ID 统一校验为 8–64 位 `[A-Za-z0-9_-]`；结果文件默认上限 512 MB，上传 64 MB。
@@ -612,6 +613,7 @@ New API 管理端（全部套 `AdminAuth`，挂在 `/api/user/voice-tools`）：
 | POST | `/history/:id/retry?kind=` | 重试 |
 | DELETE | `/history/:id?kind=` | 删除任务及文件 |
 | GET | `/languages?provider=` | 语言列表 |
+| GET | `/models` | 上游模型目录 |
 | POST | `/stt`（multipart） | 转写 |
 | POST | `/dubbing/upload/init` / `chunk` / `complete` | 配音上传与启动 |
 | POST | `/changer`（multipart） | 变声 |
@@ -623,9 +625,13 @@ New API 管理端（全部套 `AdminAuth`，挂在 `/api/user/voice-tools`）：
   `c.Request.Body` 并带上 `ContentLength`，不在内存里整块缓冲。
 - `voiceToolChannel` 默认模型 `eleven-v4`，由渠道配置覆盖；接口只做代理，
   不写任务表、不扣配额，失败信息原样返回给管理员。
-- 前端 `VoiceTools` 页有五个标签：任务历史（分页、试听、字幕、重试、删除、
+- 上游**没有**公开的余额接口：`/v1/me`、`/v1/usage`、`/v1/credits` 都 301 回官网，
+  所以管理页不做“剩余额度”展示，只显示任务自带的 `credits_deducted`。
+- 前端 `VoiceTools` 页有六个标签：任务历史（分页、试听、字幕、重试、删除、
   转写文本）、语音转写、AI 配音（分片上传进度）、变声、多人对白
-  （从 `Name: line` 脚本自动解析说话人，逐个配置音色）。
+  （从 `Name: line` 脚本自动解析说话人，逐个配置音色）、模型目录。
+  变声表单的模型下拉直接来自 `/v1/models` 中 `can_do_voice_conversion=true`
+  的两项（`eleven_english_sts_v2`、`eleven_multilingual_sts_v2`）。
 
 ## 音色工坊与自定义音色（2026-11-02）
 

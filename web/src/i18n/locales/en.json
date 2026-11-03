@@ -7769,6 +7769,13 @@
     "Voice conversion queued": "Voice conversion queued",
     "Dialogue queued": "Dialogue queued",
     "Voice Tools": "Voice Tools",
-    "Task history": "Task history"
+    "Task history": "Task history",
+    "Voice tools": "Voice tools",
+    "Upstream models": "Upstream models",
+    "Max characters": "Max characters",
+    "Cost factor": "Cost factor",
+    "Voice conversion": "Voice conversion",
+    "Dialogue": "Dialogue",
+    "Read-only catalog of the speech models available on the upstream account.": "Read-only catalog of the speech models available on the upstream account."
   }
 }

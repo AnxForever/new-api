@@ -42,6 +42,7 @@ import {
   deleteVoiceTask,
   getVoiceTask,
   initDubbingUpload,
+  listVoiceModels,
   listVoiceTasks,
   retryVoiceTask,
   uploadDubbingChunk,
@@ -52,6 +53,7 @@ import {
   taskKey,
   taskLabel,
   type DialogueSpeaker,
+  type VoiceModel,
   type VoiceTask,
   type VoiceTaskKind,
 } from './types'
@@ -569,6 +571,14 @@ function VoiceChangerPanel() {
   const [model, setModel] = useState('eleven_multilingual_sts_v2')
   const [removeNoise, setRemoveNoise] = useState(false)
   const [busy, setBusy] = useState(false)
+  const modelsQuery = useQuery({
+    queryKey: ['voice-tools-models'],
+    queryFn: listVoiceModels,
+    staleTime: 5 * 60_000,
+  })
+  const conversionModels = (modelsQuery.data ?? []).filter(
+    (item) => item.can_do_voice_conversion
+  )
 
   const submit = async () => {
     if (!file || !voiceId.trim()) return
@@ -613,11 +623,25 @@ function VoiceChangerPanel() {
             value={voiceId}
             onChange={(event) => setVoiceId(event.target.value)}
           />
-          <Input
-            className='w-64'
-            value={model}
-            onChange={(event) => setModel(event.target.value)}
-          />
+          {conversionModels.length > 0 ? (
+            <select
+              className='border-input bg-background h-9 w-64 rounded-md border px-2 text-sm'
+              value={model}
+              onChange={(event) => setModel(event.target.value)}
+            >
+              {conversionModels.map((item) => (
+                <option key={item.model_id} value={item.model_id}>
+                  {item.name ?? item.model_id}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <Input
+              className='w-64'
+              value={model}
+              onChange={(event) => setModel(event.target.value)}
+            />
+          )}
           <label className='flex items-center gap-2 text-sm'>
             <input
               checked={removeNoise}
@@ -788,6 +812,96 @@ function DialoguePanel() {
   )
 }
 
+function ModelsPanel() {
+  const { t } = useTranslation()
+  const query = useQuery({
+    queryKey: ['voice-tools-models'],
+    queryFn: listVoiceModels,
+    staleTime: 5 * 60_000,
+  })
+  const models: VoiceModel[] = query.data ?? []
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{t('Upstream models')}</CardTitle>
+        <CardDescription>
+          {t(
+            'Read-only catalog of the speech models available on the upstream account.'
+          )}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className='space-y-3'>
+        {query.isLoading ? (
+          <div className='text-muted-foreground flex items-center gap-2 py-6 text-sm'>
+            <Loader2 className='size-4 animate-spin' />
+            {t('Loading...')}
+          </div>
+        ) : null}
+        {query.error ? (
+          <p className='text-destructive text-sm'>
+            {(query.error as Error).message}
+          </p>
+        ) : null}
+        {!query.isLoading && !query.error ? (
+          <div className='overflow-x-auto rounded-md border'>
+            <table className='w-full text-sm'>
+              <thead>
+                <tr className='bg-muted/50 text-muted-foreground border-b text-left'>
+                  <th className='px-3 py-2 font-medium'>{t('Model')}</th>
+                  <th className='px-3 py-2 font-medium'>{t('Capabilities')}</th>
+                  <th className='px-3 py-2 font-medium'>
+                    {t('Max characters')}
+                  </th>
+                  <th className='px-3 py-2 font-medium'>{t('Cost factor')}</th>
+                  <th className='px-3 py-2 font-medium'>{t('Description')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {models.map((model) => (
+                  <tr className='border-b last:border-0' key={model.model_id}>
+                    <td className='px-3 py-2'>
+                      <p className='font-medium'>
+                        {model.name ?? model.model_id}
+                      </p>
+                      <p className='text-muted-foreground text-xs'>
+                        {model.model_id}
+                      </p>
+                    </td>
+                    <td className='px-3 py-2'>
+                      <div className='flex flex-wrap gap-1'>
+                        {model.can_do_text_to_speech ? (
+                          <Badge variant='secondary'>
+                            {t('Text to speech')}
+                          </Badge>
+                        ) : null}
+                        {model.can_do_voice_conversion ? (
+                          <Badge variant='secondary'>
+                            {t('Voice conversion')}
+                          </Badge>
+                        ) : null}
+                      </div>
+                    </td>
+                    <td className='px-3 py-2'>
+                      {model.maximum_text_length_per_request ?? '-'}
+                    </td>
+                    <td className='px-3 py-2'>
+                      {model.token_cost_factor ?? '-'}
+                    </td>
+                    <td className='max-w-96 truncate px-3 py-2'>
+                      {model.description ?? '-'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+      </CardContent>
+    </Card>
+  )
+}
+
 export function VoiceTools() {
   const { t } = useTranslation()
   return (
@@ -807,6 +921,7 @@ export function VoiceTools() {
           <TabsTrigger value='dubbing'>{t('AI dubbing')}</TabsTrigger>
           <TabsTrigger value='changer'>{t('Voice changer')}</TabsTrigger>
           <TabsTrigger value='dialogue'>{t('Dialogue')}</TabsTrigger>
+          <TabsTrigger value='models'>{t('Models')}</TabsTrigger>
         </TabsList>
         <TabsContent value='history'>
           <HistoryPanel />
@@ -822,6 +937,9 @@ export function VoiceTools() {
         </TabsContent>
         <TabsContent value='dialogue'>
           <DialoguePanel />
+        </TabsContent>
+        <TabsContent value='models'>
+          <ModelsPanel />
         </TabsContent>
       </Tabs>
     </div>

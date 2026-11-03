@@ -1030,6 +1030,10 @@ class Server:
             path += "?" + urllib.parse.urlencode({"provider": provider})
         return self.proxy_json("GET", path)
 
+    def models(self) -> tuple[int, bytes]:
+        """Return the upstream model catalog with capability flags."""
+        return self.proxy_json("GET", "/v1/models")
+
 
     def targets(self) -> list[Upstream]:
         targets = [self.cfg.primary]
@@ -1386,6 +1390,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error_json(400, "unknown provider")
                 return
             self.upstream_call(200, lambda: self.app.languages(provider))
+            return
+        if route == "/v1/models":
+            self.upstream_call(200, self.app.models)
             return
         if route == "/v1/voices/preview":
             query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)

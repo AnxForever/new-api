@@ -132,6 +132,7 @@ func SetApiRouter(router *gin.Engine) {
 					voiceTools.POST("/history/:id/retry", controller.RetryVoiceToolTask)
 					voiceTools.DELETE("/history/:id", controller.DeleteVoiceToolTask)
 					voiceTools.GET("/languages", controller.GetVoiceToolLanguages)
+					voiceTools.GET("/models", controller.GetVoiceToolModels)
 					voiceTools.POST("/dialogue", controller.CreateVoiceDialogue)
 					voiceTools.POST("/stt", controller.CreateVoiceTranscription)
 					voiceTools.POST("/dubbing/upload/init", controller.InitVoiceDubbingUpload)

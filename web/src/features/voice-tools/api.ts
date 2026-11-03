@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { api } from '@/lib/api'
 
-import type { DialogueSpeaker, VoiceTask } from './types'
+import type { DialogueSpeaker, VoiceModel, VoiceTask } from './types'
 
 const BASE = '/api/user/voice-tools'
 
@@ -71,6 +71,11 @@ export async function listVoiceLanguages(
 ): Promise<Array<{ code: string; name: string }>> {
   const res = await api.get(`${BASE}/languages`, { params: { provider } })
   return (res.data?.data ?? []) as Array<{ code: string; name: string }>
+}
+
+export async function listVoiceModels(): Promise<VoiceModel[]> {
+  const res = await api.get(`${BASE}/models`)
+  return (res.data?.data ?? []) as VoiceModel[]
 }
 
 export async function createDialogue(payload: {

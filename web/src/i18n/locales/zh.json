@@ -7769,6 +7769,13 @@
     "Voice conversion queued": "变声任务已排队",
     "Dialogue queued": "对白任务已排队",
     "Voice Tools": "语音工具",
-    "Task history": "任务历史"
+    "Task history": "任务历史",
+    "Voice tools": "语音工具",
+    "Upstream models": "上游模型",
+    "Max characters": "最大字符数",
+    "Cost factor": "计费系数",
+    "Voice conversion": "变声转换",
+    "Dialogue": "多人对白",
+    "Read-only catalog of the speech models available on the upstream account.": "上游账户当前可用语音模型的只读清单。"
   }
 }

@@ -276,5 +276,23 @@ class TaskRouteTests(unittest.TestCase):
         self.assertFalse(mod.Handler.valid_task_id("short"))
 
 
+class ModelCatalogTests(unittest.TestCase):
+    def tearDown(self):
+        for key in ("VIBI_API_KEY", "VIBI_CACHE_DIR"):
+            os.environ.pop(key, None)
+
+    def test_models_proxies_upstream_catalog(self):
+        server, _ = make_server([])
+        calls = []
+
+        def fake_get(method, path):
+            calls.append((method, path))
+            return 200, b"[]"
+
+        server.proxy_json = fake_get
+        self.assertEqual(server.models(), (200, b"[]"))
+        self.assertEqual(calls, [("GET", "/v1/models")])
+
+
 if __name__ == "__main__":
     unittest.main()

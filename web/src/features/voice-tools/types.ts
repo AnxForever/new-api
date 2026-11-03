@@ -51,6 +51,16 @@ export interface VoiceTask {
 
 export type VoiceTaskKind = 'tts' | 'stt' | 'dubbing' | 'changer'
 
+export interface VoiceModel {
+  model_id: string
+  name?: string
+  description?: string
+  can_do_text_to_speech?: boolean
+  can_do_voice_conversion?: boolean
+  maximum_text_length_per_request?: number
+  token_cost_factor?: number
+}
+
 export interface DialogueSpeaker {
   provider: 'elevenlabs' | 'minimax' | 'capcut'
   voice_id: string

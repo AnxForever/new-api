@@ -276,6 +276,21 @@ func GetVoiceToolLanguages(c *gin.Context) {
 	writeVoiceToolJSON(c, status, payload)
 }
 
+// GetVoiceToolModels lists the upstream speech model catalog.
+func GetVoiceToolModels(c *gin.Context) {
+	channel, err := voiceToolChannel(c)
+	if err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	status, payload, err := voiceAdapterRequest(c.Request.Context(), channel, http.MethodGet, "/v1/models", nil, "")
+	if err != nil {
+		common.ApiErrorMsg(c, "读取模型列表失败: "+err.Error())
+		return
+	}
+	writeVoiceToolJSON(c, status, payload)
+}
+
 // proxyVoiceToolJSON forwards a JSON request to the adapter.
 func proxyVoiceToolJSON(c *gin.Context, path string, required bool) {
 	channel, err := voiceToolChannel(c)
