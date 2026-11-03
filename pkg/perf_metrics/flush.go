@@ -24,9 +24,22 @@ func flushLoop() {
 
 func flushCompletedBuckets() {
 	currentBucket := bucketStart(time.Now().Unix())
+	flushBuckets(func(k bucketKey) bool {
+		return k.bucketTs < currentBucket
+	})
+}
+
+// Flush persists every in-memory bucket, including the current partial one.
+// Call it on shutdown so a restart does not discard the samples collected
+// since the last hourly rollover.
+func Flush() {
+	flushBuckets(func(bucketKey) bool { return true })
+}
+
+func flushBuckets(include func(bucketKey) bool) {
 	hotBuckets.Range(func(key, value any) bool {
 		k := key.(bucketKey)
-		if k.bucketTs >= currentBucket {
+		if !include(k) {
 			return true
 		}
 

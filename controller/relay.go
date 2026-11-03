@@ -137,6 +137,19 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		return
 	}
 
+	// Speech models only understand the audio endpoints. Clients sometimes
+	// persist one as their default chat model; reaching the speech adapter
+	// turns that into an upstream error and pollutes the model's health
+	// numbers, so reject it before any channel is selected.
+	if relayFormat != types.RelayFormatOpenAIAudio && model.IsAudioOnlyModel(relayInfo.OriginModelName, "") {
+		newAPIError = types.NewError(
+			errors.New("语音合成模型不能用于聊天，请使用 /v1/audio/speech 接口"),
+			types.ErrorCodeInvalidRequest,
+			types.ErrOptionWithSkipRetry(),
+		)
+		return
+	}
+
 	defer func() {
 		recovered := recover()
 		resultErr := newAPIError
