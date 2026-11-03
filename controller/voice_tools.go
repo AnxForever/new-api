@@ -2,8 +2,10 @@ package controller
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,8 +27,14 @@ const (
 	maxVoiceToolUpload    = 64 << 20
 )
 
-var voiceToolClient = &http.Client{Timeout: 90 * time.Second}
-var voiceToolTransferClient = &http.Client{Timeout: 15 * time.Minute}
+// The adapter lives on the same host as this process, so both clients skip
+// redirects: a redirecting base URL must not forward the channel key.
+var voiceToolTransferClient = &http.Client{
+	Timeout: 15 * time.Minute,
+	CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+}
 
 func voiceToolKind(c *gin.Context) (string, bool) {
 	kind := strings.TrimSpace(c.Query("kind"))
@@ -56,6 +64,10 @@ func writeVoiceToolJSON(c *gin.Context, status int, payload []byte) {
 		common.ApiErrorMsg(c, upstreamVoiceMessage(status, payload))
 		return
 	}
+	if status == http.StatusNoContent || len(strings.TrimSpace(string(payload))) == 0 {
+		common.ApiSuccess(c, nil)
+		return
+	}
 	var data any
 	if err := common.Unmarshal(payload, &data); err != nil {
 		common.ApiErrorMsg(c, "上游返回了无法识别的数据")
@@ -77,10 +89,21 @@ func GetVoiceToolHistory(c *gin.Context) {
 		return
 	}
 	query := make([]string, 0, 2)
-	for _, key := range []string{"page", "page_size"} {
-		if value := strings.TrimSpace(c.Query(key)); value != "" {
-			query = append(query, key+"="+value)
+	if value := strings.TrimSpace(c.Query("page")); value != "" {
+		page, convErr := strconv.Atoi(value)
+		if convErr != nil || page < 0 {
+			common.ApiErrorMsg(c, "页码必须是大于等于 0 的整数")
+			return
 		}
+		query = append(query, "page="+strconv.Itoa(page))
+	}
+	if value := strings.TrimSpace(c.Query("page_size")); value != "" {
+		size, convErr := strconv.Atoi(value)
+		if convErr != nil || size < 1 || size > 100 {
+			common.ApiErrorMsg(c, "每页数量必须在 1 到 100 之间")
+			return
+		}
+		query = append(query, "page_size="+strconv.Itoa(size))
 	}
 	path := voiceToolListPath(kind)
 	if len(query) > 0 {
@@ -338,7 +361,10 @@ func proxyVoiceToolUpload(c *gin.Context, path string) {
 		return
 	}
 	baseURL := strings.TrimRight(channel.GetBaseURL(), "/")
-	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, baseURL+path, c.Request.Body)
+	// Enforce the upload cap even when the client uses chunked transfer and
+	// therefore sends no Content-Length.
+	body := http.MaxBytesReader(c.Writer, c.Request.Body, maxVoiceToolUpload)
+	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, baseURL+path, body)
 	if err != nil {
 		common.ApiErrorMsg(c, "请求上游失败")
 		return
@@ -349,6 +375,11 @@ func proxyVoiceToolUpload(c *gin.Context, path string) {
 	req.Header.Set("Accept", "application/json")
 	resp, err := voiceToolTransferClient.Do(req)
 	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			common.ApiErrorMsg(c, "上传文件过大")
+			return
+		}
 		common.ApiErrorMsg(c, "上传上游失败: "+err.Error())
 		return
 	}

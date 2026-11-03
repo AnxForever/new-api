@@ -968,9 +968,26 @@ class Server:
     # ---- async task proxies ---------------------------------------------
     def proxy_json(self, method: str, path: str, body: dict | None = None) -> tuple[int, bytes]:
         target = self.cfg.primary
-        return self.client.request(
-            method, f"{target.base_url}{path}", target.api_key, body, 60
-        )
+        url = f"{target.base_url}{path}"
+        # The egress proxy and Cloudflare occasionally answer a read with a
+        # transport error or a bare 5xx. Retrying reads is safe and keeps the
+        # admin history usable; writes are never repeated.
+        attempts = 3 if method == "GET" else 1
+        for attempt in range(attempts):
+            try:
+                status, payload = self.client.request(
+                    method, url, target.api_key, body, 60
+                )
+            except urllib.error.URLError:
+                if attempt + 1 >= attempts:
+                    raise
+                time.sleep(0.5 * (attempt + 1))
+                continue
+            if method == "GET" and status in (502, 503, 504) and attempt + 1 < attempts:
+                time.sleep(0.5 * (attempt + 1))
+                continue
+            return status, payload
+        raise RuntimeError("upstream did not answer")
 
     def proxy_raw(self, method: str, path: str, body: bytes | None,
                   content_type: str | None) -> tuple[int, bytes]:

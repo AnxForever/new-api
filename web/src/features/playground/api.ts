@@ -165,13 +165,6 @@ export async function deleteUserVoice(
 }
 
 /**
- * Generate speech through the dashboard session. Returns the audio blob.
- *
- * `voice_settings` is not part of the OpenAI audio spec, but New API forwards
- * it verbatim and the speech adapter translates the ElevenLabs knobs for the
- * upstream provider (cloned MiniMax voices honour speed, pitch and volume).
- */
-/**
  * The adapters drop unknown body fields, so provider and language ride inside
  * the `voice` value as a URL-safe base64 JSON blob (the `~s~` separator is the
  * adapter's convention).
@@ -186,6 +179,7 @@ function encodeVoiceBlob(payload: Record<string, unknown>): string {
     .replace(/=+$/, '')
 }
 
+/** Generate speech through the dashboard session. Returns the audio blob. */
 export async function synthesizeSpeech(
   model: string,
   input: string,

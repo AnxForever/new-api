@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 import unittest
+import urllib.error
 
 import vibi_tts as mod
 
@@ -292,6 +293,39 @@ class ModelCatalogTests(unittest.TestCase):
         server.proxy_json = fake_get
         self.assertEqual(server.models(), (200, b"[]"))
         self.assertEqual(calls, [("GET", "/v1/models")])
+
+
+class ProxyRetryTests(unittest.TestCase):
+    def tearDown(self):
+        for key in ("VIBI_API_KEY", "VIBI_CACHE_DIR"):
+            os.environ.pop(key, None)
+
+    def _server(self, outcomes):
+        server, _ = make_server([])
+        calls = {"count": 0}
+        queue = list(outcomes)
+
+        def fake_request(method, url, key, body, timeout):
+            calls["count"] += 1
+            outcome = queue.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        server.client.request = fake_request
+        return server, calls
+
+    def test_get_retries_transport_errors(self):
+        server, calls = self._server(
+            [urllib.error.URLError("boom"), (503, b""), (200, b"{}")]
+        )
+        self.assertEqual(server.proxy_json("GET", "/v1/history"), (200, b"{}"))
+        self.assertEqual(calls["count"], 3)
+
+    def test_post_is_not_retried(self):
+        server, calls = self._server([(500, b"{}")])
+        self.assertEqual(server.proxy_json("POST", "/v1/dialogue", {}), (500, b"{}"))
+        self.assertEqual(calls["count"], 1)
 
 
 if __name__ == "__main__":

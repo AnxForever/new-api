@@ -104,7 +104,7 @@ function HistoryPanel() {
 
   const query = useQuery({
     queryKey: ['voice-tools-history', kind, page],
-    queryFn: () => listVoiceTasks(kind, page, PAGE_SIZE),
+    queryFn: () => listVoiceTasks(kind, page + 1, PAGE_SIZE),
     refetchOnWindowFocus: false,
   })
   const tasks = query.data?.tasks ?? []
@@ -281,6 +281,8 @@ function HistoryPanel() {
                             <a
                               className='border-input hover:bg-accent inline-flex h-8 items-center rounded-md border px-3 text-xs font-medium'
                               href={voiceTaskFileUrl(kind, id, 'srt')}
+                              rel='noreferrer'
+                              target='_blank'
                             >
                               {t('Subtitles')}
                             </a>
@@ -383,7 +385,11 @@ function FilePicker({
         accept={accept}
         className='hidden'
         type='file'
-        onChange={(event) => onChange(event.target.files?.[0] ?? null)}
+        onChange={(event) => {
+          onChange(event.target.files?.[0] ?? null)
+          // Allow picking the same file again after a successful submit.
+          event.target.value = ''
+        }}
       />
     </label>
   )
