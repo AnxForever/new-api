@@ -3,8 +3,13 @@
 import json
 import os
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
+from unittest.mock import patch
 import urllib.error
+from urllib.request import Request, urlopen
 
 import vibi_tts as mod
 
@@ -104,6 +109,193 @@ class GenerateRetryTests(unittest.TestCase):
         self.assertEqual(cached, b"mp3-bytes")
         self.assertEqual(cached_source, "cache")
         self.assertEqual(len(client.submits), 2)
+
+
+class PollDetailErrorTests(unittest.TestCase):
+    def poll_failure(self, payload):
+        client = object.__new__(mod.Client)
+        client.cfg = SimpleNamespace(poll_timeout=1, poll_interval=0.001)
+        client.request = lambda *_args, **_kwargs: (200, json.dumps(payload).encode())
+        with self.assertRaises(mod.TaskFailed) as raised:
+            client.poll(mod.Upstream("http://upstream.invalid", "synthetic-key"), "task-1")
+        return str(raised.exception)
+
+    def test_detail_error_takes_priority_over_generic_error(self):
+        message = self.poll_failure(
+            {
+                "status": "failed",
+                "error": "Generation failed, please try again.",
+                "detail_error": "The selected voice was not found.",
+            }
+        )
+        self.assertEqual(message, "The selected voice was not found.")
+
+    def test_missing_detail_error_falls_back_to_error_then_unknown(self):
+        self.assertEqual(
+            self.poll_failure(
+                {"status": "failed", "error": "Generation failed, please try again."}
+            ),
+            "Generation failed, please try again.",
+        )
+        self.assertEqual(
+            self.poll_failure({"status": "failed", "detail_error": " ", "error": 12}),
+            "unknown error",
+        )
+
+
+class FakeSpeechUpstreamState:
+    def __init__(self, mode):
+        self.mode = mode
+        self.submissions = []
+        self.audio_url = ""
+
+
+class FakeSpeechUpstreamHandler(BaseHTTPRequestHandler):
+    def log_message(self, _format, *_args):
+        pass
+
+    def send_json(self, status, payload):
+        body = json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):  # noqa: N802
+        length = int(self.headers.get("Content-Length") or 0)
+        self.server.state.submissions.append(
+            json.loads(self.rfile.read(length))
+        )
+        self.send_json(202, {"id": f"task-{len(self.server.state.submissions)}"})
+
+    def do_GET(self):  # noqa: N802
+        if self.path.startswith("/v1/history/"):
+            if self.server.state.mode == "missing_voice":
+                self.send_json(
+                    200,
+                    {
+                        "status": "failed",
+                        "error": "Generation failed, please try again.",
+                        "detail_error": "The selected voice was not found.",
+                    },
+                )
+            else:
+                self.send_json(
+                    200,
+                    {
+                        "status": "completed",
+                        "result": {"audio_url": self.server.state.audio_url},
+                        "credits_deducted": 1,
+                    },
+                )
+            return
+        if self.path == "/audio.mp3":
+            body = b"ID3-synthetic-mp3"
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/mpeg")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        self.send_json(404, {"error": "not found"})
+
+
+def start_http_server(test, handler):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(
+        target=lambda: server.serve_forever(poll_interval=0.01), daemon=True
+    )
+    thread.start()
+    test.addCleanup(server.server_close)
+    test.addCleanup(thread.join, 2)
+    test.addCleanup(server.shutdown)
+    return server
+
+
+class SpeechHttpContractTests(unittest.TestCase):
+    def make_adapter(self, mode):
+        upstream = start_http_server(self, FakeSpeechUpstreamHandler)
+        upstream.state = FakeSpeechUpstreamState(mode)
+        upstream.state.audio_url = f"http://127.0.0.1:{upstream.server_port}/audio.mp3"
+        cache = tempfile.TemporaryDirectory(
+            prefix="vibi-http-test-", dir=os.environ.get("TEMP")
+        )
+        self.addCleanup(cache.cleanup)
+        values = {
+            "VIBI_BASE_URL": f"http://127.0.0.1:{upstream.server_port}",
+            "VIBI_API_KEY": "synthetic-upstream-key",
+            "VIBI_VOICE_ID": "synthetic-default-voice",
+            "VIBI_CACHE_DIR": cache.name,
+            "VIBI_FALLBACK_BASE_URL": "",
+            "VIBI_FALLBACK_API_KEY": "",
+            "VIBI_PROXY_URL": "",
+            "HTTPS_PROXY": "",
+            "https_proxy": "",
+            "VIBI_POLL_INTERVAL": "0.001",
+            "VIBI_POLL_TIMEOUT": "1",
+            "VIBI_TASK_RETRIES": "1",
+            "VIBI_TASK_RETRY_DELAY": "0.001",
+        }
+        patcher = patch.dict(os.environ, values)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        app = mod.Server(mod.Config("127.0.0.1:0"))
+        adapter = mod.AppServer(("127.0.0.1", 0), app)
+        thread = threading.Thread(
+            target=lambda: adapter.serve_forever(poll_interval=0.01), daemon=True
+        )
+        thread.start()
+        self.addCleanup(adapter.server_close)
+        self.addCleanup(thread.join, 2)
+        self.addCleanup(adapter.shutdown)
+        return f"http://127.0.0.1:{adapter.server_port}", upstream.state
+
+    def request_speech(self, adapter_url, payload):
+        request = Request(
+            adapter_url + "/v1/audio/speech",
+            data=json.dumps(payload).encode(),
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urlopen(request, timeout=3) as response:
+                return response.status, response.headers, response.read()
+        except urllib.error.HTTPError as error:
+            return error.code, error.headers, error.read()
+
+    def test_http_language_field_reaches_upstream_as_language_code(self):
+        adapter_url, upstream = self.make_adapter("complete")
+        status, headers, audio = self.request_speech(
+            adapter_url,
+            {
+                "model": "eleven-v4",
+                "input": "hello",
+                "voice": "syntheticvoiceid",
+                "language": "en",
+            },
+        )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get_content_type(), "audio/mpeg")
+        self.assertEqual(audio, b"ID3-synthetic-mp3")
+        self.assertEqual(len(upstream.submissions), 1)
+        self.assertEqual(upstream.submissions[0]["language_code"], "en")
+
+    def test_http_missing_voice_is_a_nonretryable_400(self):
+        adapter_url, upstream = self.make_adapter("missing_voice")
+        status, _headers, body = self.request_speech(
+            adapter_url,
+            {
+                "model": "eleven-v4",
+                "input": "hello",
+                "voice": "syntheticvoiceid",
+            },
+        )
+
+        self.assertEqual(status, 400)
+        self.assertIn(b"The selected voice was not found.", body)
+        self.assertEqual(len(upstream.submissions), 1)
 
 
 class FakeLibraryClient:

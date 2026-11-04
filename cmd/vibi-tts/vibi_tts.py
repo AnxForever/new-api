@@ -633,7 +633,12 @@ class Client:
                     raise RuntimeError("completed without audio_url")
                 return audio_url, int(task.get("credits_deducted") or 0)
             if state == "failed":
-                raise TaskFailed(task.get("error") or "unknown error")
+                detail_error = task.get("detail_error")
+                if not isinstance(detail_error, str) or not detail_error.strip():
+                    detail_error = task.get("error")
+                if not isinstance(detail_error, str) or not detail_error.strip():
+                    detail_error = "unknown error"
+                raise TaskFailed(detail_error.strip())
             if time.time() > deadline:
                 raise TimeoutError(f"timed out after {self.cfg.poll_timeout}s (status {state!r})")
             time.sleep(interval)
@@ -1584,7 +1589,12 @@ class Handler(BaseHTTPRequestHandler):
             if req.get("speed") is not None:
                 settings["speed"] = clamp_speed(req.get("speed"))
             language = normalize_language(
-                str(embedded.get("language") or req.get("language_code") or "")
+                str(
+                    embedded.get("language")
+                    or req.get("language_code")
+                    or req.get("language")
+                    or ""
+                )
             )
             provider_hint = str(embedded.get("provider") or "").strip().lower()
             if provider_hint not in ("", "elevenlabs", "minimax", "capcut"):
@@ -1603,6 +1613,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         except TaskFailed as exc:
             LOG.warning("task failed model=%s err=%s", model, exc)
+            if str(exc).strip().rstrip(".").casefold() == "the selected voice was not found":
+                self.send_error_json(400, str(exc))
+                return
             self.send_error_json(502, f"upstream generation failed: {exc}")
             return
         except TimeoutError as exc:

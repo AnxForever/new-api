@@ -398,8 +398,8 @@ v4 成本会升到 ¥372 / 百万字符，现价将无法覆盖，需要同步�
   然后在 TTS 扩展里选 **OpenAI**，音色选 Alloy / Onyx / Nova 等即可。
 - 聊天也用 OpenAI 时，两者共用同一 Base URL，需要用户侧做路径分流（只把 `/v1/audio/speech` 指到本站），
   否则聊天会因为没有对话模型而失败。
-- 它的 ElevenLabs 提供商把上游地址写死为 `api.elevenlabs.io`，本站无法直接接管；
-  要原生兼容 ElevenLabs 路径，需要在 New API 增加对应渠道类型（当前构建不支持）。
+- 如果客户端版本无法修改 ElevenLabs 上游地址，请选择可自定义地址的 OpenAI 兼容 TTS；
+  允许自定义 ElevenLabs 域名的客户端可以使用下面的兼容层。
 
 ### 其它 RP 客户端
 
@@ -422,6 +422,7 @@ RP 每轮文本不同，按 4 秒预期设计；要更低延迟优先选 `eleven
 | 路由 | 说明 |
 |---|---|
 | `GET /v1/voices` | ElevenLabs 形状的音色列表，带 `preview_url` |
+| `GET /v2/voices` | 官方分页结构，支持搜索、页大小和下一页 token |
 | `GET /v1/voices/{voice_id}` | 单个音色，也接受别名 |
 | `GET /v1/models` | 可用的 `eleven_*` 模型名 |
 | `POST /v1/text-to-speech/{voice_id}` | 返回 MP3；`xi-api-key` 填本站 `sk-` 令牌 |
@@ -429,9 +430,24 @@ RP 每轮文本不同，按 4 秒预期设计；要更低延迟优先选 `eleven
 
 鉴权：读 `xi-api-key` 或 `Authorization: Bearer`，无效令牌返回 401。
 实测 13 个字符 → 上游 200 / 44,348 字节，New API 记账 **40 配额**（turbo 倍率 3.082，13×3.082≈40）。
-`model_id` 支持 `eleven_v4`、`eleven_v4_turbo`、`eleven_multilingual_v2` 等；未知值回退 `eleven-v4-turbo`。
+`model_id` 使用模型列表返回的 `eleven_*` 名称；未知值返回 400，不会静默切换模型。
 
 nginx 把 `/v1/text-to-speech/`、`/v1/voices`、`/v1/voices/` 指到 8091；`/v1/audio/voices` 仍直连适配器。
+
+`scripts/vibi-deploy/eleven-models-map.conf` 应放在 nginx 的 `http` 上下文，
+`eleven-models-location.conf` 应 include 到站点已有的 HTTPS `server` 内。
+前者按请求头区分同名的 `/v1/models`：仅带 `xi-api-key` 的 GET 进入 ElevenLabs
+兼容服务；OpenAI 的 `Authorization`、Anthropic、Gemini 及其优先级保留。
+浏览器的 ElevenLabs CORS 预检也进入兼容服务。后者还将 `/v2/voices` 转到 8091。
+不要把整个 `/v1/models` 无条件改成 ElevenLabs，其他协议的客户端仍依赖原有响应格式。
+
+公开发现接口只返回公共预设音色及 `my-clone` 占位项，不返回共享上游账号下的私人
+克隆元数据。合成仍由 New API 校验 Key、解析自己的克隆并执行音色权限检查；兼容层
+直接透传 `voice_settings`，保持真实 Voice ID 不变。
+
+兼容范围为模型/音色发现及基础 MP3 合成。`/stream` 是缓冲兼容，非实时流式；
+MP3 参数不承诺精确码率转换，其他音频格式明确拒绝。客户端接入说明见
+[克隆音色调用指南](voice-cloning-api.md#7-elevenlabs-协议客户端含只有-elevenlabs--minimax-的客户端)。
 
 ### 试听页
 
@@ -778,13 +794,15 @@ nginx 配置（`/etc/nginx/sites-available/anxforever.shop`）要点：
 | 路径 | 去向 |
 |---|---|
 | `/static/` | 本地 `/opt/new-api-web` 静态文件，30 天 immutable |
-| `/api/`、`/v1/`、`/v1beta/`、`/pg/`、`/mj/`、`/suno/`、`/kling/` | `127.0.0.1:3000` New API |
-| `/v1/text-to-speech/`、`/v1/voices` | `127.0.0.1:8091` ElevenLabs 兼容层 |
+| `/api/`、通用 `/v1/`、`/v1beta/`、`/pg/`、`/mj/`、`/suno/`、`/kling/` | `127.0.0.1:3000` New API；以下精确匹配路由优先 |
+| `/v1/models` | 单独使用 `xi-api-key` 的 GET → `8091`；其他原有协议 → `3000` |
+| `/v1/text-to-speech/`、`/v1/voices`、`/v1/voices/`、`/v2/voices` | `127.0.0.1:8091` ElevenLabs 兼容层 |
 | `/v1/audio/voices` | `127.0.0.1:8090` 适配器 |
 | `/voices`、`/voices/previews/` | `/opt/anx-sound` 试听页与音频 |
 | 其它 | `try_files $uri /index.html` SPA 回退 |
 
-回归结果：首页加载新包 `index.8d4e35f02e.js`；`/sign-in` 的 canvas 已挂载且 CSS 兜底存在；
+历史回归记录（2026-11-01，以下包名、模型数和支付结果是当时状态，不代表本次验收）：
+首页加载新包 `index.8d4e35f02e.js`；`/sign-in` 的 canvas 已挂载且 CSS 兜底存在；
 `/api/status` 200；`/v1/models` 13 个；语音调用 200；`/v1/voices` 200；试听 MP3 正常；
 充值下单返回 `zpayz.cn/submit.php`；伪造回调返回 `fail`。
 旧配置备份在 `/root/anxforever.shop.bak-<时间戳>`，前端旧产物备份在 `/opt/new-api-web.bak-<时间戳>`。

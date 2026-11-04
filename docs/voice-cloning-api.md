@@ -27,6 +27,9 @@
 
 ## 2. 通过 API 合成
 
+先登录本站，在「令牌」（`/keys`）新建并启用 API Key。下面使用的是本站 Key，
+不是 ElevenLabs 或 MiniMax 官网的 Key。Key 放在请求头，不要放进 URL。
+
 克隆音色和预设音色走同一个 OpenAI 兼容接口，`voice` 填 Voice ID 即可；
 服务端会按 Voice ID 自动路由到 MiniMax，不需要额外指定模型或供应商。
 
@@ -35,7 +38,7 @@ curl -X POST https://anxforever.shop/v1/audio/speech \
   -H "Authorization: Bearer $NEW_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "eleven_v4",
+    "model": "eleven-v4",
     "voice": "d66c92f7-4876-4414-a2e4-73ef383648f0",
     "input": "你好，这是用我克隆的音色合成的。",
     "voice_settings": {"speed": 1.0, "pitch": 0, "vol": 1.0}
@@ -43,7 +46,7 @@ curl -X POST https://anxforever.shop/v1/audio/speech \
   --output sample.mp3
 ```
 
-- `model`：任意文本转语音模型（`eleven_v4`、`eleven_v4_turbo`、`tts-1` 等），
+- `model`：价格页当前可用的语音模型，例如 `eleven-v4`、`eleven-v4-turbo` 或 `tts-1`。
   只影响计费档位和默认音色，不影响克隆音色的供应商。
 - `voice`：克隆音色的 Voice ID（UUID）。
 - `input`：要合成的文本，上限见对应模型（通常 10,000 字符）。
@@ -102,9 +105,64 @@ curl -X POST https://anxforever.shop/v1/audio/speech \
 1. 扩展设置 → TTS → 启用，Provider 选 **OpenAI-Compatible**（不是内置的 OpenAI，
    它的音色是写死的六个）。
 2. Provider Endpoint 填完整地址 `https://anxforever.shop/v1/audio/speech`。
-3. API Key 填 `sk-` 开头的密钥，Model 填 `eleven_v4` 或 `tts-1`。
+3. API Key 填本站创建的密钥，Model 填 `eleven-v4` 或 `tts-1`。
 4. Available Voices 填自己的克隆 Voice ID（多个用英文逗号分隔）。
 5. Apply 之后在 Voice Map 里给角色指定该音色。
 
-只支持 ElevenLabs 协议、或音色只能从固定下拉里选的软件无法使用克隆音色，这时
-改用网页生成 MP3 再导入。
+如果客户端只支持 ElevenLabs / MiniMax，但允许填写 API 域名，可以选择 ElevenLabs，
+按下面的兼容接口配置。上游地址写死、完全不能自定义域名的客户端无法指向本站。
+
+## 7. ElevenLabs 协议客户端（含只有 ElevenLabs / MiniMax 的客户端）
+
+| 配置项 | 填写方式 |
+|---|---|
+| 渠道 / Provider | ElevenLabs |
+| API 域名 | `anxforever.shop`；如果输入框要求完整 URL，填 `https://anxforever.shop` |
+| API Key | 本站「令牌」页创建的 Key |
+| 模型 ID | `eleven_multilingual_v2` 或从「拉取模型」结果中选择 |
+| 音色 | 公共音色列表中的音色，或 `my-clone`（自己的最新已完成克隆） |
+| 输出格式 | MP3；常见客户端默认值是 `mp3_44100_128` |
+
+这里填写的是站点根域名，不要填 `/v1/audio/speech`。客户端会按 ElevenLabs 协议
+自行拼接模型、音色和合成路径。
+
+```bash
+curl --fail-with-body --max-time 180 \
+  'https://anxforever.shop/v1/text-to-speech/my-clone?output_format=mp3_44100_128' \
+  -H "xi-api-key: $NEW_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"text":"你好，这是一次语音测试。","model_id":"eleven_multilingual_v2"}' \
+  --output sample.mp3
+```
+
+`my-clone` 由本站根据调用 Key 解析为该账号自己的克隆。账号没有完成的克隆时会返回
+明确错误；也可以直接填写自己的 Voice ID。公共音色列表不会泄露其他人的私有克隆
+名称和真实 ID。克隆音色的实际供应渠道是 MiniMax；使用 ElevenLabs 格式调用，不会
+把它变成 ElevenLabs 官方克隆音色。
+
+支持的发现和合成路径：
+
+- `GET /v1/models`：使用 `xi-api-key` 时返回 ElevenLabs 格式的模型列表。
+- `GET /v1/voices`、`GET /v2/voices`：公共音色和克隆占位项；v2 支持搜索和分页。
+- `GET /v1/voices/{voice_id}`：公共音色或 `my-clone` 的详情。
+- `POST /v1/text-to-speech/{voice_id}`：返回 MP3 音频字节，不是 JSON。
+- `POST /v1/text-to-speech/{voice_id}/stream`：接受该路径，但仍等待整段 MP3 生成后返回。
+
+### 当前兼容边界与报错
+
+- 这是基础 HTTP 协议兼容，不涵盖 ElevenLabs 官方的所有功能，也没有实现 MiniMax
+  原生 API 协议。客户端在本次配置中应选择 ElevenLabs。
+- 不提供实时 WebSocket 或低延迟分块生成。上游排队时需要等待；客户端超时应至少
+  留出几十秒，长文本可能更久。
+- 返回上游原始 MP3，不承诺按 `output_format` 精确重采样或改变码率；PCM、WAV 等
+  非 MP3 格式会明确拒绝。
+- 未知模型不会自动换成另一模型。ElevenLabs 协议使用 `eleven_multilingual_v2`
+  这类下划线 ID；OpenAI 兼容接口使用 `eleven-multilingual-v2` 这类连字符名称。
+- 401：核对本站 Key 的启用状态、有效期和可用额度；模型列表是公开能力信息，
+  能拉到模型并不证明该 Key 可以成功合成。
+- 音色不存在：从当前音色库重新选择，或检查自己的克隆是否完成。保留报错时间及
+  请求 ID 供客服查日志，不要发送完整 Key。
+
+接口契约参考：[模型列表](https://elevenlabs.io/docs/api-reference/models/list)、
+[音色列表](https://elevenlabs.io/docs/api-reference/voices/search)、
+[语音合成](https://elevenlabs.io/docs/api-reference/text-to-speech/convert)。
