@@ -1,6 +1,18 @@
-# 克隆音色的 API 调用
+# 克隆音色的使用与 API 调用
 
-给用户看的说明：克隆完音色之后，怎么在网页里选，怎么通过 API 调用。
+## 0. 普通用户怎么用（完全不需要 API）
+
+绝大多数用户只需要网页，不需要看后面的任何接口说明：
+
+1. 打开「音色工坊」。
+2. 在音色下拉里选「我的克隆音色」里自己的音色（克隆完成后会自动选中）。
+3. 输入想让它读的文字，点「生成语音」。
+4. 生成后可以试听；点「下载 MP3」保存到电脑或手机，直接拖进剪映等软件当配音；
+   也可以点分享按钮，把链接发给别人。
+
+克隆时选择「只有我能用」或「站内所有人都能用」，之后在「自定义音色」卡片上
+随时可以切换。Voice ID、API Key、curl 这些只是给要把音色接进自己程序的开发者
+用的，普通用户不需要。
 
 ## 1. 克隆并拿到 Voice ID
 
@@ -81,3 +93,18 @@ curl -X POST https://anxforever.shop/v1/audio/speech \
 | `输入音色 ID 对应的音色不存在` / 上游 404 | Voice ID 写错或音色已删除 |
 | `403 该音色是私有的，只有创建者可以使用` | 用了别人的私有音色 |
 | `429 server busy` | 并发合成排队已满，稍后重试 |
+
+## 6. 在 SillyTavern（酒馆）等 RP 软件里使用
+
+这类软件通常不会从服务端拉音色列表，要选 OpenAI 兼容的 TTS 提供方并手填 Voice ID。
+以 SillyTavern 为例：
+
+1. 扩展设置 → TTS → 启用，Provider 选 **OpenAI-Compatible**（不是内置的 OpenAI，
+   它的音色是写死的六个）。
+2. Provider Endpoint 填完整地址 `https://anxforever.shop/v1/audio/speech`。
+3. API Key 填 `sk-` 开头的密钥，Model 填 `eleven_v4` 或 `tts-1`。
+4. Available Voices 填自己的克隆 Voice ID（多个用英文逗号分隔）。
+5. Apply 之后在 Voice Map 里给角色指定该音色。
+
+只支持 ElevenLabs 协议、或音色只能从固定下拉里选的软件无法使用克隆音色，这时
+改用网页生成 MP3 再导入。

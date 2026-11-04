@@ -395,6 +395,11 @@ export function PlaygroundVoice({
             'Turn text into speech with a preset voice, or clone your own voice from a short recording.'
           )}
         </p>
+        <p className='text-muted-foreground text-xs'>
+          {t(
+            '① Pick a voice · ② Type your text · ③ Click Generate speech. Then download the MP3 or share a link.'
+          )}
+        </p>
       </div>
 
       {models.length === 0 ? (
@@ -853,12 +858,12 @@ export function PlaygroundVoice({
             </p>
             <div className='flex items-center gap-1'>
               <Button
-                size='icon'
-                variant='ghost'
-                aria-label={t('Download')}
+                size='sm'
+                variant='outline'
                 onClick={() => void downloadGeneration(latest)}
               >
                 <Download className='size-4' />
+                {t('Download MP3')}
               </Button>
               <Button
                 size='icon'

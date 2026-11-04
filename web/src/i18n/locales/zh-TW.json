@@ -7742,6 +7742,8 @@
     "Ranked by consumed quota in this period": "Ranked by consumed quota in this period",
     "Calls": "Calls",
     "No data in this period": "No data in this period",
-    "Top users": "Top users"
+    "Top users": "Top users",
+    "① Pick a voice · ② Type your text · ③ Click Generate speech. Then download the MP3 or share a link.": "① 選音色 · ② 輸入文字 · ③ 點「生成語音」。完成後可下載 MP3，或複製分享連結傳給別人。",
+    "Download MP3": "下載 MP3"
   }
 }

@@ -7793,6 +7793,8 @@
     "Cost factor": "计费系数",
     "Voice conversion": "变声转换",
     "Dialogue": "多人对白",
-    "Read-only catalog of the speech models available on the upstream account.": "上游账户当前可用语音模型的只读清单。"
+    "Read-only catalog of the speech models available on the upstream account.": "上游账户当前可用语音模型的只读清单。",
+    "① Pick a voice · ② Type your text · ③ Click Generate speech. Then download the MP3 or share a link.": "① 选音色 · ② 输入文字 · ③ 点「生成语音」。完成后可下载 MP3，或复制分享链接发给别人。",
+    "Download MP3": "下载 MP3"
   }
 }

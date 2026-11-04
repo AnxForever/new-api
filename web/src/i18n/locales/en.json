@@ -7793,6 +7793,8 @@
     "Cost factor": "Cost factor",
     "Voice conversion": "Voice conversion",
     "Dialogue": "Dialogue",
-    "Read-only catalog of the speech models available on the upstream account.": "Read-only catalog of the speech models available on the upstream account."
+    "Read-only catalog of the speech models available on the upstream account.": "Read-only catalog of the speech models available on the upstream account.",
+    "① Pick a voice · ② Type your text · ③ Click Generate speech. Then download the MP3 or share a link.": "① Pick a voice · ② Type your text · ③ Click Generate speech. Then download the MP3 or share a link.",
+    "Download MP3": "Download MP3"
   }
 }
