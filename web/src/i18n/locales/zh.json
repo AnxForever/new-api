@@ -7586,6 +7586,7 @@
     "OpenAI-compatible alias for v4.": "OpenAI 兼容别名，实际走 v4。",
     "Preset voices": "预设音色",
     "Cloned voices": "克隆音色",
+    "My cloned voices": "我的克隆音色",
     "Processing": "处理中",
     "Long text segments": "长文本分段",
     "{{value}} characters": "{{value}} 字符",

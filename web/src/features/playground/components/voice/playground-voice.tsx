@@ -223,6 +223,20 @@ export function PlaygroundVoice({
     () => catalog.voices.filter((item) => item.source === 'cloned'),
     [catalog.voices]
   )
+  // 自己的克隆音色单独置顶，省得在一长串站内共享音色里找；其余克隆音色
+  // 仍然是全站共享的。没有归属信息时（旧接口/未登录）全部落到共享分组。
+  const myCloned = useMemo(
+    () => cloned.filter((item) => item.owned_by_me),
+    [cloned]
+  )
+  const sharedCloned = useMemo(
+    () => cloned.filter((item) => !item.owned_by_me),
+    [cloned]
+  )
+  const orderedCloned = useMemo(
+    () => [...myCloned, ...sharedCloned],
+    [myCloned, sharedCloned]
+  )
 
   const latest = generations[0]
   const segments = useMemo(
@@ -285,10 +299,17 @@ export function PlaygroundVoice({
         label: selectedLibraryVoice.name,
       })
     }
+    for (const item of myCloned) {
+      const status = voiceStatusLabel(item, t)
+      items.push({
+        value: item.voice_id,
+        label: status ? `${item.name} · ${status}` : item.name,
+      })
+    }
     for (const item of presets) {
       items.push({ value: item.voice_id, label: item.name })
     }
-    for (const item of cloned) {
+    for (const item of sharedCloned) {
       const status = voiceStatusLabel(item, t)
       items.push({
         value: item.voice_id,
@@ -308,10 +329,11 @@ export function PlaygroundVoice({
     }
     return items
   }, [
-    cloned,
+    myCloned,
     config.voiceId,
     currentVoice?.name,
     presets,
+    sharedCloned,
     selectedLibraryVoice,
     showLibraryVoice,
     t,
@@ -501,6 +523,23 @@ export function PlaygroundVoice({
                     </SelectItem>
                   </SelectGroup>
                 ) : null}
+                {myCloned.length > 0 && (
+                  <SelectGroup>
+                    <SelectLabel>{t('My cloned voices')}</SelectLabel>
+                    {myCloned.map((item) => (
+                      <SelectItem
+                        key={item.voice_id}
+                        value={item.voice_id}
+                        disabled={item.status === 'failed'}
+                      >
+                        {item.name}
+                        {voiceStatusLabel(item, t)
+                          ? ` · ${voiceStatusLabel(item, t)}`
+                          : ''}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                )}
                 {presets.length > 0 && (
                   <SelectGroup>
                     <SelectLabel>{t('Preset voices')}</SelectLabel>
@@ -511,10 +550,10 @@ export function PlaygroundVoice({
                     ))}
                   </SelectGroup>
                 )}
-                {cloned.length > 0 && (
+                {sharedCloned.length > 0 && (
                   <SelectGroup>
                     <SelectLabel>{t('Cloned voices')}</SelectLabel>
-                    {cloned.map((item) => (
+                    {sharedCloned.map((item) => (
                       <SelectItem
                         key={item.voice_id}
                         value={item.voice_id}
@@ -995,7 +1034,7 @@ export function PlaygroundVoice({
           </div>
         ) : (
           <div className='grid gap-2 sm:grid-cols-2 xl:grid-cols-3'>
-            {cloned.map((item) => {
+            {orderedCloned.map((item) => {
               const status = voiceStatusLabel(item, t)
               return (
                 <div

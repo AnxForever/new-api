@@ -148,7 +148,9 @@ export async function cloneUserVoice(
     params: { model, group },
     timeout: 120_000,
   })
-  return res.data?.data as { id: string }
+  // 上游有的实现返回 id，有的返回 voice_id；统一成一个字段给调用方。
+  const data = (res.data?.data ?? {}) as { id?: string; voice_id?: string }
+  return { id: data.id || data.voice_id || '' }
 }
 
 export async function deleteUserVoice(

@@ -795,18 +795,23 @@ export function usePlaygroundVoice({
   const cloneVoice = useCallback(
     async (form: FormData): Promise<boolean> => {
       try {
-        await cloneUserVoice(config.model, group, form)
+        const created = await cloneUserVoice(config.model, group, form)
+        await loadCatalog()
+        // 提交成功就直接切到刚克隆的音色：它会以处理中的状态出现在目录里，
+        // 处理完成后同一条目自动可用，用户不用再回列表里翻找。
+        if (created.id) {
+          updateConfig('voiceId', created.id)
+        }
         toast.success(t('Voice cloning started'), {
           description: t('The voice appears here once processing finishes.'),
         })
-        await loadCatalog()
         return true
       } catch (error) {
         toast.error(await describeSpeechError(error))
         return false
       }
     },
-    [config.model, group, loadCatalog, t]
+    [config.model, group, loadCatalog, updateConfig, t]
   )
 
   // Auto-read newly completed assistant replies in chat mode.
