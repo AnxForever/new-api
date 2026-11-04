@@ -29,14 +29,15 @@ var voiceProxyClient = &http.Client{
 }
 
 type voiceCatalogItem struct {
-	VoiceId   string            `json:"voice_id"`
-	Name      string            `json:"name"`
-	Labels    map[string]string `json:"labels"`
-	Aliases   []string          `json:"aliases"`
-	Source    string            `json:"source"`
-	Status    string            `json:"status"`
-	OwnedByMe bool              `json:"owned_by_me"`
-	CanDelete bool              `json:"can_delete"`
+	VoiceId    string            `json:"voice_id"`
+	Name       string            `json:"name"`
+	Labels     map[string]string `json:"labels"`
+	Aliases    []string          `json:"aliases"`
+	Source     string            `json:"source"`
+	Status     string            `json:"status"`
+	Visibility string            `json:"visibility,omitempty"`
+	OwnedByMe  bool              `json:"owned_by_me"`
+	CanDelete  bool              `json:"can_delete"`
 }
 
 type voiceCatalogPayload struct {
@@ -260,23 +261,33 @@ func GetUserVoices(c *gin.Context) {
 
 	isAdmin := c.GetInt("role") >= common.RoleAdminUser
 	userId := c.GetInt("id")
+	visible := make([]voiceCatalogItem, 0, len(catalog.Voices))
 	for i := range catalog.Voices {
-		item := &catalog.Voices[i]
-		if item.Source != "cloned" {
-			continue
-		}
-		owned, err := model.GetUserVoiceByVoiceId(item.VoiceId)
-		if err != nil {
-			continue
-		}
-		if owned != nil {
-			item.OwnedByMe = owned.UserId == userId
-			if item.Status != "" && item.Status != owned.Status {
-				_ = model.UpdateUserVoiceStatus(item.VoiceId, item.Status)
+		item := catalog.Voices[i]
+		if item.Source == "cloned" {
+			owned, err := model.GetUserVoiceByVoiceId(item.VoiceId)
+			if err != nil {
+				continue
 			}
+			if owned != nil {
+				item.OwnedByMe = owned.UserId == userId
+				item.Visibility = model.NormalizeVoiceVisibility(owned.Visibility)
+				if item.Status != "" && item.Status != owned.Status {
+					_ = model.UpdateUserVoiceStatus(item.VoiceId, item.Status)
+				}
+				// 私有音色只出现在创建者（和管理员）的列表里。
+				if item.Visibility == model.VoiceVisibilityPrivate && !item.OwnedByMe && !isAdmin {
+					continue
+				}
+			} else {
+				// 站点外克隆、或早于归属记录的音色：沿用全站共享的旧行为。
+				item.Visibility = model.VoiceVisibilityPublic
+			}
+			item.CanDelete = isAdmin || item.OwnedByMe
 		}
-		item.CanDelete = isAdmin || item.OwnedByMe
+		visible = append(visible, item)
 	}
+	catalog.Voices = visible
 
 	common.ApiSuccess(c, catalog)
 }
@@ -329,6 +340,7 @@ func CloneUserVoice(c *gin.Context) {
 		LanguageTag: voice.LanguageTag,
 		Gender:      voice.Gender,
 		Status:      voice.Status,
+		Visibility:  model.NormalizeVoiceVisibility(c.Query("visibility")),
 	}
 	if err := model.CreateUserVoice(record); err != nil {
 		// The clone itself succeeded upstream; the record only carries
@@ -366,6 +378,34 @@ func DeleteUserVoice(c *gin.Context) {
 		common.SysError("failed to delete voice record: " + err.Error())
 	}
 	common.ApiSuccess(c, nil)
+}
+
+// UpdateUserVoiceVisibility toggles a cloned voice between public (everyone on
+// the site may use it) and private (only the owner may see and synthesize).
+// Metadata only, so it never talks to the adapter.
+func UpdateUserVoiceVisibility(c *gin.Context) {
+	voiceId := strings.TrimSpace(c.Param("id"))
+	if voiceId == "" {
+		common.ApiErrorMsg(c, "缺少音色 ID")
+		return
+	}
+	if err := authorizeOwnedVoice(c, voiceId); err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	var body struct {
+		Visibility string `json:"visibility"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		common.ApiErrorMsg(c, "无效的请求参数")
+		return
+	}
+	visibility := model.NormalizeVoiceVisibility(body.Visibility)
+	if err := model.UpdateUserVoiceVisibility(voiceId, visibility); err != nil {
+		common.ApiErrorMsg(c, "保存音色可见性失败")
+		return
+	}
+	common.ApiSuccess(c, gin.H{"visibility": visibility})
 }
 
 func RetryUserVoice(c *gin.Context) {

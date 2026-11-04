@@ -56,7 +56,10 @@ const PREVIEW_TEXT: Record<string, string> = {
 interface VoiceCloneDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  onClone: (form: FormData) => Promise<boolean>
+  onClone: (
+    form: FormData,
+    visibility: 'public' | 'private'
+  ) => Promise<boolean>
 }
 
 export function VoiceCloneDialog({
@@ -71,6 +74,7 @@ export function VoiceCloneDialog({
   const [language, setLanguage] = useState('Chinese')
   const [gender, setGender] = useState('Female')
   const [removeNoise, setRemoveNoise] = useState(true)
+  const [visibility, setVisibility] = useState<'public' | 'private'>('public')
   const [previewText, setPreviewText] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
 
@@ -80,6 +84,7 @@ export function VoiceCloneDialog({
     setLanguage('Chinese')
     setGender('Female')
     setRemoveNoise(true)
+    setVisibility('public')
     setPreviewText('')
     if (inputRef.current) inputRef.current.value = ''
   }
@@ -103,7 +108,7 @@ export function VoiceCloneDialog({
       previewText.trim() || PREVIEW_TEXT[language] || PREVIEW_TEXT.English
     )
     setIsSubmitting(true)
-    const ok = await onClone(form)
+    const ok = await onClone(form, visibility)
     setIsSubmitting(false)
     if (ok) {
       reset()
@@ -117,7 +122,7 @@ export function VoiceCloneDialog({
       onOpenChange={close}
       title={t('Clone a voice')}
       description={t(
-        'Upload a clean recording. Cloning usually takes a few minutes, and the voice is shared with everyone on this site.'
+        'Upload a clean recording. Cloning usually takes a few minutes.'
       )}
       contentClassName='sm:max-w-lg'
       bodyClassName='space-y-4'
@@ -201,6 +206,39 @@ export function VoiceCloneDialog({
             </SelectContent>
           </Select>
         </div>
+      </div>
+
+      <div className='space-y-2'>
+        <Label>{t('Who can use this voice?')}</Label>
+        <Select
+          items={[
+            { value: 'public', label: t('Public — everyone on this site') },
+            { value: 'private', label: t('Private — only me') },
+          ]}
+          value={visibility}
+          onValueChange={(value) =>
+            value && setVisibility(value as 'public' | 'private')
+          }
+        >
+          <SelectTrigger className='w-full'>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value='public'>
+              {t('Public — everyone on this site')}
+            </SelectItem>
+            <SelectItem value='private'>
+              {t('Private — only me')}
+            </SelectItem>
+          </SelectContent>
+        </Select>
+        <p className='text-muted-foreground text-xs'>
+          {visibility === 'private'
+            ? t(
+                'A private voice only appears in your own list and cannot be used by others.'
+              )
+            : t('A public voice can be used by every user of this site.')}
+        </p>
       </div>
 
       <div className='space-y-2'>

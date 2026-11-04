@@ -172,6 +172,9 @@ export interface VoiceOption {
   source: 'preset' | 'cloned' | string
   status: string
   provider?: string
+  /** Public clones are usable by everyone on the site; private ones only by
+   * their owner. Only present for cloned voices. */
+  visibility?: 'public' | 'private'
   owned_by_me?: boolean
   can_delete?: boolean
 }

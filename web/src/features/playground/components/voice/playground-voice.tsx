@@ -19,10 +19,13 @@ For commercial licensing, please contact support@quantumnous.com
 import {
   ChevronDown,
   Cloud,
+  Copy,
   Download,
+  Globe,
   LibraryBig,
   Link2Off,
   Loader2,
+  Lock,
   Mic,
   Play,
   Plus,
@@ -34,6 +37,7 @@ import {
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Button } from '@/components/ui/button'
@@ -212,6 +216,7 @@ export function PlaygroundVoice({
     stopAudio,
     removeVoice,
     cloneVoice,
+    setVoiceVisibility,
     reloadCatalog,
   } = voice
 
@@ -301,9 +306,11 @@ export function PlaygroundVoice({
     }
     for (const item of myCloned) {
       const status = voiceStatusLabel(item, t)
+      const privacy = item.visibility === 'private' ? t('Private') : ''
+      const suffix = [status, privacy].filter(Boolean).join(' · ')
       items.push({
         value: item.voice_id,
-        label: status ? `${item.name} · ${status}` : item.name,
+        label: suffix ? `${item.name} · ${suffix}` : item.name,
       })
     }
     for (const item of presets) {
@@ -338,6 +345,16 @@ export function PlaygroundVoice({
     showLibraryVoice,
     t,
   ])
+  // 通过 API 合成时 voice 要填这个 ID，放到卡片上方便用户直接复制。
+  const copyVoiceId = async (voiceId: string) => {
+    try {
+      await navigator.clipboard.writeText(voiceId)
+      toast.success(t('Voice ID copied'))
+    } catch {
+      toast.error(t('Could not copy the voice ID'))
+    }
+  }
+
   const modelGroups = useMemo(() => groupVoiceModels(models), [models])
   const modelItems = useMemo(
     () =>
@@ -535,6 +552,9 @@ export function PlaygroundVoice({
                         {item.name}
                         {voiceStatusLabel(item, t)
                           ? ` · ${voiceStatusLabel(item, t)}`
+                          : ''}
+                        {item.visibility === 'private'
+                          ? ` · ${t('Private')}`
                           : ''}
                       </SelectItem>
                     ))}
@@ -1005,7 +1025,7 @@ export function PlaygroundVoice({
             <p className='text-sm font-medium'>{t('Custom voices')}</p>
             <p className='text-muted-foreground text-xs'>
               {t(
-                'Cloned voices are shared with every user of this site and billed like preset voices.'
+                'Public clones are shared with every user of this site; private clones are only visible to you. Both are billed like preset voices.'
               )}
             </p>
           </div>
@@ -1050,10 +1070,56 @@ export function PlaygroundVoice({
                       {item.labels?.language || t('Unknown language')}
                       {item.labels?.gender ? ` · ${item.labels.gender}` : ''}
                       {status ? ` · ${status}` : ''}
+                      {item.owned_by_me
+                        ? ` · ${
+                            item.visibility === 'private'
+                              ? t('Private')
+                              : t('Public')
+                          }`
+                        : ''}
                     </p>
                   </div>
                   {item.status === 'processing' ? (
                     <Loader2 className='text-muted-foreground size-4 animate-spin' />
+                  ) : null}
+                  <Button
+                    size='icon'
+                    variant='ghost'
+                    className='size-7 shrink-0'
+                    aria-label={t('Copy voice ID')}
+                    title={t('Copy voice ID for API calls')}
+                    onClick={() => void copyVoiceId(item.voice_id)}
+                  >
+                    <Copy className='size-4' />
+                  </Button>
+                  {item.owned_by_me ? (
+                    <Button
+                      size='icon'
+                      variant='ghost'
+                      className='size-7 shrink-0'
+                      aria-label={
+                        item.visibility === 'private'
+                          ? t('Make public')
+                          : t('Make private')
+                      }
+                      title={
+                        item.visibility === 'private'
+                          ? t('Make public')
+                          : t('Make private')
+                      }
+                      onClick={() =>
+                        void setVoiceVisibility(
+                          item.voice_id,
+                          item.visibility === 'private' ? 'public' : 'private'
+                        )
+                      }
+                    >
+                      {item.visibility === 'private' ? (
+                        <Lock className='size-4' />
+                      ) : (
+                        <Globe className='size-4' />
+                      )}
+                    </Button>
                   ) : null}
                   {item.can_delete ? (
                     <Button

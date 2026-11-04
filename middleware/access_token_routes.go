@@ -116,6 +116,7 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/user/voices/library":                 accessTokenScopeRule("profile:read"),
 	"POST /api/user/voices/clone":                  accessTokenScopeRule("profile:write"),
 	"DELETE /api/user/voices/:id":                  accessTokenScopeRule("profile:write"),
+	"POST /api/user/voices/:id/visibility":         accessTokenScopeRule("profile:write"),
 	"POST /api/user/voices/:id/retry":              accessTokenScopeRule("profile:write"),
 	"POST /pg/audio/speech":                        accessTokenSessionRule,
 

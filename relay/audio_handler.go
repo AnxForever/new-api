@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -15,12 +17,39 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// ensureVoiceUsable blocks synthesis with someone else's private clone. The
+// adapter reaches one shared upstream account, so the relay is the only layer
+// that knows which site user is calling.
+func ensureVoiceUsable(c *gin.Context, voiceId string) *types.NewAPIError {
+	voiceId = strings.TrimSpace(voiceId)
+	if voiceId == "" || model.DB == nil {
+		return nil
+	}
+	isAdmin := c.GetInt("role") >= common.RoleAdminUser
+	allowed, err := model.VoiceVisibleTo(c.GetInt("id"), voiceId, isAdmin)
+	if err != nil {
+		return types.NewError(errors.New("读取音色权限失败"), types.ErrorCodeQueryDataError, types.ErrOptionWithSkipRetry())
+	}
+	if !allowed {
+		return types.NewError(
+			errors.New("该音色是私有的，只有创建者可以使用"),
+			types.ErrorCodeAccessDenied,
+			types.ErrOptionWithSkipRetry(),
+			types.ErrOptionWithStatusCode(http.StatusForbidden),
+		)
+	}
+	return nil
+}
+
 func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types.NewAPIError) {
 	info.InitChannelMeta(c)
 
 	audioReq, ok := info.Request.(*dto.AudioRequest)
 	if !ok {
 		return types.NewError(errors.New("invalid request type"), types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
+	}
+	if newAPIError := ensureVoiceUsable(c, audioReq.Voice); newAPIError != nil {
+		return newAPIError
 	}
 
 	request, err := common.DeepCopy(audioReq)

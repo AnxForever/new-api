@@ -119,6 +119,7 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.GET("/voices/preview", controller.GetUserVoicePreview)
 				selfRoute.POST("/voices/clone", middleware.UserCriticalRateLimit("voice-clone"), controller.CloneUserVoice)
 				selfRoute.DELETE("/voices/:id", controller.DeleteUserVoice)
+				selfRoute.POST("/voices/:id/visibility", controller.UpdateUserVoiceVisibility)
 				selfRoute.POST("/voices/:id/retry", controller.RetryUserVoice)
 				// Advanced upstream speech tools. Every task belongs to the
 				// shared provider account, so these stay admin-only until

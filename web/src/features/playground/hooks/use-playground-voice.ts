@@ -35,6 +35,7 @@ import {
   shareVoiceGeneration,
   synthesizeSpeech,
   unshareVoiceGeneration,
+  updateUserVoiceVisibility,
   voiceShareAudioUrl,
 } from '../api'
 import { STORAGE_KEYS } from '../constants'
@@ -793,9 +794,17 @@ export function usePlaygroundVoice({
   )
 
   const cloneVoice = useCallback(
-    async (form: FormData): Promise<boolean> => {
+    async (
+      form: FormData,
+      visibility: 'public' | 'private'
+    ): Promise<boolean> => {
       try {
-        const created = await cloneUserVoice(config.model, group, form)
+        const created = await cloneUserVoice(
+          config.model,
+          group,
+          form,
+          visibility
+        )
         await loadCatalog()
         // 提交成功就直接切到刚克隆的音色：它会以处理中的状态出现在目录里，
         // 处理完成后同一条目自动可用，用户不用再回列表里翻找。
@@ -812,6 +821,34 @@ export function usePlaygroundVoice({
       }
     },
     [config.model, group, loadCatalog, updateConfig, t]
+  )
+
+  // 切换私有/公开只改本站的记录，不打断上游音色本身。
+  const setVoiceVisibility = useCallback(
+    async (
+      voiceId: string,
+      visibility: 'public' | 'private'
+    ): Promise<boolean> => {
+      try {
+        await updateUserVoiceVisibility(
+          config.model,
+          group,
+          voiceId,
+          visibility
+        )
+        await loadCatalog()
+        toast.success(
+          visibility === 'private'
+            ? t('Voice is now private')
+            : t('Voice is now public')
+        )
+        return true
+      } catch (error) {
+        toast.error(await describeSpeechError(error))
+        return false
+      }
+    },
+    [config.model, group, loadCatalog, t]
   )
 
   // Auto-read newly completed assistant replies in chat mode.
@@ -857,6 +894,7 @@ export function usePlaygroundVoice({
     stopAudio,
     removeVoice,
     cloneVoice,
+    setVoiceVisibility,
     reloadCatalog: loadCatalog,
   }
 }

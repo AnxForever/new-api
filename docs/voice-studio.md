@@ -65,6 +65,28 @@ Claude → 克劳德
 停止分享。token 只暴露音频，不暴露文本和其他记录。停止分享后，已经打开的页面
 仍可能播放浏览器缓存中的副本（`Cache-Control: private, max-age=3600`）。
 
+## 克隆音色的可见性
+
+克隆音色提交时可以选**公开**或**私有**：
+
+- 公开：全站用户都能在「克隆音色」分组里看到并使用（沿用旧行为）。
+- 私有：只出现在创建者（和管理员）的列表里；其他用户即使拿到 Voice ID，
+  调用 `/v1/audio/speech` 也会被拒绝（403）。
+
+可见性保存在 `user_voices.visibility`，只影响本站目录与调用权限，不改变上游
+音色本身。所有者可以在「自定义音色」卡片上随时切换；创建者/管理员可以删除。
+升级前的历史音色默认按公开处理。
+
+管理接口：
+
+| 接口 | 鉴权 | 作用 |
+|---|---|---|
+| `POST /api/user/voices/clone?visibility=private` | 用户 | 克隆并设置可见性 |
+| `POST /api/user/voices/:id/visibility` | 所有者/管理员 | 切换公开与私有 |
+
+用户如何通过 API 调用克隆音色（Voice ID、请求示例、计费与错误码）见
+[voice-cloning-api.md](voice-cloning-api.md)。
+
 ## 相关代码
 
 

@@ -142,15 +142,30 @@ export async function getUserVoiceLibrary(
 export async function cloneUserVoice(
   model: string,
   group: string,
-  form: FormData
+  form: FormData,
+  visibility: 'public' | 'private'
 ): Promise<{ id: string }> {
   const res = await api.post(API_ENDPOINTS.USER_VOICE_CLONE, form, {
-    params: { model, group },
+    params: { model, group, visibility },
     timeout: 120_000,
   })
   // 上游有的实现返回 id，有的返回 voice_id；统一成一个字段给调用方。
   const data = (res.data?.data ?? {}) as { id?: string; voice_id?: string }
   return { id: data.id || data.voice_id || '' }
+}
+
+/** Toggle a cloned voice between public and private. */
+export async function updateUserVoiceVisibility(
+  model: string,
+  group: string,
+  voiceId: string,
+  visibility: 'public' | 'private'
+): Promise<void> {
+  await api.post(
+    `${API_ENDPOINTS.USER_VOICES}/${encodeURIComponent(voiceId)}/visibility`,
+    { visibility },
+    { params: { model, group } }
+  )
 }
 
 export async function deleteUserVoice(
