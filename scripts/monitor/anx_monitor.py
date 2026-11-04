@@ -41,6 +41,10 @@ DEFAULTS = {
 # 上游稍慢就会被误报成「适配器不可达」。
 HEALTH_TIMEOUT_SECONDS = 25.0
 
+# 适配器把 deep 检查的结果缓存 30 秒，失败结果同样缓存。重试必须跨过这个窗口，
+# 否则第二次读到的还是同一次失败。45 秒既盖住 30 秒缓存，也留出上游探测本身的耗时。
+ADAPTER_RETRY_SECONDS = 45.0
+
 
 def env_file(path: Path) -> dict[str, str]:
     out: dict[str, str] = {}
@@ -88,13 +92,44 @@ def service_active(name: str) -> bool:
     return result.stdout.strip() == "active"
 
 
-def http_ok(url: str, timeout: float = 5.0) -> tuple[bool, str]:
+def probe(url: str, timeout: float) -> tuple[bool, int, str]:
+    """Return (ok, status, detail); status is 0 when no HTTP response arrived."""
     try:
         with urllib.request.urlopen(url, timeout=timeout) as response:
             body = response.read(4096)
-        return response.status == 200, body.decode("utf-8", "replace")[:200]
+        return response.status == 200, response.status, body.decode("utf-8", "replace")[:200]
+    except urllib.error.HTTPError as exc:
+        # 503 的响应体里带着 upstream_ok / upstream_detail，比 "HTTP Error 503" 有用。
+        try:
+            body = exc.read(2048).decode("utf-8", "replace")
+        except OSError:
+            body = ""
+        return False, exc.code, (body or f"HTTP {exc.code}")[:200]
     except (urllib.error.URLError, OSError, ValueError) as exc:
-        return False, str(exc)[:200]
+        return False, 0, str(exc)[:200]
+
+
+def http_ok(url: str, timeout: float = 5.0) -> tuple[bool, str]:
+    ok, _, detail = probe(url, timeout)
+    return ok, detail
+
+
+def deep_probe(url: str) -> tuple[bool, int, str]:
+    """Probe the adapter's deep health once, retrying once before alerting."""
+    ok, status, detail = probe(url, HEALTH_TIMEOUT_SECONDS)
+    if ok:
+        return ok, status, detail
+    log(
+        f"deep check failed ({status or 'no response'}): {detail}; "
+        f"retrying once in {ADAPTER_RETRY_SECONDS:.0f}s"
+    )
+    time.sleep(ADAPTER_RETRY_SECONDS)
+    ok, status, detail = probe(url, HEALTH_TIMEOUT_SECONDS)
+    if ok:
+        log("deep check retry ok")
+    else:
+        log(f"deep check retry failed ({status or 'no response'}): {detail}")
+    return ok, status, detail
 
 
 def collect(con: sqlite3.Connection) -> dict:
@@ -149,8 +184,8 @@ def collect(con: sqlite3.Connection) -> dict:
         name: service_active(name)
         for name in ("new-api", "vibi-tts", "vibi-eleven", "nginx")
     }
-    adapter_ok, adapter_detail = http_ok(
-        "http://127.0.0.1:8090/healthz?deep=1", timeout=HEALTH_TIMEOUT_SECONDS
+    adapter_ok, adapter_status, adapter_detail = deep_probe(
+        "http://127.0.0.1:8090/healthz?deep=1"
     )
     facade_ok, facade_detail = http_ok("http://127.0.0.1:8091/healthz")
     upstream_ok = False
@@ -203,6 +238,7 @@ def collect(con: sqlite3.Connection) -> dict:
         "disk_percent": disk_percent,
         "services": services,
         "adapter_ok": adapter_ok,
+        "adapter_status": adapter_status,
         "upstream_ok": upstream_ok,
         "adapter_detail": adapter_detail,
         "facade_ok": facade_ok,
@@ -224,7 +260,21 @@ def evaluate(metrics: dict, thresholds: dict) -> list[dict]:
                 "body": "以下 systemd 服务未运行: " + ", ".join(down),
             }
         )
-    if metrics["adapter_ok"] and not metrics["upstream_ok"]:
+    # 适配器返回了 HTTP 状态码，说明进程活着，失败的是它到上游的探测；
+    # 连状态码都没有才是真的不可达。
+    if not metrics["adapter_ok"] and metrics["adapter_status"]:
+        alerts.append(
+            {
+                "key": "upstream-down",
+                "cooldown": 600,
+                "subject": "上游语音接口不可用",
+                "body": (
+                    f"适配器健康检查返回 HTTP {metrics['adapter_status']}:\n"
+                    + metrics["adapter_detail"]
+                ),
+            }
+        )
+    elif metrics["adapter_ok"] and not metrics["upstream_ok"]:
         alerts.append(
             {
                 "key": "upstream-down",
