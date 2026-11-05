@@ -1017,6 +1017,7 @@ type OriginTaskRef struct {
 	Action         string
 	Status         string
 	Data           []byte
+	PluginState    json.RawMessage `json:"-"`
 }
 
 type TaskRelayInfo struct {
@@ -1132,6 +1133,9 @@ type TaskInfo struct {
 	TotalTokens      int             `json:"total_tokens,omitempty"`      // 用于按倍率计费
 	UsageFacts       map[string]any  `json:"usage_facts,omitempty"`
 	PluginState      json.RawMessage `json:"plugin_state,omitempty"`
+	// ProjectedData is an opt-in safe task snapshot produced by a plugin
+	// parser. Polling persists it instead of the raw upstream response.
+	ProjectedData json.RawMessage `json:"-"`
 }
 
 func FailTaskInfo(reason string) *TaskInfo {

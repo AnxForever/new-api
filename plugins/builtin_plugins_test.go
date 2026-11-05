@@ -167,6 +167,7 @@ func TestBuiltInTaskPluginResponsesAndUsageContracts(t *testing.T) {
 			}
 			if key == "vibi" {
 				assert.Empty(t, plugin.Meta.Protocols, "Vibi uses owner-bound native task routes")
+				assert.Equal(t, []string{"vendor"}, plugin.Meta.Upstreams, "Vibi relies on its private adapter, not New API-to-New API relaying")
 				for _, hook := range []string{"extractUsage", "extractUsageOnSubmit", "extractUsageOnComplete"} {
 					assert.True(t, plugin.Engine.HasExport(hook), hook)
 				}
@@ -287,15 +288,6 @@ func TestBuiltInVibiNativeTaskAndBillingContract(t *testing.T) {
 	assert.NotContains(t, ttsRequest["headers"].(map[string]any), "Authorization")
 	assert.NotContains(t, ttsRequest["body"].(map[string]any), "model", "plugin billing identity is not a Vibi provider model")
 	assert.NotContains(t, ttsRequest["body"].(map[string]any), "estimated_credits")
-	gatewayRequest, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", map[string]any{
-		"baseUrl": "http://127.0.0.1:8090", "upstream": map[string]any{"kind": "new_api"},
-		"authHeader": "Bearer gateway-token", "action": "tts", "requestBody": requestBody,
-	})
-	require.NoError(t, err)
-	gatewaySubmit := gatewayRequest.(map[string]any)
-	assert.Equal(t, "http://127.0.0.1:8090/vibi/v1/voice-jobs/tts", gatewaySubmit["url"])
-	assert.Equal(t, "Bearer gateway-token", gatewaySubmit["headers"].(map[string]any)["Authorization"])
-
 	multilineTTS := "第一行\r\n第二行\t结束"
 	multilineTTSValue, err := plugin.Engine.CallPath(t.Context(), "native", []string{"decodeTTS"}, map[string]any{
 		"body": map[string]any{"kind": "json", "value": map[string]any{
@@ -372,20 +364,23 @@ func TestBuiltInVibiNativeTaskAndBillingContract(t *testing.T) {
 
 	sttContext := map[string]any{
 		"requestHeaders": map[string]any{
-			"X-NewApi-Vibi-Media-Verified": "1",
-			"X-NewApi-Vibi-File-Bytes": "1024",
-			"X-NewApi-Vibi-Duration-Seconds": "10",
+			"X-NewApi-Vibi-Media-Verified":         "1",
+			"X-NewApi-Vibi-File-Bytes":             "1024",
+			"X-NewApi-Vibi-Duration-Seconds":       "10",
 			"X-NewApi-Vibi-Stt-Credits-Per-Second": "1",
 		},
-		"body": map[string]any{"kind": "multipart", "fields": map[string]any{
-			"model": []string{"vibi-stt"}, "language_code": []string{"en"},
-			"diarize": []string{"true"}, "timestamps_granularity": []string{"word"},
-			"additional_formats": []string{"srt", "txt"}, "keyterms": []string{"Vibi", "New API"},
-		}},
-		"files": []map[string]any{{
-			"ref": "request_file:file", "field": "file", "filename": "sample.wav",
-			"mimeType": "audio/wav", "size": int64(1024),
-		}},
+		"body": map[string]any{
+			"kind": "multipart",
+			"fields": map[string]any{
+				"model": []string{"vibi-stt"}, "language_code": []string{"en"},
+				"diarize": []string{"true"}, "timestamps_granularity": []string{"word"},
+				"additional_formats": []string{"srt", "txt"}, "keyterms": []string{"Vibi", "New API"},
+			},
+			"files": []map[string]any{{
+				"ref": "request_file:file", "field": "file", "filename": "sample.wav",
+				"mimeType": "audio/wav", "size": int64(1024),
+			}},
+		},
 	}
 	sttIntentValue, err := plugin.Engine.CallPath(t.Context(), "native", []string{"decodeSTT"}, sttContext)
 	require.NoError(t, err)
@@ -435,40 +430,45 @@ func TestBuiltInVibiNativeTaskAndBillingContract(t *testing.T) {
 	)
 	require.NoError(t, err)
 	sttResult := sttResultValue.(map[string]any)
-	sttData := sttResult["data"].(map[string]any)
-	assert.Equal(t, []any{"srt", "segmented_json"}, sttData["artifact_formats"])
+	sttData := sttResult["taskData"].(map[string]any)
+	assert.Equal(t, []any{"txt", "srt", "segmented_json"}, sttData["artifact_formats"])
 	sttArtifactValue, err := plugin.Engine.Call(t.Context(), "listArtifacts", map[string]any{
 		"action": "stt", "status": "SUCCESS", "data": sttData,
 	})
 	require.NoError(t, err)
 	sttArtifacts := sttArtifactValue.([]any)
-	require.Len(t, sttArtifacts, 2)
-	assert.Equal(t, "segmented_json", sttArtifacts[1].(map[string]any)["key"])
-	assert.Equal(t, "application/json", sttArtifacts[1].(map[string]any)["mimeType"])
+	require.Len(t, sttArtifacts, 3)
+	assert.Equal(t, "txt", sttArtifacts[0].(map[string]any)["key"])
+	assert.Equal(t, "srt", sttArtifacts[1].(map[string]any)["key"])
+	assert.Equal(t, "segmented_json", sttArtifacts[2].(map[string]any)["key"])
+	assert.Equal(t, "application/json", sttArtifacts[2].(map[string]any)["mimeType"])
 
 	changerContext := map[string]any{
 		"requestHeaders": map[string]any{
-			"X-NewApi-Vibi-Media-Verified": "1",
-			"X-NewApi-Vibi-File-Bytes": "1024",
+			"X-NewApi-Vibi-Media-Verified":   "1",
+			"X-NewApi-Vibi-File-Bytes":       "1024",
 			"X-NewApi-Vibi-Duration-Seconds": "3",
 		},
-		"body": map[string]any{"kind": "multipart", "fields": map[string]any{
-			"voice_id": []string{"rv30Fd6w5bnbL0kHzWlr"},
-			"model_id": []string{"eleven_multilingual_sts_v2"},
-		}},
-		"files": []map[string]any{{
-			"ref": "request_file:audio", "field": "audio", "filename": "sample.wav",
-			"mimeType": "audio/wav", "size": int64(1024),
-		}},
+		"body": map[string]any{
+			"kind": "multipart",
+			"fields": map[string]any{
+				"voice_id": []string{"rv30Fd6w5bnbL0kHzWlr"},
+				"model_id": []string{"eleven_multilingual_sts_v2"},
+			},
+			"files": []map[string]any{{
+				"ref": "request_file:audio", "field": "audio", "filename": "sample.wav",
+				"mimeType": "audio/wav", "size": int64(1024),
+			}},
+		},
 	}
 	changerIntentValue, err := plugin.Engine.CallPath(t.Context(), "native", []string{"decodeChanger"}, changerContext)
 	require.NoError(t, err)
 	changerIntent := changerIntentValue.(map[string]any)
 	assert.Equal(t, "changer", changerIntent["action"])
 	assert.EqualValues(t, 60, changerIntent["requestBody"].(map[string]any)["estimated_credits"])
-	changerContext["body"] = map[string]any{"kind": "multipart", "fields": map[string]any{
+	changerContext["body"].(map[string]any)["fields"] = map[string]any{
 		"voice_id": []string{"226905123659939"},
-	}}
+	}
 	_, err = plugin.Engine.CallPath(t.Context(), "native", []string{"decodeChanger"}, changerContext)
 	require.ErrorContains(t, err, "ElevenLabs voice IDs only")
 
@@ -493,7 +493,7 @@ func TestBuiltInVibiNativeTaskAndBillingContract(t *testing.T) {
 	require.NoError(t, err)
 	dubbingResult := dubbingResultValue.(map[string]any)
 	assert.Equal(t, "IN_PROGRESS", dubbingResult["status"])
-	dubbingData := dubbingResult["data"].(map[string]any)
+	dubbingData := dubbingResult["taskData"].(map[string]any)
 	assert.Equal(t, "outcome_unknown", dubbingData["billing_status"])
 	assert.NotContains(t, dubbingData, "id")
 	assert.NotContains(t, dubbingData, "source_audio_url")
@@ -512,7 +512,7 @@ func TestBuiltInVibiNativeTaskAndBillingContract(t *testing.T) {
 	contentValue, err := plugin.Engine.Call(t.Context(), "buildContentRequest", map[string]any{
 		"action": "dubbing", "baseUrl": "http://127.0.0.1:8090", "artifactKey": "audio",
 		"upstreamTaskId": "supplier-task-12345678",
-		"state": map[string]any{"dubbing_adapter_job_id": "adapter-job-12345678"},
+		"state":          map[string]any{"dubbing_adapter_job_id": "adapter-job-12345678"},
 	})
 	require.NoError(t, err)
 	contentRequest := contentValue.(map[string]any)

@@ -92,16 +92,17 @@ type submitResponse struct {
 	State     any         `json:"state"`
 }
 type taskResult struct {
-	Code             int     `json:"code"`
-	TaskID           string  `json:"taskId"`
-	Status           string  `json:"status"`
-	Progress         string  `json:"progress"`
-	Reason           string  `json:"reason"`
-	URL              string  `json:"url"`
-	RemoteURL        string  `json:"remoteUrl"`
-	CompletionTokens float64 `json:"completionTokens"`
-	TotalTokens      float64 `json:"totalTokens"`
-	State            any     `json:"state"`
+	Code             int             `json:"code"`
+	TaskID           string          `json:"taskId"`
+	Status           string          `json:"status"`
+	Progress         string          `json:"progress"`
+	Reason           string          `json:"reason"`
+	URL              string          `json:"url"`
+	RemoteURL        string          `json:"remoteUrl"`
+	CompletionTokens float64         `json:"completionTokens"`
+	TotalTokens      float64         `json:"totalTokens"`
+	TaskData         json.RawMessage `json:"taskData"`
+	State            any             `json:"state"`
 }
 
 var taskArtifactKeyPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._~-]{0,127}$`)
@@ -1117,6 +1118,16 @@ func (a *TaskAdaptor) ParseTaskResult(task *model.Task, resp *http.Response, bod
 		CompletionTokens: positiveInt(parsed.CompletionTokens),
 		TotalTokens:      positiveInt(parsed.TotalTokens),
 	}
+	if parsed.TaskData != nil {
+		if len(parsed.TaskData) > maxTaskPluginPersistedJSONBytes {
+			return nil, fmt.Errorf("plugin projected task data exceeds size limit")
+		}
+		var projected any
+		if err := common.Unmarshal(parsed.TaskData, &projected); err != nil {
+			return nil, fmt.Errorf("plugin projected task data is invalid JSON")
+		}
+		result.ProjectedData = append(json.RawMessage(nil), parsed.TaskData...)
+	}
 	if pluginState, present := encodeReturnedPluginState(value); present {
 		if len(pluginState) > maxTaskPluginPersistedJSONBytes {
 			logger.LogWarn(context.Background(), common.LogText("task plugin %s rejected oversized poll state (%d bytes)", a.plugin.Meta.Key, len(pluginState)))
@@ -1809,12 +1820,19 @@ func (a *TaskAdaptor) submitContext(c *gin.Context, info *relaycommon.RelayInfo)
 					data = nil
 				}
 			}
+			var state any
+			if len(ref.PluginState) > 0 {
+				if err := common.Unmarshal(ref.PluginState, &state); err != nil {
+					state = nil
+				}
+			}
 			originTasks = append(originTasks, map[string]any{
 				"taskId":         ref.TaskID,
 				"upstreamTaskId": ref.UpstreamTaskID,
 				"action":         ref.Action,
 				"status":         ref.Status,
 				"data":           data,
+				"state":          state,
 			})
 		}
 		ctx["originTasks"] = originTasks

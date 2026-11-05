@@ -11,6 +11,8 @@ const MAX_CHANGER_BYTES = 50 * 1024 * 1024;
 const MAX_CHANGER_SECONDS = 5 * 60;
 const MAX_STT_SECONDS = 24 * 60 * 60;
 const MAX_DUBBING_SECONDS = 9000;
+const MAX_STT_PREVIEW_CHARS = 16000;
+const MAX_STT_PREVIEW_WORDS = 400;
 const STT_BUDGET_RATE_HEADER = "X-NewApi-Vibi-Stt-Credits-Per-Second";
 const MEDIA_DURATION_HEADER = "X-NewApi-Vibi-Duration-Seconds";
 const MEDIA_BYTES_HEADER = "X-NewApi-Vibi-File-Bytes";
@@ -118,7 +120,7 @@ export const meta = {
   baseUrl: "http://127.0.0.1:8090",
   models: MODELS,
   fetchMode: "per_task",
-  upstreams: ["vendor", "new_api"],
+  upstreams: ["vendor"],
   auth: "none",
   usageSchema: CREDIT_SCHEMA,
   usageProfiles: MODELS.map(function (model) {
@@ -387,7 +389,12 @@ function verifiedMedia(ctx, fileField, maximumBytes, maximumSeconds) {
   if (!Number.isFinite(seconds) || seconds <= 0 || seconds > maximumSeconds) {
     throw new Error("verified media duration is invalid or exceeds this site's limit");
   }
-  const files = Array.isArray(ctx.files) ? ctx.files : [];
+  const body = plainObject(ctx.body) || {};
+  const files = Array.isArray(body.files)
+    ? body.files
+    : Array.isArray(ctx.files)
+      ? ctx.files
+      : [];
   if (files.length !== 1 || files[0].field !== fileField || Number(files[0].size) !== bytes || !files[0].ref) {
     throw new Error("upload does not match the server-verified file metadata");
   }
@@ -645,6 +652,7 @@ function resolveRetry(ctx) {
   if (!rule || origins.length !== 1) throw new Error("retry requires one task owned by this Vibi account");
   const origin = origins[0];
   const data = plainObject(origin.data) || {};
+  const state = plainObject(origin.state) || {};
   const estimate = boundedCredits(data.estimated_credits);
   if (!validTaskId(origin.upstreamTaskId) || origin.action !== action || data.kind !== action) {
     throw new Error("retry task does not match this Vibi operation");
@@ -656,7 +664,14 @@ function resolveRetry(ctx) {
     throw new Error("this task's upstream billing outcome is unresolved and cannot be retried safely");
   }
   if (estimate === null || estimate < 1) throw new Error("the original task's safe credit budget is unavailable");
-  return { rule: rule, origin: origin, data: data, estimate: estimate };
+  const voiceRefs = Array.isArray(state.voice_refs)
+    ? state.voice_refs.filter((item) => plainObject(item) && typeof item.voice_id === "string" && item.voice_id)
+      .map((item) => ({ voice_id: item.voice_id }))
+    : [];
+  if (action !== "stt" && voiceRefs.length === 0) {
+    throw new Error("the original task's private voice authorization is unavailable; submit a new task");
+  }
+  return { rule: rule, origin: origin, data: data, state: state, voiceRefs: voiceRefs, estimate: estimate };
 }
 
 function decodeTTSRetry(ctx) { return requestRetry(ctx, "vibi-tts-async", "tts"); }
@@ -667,14 +682,7 @@ function decodeDubbingRetry(ctx) { return requestRetry(ctx, "vibi-dubbing", "dub
 function taskBaseUrl(ctx) {
   const base = String(ctx.baseUrl || "").replace(/\/+$/, "");
   if (!base) throw new Error("Vibi adapter URL is unavailable");
-  return base + (ctx.upstream && ctx.upstream.kind === "new_api" ? "/vibi" : "");
-}
-
-function gatewayHeaders(ctx) {
-  if (ctx.upstream && ctx.upstream.kind === "new_api" && typeof ctx.authHeader === "string" && ctx.authHeader) {
-    return { Authorization: ctx.authHeader };
-  }
-  return {};
+  return base;
 }
 
 function safeRetryRequest(ctx, base) {
@@ -682,7 +690,7 @@ function safeRetryRequest(ctx, base) {
   return {
     url: base + retry.rule.path.replace("{id}", encodeURIComponent(retry.origin.upstreamTaskId)),
     method: "POST",
-    headers: Object.assign({ Accept: "application/json" }, gatewayHeaders(ctx)),
+    headers: { Accept: "application/json" },
   };
 }
 
@@ -698,7 +706,7 @@ function appendMultipartPart(parts, name, value) {
 export function buildSubmitRequest(ctx) {
   const body = plainObject(ctx.requestBody) || {};
   const base = taskBaseUrl(ctx);
-  const headers = Object.assign({ Accept: "application/json" }, gatewayHeaders(ctx));
+  const headers = { Accept: "application/json" };
   if (body.operation === "retry") return safeRetryRequest(ctx, base);
 
   const paths = {
@@ -753,7 +761,7 @@ export function buildQueryRequest(ctx) {
   return {
     url: taskBaseUrl(ctx) + paths[ctx.action],
     method: "GET",
-    headers: Object.assign({ Accept: "application/json" }, gatewayHeaders(ctx)),
+    headers: { Accept: "application/json" },
   };
 }
 
@@ -796,6 +804,7 @@ function formatNames(data) {
   const result = resultOf(data);
   const formats = Array.isArray(result.additional_formats) ? result.additional_formats : [];
   const found = [];
+  if (typeof result.text === "string" && result.text.length > 0) found.push("txt");
   for (const item of formats) {
     if (!plainObject(item)) continue;
     const requested = String(item.requested_format || "").toLowerCase();
@@ -818,16 +827,46 @@ function hasOutputUrl(data, name) {
 
 function cleanWords(result) {
   if (!Array.isArray(result.words)) return undefined;
-  return result.words.slice(0, 20000).map((word) => {
-    if (!plainObject(word)) return null;
-    const clean = {};
-    for (const key of ["text", "start", "end", "type", "speaker_id", "logprob"]) {
-      const value = word[key];
-      if (typeof value === "string" && value.length <= 256) clean[key] = value;
-      else if (typeof value === "number" && Number.isFinite(value)) clean[key] = value;
+  const words = [];
+  let truncated = result.words.length > MAX_STT_PREVIEW_WORDS;
+  for (const word of result.words) {
+    if (!plainObject(word)) continue;
+    if (words.length >= MAX_STT_PREVIEW_WORDS) {
+      truncated = true;
+      break;
     }
-    return clean;
-  }).filter(Boolean);
+    const clean = {};
+    for (const key of ["start", "end", "logprob"]) {
+      const value = word[key];
+      if (typeof value === "number" && Number.isFinite(value)) clean[key] = value;
+    }
+    if (typeof word.text === "string") {
+      const characters = Array.from(word.text);
+      clean.text = characters.slice(0, 128).join("");
+      if (characters.length > 128) truncated = true;
+    }
+    for (const key of ["type", "speaker_id"]) {
+      const value = word[key];
+      if (typeof value === "string" && value.length <= 64) clean[key] = value;
+    }
+    words.push(clean);
+  }
+  return { words: words, truncated: truncated };
+}
+
+function sttTextPreview(value) {
+  if (typeof value !== "string" || value.length === 0) return undefined;
+  let characterCount = 0;
+  const previewCharacters = [];
+  for (const character of value) {
+    if (characterCount < MAX_STT_PREVIEW_CHARS) previewCharacters.push(character);
+    characterCount++;
+  }
+  return {
+    text: previewCharacters.join(""),
+    characters: characterCount,
+    truncated: characterCount > MAX_STT_PREVIEW_CHARS,
+  };
 }
 
 function safeTaskView(rawInput, kind, context) {
@@ -855,16 +894,25 @@ function safeTaskView(rawInput, kind, context) {
   const language = raw.language_code || result.language_code || request.language_code || previous.language_code;
   if (typeof language === "string" && language.length <= 64) data.language_code = language;
   const textValue = kind === "stt" ? result.text || raw.text : raw.text || request.text || previous.text;
-  if (textPresent(textValue)) data.text = textValue;
+  if (kind === "stt") {
+    const preview = sttTextPreview(textValue || previous.text);
+    if (preview) {
+      data.text = preview.text;
+      data.text_truncated = preview.truncated || previous.text_truncated === true;
+      data.transcript_characters = preview.characters;
+    }
+  } else if (textPresent(textValue)) {
+    data.text = textValue;
+  }
   if (kind === "stt") {
     const words = cleanWords(result);
     if (words) {
       data.result = {
-        ...(textPresent(result.text) ? { text: result.text } : {}),
         ...(typeof result.language_code === "string" ? { language_code: result.language_code } : {}),
         ...(typeof result.language_probability === "number" && Number.isFinite(result.language_probability) ? { language_probability: result.language_probability } : {}),
-        words: words,
+        words: words.words,
       };
+      if (words.truncated) data.result.words_truncated = true;
     }
     const formats = formatNames(raw);
     if (formats.length) {
@@ -902,7 +950,7 @@ function safeTaskView(rawInput, kind, context) {
   if (data.audio_present !== true && previous.audio_present === true) data.audio_present = true;
   if (data.srt_present !== true && previous.srt_present === true) data.srt_present = true;
   if (!data.artifact_formats && Array.isArray(previous.artifact_formats)) data.artifact_formats = previous.artifact_formats;
-  if (!data.text && typeof previous.text === "string") data.text = previous.text;
+  if (kind !== "stt" && !data.text && typeof previous.text === "string") data.text = previous.text;
   if (data.billing_status === undefined && previous.billing_status === "outcome_unknown") {
     data.billing_status = "outcome_unknown";
   }
@@ -910,6 +958,27 @@ function safeTaskView(rawInput, kind, context) {
   if (typeof error === "string" && error) data.error = safeError(error);
   else if (typeof previous.error === "string" && upstreamStatus(raw) === "pending") data.error = previous.error;
   return data;
+}
+
+function privateVoiceRefs(kind, request) {
+  const source = [];
+  if (kind === "dialogue") {
+    const speakers = plainObject(request.speakers) || {};
+    for (const name of Object.keys(speakers)) {
+      const speaker = plainObject(speakers[name]) || {};
+      if (typeof speaker.voice_id === "string" && speaker.voice_id) source.push(speaker.voice_id);
+    }
+  } else if (["tts", "changer", "dubbing"].includes(kind) && typeof request.voice_id === "string" && request.voice_id) {
+    source.push(request.voice_id);
+  }
+  const seen = new Set();
+  return source
+    .filter((voiceId) => {
+      if (seen.has(voiceId)) return false;
+      seen.add(voiceId);
+      return true;
+    })
+    .map((voiceId) => ({ voice_id: voiceId }));
 }
 
 function originForRetry(ctx) {
@@ -949,6 +1018,8 @@ export function parseSubmitResponse(ctx, response) {
     kind: kind,
     estimated_credits: estimate,
   };
+  const refs = origin ? origin.voiceRefs : privateVoiceRefs(kind, request);
+  if (refs.length) state.voice_refs = refs;
   if (kind === "dubbing") state.dubbing_adapter_job_id = String(id);
   const actual = Object.prototype.hasOwnProperty.call(raw, "credits_deducted") ? boundedCredits(raw.credits_deducted) : null;
   if (actual !== null) state.submit_credits = actual;
@@ -965,7 +1036,7 @@ export function parseTaskResult(ctx, responseBody) {
   const status = taskStatus(raw);
   const data = safeTaskView(raw, String(ctx.action || ""), ctx);
   const progress = progressLabel(raw.progress);
-  const output = { status: status, data: data };
+  const output = { status: status, taskData: data };
   if (progress !== undefined) output.progress = progress;
   if (status === "FAILURE") output.reason = safeError(raw.detail_error || raw.error || "Vibi task failed");
   const state = Object.assign({}, plainObject(ctx.state) || {}, { kind: String(ctx.action || "") });
@@ -1067,7 +1138,7 @@ export function buildContentRequest(ctx) {
   return {
     url: taskBaseUrl(ctx) + path,
     method: ctx.clientRequest && ctx.clientRequest.method === "HEAD" ? "HEAD" : "GET",
-    headers: gatewayHeaders(ctx),
+    headers: {},
   };
 }
 
@@ -1091,12 +1162,14 @@ export const native = {
   },
   renderQuery: function (ctx, task) {
     const requestedKind = String((ctx.params || {}).kind || "");
-    if (requestedKind && requestedKind !== String(task.action || "")) throw new Error("task kind does not match this Vibi task");
+    const data = plainObject(task.data) || {};
+    const actualKind = String(task.action || data.kind || "");
+    if (requestedKind && requestedKind !== actualKind) throw new Error("task kind does not match this Vibi task");
     return {
       task_id: task.task_id,
       status: task.status,
       progress: task.progress || "0%",
-      data: task.data || {},
+      data: data,
       artifacts: plainObject(ctx.artifacts) || {},
       error: task.fail_reason || "",
     };

@@ -168,6 +168,7 @@ func ApplyChannelPin(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskError
 				Action:         task.Action,
 				Status:         string(task.Status),
 				Data:           append([]byte(nil), task.Data...),
+				PluginState:    append([]byte(nil), task.PrivateData.PluginState...),
 			})
 		}
 		info.OriginTasks = refs

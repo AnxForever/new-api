@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -547,7 +548,13 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 		return recordPollFailure(ctx, adaptor, task, snap.Status, pollClassHookError, resp.StatusCode, err.Error())
 	}
 
-	logger.LogDebug(ctx, "updateVideoSingleTask taskResult: %+v", taskResult)
+	logger.LogDebug(
+		ctx,
+		"updateVideoSingleTask parsed status=%s progress=%s projected_data_bytes=%d",
+		taskResult.Status,
+		taskResult.Progress,
+		len(taskResult.ProjectedData),
+	)
 
 	parsedStatus := model.TaskStatus(taskResult.Status)
 	if parsedStatus == model.TaskStatusUnknown || parsedStatus == "" || !knownPollStatus(parsedStatus) {
@@ -557,7 +564,13 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 		return recordPollFailure(ctx, adaptor, task, snap.Status, pollClassUnrecognized, resp.StatusCode, unrecognizedPollDetail(taskResult.Reason, responseBody))
 	}
 
-	task.Data = redactVideoResponseBody(responseBody)
+	if taskResult.ProjectedData != nil {
+		task.Data = append(json.RawMessage(nil), taskResult.ProjectedData...)
+	} else {
+		// Legacy adaptors keep the raw upstream snapshot. A plugin can opt in
+		// to a bounded, sanitized taskData projection instead.
+		task.Data = redactVideoResponseBody(responseBody)
+	}
 	if len(taskResult.PluginState) > 0 {
 		task.PrivateData.PluginState = taskResult.PluginState
 	}

@@ -1522,6 +1522,55 @@ export function parseTaskResult(ctx, body) { return {status: "SUCCESS", completi
 	assert.Nil(t, result.UsageFacts)
 }
 
+func TestParseTaskResultUsesOptInProjectedTaskData(t *testing.T) {
+	source := strings.Replace(
+		mockPlugin,
+		`export function parseTaskResult(ctx, body) { return {taskId: body.id, status: "SUCCESS", progress: "100%", url: body.url}; }`,
+		`export function parseTaskResult(ctx, body) {
+  return {taskId: body.id, status: "SUCCESS", taskData: {kind: "stt", text: "safe preview"}, state: {private_marker: "kept"}};
+}`,
+		1,
+	)
+	source = strings.Replace(
+		source,
+		`export function extractUsageOnComplete(ctx, result) { return {upstreamUnits: 23}; }`,
+		`export function extractUsageOnComplete() { return null; }`,
+		1,
+	)
+	plugin, err := pluginruntime.NewRegistry().Register(source, pluginruntime.Options{})
+	require.NoError(t, err)
+	adaptor := New(plugin)
+	adaptor.Init(&relaycommon.RelayInfo{
+		ChannelMeta: &relaycommon.ChannelMeta{
+			ChannelBaseUrl: "https://provider.example",
+			ChannelType:    1001,
+			ApiKey:         "synthetic-channel-key",
+		},
+	})
+	task := &model.Task{
+		TaskID:     "task-public",
+		Platform:   "mock-task",
+		Action:     "stt",
+		Properties: model.Properties{OriginModelName: "mock-v1", UpstreamModelName: "mock-v1"},
+	}
+	task.PrivateData.UpstreamTaskID = "upstream-private"
+	body := []byte(`{"id":"upstream-private","user_id":"private-upstream-user","credits_deducted":123,"result":{"audio_url":"https://supplier.invalid/private.mp3"}}`)
+	result, err := adaptor.ParseTaskResult(task, &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     make(http.Header),
+	}, body)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	assert.JSONEq(t, `{"kind":"stt","text":"safe preview"}`, string(result.ProjectedData))
+	assert.JSONEq(t, `{"private_marker":"kept"}`, string(result.PluginState))
+	assert.NotContains(t, string(result.ProjectedData), "private-upstream-user")
+	assert.NotContains(t, string(result.ProjectedData), "supplier.invalid")
+	assert.NotContains(t, string(result.ProjectedData), "credits_deducted")
+	encoded, err := common.Marshal(result)
+	require.NoError(t, err)
+	assert.NotContains(t, string(encoded), "safe preview", "projected data is internal to polling, not a TaskInfo public payload")
+}
+
 func TestSubmitContextExposesOriginTasks(t *testing.T) {
 	plugin, err := pluginruntime.NewRegistry().Register(mockPlugin, pluginruntime.Options{})
 	require.NoError(t, err)
@@ -1535,6 +1584,7 @@ func TestSubmitContextExposesOriginTasks(t *testing.T) {
 				Action:         "text_to_video",
 				Status:         "SUCCESS",
 				Data:           []byte(`{"id":"cgt-upstream-1"}`),
+				PluginState:    json.RawMessage(`{"voice_refs":[{"voice_id":"private-voice-1"}]}`),
 			}},
 		},
 	}
@@ -1552,6 +1602,9 @@ func TestSubmitContextExposesOriginTasks(t *testing.T) {
 	assert.Equal(t, "text_to_video", originTasks[0]["action"])
 	assert.Equal(t, "SUCCESS", originTasks[0]["status"])
 	assert.Equal(t, map[string]any{"id": "cgt-upstream-1"}, originTasks[0]["data"])
+	assert.Equal(t, map[string]any{
+		"voice_refs": []any{map[string]any{"voice_id": "private-voice-1"}},
+	}, originTasks[0]["state"], "private origin state must reach the bound plugin retry hook")
 }
 
 func TestSubmitContextOmitsOriginTasksWhenEmpty(t *testing.T) {
@@ -1585,6 +1638,7 @@ func TestSubmitContextOriginTasksNilDataOnInvalidJSON(t *testing.T) {
 				Action:         "text_to_video",
 				Status:         "SUCCESS",
 				Data:           []byte("not-json"),
+				PluginState:    json.RawMessage(`{"voice_refs":[{"voice_id":"private-voice-2"}]}`),
 			}},
 		},
 	}
@@ -1598,6 +1652,9 @@ func TestSubmitContextOriginTasksNilDataOnInvalidJSON(t *testing.T) {
 	require.True(t, ok)
 	require.Len(t, originTasks, 1)
 	assert.Nil(t, originTasks[0]["data"])
+	assert.Equal(t, map[string]any{
+		"voice_refs": []any{map[string]any{"voice_id": "private-voice-2"}},
+	}, originTasks[0]["state"])
 }
 
 func TestSubmitContextExposesClientHeadersWithoutCredentials(t *testing.T) {
