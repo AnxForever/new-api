@@ -38,6 +38,10 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { describeSpeechError, getUserVoiceLibrary } from '../../api'
 import { formatVoiceLabels } from '../../lib/voice/voice-library-labels'
+import {
+  librarySourcesForProvider,
+  type VoiceProvider,
+} from '../../lib/voice/voice-model-options'
 import type { VoiceLibraryItem } from '../../types'
 
 const PAGE_SIZE = 30
@@ -163,6 +167,7 @@ interface VoiceLibraryDialogProps {
   onOpenChange: (open: boolean) => void
   model: string
   group: string
+  provider?: VoiceProvider
   onSelect: (voice: VoiceLibraryItem) => void
 }
 
@@ -175,6 +180,7 @@ export function VoiceLibraryDialog({
   onOpenChange,
   model,
   group,
+  provider = 'elevenlabs',
   onSelect,
 }: VoiceLibraryDialogProps) {
   const { t } = useTranslation()
@@ -182,13 +188,34 @@ export function VoiceLibraryDialog({
   const sessionId = useAuthStore(
     (state) => state.auth.session?.sid ?? 'anonymous'
   )
-  const [source, setSource] = useState<LibrarySource>('default')
+  const availableSources = useMemo(
+    () => librarySourcesForProvider(provider),
+    [provider]
+  )
+  const defaultSource = availableSources[0] ?? 'default'
+  const [source, setSource] = useState<LibrarySource>(() => defaultSource)
   const [search, setSearch] = useState('')
   const [query, setQuery] = useState('')
   const [gender, setGender] = useState<string>(ANY)
   const [language, setLanguage] = useState<string>(ANY)
   const [error, setError] = useState('')
   const { playback, play, stop: stopPreview } = useAudioPlayback()
+
+  const sourceLabels: Record<LibrarySource, string> = {
+    default: 'ElevenLabs premade',
+    shared: 'Community library',
+    minimax: 'MiniMax system voices',
+    capcut: 'CapCut voices',
+  }
+
+  useEffect(() => {
+    if (availableSources.includes(source)) return
+    setSource(defaultSource)
+    setSearch('')
+    setQuery('')
+    setGender(ANY)
+    setLanguage(ANY)
+  }, [availableSources, defaultSource, source])
 
   useEffect(() => {
     const timer = window.setTimeout(() => setQuery(search.trim()), DEBOUNCE_MS)
@@ -243,7 +270,7 @@ export function VoiceLibraryDialog({
     initialPageParam: 0,
     getNextPageParam: (lastPage) =>
       lastPage.has_more ? lastPage.page + 1 : undefined,
-    enabled: open && Boolean(model),
+    enabled: open && Boolean(model) && availableSources.includes(source),
     staleTime: LIBRARY_STALE_MS,
     gcTime: LIBRARY_GC_MS,
     retry: false,
@@ -255,7 +282,13 @@ export function VoiceLibraryDialog({
   // the premade catalog as soon as the studio knows which model it serves and
   // start the shared first page in the background while the user browses.
   useEffect(() => {
-    if (!model || sessionId === 'anonymous') return
+    if (
+      !model ||
+      sessionId === 'anonymous' ||
+      !availableSources.includes('default')
+    ) {
+      return
+    }
     const params: LibraryQueryParams = {
       sessionId,
       model,
@@ -271,10 +304,17 @@ export function VoiceLibraryDialog({
       staleTime: LIBRARY_STALE_MS,
       gcTime: LIBRARY_GC_MS,
     })
-  }, [group, model, queryClient, sessionId])
+  }, [availableSources, group, model, queryClient, sessionId])
 
   useEffect(() => {
-    if (!open || !model || sessionId === 'anonymous') return
+    if (
+      !open ||
+      !model ||
+      sessionId === 'anonymous' ||
+      !availableSources.includes('shared')
+    ) {
+      return
+    }
     const params: LibraryQueryParams = {
       sessionId,
       model,
@@ -290,12 +330,19 @@ export function VoiceLibraryDialog({
       staleTime: LIBRARY_STALE_MS,
       gcTime: LIBRARY_GC_MS,
     })
-  }, [group, model, open, queryClient, sessionId])
+  }, [availableSources, group, model, open, queryClient, sessionId])
 
   // MiniMax system voices are the fast native catalog behind the same
   // provider as cloned voices; warm its first page when the dialog opens.
   useEffect(() => {
-    if (!open || !model || sessionId === 'anonymous') return
+    if (
+      !open ||
+      !model ||
+      sessionId === 'anonymous' ||
+      !availableSources.includes('minimax')
+    ) {
+      return
+    }
     const params: LibraryQueryParams = {
       sessionId,
       model,
@@ -311,11 +358,18 @@ export function VoiceLibraryDialog({
       staleTime: LIBRARY_STALE_MS,
       gcTime: LIBRARY_GC_MS,
     })
-  }, [group, model, open, queryClient, sessionId])
+  }, [availableSources, group, model, open, queryClient, sessionId])
 
   // CapCut voices are an upstream library like the other two; warm it too.
   useEffect(() => {
-    if (!open || !model || sessionId === 'anonymous') return
+    if (
+      !open ||
+      !model ||
+      sessionId === 'anonymous' ||
+      !availableSources.includes('capcut')
+    ) {
+      return
+    }
     const params: LibraryQueryParams = {
       sessionId,
       model,
@@ -331,7 +385,7 @@ export function VoiceLibraryDialog({
       staleTime: LIBRARY_STALE_MS,
       gcTime: LIBRARY_GC_MS,
     })
-  }, [group, model, open, queryClient, sessionId])
+  }, [availableSources, group, model, open, queryClient, sessionId])
   const voices = useMemo(() => {
     const items = library.data?.pages.flatMap((page) => page.voices) ?? []
     const unique = [
@@ -438,31 +492,30 @@ export function VoiceLibraryDialog({
       }
     >
       <div className='flex flex-wrap items-center gap-2'>
-        <div className='bg-muted/40 flex rounded-lg border p-0.5'>
-          {(
-            [
-              ['default', t('ElevenLabs premade')],
-              ['shared', t('Community library')],
-              ['minimax', t('MiniMax system voices')],
-              ['capcut', t('CapCut voices')],
-            ] as const
-          ).map(([value, label]) => (
-            <button
-              aria-pressed={source === value}
-              className={cn(
-                'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
-                source === value
-                  ? 'bg-background text-foreground shadow-sm'
-                  : 'text-muted-foreground hover:text-foreground'
-              )}
-              key={value}
-              type='button'
-              onClick={() => changeSource(value)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        {availableSources.length > 1 ? (
+          <div className='bg-muted/40 flex rounded-lg border p-0.5'>
+            {availableSources.map((value) => (
+              <button
+                aria-pressed={source === value}
+                className={cn(
+                  'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                  source === value
+                    ? 'bg-background text-foreground shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground'
+                )}
+                key={value}
+                type='button'
+                onClick={() => changeSource(value)}
+              >
+                {t(sourceLabels[value])}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <span className='text-muted-foreground px-2 py-1 text-xs'>
+            {t(sourceLabels[source])}
+          </span>
+        )}
         <div className='relative min-w-48 flex-1'>
           <Search className='text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2' />
           <Input

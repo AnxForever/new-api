@@ -181,21 +181,6 @@ export async function deleteUserVoice(
   )
 }
 
-/**
- * The adapters drop unknown body fields, so provider and language ride inside
- * the `voice` value as a URL-safe base64 JSON blob (the `~s~` separator is the
- * adapter's convention).
- */
-function encodeVoiceBlob(payload: Record<string, unknown>): string {
-  const bytes = new TextEncoder().encode(JSON.stringify(payload))
-  let binary = ''
-  for (const byte of bytes) binary += String.fromCharCode(byte)
-  return btoa(binary)
-    .replaceAll('+', '-')
-    .replaceAll('/', '_')
-    .replace(/=+$/, '')
-}
-
 /** Generate speech through the dashboard session. Returns the audio blob. */
 export async function synthesizeSpeech(
   model: string,
@@ -206,18 +191,14 @@ export async function synthesizeSpeech(
   provider?: string,
   signal?: AbortSignal
 ): Promise<Blob> {
-  const blob: Record<string, unknown> = {}
-  if (language) blob.language = language
-  if (provider) blob.provider = provider
   const payload: Record<string, unknown> = {
     model,
     input,
-    voice: Object.keys(blob).length
-      ? `${voice}~s~${encodeVoiceBlob(blob)}`
-      : voice,
+    voice,
     response_format: 'mp3',
   }
-  if (language) payload.language_code = language
+  if (language) payload.language = language
+  if (provider) payload.metadata = { provider }
   if (settings) {
     const voiceSettings: Record<string, number | boolean> = {}
     if (settings.stability !== undefined) {

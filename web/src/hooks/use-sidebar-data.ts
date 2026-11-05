@@ -70,6 +70,12 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             icon: AudioLines,
           },
           {
+            title: t('Voice Tools'),
+            url: '/voice-tools',
+            icon: AudioWaveform,
+            requiredRole: ROLE.USER,
+          },
+          {
             title: t('Chat'),
             icon: MessageSquare,
             type: 'chat-presets',
@@ -160,9 +166,10 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             icon: HeartPulse,
           },
           {
-            title: t('Voice Tools'),
+            title: t('Shared account operations'),
             url: '/voice-tools',
             icon: AudioWaveform,
+            requiredRole: ROLE.ADMIN,
           },
           {
             title: t('Subscriptions'),

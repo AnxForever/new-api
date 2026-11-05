@@ -17,8 +17,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { api } from '@/lib/api'
+import { requireServerSuccess } from '@/lib/server-error-message'
 
-import type { DialogueSpeaker, VoiceModel, VoiceTask } from './types'
+import type {
+  DialogueSpeaker,
+  UserVoiceArtifact,
+  UserVoiceJob,
+  UserVoiceJobKind,
+  VoiceModel,
+  VoiceTask,
+} from './types'
 
 const BASE = '/api/user/voice-tools'
 
@@ -76,6 +84,113 @@ export async function listVoiceLanguages(
 export async function listVoiceModels(): Promise<VoiceModel[]> {
   const res = await api.get(`${BASE}/models`)
   return (res.data?.data ?? []) as VoiceModel[]
+}
+
+export interface UserVoiceCapabilities {
+  models: Array<{
+    id: string
+    upstream_id: string
+    provider: string
+    purpose?: string
+  }>
+  actions: Array<{
+    kind: UserVoiceJobKind
+    model: string
+    available: boolean
+    can_retry: boolean
+    can_delete: boolean
+    reason?: string
+  }>
+  limits?: {
+    upload_bytes?: number
+    changer_bytes?: number
+    changer_seconds?: number
+    media_seconds?: number
+  }
+}
+
+export async function getUserVoiceCapabilities(): Promise<UserVoiceCapabilities> {
+  const res = await api.get('/api/user/voice-models')
+  requireServerSuccess(res.data)
+  const data = res.data?.data as Partial<UserVoiceCapabilities> | undefined
+  return {
+    models: Array.isArray(data?.models) ? data.models : [],
+    actions: Array.isArray(data?.actions) ? data.actions : [],
+    limits: data?.limits,
+  }
+}
+
+export async function listUserVoiceJobs(
+  kind: UserVoiceJobKind | 'all',
+  page: number,
+  pageSize: number
+): Promise<{ tasks: UserVoiceJob[]; has_more: boolean; total: number }> {
+  const res = await api.get('/api/user/voice-jobs/history', {
+    params: {
+      kind: kind === 'all' ? undefined : kind,
+      page,
+      page_size: pageSize,
+    },
+  })
+  requireServerSuccess(res.data)
+  const data = res.data?.data as
+    | { tasks?: UserVoiceJob[]; has_more?: boolean; total?: number }
+    | undefined
+  return {
+    tasks: Array.isArray(data?.tasks) ? data.tasks : [],
+    has_more: data?.has_more === true,
+    total: typeof data?.total === 'number' ? data.total : 0,
+  }
+}
+
+export async function getUserVoiceJob(id: string): Promise<UserVoiceJob> {
+  const res = await api.get(
+    `/api/user/voice-jobs/history/${encodeURIComponent(id)}`
+  )
+  requireServerSuccess(res.data)
+  return res.data?.data as UserVoiceJob
+}
+
+export async function listUserVoiceJobArtifacts(
+  id: string
+): Promise<UserVoiceArtifact[]> {
+  const res = await api.get(`/api/task/${encodeURIComponent(id)}/artifacts`)
+  requireServerSuccess(res.data)
+  const data = res.data?.data as { artifacts?: UserVoiceArtifact[] } | undefined
+  return Array.isArray(data?.artifacts) ? data.artifacts : []
+}
+
+export async function deleteUserVoiceJob(id: string): Promise<void> {
+  const res = await api.delete(`/api/user/voice-jobs/${encodeURIComponent(id)}`)
+  requireServerSuccess(res.data)
+}
+
+export async function retryUserVoiceJob(
+  kind: UserVoiceJobKind,
+  id: string
+): Promise<void> {
+  const res = await api.post(
+    `/pg/vibi/v1/voice-jobs/${kind}/${encodeURIComponent(id)}/retry`,
+    {},
+    { timeout: 300_000 }
+  )
+  requireServerSuccess(res.data)
+}
+
+export async function createUserVoiceJob(
+  kind: UserVoiceJobKind,
+  payload: Record<string, unknown> | FormData
+): Promise<UserVoiceJob> {
+  const res = await api.post(`/pg/vibi/v1/voice-jobs/${kind}`, payload, {
+    timeout: 300_000,
+  })
+  requireServerSuccess(res.data)
+  const job = (res.data?.data ?? res.data) as Partial<UserVoiceJob> | undefined
+  const id = job?.id ?? job?.task_id
+  if (!job || typeof id !== 'string' || !id) {
+    throw new Error('The voice service did not return a task ID.')
+  }
+  return { ...job, id } as UserVoiceJob
 }
 
 export async function createDialogue(payload: {

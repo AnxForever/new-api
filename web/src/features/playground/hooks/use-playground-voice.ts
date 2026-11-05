@@ -47,6 +47,16 @@ import {
   SEGMENT_CHAR_OPTIONS,
 } from '../lib/voice/speech-segments'
 import { filterSpeechText, isSpeechFilter } from '../lib/voice/speech-text'
+import {
+  getVoiceProviderForModel,
+  getVoiceProviderForVoice,
+  getVoiceProviders,
+  getVoiceSpeedRange,
+  preferredVoiceModel,
+  switchVoiceProvider,
+  type VoiceProvider,
+  VOICE_PROVIDERS,
+} from '../lib/voice/voice-model-options'
 import type {
   Message,
   ModelOption,
@@ -56,6 +66,7 @@ import type {
   VoiceGeneration,
   VoiceGenerationRecord,
   VoiceLibraryItem,
+  VoiceOption,
   VoiceSettings,
 } from '../types'
 
@@ -80,6 +91,10 @@ const DEFAULT_VOICE_CONFIG: VoiceConfig = {
   segmentationMode: 'auto',
 }
 
+function parseVoiceProvider(raw: unknown): VoiceProvider | undefined {
+  return VOICE_PROVIDERS.find((provider) => provider === raw)
+}
+
 function clampSetting(
   value: unknown,
   min: number,
@@ -91,9 +106,16 @@ function clampSetting(
   return Math.min(max, Math.max(min, parsed))
 }
 
-function parseVoiceSettings(raw: unknown): VoiceSettings {
+function parseVoiceSettings(
+  raw: unknown,
+  provider?: VoiceProvider
+): VoiceSettings {
   if (!raw || typeof raw !== 'object') return DEFAULT_VOICE_SETTINGS
   const input = raw as Partial<VoiceSettings>
+  const speedRange =
+    provider === 'minimax' || provider === 'capcut'
+      ? { min: 0.5, max: 2 }
+      : { min: 0.7, max: 1.2 }
   return {
     stability: clampSetting(
       input.stability,
@@ -112,7 +134,12 @@ function parseVoiceSettings(raw: unknown): VoiceSettings {
       typeof input.useSpeakerBoost === 'boolean'
         ? input.useSpeakerBoost
         : DEFAULT_VOICE_SETTINGS.useSpeakerBoost,
-    speed: clampSetting(input.speed, 0.7, 1.2, DEFAULT_VOICE_SETTINGS.speed),
+    speed: clampSetting(
+      input.speed,
+      speedRange.min,
+      speedRange.max,
+      DEFAULT_VOICE_SETTINGS.speed
+    ),
     pitch: Math.round(
       clampSetting(input.pitch, -12, 12, DEFAULT_VOICE_SETTINGS.pitch)
     ),
@@ -145,15 +172,30 @@ function loadVoiceConfig(): VoiceConfig {
     const raw = window.localStorage.getItem(STORAGE_KEYS.VOICE)
     if (!raw) return DEFAULT_VOICE_CONFIG
     const parsed = JSON.parse(raw) as Partial<VoiceConfig>
+    const model = typeof parsed.model === 'string' ? parsed.model : ''
+    const voiceId = typeof parsed.voiceId === 'string' ? parsed.voiceId : ''
+    const libraryVoice = parseLibraryVoice(parsed.libraryVoice)
+    const modelProvider = getVoiceProviderForModel(model)
+    const voiceProvider =
+      parseVoiceProvider(parsed.voiceProvider) ??
+      getVoiceProviderForVoice(
+        libraryVoice ?? (voiceId ? { voice_id: voiceId } : undefined),
+        modelProvider
+      )
     return {
-      model: typeof parsed.model === 'string' ? parsed.model : '',
-      voiceId: typeof parsed.voiceId === 'string' ? parsed.voiceId : '',
+      model,
+      provider: modelProvider,
+      voiceId,
+      voiceProvider,
       autoSpeak: parsed.autoSpeak === true,
-      settings: parseVoiceSettings(parsed.settings),
+      settings: parseVoiceSettings(
+        parsed.settings,
+        voiceProvider ?? modelProvider
+      ),
       speechFilter: isSpeechFilter(parsed.speechFilter)
         ? parsed.speechFilter
         : 'all',
-      libraryVoice: parseLibraryVoice(parsed.libraryVoice),
+      libraryVoice,
       pronunciations: normalizePronunciationRules(parsed.pronunciations),
       segmentChars: (SEGMENT_CHAR_OPTIONS as readonly number[]).includes(
         Number(parsed.segmentChars)
@@ -281,29 +323,56 @@ export function usePlaygroundVoice({
     <K extends keyof VoiceConfig>(key: K, value: VoiceConfig[K]) => {
       setConfigState((prev) => {
         const next = { ...prev, [key]: value }
+        if (key === 'model' && typeof value === 'string') {
+          next.provider = getVoiceProviderForModel(value)
+        }
         // Choosing a catalog voice drops a previously picked library voice;
         // keeping it would leave a stale entry in the picker.
         if (key === 'voiceId' && prev.libraryVoice?.voice_id !== value) {
           next.libraryVoice = undefined
         }
+        if (key === 'voiceId' && typeof value === 'string') {
+          let selectedVoice: VoiceOption | VoiceLibraryItem | undefined
+          if (value) {
+            const catalogVoice = catalog.voices.find(
+              (voice) => voice.voice_id === value
+            )
+            let libraryVoice = prev.libraryVoice
+            if (!libraryVoice || libraryVoice.voice_id !== value) {
+              libraryVoice = { voice_id: value, name: value }
+            }
+            selectedVoice = catalogVoice ?? libraryVoice
+          }
+          next.voiceProvider = getVoiceProviderForVoice(
+            selectedVoice,
+            value ? prev.provider : undefined
+          )
+        }
         saveVoiceConfig(next)
         return next
       })
     },
-    []
+    [catalog.voices]
   )
 
-  const selectLibraryVoice = useCallback((voice: VoiceLibraryItem) => {
-    setConfigState((prev) => {
-      const next = {
-        ...prev,
-        voiceId: voice.voice_id,
-        libraryVoice: { ...voice, source: 'library' },
-      }
-      saveVoiceConfig(next)
-      return next
-    })
-  }, [])
+  const selectLibraryVoice = useCallback(
+    (voice: VoiceLibraryItem) => {
+      const voiceProvider =
+        getVoiceProviderForVoice(voice) ??
+        getVoiceProviderForModel(config.model)
+      setConfigState((prev) => {
+        const next = {
+          ...prev,
+          voiceId: voice.voice_id,
+          voiceProvider,
+          libraryVoice: { ...voice, source: 'library' },
+        }
+        saveVoiceConfig(next)
+        return next
+      })
+    },
+    [config.model]
+  )
 
   const updateSettings = useCallback((patch: Partial<VoiceSettings>) => {
     setConfigState((prev) => {
@@ -312,6 +381,18 @@ export function usePlaygroundVoice({
       return next
     })
   }, [])
+
+  const selectProvider = useCallback(
+    (provider: VoiceProvider) => {
+      setConfigState((prev) => {
+        const next = switchVoiceProvider(prev, models, provider)
+        if (next === prev) return prev
+        saveVoiceConfig(next)
+        return next
+      })
+    },
+    [models]
+  )
 
   useEffect(() => {
     if (playback.status === 'error') toast.error(t('Unable to play audio'))
@@ -336,10 +417,19 @@ export function usePlaygroundVoice({
         if (cancelled) return
         setModels(list)
         setConfigState((prev) => {
-          if (prev.model && list.some((item) => item.value === prev.model)) {
-            return prev
+          // Keep a saved model even if it is no longer in this group's live
+          // list. The UI can explain that it is unavailable without silently
+          // switching the user's selection.
+          if (prev.model) return prev
+          const model =
+            list.find((item) => getVoiceProviderForModel(item.value))?.value ??
+            list[0]?.value ??
+            ''
+          const next = {
+            ...prev,
+            model,
+            provider: getVoiceProviderForModel(model),
           }
-          const next = { ...prev, model: list[0]?.value ?? '' }
           saveVoiceConfig(next)
           return next
         })
@@ -387,14 +477,34 @@ export function usePlaygroundVoice({
         if (prev.libraryVoice?.voice_id === prev.voiceId) {
           return prev
         }
+        if (prev.voiceId) {
+          // Model/provider changes never silently replace a selected voice.
+          // The picker preserves it and marks the mismatch below.
+          return prev
+        }
+        const modelProvider =
+          getVoiceProviderForModel(prev.model) ?? prev.provider
+        const availableVoices = modelProvider
+          ? next.voices.filter(
+              (voice) =>
+                getVoiceProviderForVoice(voice, modelProvider) === modelProvider
+            )
+          : []
         const fallback =
-          next.voices.find(
+          availableVoices.find(
             (voice) => voice.voice_id === next.default_voice_id
           ) ??
-          next.voices.find((voice) => voice.source === 'preset') ??
-          next.voices[0]
+          availableVoices.find((voice) => voice.source === 'preset') ??
+          availableVoices.find(
+            (voice) =>
+              voice.status !== 'failed' && voice.status !== 'processing'
+          )
         if (!fallback) return prev
-        const updated = { ...prev, voiceId: fallback.voice_id }
+        const updated = {
+          ...prev,
+          voiceId: fallback.voice_id,
+          voiceProvider: getVoiceProviderForVoice(fallback, prev.provider),
+        }
         saveVoiceConfig(updated)
         return updated
       })
@@ -440,6 +550,23 @@ export function usePlaygroundVoice({
         }
       : undefined)
 
+  const modelProvider =
+    getVoiceProviderForModel(config.model) ?? config.provider
+  const selectedVoiceProvider = getVoiceProviderForVoice(
+    currentVoice ?? (config.voiceId ? { voice_id: config.voiceId } : undefined),
+    config.voiceProvider ?? modelProvider
+  )
+  const providerMismatch =
+    Boolean(config.voiceId) &&
+    (!getVoiceProviderForModel(config.model) ||
+      Boolean(
+        modelProvider &&
+        selectedVoiceProvider &&
+        modelProvider !== selectedVoiceProvider
+      ))
+  const modelAvailable =
+    Boolean(config.model) && models.some((item) => item.value === config.model)
+
   const synthesize = useCallback(
     async (text: string): Promise<Blob | null> => {
       // Apply the user's pronunciation overrides before the length check so a
@@ -453,26 +580,36 @@ export function usePlaygroundVoice({
         toast.error(t('Select a speech model and a voice first'))
         return null
       }
+      if (!modelAvailable || !modelProvider) {
+        toast.error(t('This speech model is not available for this account.'))
+        return null
+      }
+      if (providerMismatch) {
+        toast.error(
+          t(
+            'The saved voice belongs to another provider. Choose a matching voice before generating.'
+          )
+        )
+        return null
+      }
       // Cloned voices, MiniMax system voices and CapCut voices are rendered
       // by their own providers, which understand speed/pitch/volume but not
       // the ElevenLabs expressiveness knobs. MiniMax and CapCut also need the
       // voice's own language.
-      let provider: string | undefined
-      if (currentVoice?.source === 'cloned') {
-        provider = 'minimax'
-      } else if (
-        currentVoice?.provider === 'minimax' ||
-        currentVoice?.provider === 'capcut'
-      ) {
-        provider = currentVoice.provider
-      }
-      const settings = provider
-        ? {
-            speed: config.settings.speed,
-            pitch: config.settings.pitch,
-            vol: config.settings.vol,
-          }
-        : config.settings
+      const provider = modelProvider
+      const speedRange = getVoiceSpeedRange(provider)
+      const speed = Math.min(
+        speedRange.max,
+        Math.max(speedRange.min, config.settings.speed)
+      )
+      const settings =
+        provider === 'elevenlabs'
+          ? { ...config.settings, speed }
+          : {
+              speed,
+              pitch: config.settings.pitch,
+              vol: config.settings.vol,
+            }
       const language =
         provider === 'minimax' || provider === 'capcut'
           ? config.libraryVoice?.labels?.language
@@ -496,8 +633,9 @@ export function usePlaygroundVoice({
       config.voiceId,
       config.settings,
       config.pronunciations,
-      currentVoice?.source,
-      currentVoice?.provider,
+      modelAvailable,
+      modelProvider,
+      providerMismatch,
       config.libraryVoice?.labels?.language,
       t,
     ]
@@ -809,7 +947,19 @@ export function usePlaygroundVoice({
         // 提交成功就直接切到刚克隆的音色：它会以处理中的状态出现在目录里，
         // 处理完成后同一条目自动可用，用户不用再回列表里翻找。
         if (created.id) {
-          updateConfig('voiceId', created.id)
+          const model = preferredVoiceModel(models, 'minimax')
+          setConfigState((prev) => {
+            const next = {
+              ...prev,
+              model: model ?? prev.model,
+              provider: model ? ('minimax' as const) : prev.provider,
+              voiceId: created.id,
+              voiceProvider: 'minimax' as const,
+              libraryVoice: undefined,
+            }
+            saveVoiceConfig(next)
+            return next
+          })
         }
         toast.success(t('Voice cloning started'), {
           description: t('The voice appears here once processing finishes.'),
@@ -820,7 +970,7 @@ export function usePlaygroundVoice({
         return false
       }
     },
-    [config.model, group, loadCatalog, updateConfig, t]
+    [config.model, group, loadCatalog, models, t]
   )
 
   // 切换私有/公开只改本站的记录，不打断上游音色本身。
@@ -870,6 +1020,12 @@ export function usePlaygroundVoice({
     setMode,
     config,
     updateConfig,
+    provider: modelProvider,
+    providers: getVoiceProviders(models),
+    selectProvider,
+    modelAvailable,
+    providerMismatch,
+    voiceProvider: selectedVoiceProvider,
     updateSettings,
     selectLibraryVoice,
     models,

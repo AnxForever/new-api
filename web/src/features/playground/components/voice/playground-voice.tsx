@@ -69,9 +69,19 @@ import {
 } from '../../lib/voice/voice-model-capabilities'
 import {
   groupVoiceModels,
+  getVoiceProviderForModel,
+  getVoiceProviderForVoice,
+  getVoiceSpeedRange,
+  VOICE_PROVIDER_OPTIONS,
+  type VoiceProvider,
   type VoiceModelTier,
 } from '../../lib/voice/voice-model-options'
-import type { GroupOption, VoiceGeneration, VoiceOption } from '../../types'
+import type {
+  GroupOption,
+  VoiceGeneration,
+  VoiceLibraryItem,
+  VoiceOption,
+} from '../../types'
 import { PronunciationEditor } from './playground-voice-pronunciations'
 import { VoiceCloneDialog } from './voice-clone-dialog'
 import { VoiceLibraryDialog } from './voice-library-dialog'
@@ -86,6 +96,12 @@ interface PlaygroundVoiceProps {
 interface GenerationPlayIconProps {
   loading: boolean
   speaking: boolean
+}
+
+interface SelectableVoice {
+  value: string
+  label: string
+  disabled?: boolean
 }
 
 function GenerationPlayIcon({ loading, speaking }: GenerationPlayIconProps) {
@@ -149,11 +165,14 @@ function TuningSlider({
 
 function voiceTuningNote(
   caps: VoiceModelCapabilities,
-  isCloned: boolean,
+  provider: VoiceProvider | undefined,
   t: (key: string) => string
 ): string {
-  if (isCloned) {
-    return t('Cloned voices only support speed, pitch and volume.')
+  if (provider === 'minimax') {
+    return t('MiniMax voices support speed, pitch and volume.')
+  }
+  if (provider === 'capcut') {
+    return t('CapCut voices support speed and pitch.')
   }
   if (!caps.style && !caps.speed) {
     return t(
@@ -197,6 +216,7 @@ export function PlaygroundVoice({
     currentVoice,
     isCatalogLoading,
     isGenerating,
+    modelAvailable,
     generations,
     isHistoryLoading,
     loadingGenerationKey,
@@ -263,15 +283,34 @@ export function PlaygroundVoice({
     ],
     [t]
   )
+  const selectedProvider = getVoiceProviderForModel(config.model)
+  const selectedVoiceProvider = getVoiceProviderForVoice(
+    currentVoice ?? (config.voiceId ? { voice_id: config.voiceId } : undefined),
+    voice.voiceProvider ?? selectedProvider
+  )
+  const voiceProviderMismatch = voice.providerMismatch
+  const canUseMiniMax = voice.providers.includes('minimax')
   const canGenerate =
     !!config.model &&
+    voice.modelAvailable &&
     !!config.voiceId &&
+    !voiceProviderMismatch &&
     text.trim().length > 0 &&
     !isGenerating
   // Cloned voices are synthesized by the MiniMax provider: speed, pitch and
   // volume work, while the ElevenLabs expressiveness knobs do not.
   const isCloned = currentVoice?.source === 'cloned'
+  const usesMiniMaxSettings = isCloned || selectedVoiceProvider === 'minimax'
+  const usesCapCutSettings = selectedVoiceProvider === 'capcut'
   const caps = getVoiceModelCapabilities(config.model)
+  const speedRange = getVoiceSpeedRange(selectedProvider)
+  const supportedSpeed = Math.min(
+    speedRange.max,
+    Math.max(speedRange.min, config.settings.speed)
+  )
+  let tuningProvider = selectedProvider
+  if (usesMiniMaxSettings) tuningProvider = 'minimax'
+  else if (usesCapCutSettings) tuningProvider = 'capcut'
   const tuning = config.settings
   const speechFilterItems = useMemo(
     () => [
@@ -282,8 +321,7 @@ export function PlaygroundVoice({
     ],
     [t]
   )
-  const tuningNote = voiceTuningNote(caps, isCloned, t)
-  const hasVoices = catalog.voices.length > 0
+  const tuningNote = voiceTuningNote(caps, tuningProvider, t)
   const selectedLibraryVoice =
     config.libraryVoice?.voice_id === config.voiceId
       ? config.libraryVoice
@@ -293,18 +331,37 @@ export function PlaygroundVoice({
     !catalog.voices.some(
       (item) => item.voice_id === selectedLibraryVoice.voice_id
     )
+  const matchesSelectedProvider = (item: VoiceOption | VoiceLibraryItem) =>
+    !!selectedProvider &&
+    getVoiceProviderForVoice(item, selectedProvider) === selectedProvider
+  const selectableMyCloned = myCloned.filter(matchesSelectedProvider)
+  const selectableSharedCloned = sharedCloned.filter(matchesSelectedProvider)
+  const selectablePresets = presets.filter(matchesSelectedProvider)
+  const hasVoices =
+    selectableMyCloned.length > 0 ||
+    selectableSharedCloned.length > 0 ||
+    selectablePresets.length > 0
+  const unavailableLibraryVoice =
+    selectedLibraryVoice &&
+    showLibraryVoice &&
+    !matchesSelectedProvider(selectedLibraryVoice)
   // Base UI resolves the trigger label from this map, not from the mounted
   // items (the popup is only rendered when open). Without it the trigger
   // would print the raw voice id.
   const voiceItems = useMemo(() => {
-    const items: { value: string; label: string }[] = []
+    const items: SelectableVoice[] = []
     if (selectedLibraryVoice && showLibraryVoice) {
       items.push({
         value: selectedLibraryVoice.voice_id,
-        label: selectedLibraryVoice.name,
+        label: unavailableLibraryVoice
+          ? t('{{name}} · select a matching provider first', {
+              name: selectedLibraryVoice.name,
+            })
+          : selectedLibraryVoice.name,
+        disabled: unavailableLibraryVoice,
       })
     }
-    for (const item of myCloned) {
+    for (const item of selectableMyCloned) {
       const status = voiceStatusLabel(item, t)
       const privacy = item.visibility === 'private' ? t('Private') : ''
       const suffix = [status, privacy].filter(Boolean).join(' · ')
@@ -313,10 +370,10 @@ export function PlaygroundVoice({
         label: suffix ? `${item.name} · ${suffix}` : item.name,
       })
     }
-    for (const item of presets) {
+    for (const item of selectablePresets) {
       items.push({ value: item.voice_id, label: item.name })
     }
-    for (const item of sharedCloned) {
+    for (const item of selectableSharedCloned) {
       const status = voiceStatusLabel(item, t)
       items.push({
         value: item.voice_id,
@@ -331,18 +388,25 @@ export function PlaygroundVoice({
     ) {
       items.push({
         value: config.voiceId,
-        label: currentVoice?.name ?? config.voiceId,
+        label: voiceProviderMismatch
+          ? t('{{name}} · select a matching provider first', {
+              name: currentVoice?.name ?? config.voiceId,
+            })
+          : (currentVoice?.name ?? config.voiceId),
+        disabled: voiceProviderMismatch,
       })
     }
     return items
   }, [
-    myCloned,
     config.voiceId,
     currentVoice?.name,
-    presets,
-    sharedCloned,
+    selectableMyCloned,
+    selectablePresets,
+    selectableSharedCloned,
     selectedLibraryVoice,
     showLibraryVoice,
+    unavailableLibraryVoice,
+    voiceProviderMismatch,
     t,
   ])
   // 通过 API 合成时 voice 要填这个 ID，放到卡片上方便用户直接复制。
@@ -355,20 +419,62 @@ export function PlaygroundVoice({
     }
   }
 
-  const modelGroups = useMemo(() => groupVoiceModels(models), [models])
+  const modelGroups = useMemo(
+    () =>
+      selectedProvider
+        ? groupVoiceModels(models, selectedProvider)
+        : groupVoiceModels(models),
+    [models, selectedProvider]
+  )
+  const displayModelGroups = useMemo(() => {
+    if (!config.model || models.some((model) => model.value === config.model)) {
+      return modelGroups
+    }
+    const savedModelProvider = getVoiceProviderForModel(config.model)
+    if (selectedProvider && savedModelProvider !== selectedProvider) {
+      return modelGroups
+    }
+    return [
+      ...modelGroups,
+      {
+        tier: 'other' as const,
+        items: [
+          {
+            value: config.model,
+            label: t('Saved model unavailable: {{model}}', {
+              model: config.model,
+            }),
+            description: t('Choose an available model to generate speech.'),
+            tier: 'other' as const,
+          },
+        ],
+      },
+    ]
+  }, [config.model, modelGroups, models, selectedProvider, t])
+  const providerItems = useMemo(
+    () =>
+      VOICE_PROVIDER_OPTIONS.filter((item) =>
+        voice.providers.includes(item.value)
+      ),
+    [voice.providers]
+  )
+  const changeProvider = (provider: VoiceProvider) => {
+    voice.selectProvider(provider)
+  }
   const modelItems = useMemo(
     () =>
-      modelGroups.flatMap((group) =>
+      displayModelGroups.flatMap((group) =>
         group.items.map((item) => ({ value: item.value, label: item.label }))
       ),
-    [modelGroups]
+    [displayModelGroups]
   )
   const tierLabels: Record<VoiceModelTier, string> = {
     recommended: t('Recommended'),
     standard: t('Standard quality'),
-    value: t('Half price'),
+    value: t('Value'),
     compat: t('OpenAI compatible'),
     other: t('Other'),
+    preview: t('Preview'),
   }
   const groupItems = useMemo(
     () => groups.map((item) => ({ value: item.value, label: item.label })),
@@ -493,6 +599,35 @@ export function PlaygroundVoice({
               </Select>
             )}
 
+            {providerItems.length > 0 ? (
+              <Select
+                disabled={providerItems.length < 2}
+                items={providerItems}
+                value={selectedProvider}
+                onValueChange={(value) => {
+                  const next = providerItems.find(
+                    (item) => item.value === value
+                  )
+                  if (next) changeProvider(next.value)
+                }}
+              >
+                <SelectTrigger
+                  aria-label={t('Speech provider')}
+                  size='sm'
+                  className='w-32'
+                >
+                  <SelectValue placeholder={t('Provider')} />
+                </SelectTrigger>
+                <SelectContent>
+                  {providerItems.map((item) => (
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            ) : null}
+
             <Select
               items={modelItems}
               value={config.model}
@@ -502,12 +637,15 @@ export function PlaygroundVoice({
                 <SelectValue placeholder={t('Speech model')} />
               </SelectTrigger>
               <SelectContent className='min-w-80'>
-                {modelGroups.map((group) => (
+                {displayModelGroups.map((group) => (
                   <SelectGroup key={group.tier}>
                     <SelectLabel>{tierLabels[group.tier]}</SelectLabel>
                     {group.items.map((item) => (
                       <SelectItem
                         className='items-start py-2'
+                        disabled={
+                          !models.some((model) => model.value === item.value)
+                        }
                         key={item.value}
                         value={item.value}
                       >
@@ -540,15 +678,22 @@ export function PlaygroundVoice({
                 {selectedLibraryVoice && showLibraryVoice ? (
                   <SelectGroup>
                     <SelectLabel>{t('From library')}</SelectLabel>
-                    <SelectItem value={selectedLibraryVoice.voice_id}>
-                      {selectedLibraryVoice.name}
+                    <SelectItem
+                      value={selectedLibraryVoice.voice_id}
+                      disabled={unavailableLibraryVoice}
+                    >
+                      {unavailableLibraryVoice
+                        ? t('{{name}} · select a matching provider', {
+                            name: selectedLibraryVoice.name,
+                          })
+                        : selectedLibraryVoice.name}
                     </SelectItem>
                   </SelectGroup>
                 ) : null}
-                {myCloned.length > 0 && (
+                {selectableMyCloned.length > 0 && (
                   <SelectGroup>
                     <SelectLabel>{t('My cloned voices')}</SelectLabel>
-                    {myCloned.map((item) => (
+                    {selectableMyCloned.map((item) => (
                       <SelectItem
                         key={item.voice_id}
                         value={item.voice_id}
@@ -565,20 +710,20 @@ export function PlaygroundVoice({
                     ))}
                   </SelectGroup>
                 )}
-                {presets.length > 0 && (
+                {selectablePresets.length > 0 && (
                   <SelectGroup>
                     <SelectLabel>{t('Preset voices')}</SelectLabel>
-                    {presets.map((item) => (
+                    {selectablePresets.map((item) => (
                       <SelectItem key={item.voice_id} value={item.voice_id}>
                         {item.name}
                       </SelectItem>
                     ))}
                   </SelectGroup>
                 )}
-                {sharedCloned.length > 0 && (
+                {selectableSharedCloned.length > 0 && (
                   <SelectGroup>
                     <SelectLabel>{t('Cloned voices')}</SelectLabel>
-                    {sharedCloned.map((item) => (
+                    {selectableSharedCloned.map((item) => (
                       <SelectItem
                         key={item.voice_id}
                         value={item.voice_id}
@@ -596,7 +741,7 @@ export function PlaygroundVoice({
             </Select>
 
             <Button
-              disabled={!config.model}
+              disabled={!modelAvailable}
               size='sm'
               variant='outline'
               onClick={() => setLibraryOpen(true)}
@@ -653,6 +798,31 @@ export function PlaygroundVoice({
                 : t('Generate speech')}
             </Button>
           </div>
+
+          {!voice.modelAvailable && config.model ? (
+            <p role='status' className='text-destructive mt-2 text-sm'>
+              {t('Saved model unavailable: {{model}}', {
+                model: config.model,
+              })}
+            </p>
+          ) : null}
+          {voice.providerMismatch ? (
+            <p role='status' className='text-destructive mt-2 text-sm'>
+              {t(
+                'The selected voice belongs to {{voiceProvider}}, but the selected model uses {{modelProvider}}. Choose a matching voice to continue.',
+                {
+                  voiceProvider:
+                    VOICE_PROVIDER_OPTIONS.find(
+                      (item) => item.value === selectedVoiceProvider
+                    )?.label ?? t('unknown provider'),
+                  modelProvider:
+                    VOICE_PROVIDER_OPTIONS.find(
+                      (item) => item.value === selectedProvider
+                    )?.label ?? t('unknown provider'),
+                }
+              )}
+            </p>
+          ) : null}
 
           {!hasVoices && !isCatalogLoading ? (
             <div className='text-muted-foreground mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-dashed px-3 py-2 text-xs'>
@@ -715,15 +885,15 @@ export function PlaygroundVoice({
                 </div>
 
                 <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-3'>
-                  {isCloned ? (
+                  {usesMiniMaxSettings || usesCapCutSettings ? (
                     <>
                       <TuningSlider
                         format={(value) => `${value.toFixed(2)}x`}
                         label={t('Speed')}
-                        max={1.2}
-                        min={0.7}
+                        max={speedRange.max}
+                        min={speedRange.min}
                         step={0.05}
-                        value={tuning.speed}
+                        value={supportedSpeed}
                         onChange={(value) => updateSettings({ speed: value })}
                       />
                       <TuningSlider
@@ -737,15 +907,17 @@ export function PlaygroundVoice({
                         value={tuning.pitch}
                         onChange={(value) => updateSettings({ pitch: value })}
                       />
-                      <TuningSlider
-                        format={(value) => `${value.toFixed(2)}x`}
-                        label={t('Volume')}
-                        max={2}
-                        min={0.1}
-                        step={0.05}
-                        value={tuning.vol}
-                        onChange={(value) => updateSettings({ vol: value })}
-                      />
+                      {usesMiniMaxSettings ? (
+                        <TuningSlider
+                          format={(value) => `${value.toFixed(2)}x`}
+                          label={t('Volume')}
+                          max={2}
+                          min={0.1}
+                          step={0.05}
+                          value={tuning.vol}
+                          onChange={(value) => updateSettings({ vol: value })}
+                        />
+                      ) : null}
                     </>
                   ) : (
                     <>
@@ -808,7 +980,12 @@ export function PlaygroundVoice({
                     </>
                   )}
                 </div>
-                <p className='text-muted-foreground text-xs'>{tuningNote}</p>
+                <p className='text-muted-foreground text-xs'>
+                  {tuningNote}
+                  {supportedSpeed === tuning.speed
+                    ? ''
+                    : ` ${t('The saved speed will be clamped for this provider.')}`}
+                </p>
                 <PronunciationEditor
                   rules={config.pronunciations}
                   onChange={(rules) => updateConfig('pronunciations', rules)}
@@ -1034,15 +1211,20 @@ export function PlaygroundVoice({
               )}
             </p>
           </div>
-          <Button
-            size='sm'
-            variant='outline'
-            disabled={!config.model}
-            onClick={() => setCloneOpen(true)}
-          >
-            <Plus className='size-4' />
-            {t('Clone a voice')}
-          </Button>
+          <div className='flex flex-col items-end gap-1'>
+            <Button
+              size='sm'
+              variant='outline'
+              disabled={!canUseMiniMax}
+              onClick={() => setCloneOpen(true)}
+            >
+              <Plus className='size-4' />
+              {t('Clone with MiniMax')}
+            </Button>
+            <span className='text-muted-foreground text-right text-xs'>
+              {t('Cloned voices use MiniMax.')}
+            </span>
+          </div>
         </div>
 
         {catalog.cloned_error ? (
@@ -1152,6 +1334,7 @@ export function PlaygroundVoice({
       <VoiceLibraryDialog
         group={group}
         model={config.model}
+        provider={selectedProvider}
         open={libraryOpen}
         onOpenChange={setLibraryOpen}
         onSelect={selectLibraryVoice}

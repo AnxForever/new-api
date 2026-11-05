@@ -22,6 +22,7 @@ import type {
   SpeechSegmentationMode,
 } from './lib/voice/speech-segments'
 import type { SpeechFilter } from './lib/voice/speech-text'
+import type { VoiceProvider } from './lib/voice/voice-model-options'
 
 export type MessageRole = 'user' | 'assistant' | 'system'
 
@@ -225,7 +226,11 @@ export interface VoiceSettings {
 
 export interface VoiceConfig {
   model: string
+  /** Provider matching model; absent legacy values are inferred from its model ID. */
+  provider?: VoiceProvider
   voiceId: string
+  /** Provider for the saved voice, preserved when switching speech model. */
+  voiceProvider?: VoiceProvider
   autoSpeak: boolean
   settings: VoiceSettings
   speechFilter: SpeechFilter

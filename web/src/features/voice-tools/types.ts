@@ -51,6 +51,47 @@ export interface VoiceTask {
 
 export type VoiceTaskKind = 'tts' | 'stt' | 'dubbing' | 'changer'
 
+export type UserVoiceJobKind =
+  | 'tts'
+  | 'dialogue'
+  | 'stt'
+  | 'changer'
+  | 'dubbing'
+
+export type UserVoiceJobStatus =
+  | 'pending'
+  | 'processing'
+  | 'completed'
+  | 'failed'
+  | 'unknown'
+
+export interface UserVoiceJob {
+  id: string
+  task_id?: string
+  kind: UserVoiceJobKind
+  model?: string
+  status: UserVoiceJobStatus
+  progress?: number
+  created_at: string
+  error?: string
+  quota?: number
+  result?: {
+    text?: string
+    file_name?: string
+    source_language?: string
+    target_language?: string
+    audio_present?: boolean
+    srt_present?: boolean
+  }
+}
+
+export interface UserVoiceArtifact {
+  key: string
+  type: string
+  mime_type?: string
+  content_url: string
+}
+
 export interface VoiceModel {
   model_id: string
   name?: string

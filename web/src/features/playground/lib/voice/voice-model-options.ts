@@ -22,11 +22,30 @@ For commercial licensing, please contact support@quantumnous.com
  * pricing tier or whether audio tags work. Descriptions are i18n keys.
  */
 export type VoiceModelTier =
+  | 'preview'
   | 'recommended'
   | 'standard'
   | 'value'
   | 'compat'
   | 'other'
+
+export const VOICE_PROVIDERS = ['elevenlabs', 'minimax', 'capcut'] as const
+export type VoiceProvider = (typeof VOICE_PROVIDERS)[number]
+
+export interface VoiceProviderOption {
+  value: VoiceProvider
+  label: string
+}
+
+export interface AvailableVoiceModel {
+  value: string
+  label?: string
+}
+
+export interface VoiceSpeedRange {
+  min: number
+  max: number
+}
 
 export interface VoiceModelOption {
   value: string
@@ -39,6 +58,139 @@ interface VoiceModelMeta {
   label: string
   description: string
   tier: VoiceModelTier
+}
+
+const MINIMAX_MODEL_META: Record<string, VoiceModelMeta> = {
+  'speech-2.8-hd': {
+    label: 'Speech 2.8 HD',
+    description: 'Highest-quality MiniMax speech model.',
+    tier: 'standard',
+  },
+  'speech-2.8-turbo': {
+    label: 'Speech 2.8 Turbo',
+    description: 'Faster MiniMax speech model.',
+    tier: 'value',
+  },
+  'speech-2.6-hd': {
+    label: 'Speech 2.6 HD',
+    description: 'High-definition MiniMax speech.',
+    tier: 'standard',
+  },
+  'speech-2.6-turbo': {
+    label: 'Speech 2.6 Turbo',
+    description: 'Faster MiniMax 2.6 speech.',
+    tier: 'value',
+  },
+  'speech-2.5-hd-preview': {
+    label: 'Speech 2.5 HD Preview',
+    description: 'Preview model. Availability may change.',
+    tier: 'preview',
+  },
+  'speech-2.5-turbo-preview': {
+    label: 'Speech 2.5 Turbo Preview',
+    description: 'Preview model. Availability may change.',
+    tier: 'preview',
+  },
+  'speech-02-hd': {
+    label: 'Speech 02 HD',
+    description: 'Stable high-definition MiniMax speech.',
+    tier: 'standard',
+  },
+  'speech-02-turbo': {
+    label: 'Speech 02 Turbo',
+    description: 'Stable turbo MiniMax speech.',
+    tier: 'value',
+  },
+  'speech-01-hd': {
+    label: 'Speech 01 HD',
+    description: 'Original high-definition MiniMax speech model.',
+    tier: 'standard',
+  },
+  'speech-01-turbo': {
+    label: 'Speech 01 Turbo',
+    description: 'Original turbo MiniMax speech model.',
+    tier: 'value',
+  },
+}
+
+const PROVIDER_LABELS: Record<VoiceProvider, string> = {
+  elevenlabs: 'ElevenLabs',
+  minimax: 'MiniMax',
+  capcut: 'CapCut',
+}
+
+// Vibi accepts these upstream IDs in its TTS ratios table. Keep this an exact
+// allowlist: ElevenLabs' `*_sts_v2` IDs are voice conversion models and do not
+// belong in the synchronous text-to-speech picker.
+
+export const VOICE_PROVIDER_OPTIONS: readonly VoiceProviderOption[] =
+  VOICE_PROVIDERS.map((value) => ({
+    value,
+    label: PROVIDER_LABELS[value],
+  }))
+
+/** Infer a provider only from a model id that the server made available. */
+export function getVoiceProviderForModel(
+  value: string
+): VoiceProvider | undefined {
+  const id = value.trim().toLowerCase()
+  if (id.startsWith('speech-')) return 'minimax'
+  if (id === 'capcut') return 'capcut'
+  if (
+    id.startsWith('eleven-') ||
+    id === 'tts-1' ||
+    id === 'tts-1-hd' ||
+    id === 'gpt-4o-mini-tts'
+  ) {
+    return 'elevenlabs'
+  }
+  return undefined
+}
+
+/** Match the ranges the Vibi shim accepts for each selected backend. */
+export function getVoiceSpeedRange(
+  provider: VoiceProvider | undefined
+): VoiceSpeedRange {
+  if (provider === 'minimax' || provider === 'capcut') {
+    return { min: 0.5, max: 2 }
+  }
+  return { min: 0.7, max: 1.2 }
+}
+
+export function getVoiceProviders(
+  models: readonly { value: string }[]
+): VoiceProvider[] {
+  return VOICE_PROVIDERS.filter((provider) =>
+    models.some((model) => getVoiceProviderForModel(model.value) === provider)
+  )
+}
+
+/** Use provider metadata, known voice id shapes, then a saved-model fallback. */
+export function getVoiceProviderForVoice(
+  voice: { voice_id: string; source?: string; provider?: string } | undefined,
+  fallback?: VoiceProvider
+): VoiceProvider | undefined {
+  if (!voice) return fallback
+  if (VOICE_PROVIDERS.some((provider) => provider === voice.provider)) {
+    return voice.provider as VoiceProvider
+  }
+  if (
+    voice.source === 'cloned' ||
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      voice.voice_id
+    ) ||
+    /^\d{10,20}$/.test(voice.voice_id)
+  ) {
+    return 'minimax'
+  }
+  if (voice.source === 'preset' || voice.source === 'shared') {
+    return 'elevenlabs'
+  }
+  return fallback
+}
+
+export function getVoiceProviderLabel(provider: VoiceProvider): string {
+  return PROVIDER_LABELS[provider]
 }
 
 const MODEL_META: Record<string, VoiceModelMeta> = {
@@ -103,12 +255,14 @@ const TIER_ORDER: VoiceModelTier[] = [
   'recommended',
   'standard',
   'value',
+  'preview',
   'compat',
   'other',
 ]
 
 export function describeVoiceModel(value: string): VoiceModelOption {
-  const meta = MODEL_META[value.toLowerCase()]
+  const normalized = value.trim().toLowerCase()
+  const meta = MINIMAX_MODEL_META[normalized] ?? MODEL_META[normalized]
   if (!meta) {
     return { value, label: value, description: '', tier: 'other' }
   }
@@ -120,13 +274,19 @@ export interface VoiceModelGroup {
   items: VoiceModelOption[]
 }
 
-/** Groups models by tier while preserving the order the API returned. */
+/** Groups only models in the provider family returned by the server. */
 export function groupVoiceModels(
-  models: readonly { value: string }[]
+  models: readonly AvailableVoiceModel[],
+  provider?: VoiceProvider
 ): VoiceModelGroup[] {
   const groups = new Map<VoiceModelTier, VoiceModelOption[]>()
-  for (const model of models) {
-    const option = describeVoiceModel(model.value)
+  const visible = provider ? listVoiceModels(models, provider) : models
+  for (const model of visible) {
+    const knownModel = describeVoiceModel(model.value)
+    const option = {
+      ...knownModel,
+      label: model.label ?? knownModel.label,
+    }
     const bucket = groups.get(option.tier)
     if (bucket) bucket.push(option)
     else groups.set(option.tier, [option])
@@ -135,4 +295,79 @@ export function groupVoiceModels(
     const items = groups.get(tier)
     return items ? [{ tier, items }] : []
   })
+}
+
+/** Keeps unknown channel models out of provider choices without dropping them. */
+export function listVoiceModels<T extends AvailableVoiceModel>(
+  models: readonly T[],
+  provider: VoiceProvider
+): T[] {
+  return models.filter(
+    (model) => getVoiceProviderForModel(model.value) === provider
+  )
+}
+
+/** Choose a reasonable default from the live list, falling back to its order. */
+export function preferredVoiceModel(
+  models: readonly { value: string }[],
+  provider: VoiceProvider
+): string | undefined {
+  const preferred: Record<VoiceProvider, string> = {
+    elevenlabs: 'eleven-flash-v2.5',
+    minimax: 'speech-2.8-turbo',
+    capcut: 'capcut',
+  }
+  const available = listVoiceModels(models, provider)
+  return (
+    available.find((item) => item.value === preferred[provider])?.value ??
+    available[0]?.value
+  )
+}
+
+/** Preserve every other voice setting when the user switches providers. */
+export function switchVoiceProvider<T extends { model: string }>(
+  config: T,
+  models: readonly { value: string }[],
+  provider: VoiceProvider
+): (T & { model: string; provider: VoiceProvider }) | T {
+  const model = preferredVoiceModel(models, provider)
+  if (!model) return config
+  return { ...config, model, provider }
+}
+
+/** Assign known provider-specific voice entries without guessing unknown ones. */
+export function providerForVoice(
+  voice: { voice_id: string; source?: string; provider?: string } | undefined,
+  fallback?: VoiceProvider
+): VoiceProvider | undefined {
+  if (!voice) return fallback
+  if (
+    voice.provider === 'elevenlabs' ||
+    voice.provider === 'minimax' ||
+    voice.provider === 'capcut'
+  ) {
+    return voice.provider
+  }
+  if (
+    voice.source === 'cloned' ||
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      voice.voice_id
+    ) ||
+    /^\d{10,20}$/.test(voice.voice_id)
+  ) {
+    return 'minimax'
+  }
+  if (voice.source === 'preset' || voice.source === 'shared') {
+    return 'elevenlabs'
+  }
+  return fallback
+}
+
+/** Library APIs and previews have different sources and settings per provider. */
+export function librarySourcesForProvider(
+  provider: VoiceProvider
+): Array<'default' | 'shared' | 'minimax' | 'capcut'> {
+  if (provider === 'minimax') return ['minimax']
+  if (provider === 'capcut') return ['capcut']
+  return ['default', 'shared']
 }

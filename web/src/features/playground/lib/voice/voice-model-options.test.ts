@@ -18,7 +18,16 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { describe, expect, test } from 'vitest'
 
-import { describeVoiceModel, groupVoiceModels } from './voice-model-options'
+import {
+  describeVoiceModel,
+  getVoiceProviderForModel,
+  getVoiceProviderForVoice,
+  getVoiceSpeedRange,
+  getVoiceProviders,
+  groupVoiceModels,
+  librarySourcesForProvider,
+  switchVoiceProvider,
+} from './voice-model-options'
 
 describe('describeVoiceModel', () => {
   test('uses friendly labels for known channel models', () => {
@@ -29,6 +38,14 @@ describe('describeVoiceModel', () => {
     expect(describeVoiceModel('eleven-v4-turbo')).toMatchObject({
       label: 'v4 Turbo',
       tier: 'value',
+    })
+    expect(describeVoiceModel('speech-2.8-hd')).toMatchObject({
+      label: 'Speech 2.8 HD',
+      tier: 'standard',
+    })
+    expect(describeVoiceModel('speech-2.5-turbo-preview')).toMatchObject({
+      label: 'Speech 2.5 Turbo Preview',
+      tier: 'preview',
     })
   })
 
@@ -69,5 +86,133 @@ describe('groupVoiceModels', () => {
 
   test('drops empty tiers', () => {
     expect(groupVoiceModels([{ value: 'eleven-flash-v2.5' }])).toHaveLength(1)
+  })
+
+  test('orders returned MiniMax models without inventing unavailable IDs', () => {
+    expect(
+      groupVoiceModels([
+        { value: 'speech-2.8-hd' },
+        { value: 'speech-2.8-turbo' },
+      ])
+        .flatMap((group) => group.items)
+        .map((model) => model.value)
+    ).toEqual(['speech-2.8-hd', 'speech-2.8-turbo'])
+  })
+
+  test('shows only live models from the chosen provider', () => {
+    const models = [
+      { value: 'eleven-flash-v2.5' },
+      { value: 'speech-2.8-hd' },
+      { value: 'capcut' },
+    ]
+
+    expect(
+      groupVoiceModels(models, 'minimax')
+        .flatMap((group) => group.items)
+        .map((item) => item.value)
+    ).toEqual(['speech-2.8-hd'])
+  })
+})
+
+describe('speech provider and persisted selection', () => {
+  test('classifies only providers known to the voice studio', () => {
+    expect(getVoiceProviderForModel('speech-2.8-hd')).toBe('minimax')
+    expect(getVoiceProviderForModel('capcut')).toBe('capcut')
+    expect(getVoiceProviderForModel('tts-1')).toBe('elevenlabs')
+    expect(getVoiceProviderForModel('vendor-specific-audio')).toBeUndefined()
+  })
+
+  test('uses backend-supported speed ranges without changing saved settings', () => {
+    expect(getVoiceSpeedRange('elevenlabs')).toEqual({ min: 0.7, max: 1.2 })
+    expect(getVoiceSpeedRange('minimax')).toEqual({ min: 0.5, max: 2 })
+    expect(getVoiceSpeedRange('capcut')).toEqual({ min: 0.5, max: 2 })
+    expect(getVoiceSpeedRange(undefined)).toEqual({ min: 0.7, max: 1.2 })
+  })
+
+  test('offers only providers in the server model response', () => {
+    expect(
+      getVoiceProviders([{ value: 'speech-2.8-hd' }, { value: 'tts-1' }])
+    ).toEqual(['elevenlabs', 'minimax'])
+  })
+
+  test('preserves existing voice and settings while changing provider model', () => {
+    const config = {
+      model: 'eleven-v4',
+      voiceId: 'existing-voice',
+      voiceProvider: 'elevenlabs',
+      settings: { speed: 1.1, pitch: 2 },
+    }
+
+    expect(
+      switchVoiceProvider(
+        config,
+        [{ value: 'speech-2.8-hd' }, { value: 'speech-2.8-turbo' }],
+        'minimax'
+      )
+    ).toEqual({
+      ...config,
+      model: 'speech-2.8-turbo',
+      provider: 'minimax',
+    })
+    expect(switchVoiceProvider(config, [], 'capcut')).toBe(config)
+  })
+
+  test('uses a voice provider marker or clone ID to detect a mismatch', () => {
+    expect(
+      getVoiceProviderForVoice({
+        voice_id: 'voice-id',
+        source: 'library',
+        provider: 'minimax',
+      })
+    ).toBe('minimax')
+    expect(
+      getVoiceProviderForVoice({
+        voice_id: '7536aef0-fc98-493c-a511-f832fa47e6c6',
+        source: 'cloned',
+      })
+    ).toBe('minimax')
+    expect(
+      getVoiceProviderForVoice(
+        { voice_id: 'old-voice-id', source: 'library' },
+        'elevenlabs'
+      )
+    ).toBe('elevenlabs')
+  })
+
+  test('limits library tabs to voices the selected provider can use', () => {
+    expect(librarySourcesForProvider('elevenlabs')).toEqual([
+      'default',
+      'shared',
+    ])
+    expect(librarySourcesForProvider('minimax')).toEqual(['minimax'])
+    expect(librarySourcesForProvider('capcut')).toEqual(['capcut'])
+  })
+
+  test('provider changes use an available default and keep saved voice settings', () => {
+    const saved = {
+      model: 'eleven-v4',
+      voiceId: 'voice-owned-by-this-user',
+      voiceProvider: 'elevenlabs',
+      autoSpeak: true,
+      text: 'Unsubmitted local text',
+      libraryVoice: {
+        voice_id: 'voice-owned-by-this-user',
+        name: 'My saved ElevenLabs library voice',
+        provider: 'elevenlabs',
+        source: 'library',
+      },
+      settings: { speed: 1.1, pitch: 2, vol: 0.9 },
+    }
+    expect(
+      switchVoiceProvider(
+        saved,
+        [{ value: 'speech-2.8-hd' }, { value: 'speech-2.8-turbo' }],
+        'minimax'
+      )
+    ).toEqual({
+      ...saved,
+      model: 'speech-2.8-turbo',
+      provider: 'minimax',
+    })
   })
 })

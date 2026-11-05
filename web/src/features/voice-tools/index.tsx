@@ -34,6 +34,8 @@ import {
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
 import {
   createDialogue,
@@ -57,6 +59,7 @@ import {
   type VoiceTask,
   type VoiceTaskKind,
 } from './types'
+import { UserVoiceJobs } from './user-voice-jobs'
 
 const PAGE_SIZE = 20
 const PROVIDERS = ['minimax', 'elevenlabs', 'capcut'] as const
@@ -908,7 +911,7 @@ function ModelsPanel() {
   )
 }
 
-export function VoiceTools() {
+function SharedAccountVoiceTools() {
   const { t } = useTranslation()
   return (
     <div className='mx-auto w-full max-w-6xl space-y-4 p-4'>
@@ -947,6 +950,39 @@ export function VoiceTools() {
         <TabsContent value='models'>
           <ModelsPanel />
         </TabsContent>
+      </Tabs>
+    </div>
+  )
+}
+
+export function VoiceTools() {
+  const role = useAuthStore((state) => state.auth.user?.role ?? 0)
+  const { t } = useTranslation()
+  return (
+    <div className='mx-auto w-full max-w-6xl space-y-4 p-4'>
+      <div>
+        <h1 className='text-xl font-semibold'>{t('Voice tools')}</h1>
+        <p className='text-muted-foreground text-sm'>
+          {t('Create and follow your own voice tasks.')}
+        </p>
+      </div>
+      <Tabs defaultValue='my-tasks'>
+        <TabsList>
+          <TabsTrigger value='my-tasks'>{t('My tasks')}</TabsTrigger>
+          {role >= ROLE.ADMIN ? (
+            <TabsTrigger value='shared-ops'>
+              {t('Shared account operations')}
+            </TabsTrigger>
+          ) : null}
+        </TabsList>
+        <TabsContent value='my-tasks'>
+          <UserVoiceJobs />
+        </TabsContent>
+        {role >= ROLE.ADMIN ? (
+          <TabsContent value='shared-ops'>
+            <SharedAccountVoiceTools />
+          </TabsContent>
+        ) : null}
       </Tabs>
     </div>
   )

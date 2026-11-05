@@ -23,6 +23,7 @@ import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import * as voiceApi from '../../../api'
+import type { VoiceProvider } from '../../../lib/voice/voice-model-options'
 import type { VoiceLibraryItem } from '../../../types'
 import { VoiceLibraryDialog } from '../voice-library-dialog'
 
@@ -55,7 +56,7 @@ function spyOnLibrary() {
   return vi.spyOn(voiceApi, 'getUserVoiceLibrary')
 }
 
-function LibraryHarness() {
+function LibraryHarness({ provider }: { provider?: VoiceProvider }) {
   const [open, setOpen] = useState(true)
   return (
     <QueryClientProvider client={client}>
@@ -67,6 +68,7 @@ function LibraryHarness() {
         onOpenChange={setOpen}
         model='eleven-v4-turbo'
         group='default'
+        provider={provider}
         onSelect={vi.fn()}
       />
     </QueryClientProvider>
@@ -170,5 +172,50 @@ describe('voice library loading', () => {
     await screen.findByText('Alpha')
     expect(getLibrary).toHaveBeenCalledTimes(1)
     expect(getLibrary.mock.calls.at(-1)?.[0]).toMatchObject({ page: 0 })
+  })
+
+  test('a MiniMax model exposes its voice source instead of ElevenLabs tabs', async () => {
+    render(<LibraryHarness provider='minimax' />)
+
+    expect(await screen.findByText('Alpha')).toBeInTheDocument()
+    expect(screen.getByText('MiniMax system voices')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'ElevenLabs premade' })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Community library' })
+    ).not.toBeInTheDocument()
+    expect(getLibrary.mock.calls[0][0].source).toBe('minimax')
+  })
+
+  test('a CapCut model exposes CapCut voices without MiniMax or ElevenLabs tabs', async () => {
+    render(<LibraryHarness provider='capcut' />)
+
+    expect(await screen.findByText('Alpha')).toBeInTheDocument()
+    expect(screen.getByText('CapCut voices')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'MiniMax system voices' })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'ElevenLabs premade' })
+    ).not.toBeInTheDocument()
+    expect(getLibrary.mock.calls[0][0].source).toBe('capcut')
+  })
+
+  test('switching the model provider refetches its own voice source', async () => {
+    const view = render(<LibraryHarness provider='minimax' />)
+    await screen.findByText('Alpha')
+    expect(getLibrary.mock.calls[0][0].source).toBe('minimax')
+
+    view.rerender(<LibraryHarness provider='capcut' />)
+
+    expect(await screen.findByText('CapCut voices')).toBeInTheDocument()
+    await screen.findByText('Alpha')
+    expect(
+      getLibrary.mock.calls.some((call) => call[0].source === 'capcut')
+    ).toBe(true)
+    expect(
+      getLibrary.mock.calls.some((call) => call[0].source === 'minimax')
+    ).toBe(true)
   })
 })
