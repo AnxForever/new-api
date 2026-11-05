@@ -83,8 +83,7 @@ const MODELS = [
 const CREDIT_SCHEMA = {
   credits: {
     type: "number",
-    unit: "count",
-    unitLabel: { en: "credit", zh: "积分", "zh-TW": "點" },
+    unit: "credit",
     description: {
       en: "Estimated or supplier-reported Vibi credits",
       zh: "Vibi积分预算或供应商实际扣除量",

@@ -85,7 +85,8 @@ func TestVibiNativeSTTSubmitPollProjectionArtifactAndOwnerBoundary(t *testing.T)
 		billing_setting.PluginBillingExprOption: `{"vibi::vibi-stt":"tier(\"base\", u(\"credits\") * 0.000002)"}`,
 	}))
 	t.Setenv("TRUSTED_PROXIES", "none")
-	t.Setenv("VIBI_STT_CREDITS_PER_SECOND", "1")
+	// Credit budgets may legitimately exceed the host's generic count cap.
+	t.Setenv("VIBI_STT_CREDITS_PER_SECOND", "20")
 	t.Setenv("PASSWORD_LOGIN_ENCRYPTION_ENABLED", "false")
 	t.Setenv("VIBI_ADAPTER_BASE_URL", "")
 	t.Cleanup(func() {
@@ -258,6 +259,7 @@ func TestVibiNativeSTTSubmitPollProjectionArtifactAndOwnerBoundary(t *testing.T)
 	require.Equal(t, "stt", stored.Action)
 	require.Equal(t, upstreamID, stored.PrivateData.UpstreamTaskID)
 	reservedQuota := stored.Quota
+	require.Equal(t, 200, reservedQuota, "ten seconds reserve 200 credits without a generic count cap")
 	require.Positive(t, reservedQuota, "the verified 10-second WAV must reserve a positive wallet amount")
 	require.NotContains(t, string(stored.Data), upstreamID)
 	require.NotContains(t, string(stored.Data), privateAccountID)
