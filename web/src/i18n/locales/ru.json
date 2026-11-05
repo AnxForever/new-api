@@ -7935,6 +7935,7 @@
     "Voice task metadata is too deeply nested": "Метаданные голосовой задачи вложены слишком глубоко.",
     "Voice task not found": "Голосовая задача не найдена.",
     "voice task route not found": "Маршрут голосовых задач не найден.",
-    "Voice task uploads are limited to 64 MB": "Размер загружаемого файла для голосовой задачи не должен превышать 64 МБ."
+    "Voice task uploads are limited to 64 MB": "Размер загружаемого файла для голосовой задачи не должен превышать 64 МБ.",
+    "The transcript is shortened here. Download TXT for the full transcript.": "Здесь показан сокращённый текст расшифровки. Скачайте TXT-файл, чтобы увидеть его полностью."
   }
 }

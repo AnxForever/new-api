@@ -13,6 +13,7 @@ import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { CopyButton } from '@/components/copy-button'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -1710,6 +1711,12 @@ function TaskRow(props: {
     queryFn: () => listUserVoiceJobArtifacts(id),
     enabled: detailsOpen && state === 'completed',
   })
+  const transcriptTxtArtifact = artifacts.data?.find(
+    (artifact) => artifact.key.toLowerCase() === 'txt'
+  )
+  const transcriptTxtUrl = transcriptTxtArtifact
+    ? sameOriginArtifactUrl(transcriptTxtArtifact.content_url)
+    : undefined
   const taskError = resolved.error ?? props.job.error
   const rawProgress = Number(resolved.progress ?? props.job.progress ?? 0)
   const progress = Number.isFinite(rawProgress)
@@ -1842,6 +1849,23 @@ function TaskRow(props: {
                 <pre className='bg-background max-h-72 overflow-auto rounded-md border p-3 text-sm whitespace-pre-wrap'>
                   {resolved.result.text}
                 </pre>
+                {resolved.result.text_truncated ? (
+                  <Alert>
+                    <AlertDescription>
+                      {transcriptTxtUrl ? (
+                        <a href={transcriptTxtUrl} download>
+                          {t(
+                            'The transcript is shortened here. Download TXT for the full transcript.'
+                          )}
+                        </a>
+                      ) : (
+                        t(
+                          'The transcript is shortened here. Download TXT for the full transcript.'
+                        )
+                      )}
+                    </AlertDescription>
+                  </Alert>
+                ) : null}
               </div>
             ) : null}
             {state === 'completed' ? (

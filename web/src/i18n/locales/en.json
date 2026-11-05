@@ -7940,6 +7940,7 @@
     "Voice task metadata is too deeply nested": "Voice task metadata is too deeply nested",
     "Voice task not found": "Voice task not found",
     "voice task route not found": "voice task route not found",
-    "Voice task uploads are limited to 64 MB": "Voice task uploads are limited to 64 MB"
+    "Voice task uploads are limited to 64 MB": "Voice task uploads are limited to 64 MB",
+    "The transcript is shortened here. Download TXT for the full transcript.": "The transcript is shortened here. Download TXT for the full transcript."
   }
 }

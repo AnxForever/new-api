@@ -49,6 +49,7 @@ func TestMakeVibiUserJobProjectsOnlyOwnerSafeResultFields(t *testing.T) {
 		Properties: model.Properties{UpstreamModelName: "scribe_v2"},
 		Data: json.RawMessage(`{
 			"text":"The transcription belongs to this task owner.",
+			"text_truncated":true,
 			"audio_present":true,
 			"srt_present":true,
 			"audio_url":"https://upstream.invalid/private-audio?token=vendor-secret",
@@ -67,7 +68,7 @@ func TestMakeVibiUserJobProjectsOnlyOwnerSafeResultFields(t *testing.T) {
 	if !ok {
 		t.Fatal("owned Vibi task should project")
 	}
-	if job.ID != "gateway-public-task-id" || job.TaskID != job.ID || job.Kind != "stt" || job.Status != "completed" || job.Progress != 100 || job.Result == nil || job.Result.Text == "" || !job.Result.AudioPresent || !job.Result.SRTPresent {
+	if job.ID != "gateway-public-task-id" || job.TaskID != job.ID || job.Kind != "stt" || job.Status != "completed" || job.Progress != 100 || job.Result == nil || job.Result.Text == "" || !job.Result.TextTruncated || !job.Result.AudioPresent || !job.Result.SRTPresent {
 		t.Fatalf("task public projection is incomplete: %+v", job)
 	}
 	encoded, err := json.Marshal(job)
@@ -80,6 +81,9 @@ func TestMakeVibiUserJobProjectsOnlyOwnerSafeResultFields(t *testing.T) {
 		}
 	}
 	assertJSON := string(encoded)
+	if !strings.Contains(assertJSON, `"text_truncated":true`) {
+		t.Fatalf("transcript truncation metadata was not projected: %s", assertJSON)
+	}
 	if strings.Contains(assertJSON, `"audio_url"`) || strings.Contains(assertJSON, `"srt_url"`) {
 		t.Fatalf("signed artifact URLs must come from the owner-checked artifact endpoint: %s", assertJSON)
 	}

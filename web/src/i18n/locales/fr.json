@@ -7935,6 +7935,7 @@
     "Voice task metadata is too deeply nested": "Les métadonnées de la tâche vocale sont imbriquées trop profondément.",
     "Voice task not found": "Tâche vocale introuvable.",
     "voice task route not found": "Route des tâches vocales introuvable.",
-    "Voice task uploads are limited to 64 MB": "Les fichiers envoyés pour une tâche vocale sont limités à 64 Mo."
+    "Voice task uploads are limited to 64 MB": "Les fichiers envoyés pour une tâche vocale sont limités à 64 Mo.",
+    "The transcript is shortened here. Download TXT for the full transcript.": "La transcription est abrégée ici. Téléchargez le fichier TXT pour consulter le texte intégral."
   }
 }

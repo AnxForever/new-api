@@ -7935,6 +7935,7 @@
     "Voice task metadata is too deeply nested": "Siêu dữ liệu của tác vụ giọng nói lồng quá nhiều cấp.",
     "Voice task not found": "Không tìm thấy tác vụ giọng nói.",
     "voice task route not found": "Không tìm thấy tuyến xử lý tác vụ giọng nói.",
-    "Voice task uploads are limited to 64 MB": "Tệp tải lên cho tác vụ giọng nói được giới hạn ở 64 MB."
+    "Voice task uploads are limited to 64 MB": "Tệp tải lên cho tác vụ giọng nói được giới hạn ở 64 MB.",
+    "The transcript is shortened here. Download TXT for the full transcript.": "Bản chép lời ở đây đã được rút gọn. Hãy tải tệp TXT xuống để xem toàn bộ nội dung."
   }
 }

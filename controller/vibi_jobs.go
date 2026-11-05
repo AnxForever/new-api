@@ -259,6 +259,7 @@ type vibiUserJob struct {
 
 type vibiUserJobResult struct {
 	Text           string `json:"text,omitempty"`
+	TextTruncated  bool   `json:"text_truncated,omitempty"`
 	FileName       string `json:"file_name,omitempty"`
 	SourceLanguage string `json:"source_language,omitempty"`
 	TargetLanguage string `json:"target_language,omitempty"`
@@ -291,6 +292,7 @@ func makeVibiUserJob(task *model.Task) (vibiUserJob, bool) {
 		var payload struct {
 			Kind           string `json:"kind"`
 			Text           string `json:"text"`
+			TextTruncated  bool   `json:"text_truncated"`
 			ModelID        string `json:"model_id"`
 			Error          string `json:"error"`
 			AudioPresent   bool   `json:"audio_present"`
@@ -335,9 +337,10 @@ func makeVibiUserJob(task *model.Task) (vibiUserJob, bool) {
 				text = strings.Join(turns, "\n")
 			}
 			text = boundVibiJobText(text)
-			if text != "" || payload.AudioPresent || payload.SRTPresent || payload.FileName != "" || payload.SourceLanguage != "" || payload.TargetLanguage != "" {
+			if text != "" || payload.TextTruncated || payload.AudioPresent || payload.SRTPresent || payload.FileName != "" || payload.SourceLanguage != "" || payload.TargetLanguage != "" {
 				job.Result = &vibiUserJobResult{
 					Text:           text,
+					TextTruncated:  payload.TextTruncated,
 					FileName:       boundVibiJobText(payload.FileName),
 					SourceLanguage: boundVibiJobText(payload.SourceLanguage),
 					TargetLanguage: boundVibiJobText(payload.TargetLanguage),

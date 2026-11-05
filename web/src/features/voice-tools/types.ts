@@ -77,6 +77,7 @@ export interface UserVoiceJob {
   quota?: number
   result?: {
     text?: string
+    text_truncated?: boolean
     file_name?: string
     source_language?: string
     target_language?: string

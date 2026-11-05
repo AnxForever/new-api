@@ -7940,6 +7940,7 @@
     "Voice task metadata is too deeply nested": "语音任务元数据的嵌套层级过深。",
     "Voice task not found": "未找到语音任务。",
     "voice task route not found": "未找到语音任务接口。",
-    "Voice task uploads are limited to 64 MB": "语音任务上传文件不得超过 64 MB。"
+    "Voice task uploads are limited to 64 MB": "语音任务上传文件不得超过 64 MB。",
+    "The transcript is shortened here. Download TXT for the full transcript.": "此处仅显示缩短后的转写内容。请下载 TXT 文件查看完整文本。"
   }
 }

@@ -7935,6 +7935,7 @@
     "Voice task metadata is too deeply nested": "音声タスクのメタデータの階層が深すぎます。",
     "Voice task not found": "音声タスクが見つかりません。",
     "voice task route not found": "音声タスクのルートが見つかりません。",
-    "Voice task uploads are limited to 64 MB": "音声タスクでアップロードできるファイルは64 MBまでです。"
+    "Voice task uploads are limited to 64 MB": "音声タスクでアップロードできるファイルは64 MBまでです。",
+    "The transcript is shortened here. Download TXT for the full transcript.": "ここでは文字起こしを短縮して表示しています。全文はTXTをダウンロードしてご確認ください。"
   }
 }
