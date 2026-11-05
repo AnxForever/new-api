@@ -3,7 +3,6 @@ package middleware
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -30,13 +30,15 @@ const (
 	vibiSTTRateHeader      = "X-NewApi-Vibi-STT-Credits-Per-Second"
 	vibiResolvedVoices     = "X-NewApi-Vibi-Resolved-Voices"
 	vibiMaxMediaBytes      = 64 << 20
+	vibiMaxChangerBytes    = 50 << 20
 	vibiMaxTaskDurationSec = 9000
 	vibiMaxChangerDuration = 300
+	vibiMaxJSONBytes       = 1 << 20
 )
 
-// mediaProbeSlots bounds memory and CPU used by ffprobe when concurrent
-// multipart requests arrive. The gateway already buffers the request for its
-// route decoder; a second full media file is never copied into memory.
+// mediaProbeSlots bounds CPU used by ffprobe when concurrent multipart
+// requests arrive. Multipart parsing reads from an independent BodyStorage
+// reader, so disk-backed uploads are not copied into a second large buffer.
 var mediaProbeSlots = make(chan struct{}, 2)
 
 var (
@@ -48,6 +50,43 @@ type vibiMediaFacts struct {
 	DurationSeconds float64
 	SizeBytes       int64
 	VoiceID         string
+	FileName        string
+}
+
+var vibiFormatAliases = map[string]map[string][]string{
+	"stt": {
+		".aac":  {"aac"},
+		".aif":  {"aiff"},
+		".aiff": {"aiff"},
+		".flac": {"flac"},
+		".m4a":  {"mov", "mp4", "m4a", "3gp", "3g2", "mj2"},
+		".mp3":  {"mp3"},
+		".oga":  {"ogg"},
+		".ogg":  {"ogg"},
+		".opus": {"ogg", "opus"},
+		".wav":  {"wav"},
+		".webm": {"matroska", "webm"},
+	},
+	"changer": {
+		".flac": {"flac"},
+		".m4a":  {"mov", "mp4", "m4a", "3gp", "3g2", "mj2"},
+		".mkv":  {"matroska", "webm"},
+		".mov":  {"mov", "mp4", "m4a", "3gp", "3g2", "mj2"},
+		".mp3":  {"mp3"},
+		".mp4":  {"mov", "mp4", "m4a", "3gp", "3g2", "mj2"},
+		".oga":  {"ogg"},
+		".ogg":  {"ogg"},
+		".wav":  {"wav"},
+		".webm": {"matroska", "webm"},
+	},
+	"dubbing": {
+		".aac": {"aac"},
+		".m4a": {"mov", "mp4", "m4a", "3gp", "3g2", "mj2"},
+		".mov": {"mov", "mp4", "m4a", "3gp", "3g2", "mj2"},
+		".mp3": {"mp3"},
+		".mp4": {"mov", "mp4", "m4a", "3gp", "3g2", "mj2"},
+		".wav": {"wav"},
+	},
 }
 
 // VibiMediaProbe clears caller-controlled metadata and adds facts measured
@@ -69,9 +108,24 @@ func VibiMediaProbe() gin.HandlerFunc {
 		}
 		resolved := make(map[string]string)
 		if strings.Contains(c.Request.Header.Get("Content-Type"), "application/json") {
+			if c.Request.ContentLength > vibiMaxJSONBytes {
+				writeVibiMediaError(c, http.StatusRequestEntityTooLarge, "Voice task JSON requests are limited to 1 MiB")
+				return
+			}
+			if c.Request.ContentLength < 0 {
+				c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, vibiMaxJSONBytes)
+			}
 			storage, err := common.GetBodyStorage(c)
-			if err != nil || storage.Size() > 1<<20 {
+			if err != nil {
+				if common.IsRequestBodyTooLargeError(err) {
+					writeVibiMediaError(c, http.StatusRequestEntityTooLarge, "Voice task JSON requests are limited to 1 MiB")
+					return
+				}
 				writeVibiMediaError(c, http.StatusBadRequest, "Invalid voice task request")
+				return
+			}
+			if storage.Size() > vibiMaxJSONBytes {
+				writeVibiMediaError(c, http.StatusRequestEntityTooLarge, "Voice task JSON requests are limited to 1 MiB")
 				return
 			}
 			body, err := storage.Bytes()
@@ -80,7 +134,7 @@ func VibiMediaProbe() gin.HandlerFunc {
 				return
 			}
 			var input any
-			if err = json.Unmarshal(body, &input); err != nil || !authorizeVibiVoices(c, input, resolved, 0) {
+			if err = common.Unmarshal(body, &input); err != nil || !authorizeVibiVoices(c, input, resolved, 0) {
 				if !c.IsAborted() {
 					writeVibiMediaError(c, http.StatusBadRequest, "Invalid voice task request")
 				}
@@ -97,7 +151,7 @@ func VibiMediaProbe() gin.HandlerFunc {
 				}
 				for _, raw := range [][]byte{origin.Data, origin.PrivateData.PluginState} {
 					var input any
-					if len(raw) > 0 && json.Unmarshal(raw, &input) == nil && !authorizeVibiVoices(c, input, resolved, 0) {
+					if len(raw) > 0 && common.Unmarshal(raw, &input) == nil && !authorizeVibiVoices(c, input, resolved, 0) {
 						return
 					}
 				}
@@ -166,7 +220,7 @@ func VibiMediaProbe() gin.HandlerFunc {
 
 func setVibiResolvedVoiceHeader(c *gin.Context, resolved map[string]string) {
 	if len(resolved) > 0 {
-		encoded, _ := json.Marshal(resolved)
+		encoded, _ := common.Marshal(resolved)
 		c.Request.Header.Set(vibiResolvedVoices, string(encoded))
 	}
 }
@@ -234,6 +288,7 @@ func authorizeVibiVoices(c *gin.Context, input any, resolved map[string]string, 
 var (
 	errVibiProbeUnavailable = errors.New("ffprobe is unavailable or could not verify this file")
 	errVibiMediaBusy        = errors.New("vibi media probe is busy")
+	errVibiUnsupportedMedia = errors.New("uploaded file is not a supported audio/video container")
 )
 
 func vibiMediaKind(path string) string {
@@ -271,12 +326,17 @@ func writeVibiMediaError(c *gin.Context, status int, message string) {
 
 func probeVibiMultipartMedia(c *gin.Context) (vibiMediaFacts, error) {
 	var empty vibiMediaFacts
+	kind := vibiMediaKind(c.Request.URL.Path)
+	maxFileBytes := int64(vibiMaxMediaBytes)
+	if kind == "changer" {
+		maxFileBytes = vibiMaxChangerBytes
+	}
 	contentType := strings.TrimSpace(c.Request.Header.Get("Content-Type"))
 	mediaType, params, err := mime.ParseMediaType(contentType)
 	if err != nil || mediaType != "multipart/form-data" || params["boundary"] == "" {
 		return empty, fmt.Errorf("multipart file required")
 	}
-	maxBodyBytes := int64(vibiMaxMediaBytes + (2 << 20))
+	maxBodyBytes := maxFileBytes + (2 << 20)
 	if c.Request.ContentLength > maxBodyBytes {
 		return empty, common.ErrRequestBodyTooLarge
 	}
@@ -295,10 +355,11 @@ func probeVibiMultipartMedia(c *gin.Context) (vibiMediaFacts, error) {
 	if storage.Size() > maxBodyBytes {
 		return empty, common.ErrRequestBodyTooLarge
 	}
-	raw, err := storage.Bytes()
+	bodyReader, err := storage.NewReader()
 	if err != nil {
 		return empty, fmt.Errorf("read request body: %w", err)
 	}
+	defer bodyReader.Close()
 	ffprobe, err := mediaProbeBinaryLookup("ffprobe")
 	if err != nil {
 		return empty, errVibiProbeUnavailable
@@ -312,13 +373,14 @@ func probeVibiMultipartMedia(c *gin.Context) (vibiMediaFacts, error) {
 		_ = common.RemoveDiskCacheFile(probePath)
 	}()
 
-	reader := multipart.NewReader(bytes.NewReader(raw), params["boundary"])
+	reader := multipart.NewReader(bodyReader, params["boundary"])
 	wantedFileField := "file"
-	if kind := vibiMediaKind(c.Request.URL.Path); kind == "changer" {
+	if kind == "changer" {
 		wantedFileField = "audio"
 	}
 	var mediaBytes int64
 	var voiceID string
+	var fileName string
 	fileFound := false
 	partCount := 0
 	for {
@@ -356,10 +418,14 @@ func probeVibiMultipartMedia(c *gin.Context) (vibiMediaFacts, error) {
 			return empty, errors.New("exactly one supported source media file is required")
 		}
 		fileFound = true
-		mediaBytes, err = io.Copy(probeFile, io.LimitReader(part, vibiMaxMediaBytes+1))
+		fileName = part.FileName()
+		mediaBytes, err = io.Copy(probeFile, io.LimitReader(part, maxFileBytes+1))
 		_ = part.Close()
-		if err != nil || mediaBytes <= 0 || mediaBytes > vibiMaxMediaBytes {
+		if err != nil || mediaBytes <= 0 {
 			return empty, errors.New("source media size is invalid")
+		}
+		if mediaBytes > maxFileBytes {
+			return empty, common.ErrRequestBodyTooLarge
 		}
 	}
 	if !fileFound {
@@ -370,12 +436,10 @@ func probeVibiMultipartMedia(c *gin.Context) (vibiMediaFacts, error) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), mediaProbeTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, ffprobe,
-		"-v", "error",
-		"-show_entries", "format=duration",
-		"-of", "default=noprint_wrappers=1:nokey=1",
-		"-i", probePath,
-	)
+	cmd := exec.CommandContext(ctx, ffprobe, vibiFFProbeArgs(probePath)...)
+	// The uploaded file may itself be a playlist (for example M3U8) that
+	// references remote resources. ffprobe only needs local files to inspect
+	// the already-uploaded media; deny every non-file protocol to prevent SSRF.
 	// The local file is created with mode 0600 inside New API's configured disk
 	// cache so FFprobe can inspect non-seekable container formats safely.
 	var output boundedVibiProbeOutput
@@ -385,13 +449,74 @@ func probeVibiMultipartMedia(c *gin.Context) (vibiMediaFacts, error) {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return empty, errVibiMediaBusy
 		}
+		if err != nil {
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) {
+				return empty, errVibiUnsupportedMedia
+			}
+		}
 		return empty, errVibiProbeUnavailable
 	}
-	duration, err := strconv.ParseFloat(strings.TrimSpace(output.String()), 64)
+	duration, err := parseVibiProbeOutput(output.Bytes(), kind, fileName)
+	if err != nil {
+		return empty, err
+	}
+	return vibiMediaFacts{DurationSeconds: duration, SizeBytes: mediaBytes, VoiceID: voiceID, FileName: fileName}, nil
+}
+
+func parseVibiProbeOutput(raw []byte, kind, fileName string) (float64, error) {
+	var result struct {
+		Streams []struct {
+			CodecType string `json:"codec_type"`
+		} `json:"streams"`
+		Format struct {
+			Name     string `json:"format_name"`
+			Duration string `json:"duration"`
+		} `json:"format"`
+	}
+	if len(raw) == 0 || len(raw) > vibiProbeOutputLimit || common.Unmarshal(raw, &result) != nil {
+		return 0, errVibiUnsupportedMedia
+	}
+	allowed, supported := vibiFormatAliases[kind][strings.ToLower(filepath.Ext(fileName))]
+	if !supported || !vibiFormatNameMatches(result.Format.Name, allowed) {
+		return 0, errVibiUnsupportedMedia
+	}
+	hasMediaStream := false
+	for _, stream := range result.Streams {
+		if stream.CodecType == "audio" || stream.CodecType == "video" {
+			hasMediaStream = true
+			break
+		}
+	}
+	if !hasMediaStream {
+		return 0, errVibiUnsupportedMedia
+	}
+	duration, err := strconv.ParseFloat(strings.TrimSpace(result.Format.Duration), 64)
 	if err != nil || math.IsNaN(duration) || math.IsInf(duration, 0) || duration <= 0 {
-		return empty, errVibiProbeUnavailable
+		return 0, errVibiUnsupportedMedia
 	}
-	return vibiMediaFacts{DurationSeconds: duration, SizeBytes: mediaBytes, VoiceID: voiceID}, nil
+	return duration, nil
+}
+
+func vibiFormatNameMatches(formatNames string, allowed []string) bool {
+	for _, formatName := range strings.Split(strings.ToLower(formatNames), ",") {
+		for _, candidate := range allowed {
+			if strings.TrimSpace(formatName) == candidate {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func vibiFFProbeArgs(inputPath string) []string {
+	return []string{
+		"-v", "error",
+		"-protocol_whitelist", "file",
+		"-show_entries", "format=duration,format_name:stream=codec_type",
+		"-of", "json",
+		"-i", inputPath,
+	}
 }
 
 type boundedVibiProbeOutput struct {
@@ -399,7 +524,7 @@ type boundedVibiProbeOutput struct {
 	Overflow bool
 }
 
-const vibiProbeOutputLimit = 4096
+const vibiProbeOutputLimit = 16 << 10
 
 func (w *boundedVibiProbeOutput) Write(p []byte) (int, error) {
 	if w.Len()+len(p) > vibiProbeOutputLimit {
@@ -415,7 +540,7 @@ var osGetenv = func(name string) string { return os.Getenv(name) }
 
 func parseVibiSTTBudgetRate(value string) (float64, bool) {
 	rate, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
-	if err != nil || rate <= 0 || math.IsInf(rate, 0) || math.IsNaN(rate) || rate > 1_000_000 {
+	if err != nil || rate <= 0 || math.IsInf(rate, 0) || math.IsNaN(rate) || rate > 1000 {
 		return 0, false
 	}
 	return rate, true
