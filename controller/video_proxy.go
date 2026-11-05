@@ -219,25 +219,34 @@ func proxyTaskMedia(c *gin.Context, task *model.Task, descriptor *relaychannel.T
 	}
 	setting := channel.GetSetting()
 	proxy := strings.TrimSpace(setting.Proxy)
-	if err := validateTaskMediaURL(rawURL, proxy); err != nil {
-		return &taskMediaProxyError{
-			status: http.StatusBadGateway, code: "artifact_request_rejected",
-			message: "Artifact request was rejected", err: err,
-		}
-	}
-
-	client := service.GetSSRFProtectedHTTPClient()
-	if proxy != "" {
-		client, err = service.GetHttpClientWithProxySettings(proxy, setting)
-		if err != nil {
+	vibiAdapterURL, vibiLoopback := trustedVibiLoopbackArtifactURL(task, channel, descriptor, parsedURL, method, c.Request.Method, proxy)
+	if !vibiLoopback {
+		if err := validateTaskMediaURL(rawURL, proxy); err != nil {
 			return &taskMediaProxyError{
-				status: http.StatusInternalServerError, code: "artifact_internal_error",
-				message: "Failed to create artifact proxy client", err: err,
+				status: http.StatusBadGateway, code: "artifact_request_rejected",
+				message: "Artifact request was rejected", err: err,
 			}
 		}
 	}
-	if client == nil {
-		client = http.DefaultClient
+
+	var client *http.Client
+	if vibiLoopback {
+		client = newVibiLoopbackArtifactHTTPClient(vibiAdapterURL)
+		defer client.CloseIdleConnections()
+	} else {
+		client = service.GetSSRFProtectedHTTPClient()
+		if proxy != "" {
+			client, err = service.GetHttpClientWithProxySettings(proxy, setting)
+			if err != nil {
+				return &taskMediaProxyError{
+					status: http.StatusInternalServerError, code: "artifact_internal_error",
+					message: "Failed to create artifact proxy client", err: err,
+				}
+			}
+		}
+		if client == nil {
+			client = http.DefaultClient
+		}
 	}
 
 	req, err := http.NewRequestWithContext(c.Request.Context(), method, parsedURL.String(), bytes.NewReader(descriptor.Body))
@@ -262,7 +271,9 @@ func proxyTaskMedia(c *gin.Context, task *model.Task, descriptor *relaychannel.T
 		req.Header.Set(name, value)
 	}
 
-	client = taskMediaRedirectClient(client, proxy, c, clientHeaders, descriptor.Credentialless)
+	if !vibiLoopback {
+		client = taskMediaRedirectClient(client, proxy, c, clientHeaders, descriptor.Credentialless)
+	}
 	clientWithoutBodyTimeout := *client
 	clientWithoutBodyTimeout.Timeout = 0
 	resp, err := doTaskMediaRequest(&clientWithoutBodyTimeout, req, taskMediaResponseHeaderTimeout)
@@ -542,6 +553,135 @@ func validateTaskMediaURL(rawURL, proxy string) error {
 		fetchSetting.AllowedPorts,
 		fetchSetting.ApplyIPFilterForDomain,
 	)
+}
+
+// trustedVibiLoopbackArtifactURL is the only exemption from the general
+// user-controlled URL checks in proxyTaskMedia. It is deliberately tied to a
+// successful owner task, the immutable Vibi plugin execution snapshot, the
+// task's private IDs, and the server-configured type-61 loopback channel.
+func trustedVibiLoopbackArtifactURL(
+	task *model.Task,
+	channel *model.Channel,
+	descriptor *relaychannel.TaskContentRequest,
+	target *url.URL,
+	method string,
+	clientMethod string,
+	proxy string,
+) (*url.URL, bool) {
+	if task == nil || task.Platform != constant.TaskPlatform("vibi") || task.Status != model.TaskStatusSuccess ||
+		task.PrivateData.Execution == nil || task.PrivateData.Execution.TaskPlugin == nil ||
+		task.PrivateData.Execution.TaskPlugin.Key != "vibi" ||
+		!isPrivateVibiAdapterChannel(channel) || strings.TrimSpace(proxy) != "" {
+		return nil, false
+	}
+	if descriptor == nil || target == nil || descriptor.Credentialless ||
+		len(descriptor.Body) != 0 || len(descriptor.ContentPath) != 0 || len(descriptor.Headers) != 0 {
+		return nil, false
+	}
+	descriptorMethod := strings.ToUpper(strings.TrimSpace(descriptor.Method))
+	method = strings.ToUpper(strings.TrimSpace(method))
+	clientMethod = strings.ToUpper(strings.TrimSpace(clientMethod))
+	if (method != http.MethodGet && method != http.MethodHead) || descriptorMethod != method || clientMethod != method {
+		return nil, false
+	}
+	baseURL, err := url.Parse(channel.GetBaseURL())
+	if err != nil || baseURL == nil || target.Scheme != baseURL.Scheme || target.Host != baseURL.Host ||
+		target.Scheme != "http" || target.User != nil || target.RawPath != "" || target.RawQuery != "" ||
+		target.ForceQuery || target.Fragment != "" || target.Opaque != "" || !sameTaskMediaOrigin(target, baseURL) {
+		return nil, false
+	}
+	if !vibiTaskArtifactPathAllowed(task, target.Path) {
+		return nil, false
+	}
+	return baseURL, true
+}
+
+func vibiTaskArtifactPathAllowed(task *model.Task, path string) bool {
+	if task == nil || task.Status != model.TaskStatusSuccess ||
+		task.PrivateData.Execution == nil || task.PrivateData.Execution.TaskPlugin == nil ||
+		task.PrivateData.Execution.TaskPlugin.Key != "vibi" {
+		return false
+	}
+	kind, ok := vibiTaskKindFromAction(task.Action)
+	if !ok {
+		return false
+	}
+	var data struct {
+		Kind            string   `json:"kind"`
+		AudioPresent    bool     `json:"audio_present"`
+		SRTPresent      bool     `json:"srt_present"`
+		ArtifactFormats []string `json:"artifact_formats"`
+	}
+	if len(task.Data) == 0 || common.Unmarshal(task.Data, &data) != nil || data.Kind != "" && data.Kind != kind {
+		return false
+	}
+	upstreamID := task.PrivateData.UpstreamTaskID
+	validUpstreamID := vibiUpstreamTaskIDPattern.MatchString(upstreamID)
+	switch kind {
+	case "tts", "dialogue":
+		if !validUpstreamID {
+			return false
+		}
+		prefix := "/v1/history/" + url.PathEscape(upstreamID) + "/"
+		return data.AudioPresent && path == prefix+"audio" || data.SRTPresent && path == prefix+"srt"
+	case "changer":
+		return validUpstreamID && data.AudioPresent && path == "/v1/voice-changer/history/"+url.PathEscape(upstreamID)+"/audio"
+	case "stt":
+		if !validUpstreamID {
+			return false
+		}
+		for _, format := range data.ArtifactFormats {
+			switch format {
+			case "srt", "txt", "html", "segmented_json":
+				if path == "/v1/voice-jobs/stt/"+url.PathEscape(upstreamID)+"/additional/"+format {
+					return true
+				}
+			}
+		}
+		return false
+	case "dubbing":
+		var state struct {
+			AdapterJobID string `json:"dubbing_adapter_job_id"`
+		}
+		if len(task.PrivateData.PluginState) == 0 || common.Unmarshal(task.PrivateData.PluginState, &state) != nil || !vibiDubbingAdapterID.MatchString(state.AdapterJobID) {
+			return false
+		}
+		prefix := "/v1/voice-jobs/dubbing/" + state.AdapterJobID + "/"
+		return data.AudioPresent && path == prefix+"audio" || data.SRTPresent && path == prefix+"srt"
+	default:
+		return false
+	}
+}
+
+func newVibiLoopbackArtifactHTTPClient(adapterURL *url.URL) *http.Client {
+	expectedAddress := adapterURL.Host
+	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	transport := &http.Transport{
+		Proxy: nil,
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			if address != expectedAddress {
+				return nil, errTaskMediaRequestRejected
+			}
+			host, _, err := net.SplitHostPort(address)
+			if err != nil {
+				return nil, errTaskMediaRequestRejected
+			}
+			ip := net.ParseIP(host)
+			if ip == nil || !ip.IsLoopback() {
+				return nil, errTaskMediaRequestRejected
+			}
+			return dialer.DialContext(ctx, network, address)
+		},
+		ResponseHeaderTimeout: taskMediaResponseHeaderTimeout,
+		TLSHandshakeTimeout:   5 * time.Second,
+		DisableCompression:    true,
+	}
+	return &http.Client{
+		Transport: transport,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 }
 
 func sameTaskMediaOrigin(left, right *url.URL) bool {
