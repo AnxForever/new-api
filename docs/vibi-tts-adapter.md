@@ -1,85 +1,74 @@
-# Vibi 语音通道：New API 接入说明
+# Vibi 语音套件：New API 接入与能力说明
 
-本目录的 `cmd/vibi-tts` 是一个极小的同步适配器，把 Vibi 的**异步任务接口**转换成
-New API 需要的**同步音频接口**：
+本轮候选语音套件按三层工作：兼容服务接收客户端协议，New API 执行本站鉴权、模型/音色路由和计费，Vibi 上游执行异步生成任务。Voice Tools 的用户任务由 New API 按账户归属管理。这里描述的是源码与候选部署配置；是否已经对公网开放，取决于相应服务和 Nginx 路由是否完成部署。
 
+## 三个兼容服务
+
+| 服务 | systemd 文件与默认监听 | 客户端接口 | 行为 |
+|---|---|---|---|
+| Vibi TTS adapter | scripts/vibi-deploy/vibi-tts.service，127.0.0.1:8090 | OpenAI 兼容 POST /v1/audio/speech | 提交 Vibi TTS 任务、轮询并下载完成的 MP3，最后返回音频字节 |
+| ElevenLabs compatibility | scripts/vibi-deploy/vibi-eleven.service，127.0.0.1:8091 | GET /v1/models、GET /v1/voices、GET /v2/voices、POST /v1/text-to-speech/{voice_id} | 将 ElevenLabs 格式请求转成 New API 语音请求；MP3 完成后返回 |
+| MiniMax compatibility | scripts/vibi-deploy/vibi-minimax.service，127.0.0.1:8092 | GET/POST /v1/get_voice、POST /v1/t2a_v2 | 将 MiniMax 基础格式请求转成 New API 语音请求；MP3 完成后返回 |
+
+三个服务默认只监听回环地址。scripts/vibi-deploy/voice-suite-locations.conf 提供 HTTPS 精确路径转发配置；8091、8092 不能直接对公网开放。MiniMax 兼容服务是独立进程，需安装服务并配置反代后才可通过公共域名访问。本表不代表这些服务已经在线。
+
+Vibi 凭据由适配器通过受限的服务端 EnvironmentFile 读取，不下发给浏览器或 New API 客户。示例只使用 YOUR_VIBI_API_KEY 等占位值。Vibi API Key、New API API Key、Vibi Voice ID 都不应写进公开文档或日志。
+
+## 客户端使用哪种 TTS 接口
+
+| 客户端协议 | Base URL 示例 | 路由 | 鉴权 | 响应 |
+|---|---|---|---|---|
+| OpenAI-compatible TTS | https://YOUR_NEW_API_DOMAIN/v1 | /audio/speech | Authorization: Bearer，本站 New API API Key | 200 + MP3 |
+| ElevenLabs-compatible | https://YOUR_NEW_API_DOMAIN | /v1/text-to-speech/{voice_id} | xi-api-key，本站 New API API Key | 200 + MP3；/stream 也是完整音频生成后返回 |
+| MiniMax-format subset | https://YOUR_NEW_API_DOMAIN | /v1/t2a_v2 | Authorization: Bearer，本站 New API API Key | 200 JSON，data.audio 是 MP3 十六进制内容 |
+
+OpenAI 兼容入口按已启用模型、音色提供商元数据和有效 provider 选择 ElevenLabs、MiniMax 或 CapCut。CapCut 和 MiniMax 系统音色的 ID 都可能是数字，原始 OpenAI TTS 请求要提供明确的 provider metadata；使用 Voice Studio 时由音色选择自动附带。New API Key 只放在请求头，不能放进 URL。
+
+### MiniMax 原生格式兼容范围
+
+源代码在 cmd/vibi-tts/minimax_compat.py。服务默认监听 127.0.0.1:8092，并通过已配置的 Vibi MiniMax provider 和 New API 计费，不直接连接 MiniMax 官方账户，也不使用 MiniMax 官网 API Key。
+
+POST /v1/t2a_v2 接受 model、text、voice_setting、audio_setting、language_boost、stream 和 stream_options。当前兼容层允许 speech-2.8-hd、speech-2.8-turbo、speech-2.6-hd、speech-2.6-turbo、speech-2.5-hd-preview、speech-2.5-turbo-preview、speech-02-hd、speech-02-turbo、speech-01-hd、speech-01-turbo；账户中实际启用的模型仍以 New API 模型配置为准。文本上限 10,000 字符。
+
+voice_setting 支持 voice_id、speed 0.5–2、整数 pitch -12–12、vol 0.01–10。audio_setting 只支持 MP3，可选采样率 16/22.05/24/32/44.1/48 kHz、码率 32/48/64/96/128/192/256/320 kbps、声道 1 或 2、force_cbr。请求体最大 1 MiB，返回音频最大 32 MiB。需要转码时必须安装 FFmpeg。
+
+默认 output_format=hex，data.audio 返回 MP3 十六进制内容；output_format=url、PCM/WAV 等其他音频格式不支持。stream=true 只在完整音频生成后发一条 SSE 事件，不是实时分块。GET/POST /v1/get_voice 可分页浏览系统音色，voice_type=voice_cloning 会为已鉴权调用者提供 my-clone 占位别名；New API 会按当前调用者解析该别名并执行音色所有权检查。代码路径已实现，但尚未用获授权的真实私有克隆样本验收合成。此兼容子集没有 MiniMax 原生 /v1/voice_clone、文件上传、异步 TTS 或 MiniMax 专用 /v1/models 路由。
+
+最小合成请求（响应 JSON 的 `data.audio` 是 MP3 十六进制文本）：
+
+```bash
+curl --fail-with-body -X POST "$NEW_API_BASE_URL/v1/t2a_v2" \
+  -H "Authorization: Bearer $NEW_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"speech-2.8-hd","text":"你好，这是一段语音测试。","voice_setting":{"voice_id":"YOUR_MINIMAX_VOICE_ID","speed":1,"pitch":0,"vol":1},"audio_setting":{"format":"mp3"}}'
 ```
-RP 客户端 → New API /v1/audio/speech → vibi-tts → Vibi 提交任务 → 轮询 → 下载 MP3
-```
 
-## 为什么必须要有它
+## 用户所有权异步任务（Voice Tools → My Tasks）
 
-- New API 的语音转发要求上游直接返回 `200 + 音频字节`。
-- Vibi 返回 `202 {"id":"…","status":"pending"}`，音频要再查 `/v1/history/{id}` 才拿得到。
-- 只在 New API 里改渠道地址或模型映射无法完成这个转换。
-接线可以手动在后台点，也可以跑一次脚本（幂等，重复执行只更新同一个渠道）：
+部署并启用本轮候选模块后，已登录用户可使用五类 New API owner-bound 任务：Long TTS、Dialogue、STT、Voice Changer、AI Dubbing。每条任务先写入带 owner 的 New API Task，再提交给 Vibi；列表、详情、产物、删除和重试按当前用户检查。Vibi 供应商全账户历史仍属于管理员 Shared account operations，不与 My Tasks 混用。
 
-```sh
-python scripts/setup-vibi-voice.py \
-  --base http://127.0.0.1:3000 \
-  --token "$ACCESS_TOKEN" --user-id 1 \
-  --shim http://127.0.0.1:8090 \
-  --v4-price 80 --turbo-price 45 \
-  --new-user-quota 20000
-```
-
-脚本会创建（或复用）`vibi-tts` 渠道，把 `eleven-v4` / `eleven-v4-turbo` 的字符单价合并进
-`ModelRatio`，把两者的 `AudioRatio` 置 0，并把注册赠送额度写成 `--new-user-quota`。
-
-## 运行
-
-```sh
-GOARCH=amd64 go build -o vibi-tts ./cmd/vibi-tts
-
-export VIBI_API_KEY='vibi 控制台 → API Docs 里取得的 xi-api-key'
-export VIBI_VOICE_ID='hpp4J3VqNfWAUOO0d1Us'   # 默认音色，可换成任意 Vibi 音色 ID
-./vibi-tts --listen 127.0.0.1:8090
-```
-
-| 环境变量 | 默认值 | 说明 |
+| 操作 | 用户接口或页面 | 备注 |
 |---|---|---|
-| `VIBI_API_KEY` | 必填 | Vibi 的 API Key，只放在适配器一侧，不要写进 New API 渠道 |
-| `VIBI_VOICE_ID` | 必填 | 未在请求里指定 `voice` 时使用的音色 |
-| `VIBI_BASE_URL` | `https://api.vibi.pro` | 上游地址 |
-| `VIBI_LANGUAGE_CODE` | `zh` | 上游要求的语言代码 |
-| `VIBI_POLL_INTERVAL` | `500ms` | 首次轮询间隔，之后按 1.5 倍退避到 2s |
-| `VIBI_POLL_TIMEOUT` | `120s` | 单个任务的等待上限 |
-| `VIBI_PROXY_URL` | 读 `HTTPS_PROXY` | 上游走代理，支持 `http://` 与 `socks5://` |
-| `VIBI_CACHE_DIR` | `cache` | 音频缓存目录；复用音频可省上游生成成本，每次成功 API 请求仍向用户计费 |
-| `VIBI_CACHE_TTL` | `168h` | 缓存有效期 |
-| `VIBI_MAX_IN_FLIGHT` | `4` | 同时在跑的上游任务数上限 |
-| `VIBI_QUEUE_TIMEOUT` | `10s` | 排队等待上限，超时返回 429 |
-| `VIBI_TASK_RETRIES` | `1` | 瞬时任务失败的重试次数（上限 5；确定性的错误不重试） |
-| `VIBI_TASK_RETRY_DELAY` | `1s` | 每次重试前的等待时间 |
-| `VIBI_FALLBACK_BASE_URL` / `VIBI_FALLBACK_API_KEY` | 空 | 备用上游（如 GenVoice），主上游提交失败时切换 |
-| `LISTEN_ADDR` | `127.0.0.1:8090` | 监听地址；只绑回环，由 New API 访问 |
+| 创建任务 | Voice Tools 表单；会话路由 POST /pg/vibi/v1/voice-jobs/{tts|dialogue|stt|changer|dubbing} | 需登录 session 和同源保护 |
+| 查看任务 | Voice Tools → My Tasks；GET /api/user/voice-jobs/history 与 GET /api/user/voice-jobs/history/{task_id} | 仅本人的任务 |
+| 下载产物 | Voice Tools 下载按钮；GET /api/task/{task_id}/artifacts | 由 owner-authenticated task 产生的链接获取 |
+| 重试 | Voice Tools 重试按钮；POST /pg/vibi/v1/voice-jobs/{kind}/{task_id}/retry | TTS、Dialogue、Changer、Dubbing；STT 不支持重试 |
+| 删除 | Voice Tools 删除按钮；DELETE /api/user/voice-jobs/{task_id} | 只能删除明确完成/失败的本人任务；供应商删除失败则保留本地任务和账单 |
 
-## 在 New API 里加渠道
+New API 按本站价格和安全预留预算先预扣用户 quota，任务终态根据 provider 报告的实际 usage 结算。记录里的 Vibi credits_deducted 是供应商计量值，不等于客户支付的 New API quota。Vibi Plugin 单次提交采用 single-attempt；提交结果未知、上游结算未核清或实际 usage 超出预留时，任务标为未决并禁止安全重试。模型价格未配置时任务不可用，不会在没有预算时直接调用上游。
 
-1. **渠道类型**：OpenAI（类型 1）。
-2. **Base URL**：`http://127.0.0.1:8090`（只填 origin，不要带 `/v1`）。
-3. **密钥**：任意非空字符串（适配器用 `VIBI_API_KEY`，不读这个字段）。
-4. **模型**：脚本会写全 8 个可用的文字转语音模型；上游的 `*_sts_v2` 是变声（语音转语音），不能走这个接口。
-   标准档：`eleven-v4`、`eleven-v3`、`eleven-multilingual-v2`、`eleven-storytel-v2`；
-   半价档：`eleven-v4-turbo`、`eleven-v3-conversational`、`eleven-flash-v2.5`、`eleven-turbo-v2.5`。
-   `eleven-turbo-v2` 与 `eleven-flash-v2` 不支持中文语言码，已从渠道下架。
-5. 关闭该渠道的自动重试或保持默认：适配器只在**提交失败**时返回 502（重试安全）；
-   **轮询超时**返回 504，New API 不会重试，避免重复扣上游积分。
+- Long TTS 返回完整 MP3，可选择 export_transcript 请求 SRT，预算预留按基础值增加约 15%。Dialogue 以多说话人脚本创建单个任务；目前不接受 export_transcript 参数。
+- STT 上传后异步返回转写任务。language_code 必填；可选词/字符时间戳和说话人分离。额外导出仅限 SRT、TXT、HTML、segmented JSON，且必须 diarize=true 与 timestamps_granularity 为 word 或 character。普通 JSON transcript 在任务结果中；PDF/DOCX 不对普通用户开放。
+- Voice Changer 使用 ElevenLabs 目标音色，最大 50 MiB、300 秒。
+- Dubbing 支持 MP3/WAV/AAC/M4A/MP4/MOV，站内上限 64 MiB、9000 秒（2.5 小时）。源文件最多保留 24 小时，全部源文件缓存合计不超过 512 MiB；过期后必须重新上传才能重试。账务核对记录独立保留。
+- Voice Jobs 通用文件上传上限 64 MiB。TTS 字数上限按所选模型执行（当前 UI 配置约 5,000–40,000 Unicode 字符）。
+- STT 预扣率需配置 VIBI_STT_CREDITS_PER_SECOND；缺少安全预留时功能禁用。服务端根据实际 task 结果结算并显示最终 quota。
 
-## 计费
+## 单一计价配置来源
 
-按字符计费，当前售价：
+scripts/setup-vibi-voice.py 是 2026-11-01 初始接入遗留脚本，只为当时的 eleven-v4 与 eleven-v4-turbo 两个同步 TTS 模型写 ModelRatio、AudioRatio 和新用户额度。它不是当前部署入口，也不应再次运行来给新增模型、MiniMax、STT、Dialogue、Changer 或 Dubbing 定价。
 
-| 模型 | 售价 | ModelRatio |
-|---|---:|---:|
-| `eleven-v4` / `eleven-v3` / `eleven-multilingual-v2` / `eleven-storytel-v2` | ¥0.2409 / 1000 字符 | 120.45 |
-| `eleven-v4-turbo` / `eleven-v3-conversational` / `eleven-flash-v2.5` / `eleven-turbo-v2.5` | ¥0.12045 / 1000 字符 | 60.225 |
-| `tts-1` / `gpt-4o-mini-tts` | ¥0.12045 / 1000 字符 | 60.225 |
-| `tts-1-hd` | ¥0.2409 / 1000 字符 | 120.45 |
-
-- 必须设 `AudioRatio=0`，否则会按音频时长再收一遍。
-- 必须不设 `ModelPrice`，否则变成按次固定价，字符计费失效。
-- 兼容别名必须通过渠道 `model_mapping` 明确映射到实际 ElevenLabs 模型；语音计数在预扣费前按映射后的模型选择字符/Token 单位，未映射的 OpenAI 原生语音模型仍按自身规则计数。
+同步 TTS 的用户价格以 New API 当前模型价格配置为准，既有模型继续使用已保存的定价。新接入的模型和五类异步任务使用各自的价格表达式；异步任务的表达式按供应商实际 credits 结算。下方 2026-11-01 表格仅记录历史成本，不能代替当前站内价格配置。
 
 ## 上游成本（2026-11-01 实测）
 
@@ -93,9 +82,9 @@ export VIBI_VOICE_ID='hpp4J3VqNfWAUOO0d1Us'   # 默认音色，可换成任意 V
 
 ## 已知边界
 
-- 上游是排队生成：短句约 3 秒量级，长句更久；适配器不提供流式播放。
-- 一次请求一个任务；多角色对白需要客户端逐条调用并自行缓存音频。
-- 超时后上游任务可能继续完成并扣积分，因此超时返回 504、不做自动重试。
+- Vibi 上游按异步任务生成；对外的 TTS 接口会等整段音频完成后再返回，不提供真正的低延迟实时分块播放。
+- 多角色对白使用一个独立 Dialogue 任务，不需要由客户端把每个说话人拆成单独的 TTS 请求。
+- 提交结果未知时不自动重发付费任务，防止上游已受理但响应丢失后重复扣费；任务状态未查清前不要重试。
 
 ## 实测耗时（2026-11-01，v4，中文）
 
@@ -192,33 +181,14 @@ curl -sS -o /dev/null -w '%{http_code}\n' -A 'Mozilla/5.0 Chrome/131.0' \
 `VIBI_API_KEY` 只放在适配器进程，不写进 New API 渠道、不进仓库。泄露后到 Vibi 控制台
 「API Docs → Regenerate API key」轮换。
 
-## 上线清单（anxforever.shop → New API，商城迁到 ai 子域）
+## 历史部署步骤（2026-11-01，已归档）
 
-当前 DNS：`anxforever.shop` 已指向 `47.80.16.126`；`ai.anxforever.shop` 尚不存在（NXDOMAIN）。
-该主机的 SSH 不通（`Connection closed ... port 22`），所有远端操作走云助手：
-`python migrate/swas_exec.py "命令"` 或 `--file` / `--py-file`（见 `migrate/README.md`）。
+旧步骤已不适用于本轮候选套件，请按文首 scripts/vibi-deploy/ 服务与 Nginx 配置核对本次安装。不要运行旧 setup-vibi-voice.py 为新增模型或异步任务设价。
 
-1. **DNS**：新增 `ai` A 记录 → `47.80.16.126`，TTL 600。
-2. **适配器**（与 New API 同机）：
-   ```sh
-   install -d -o anx -g anx /opt/anx/vibi-tts /var/lib/vibi-tts/cache
-   # 放入 vibi-tts 二进制与 deploy/vibi-tts.env.example（改名 vibi.env，权限 600）
-   systemctl daemon-reload && systemctl enable --now vibi-tts
-   curl -sS 'http://127.0.0.1:8090/healthz?deep=1'
-   ```
-   `upstream_ok:true` 才继续；否则先解决出口。
-3. **New API 渠道**：用 `scripts/setup-vibi-voice.py` 指向 `http://127.0.0.1:8090`。
-4. **签发 ai 证书**：`certbot certonly --nginx -d ai.anxforever.shop`。
-5. **应用 nginx 模板**：参考 `deploy/nginx-anxforever.conf`，先备份现有站点配置；
-   `nginx -t` 通过后再 `systemctl reload nginx`。
-6. **验收**：
-   - `https://anxforever.shop/api/status` 返回 New API JSON；
-   - `https://ai.anxforever.shop/` 仍是原商城，且 `/api/catalog` 正常；
-   - 在 New API 建一个测试令牌，客户端 Base URL 填 `https://anxforever.shop`，模型选 `eleven-v4`，
-     发一句中文，确认返回音频且后台日志扣费等于字符数 × 倍率。
-7. **回滚**：恢复 nginx 备份并 reload；DNS 侧把 `ai` 记录指向旧入口即可，适配器停机不影响商城。
+## 历史部署状态（2026-11-01 快照）
 
-## 当前部署状态（2026-11-01 实测）
+> 以下只记录当日观测，不能代表本轮候选服务已部署、在线或可从公网访问。
+
 
 服务器没有 Go（只有 Python 3.10），因此线上跑的是本目录的 Python 版 `vibi_tts.py`，
 逻辑与 Go 版一致（缓存、并发、故障切换、退避、健康探测）。
@@ -592,9 +562,10 @@ Vibi 公开文档（`https://vibi.pro/docs`）里还有两个 ElevenLabs 音色�
 
 ### 上游任务与高级语音工具（2026-11-03）
 
-上游的 TTS 历史、转写、配音、变声、对白都挂在**同一个供应商账户**下，任务列表按账户
-共享，没有用户隔离。因此这些能力**只对管理员开放**，不参与 New API 计费，也不暴露给
-普通用户；音色库浏览和普通合成仍按字符计费，保持用户可用。入口是侧边栏
+原始 Vibi TTS 历史、转写、配音、变声和对白接口仍读取**同一个供应商账户**，不能把这组
+共享账户接口直接开放给普通用户。此处记录的是 2026-11-03 的管理端实现；2026-11-05
+新增的 User Voice Jobs 是另外一层按 New API 用户归属和结算的任务，不访问其他用户的任务。
+共享账户运维入口是侧边栏
 **Admin → Voice Tools**（`/voice-tools`），前端页面为
 `web/src/features/voice-tools/`，后端为 `controller/voice_tools.go`。
 
@@ -643,11 +614,35 @@ New API 管理端（全部套 `AdminAuth`，挂在 `/api/user/voice-tools`）：
   不写任务表、不扣配额，失败信息原样返回给管理员。
 - 上游**没有**公开的余额接口：`/v1/me`、`/v1/usage`、`/v1/credits` 都 301 回官网，
   所以管理页不做“剩余额度”展示，只显示任务自带的 `credits_deducted`。
-- 前端 `VoiceTools` 页有六个标签：任务历史（分页、试听、字幕、重试、删除、
+- 原有前端 `VoiceTools` 的 Shared account operations 标签仍是管理员工具：任务历史（分页、试听、字幕、重试、删除、
   转写文本）、语音转写、AI 配音（分片上传进度）、变声、多人对白
   （从 `Name: line` 脚本自动解析说话人，逐个配置音色）、模型目录。
   变声表单的模型下拉直接来自 `/v1/models` 中 `can_do_voice_conversion=true`
   的两项（`eleven_english_sts_v2`、`eleven_multilingual_sts_v2`）。
+
+### 普通用户：My Tasks（2026-11-05）
+
+Voice Tools 的 My Tasks 标签使用 New API 当前登录用户的任务记录，不查询 Vibi 共享账户的全局历史。Browser UI 创建请求走同源 session 路由；New API API Key 不会因此获得其他用户任务的访问权限。
+
+| 用户任务 | 创建操作 | 完成后的主要附件 |
+|---|---|---|
+| Long TTS | 文本、启用的语音模型、provider 与音色 | 完整 MP3，可选 SRT |
+| Dialogue | 多说话人脚本和各 speaker 的 provider、模型、音色及语言 | 合并 MP3，可选 SRT |
+| STT | 音频文件、必填 language_code 和识别选项 | Transcript JSON、SRT、TXT、HTML 或 segmented JSON |
+| Voice Changer | 源音频和 ElevenLabs 目标音色 | 变声 MP3 |
+| AI Dubbing | 单个源音/视频、源/目标语言、provider 与目标音色 | MP3 或 MP4，以及可用的 SRT |
+
+创建入口为 POST /pg/vibi/v1/voice-jobs/{tts|dialogue|stt|changer|dubbing}，使用网站登录 session；API 会先确认当前用户可用的模型、价格和安全预留额度。My Tasks 列表走 GET /api/user/voice-jobs/history，任务详情走 GET /api/user/voice-jobs/history/{task_id}；附件通过 GET /api/task/{task_id}/artifacts 获取。
+
+完成或失败的 TTS、Dialogue、Voice Changer 和 Dubbing 任务可通过 POST /pg/vibi/v1/voice-jobs/{kind}/{task_id}/retry 重试；STT 没有重试操作，需重新提交一次转写。只有明确完成/失败的 owner 任务才能删除。Delete 先请求删除对应的 Vibi/adapter 任务；若上游删除失败，本地任务及其账单记录会保留。状态未知或供应商结果仍在核对中的任务禁止安全重试，以免重复提交付费请求。
+
+额度会在提交前按 New API 当前价格和预算配置预留，终态再按 provider-reported usage 对账。Vibi credits_deducted 是上游计量值，不等同于用户的 New API quota；用户最终费用以任务记录的 quota 和现行模型价格为准。价格或安全预算未配置时，对应操作会显示不可用；STT 还需配置每秒 credits 预留，不能以零预算提交。
+
+用户侧限制与额外输出：
+
+- 文件上传上限为 64 MiB；Voice Changer 进一步限制为 50 MiB 和 300 秒；Dubbing 限制为 64 MiB 和 9000 秒，支持 MP3/WAV/AAC/M4A/MP4/MOV。Dubbing 源文件保留 24 小时，到期后重试需要重新上传。
+- TTS 字符上限按模型不同设置（5,000–40,000 字符）。选中 export_transcript 时，本站会为 SRT 附加成本预留约 15%。Dialogue 当前不接受 export_transcript 字段。
+- STT 的额外格式目前只开放 SRT、TXT、HTML 和 segmented JSON；普通 Transcript JSON 在任务结果中。额外格式要求 diarize=true 且 timestamps_granularity 为 word 或 character。PDF/DOCX 不作为普通用户输出格式，避免供应商接受任务后再异步失败。
 
 ## 音色工坊与自定义音色（2026-11-02）
 

@@ -7916,6 +7916,25 @@
     "Voice jobs may reserve account quota before processing. Final charges are reconciled against provider-reported usage.": "音声タスクでは処理前にプロバイダーアカウントのクレジットを仮確保する場合があります。最終料金はプロバイダーが報告した使用量に基づいて精算されます。",
     "Voice Tools": "音声ツール",
     "Write “Name: line” turns and give every speaker their own provider, voice and language.": "「名前: セリフ」の形式で1行ずつ入力し、話者ごとにプロバイダー、音声、言語を選択してください。",
-    "SRT subtitles require speaker separation and word or character timestamps.": "SRT 字幕を使うには、話者分離と単語単位または文字単位のタイムスタンプが必要です。"
+    "SRT subtitles require speaker separation and word or character timestamps.": "SRT 字幕を使うには、話者分離と単語単位または文字単位のタイムスタンプが必要です。",
+    "Invalid voice task request": "音声タスクのリクエストが無効です。",
+    "Media checks are busy; try again shortly": "メディア検査が混み合っています。少し待ってから再試行してください。",
+    "only terminal voice tasks may be deleted": "削除できるのは終了状態の音声タスクのみです。",
+    "Speech-to-text is temporarily unavailable because its billing budget is not configured": "課金予算が設定されていないため、音声文字起こしは一時的に利用できません。",
+    "task not found": "タスクが見つかりません。",
+    "The selected voice is not ready or available": "選択した音声はまだ準備中か、現在利用できません。",
+    "The uploaded file duration is outside the supported limit": "アップロードしたファイルの長さが対応範囲外です。",
+    "The uploaded file must be a supported audio/video file with a verifiable duration": "アップロードするファイルは、対応する音声または動画形式で、長さを確認できる必要があります。",
+    "This voice is not available to this account": "このアカウントではこの音声を利用できません。",
+    "Too many distinct voices in one task": "1つのタスクで使用する音声の種類が多すぎます。",
+    "Unable to load speech model capabilities": "音声モデルの機能情報を読み込めませんでした。",
+    "Unable to verify voice permissions": "音声の利用権限を確認できませんでした。",
+    "upstream task could not be safely deleted; the local task was retained": "上流タスクを安全に削除できなかったため、ローカルのタスク記録を保持しました。",
+    "Use a valid voice ID and separate voice settings": "有効な音声 ID を指定し、音声設定を個別に行ってください。",
+    "Voice task JSON requests are limited to 1 MiB": "音声タスクの JSON リクエストは1 MiBまでです。",
+    "Voice task metadata is too deeply nested": "音声タスクのメタデータの階層が深すぎます。",
+    "Voice task not found": "音声タスクが見つかりません。",
+    "voice task route not found": "音声タスクのルートが見つかりません。",
+    "Voice task uploads are limited to 64 MB": "音声タスクでアップロードできるファイルは64 MBまでです。"
   }
 }

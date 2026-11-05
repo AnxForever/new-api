@@ -7916,6 +7916,25 @@
     "Voice jobs may reserve account quota before processing. Final charges are reconciled against provider-reported usage.": "Les tâches vocales peuvent réserver des crédits du compte fournisseur avant le traitement. Le montant final est ajusté selon l’usage déclaré par le fournisseur.",
     "Voice Tools": "Outils vocaux",
     "Write “Name: line” turns and give every speaker their own provider, voice and language.": "Saisissez une réplique par ligne au format « Nom : texte » et choisissez un fournisseur, une voix et une langue pour chaque personne.",
-    "SRT subtitles require speaker separation and word or character timestamps.": "Les sous-titres SRT nécessitent la séparation des locuteurs et des horodatages par mot ou par caractère."
+    "SRT subtitles require speaker separation and word or character timestamps.": "Les sous-titres SRT nécessitent la séparation des locuteurs et des horodatages par mot ou par caractère.",
+    "Invalid voice task request": "Requête de tâche vocale invalide.",
+    "Media checks are busy; try again shortly": "La vérification des médias est occupée ; réessayez dans quelques instants.",
+    "only terminal voice tasks may be deleted": "Seules les tâches vocales ayant atteint un état final peuvent être supprimées.",
+    "Speech-to-text is temporarily unavailable because its billing budget is not configured": "La transcription audio est temporairement indisponible, car son budget de facturation n’est pas configuré.",
+    "task not found": "Tâche introuvable.",
+    "The selected voice is not ready or available": "La voix sélectionnée n’est pas encore prête ou n’est pas disponible.",
+    "The uploaded file duration is outside the supported limit": "La durée du fichier envoyé dépasse la limite autorisée.",
+    "The uploaded file must be a supported audio/video file with a verifiable duration": "Le fichier envoyé doit être un fichier audio ou vidéo pris en charge dont la durée peut être vérifiée.",
+    "This voice is not available to this account": "Cette voix n’est pas disponible pour ce compte.",
+    "Too many distinct voices in one task": "Trop de voix différentes dans une même tâche.",
+    "Unable to load speech model capabilities": "Impossible de charger les capacités des modèles vocaux.",
+    "Unable to verify voice permissions": "Impossible de vérifier les autorisations de la voix.",
+    "upstream task could not be safely deleted; the local task was retained": "La tâche en amont n’a pas pu être supprimée en toute sécurité ; l’enregistrement local a été conservé.",
+    "Use a valid voice ID and separate voice settings": "Utilisez un identifiant de voix valide et définissez les paramètres vocaux séparément.",
+    "Voice task JSON requests are limited to 1 MiB": "Les requêtes JSON des tâches vocales sont limitées à 1 Mio.",
+    "Voice task metadata is too deeply nested": "Les métadonnées de la tâche vocale sont imbriquées trop profondément.",
+    "Voice task not found": "Tâche vocale introuvable.",
+    "voice task route not found": "Route des tâches vocales introuvable.",
+    "Voice task uploads are limited to 64 MB": "Les fichiers envoyés pour une tâche vocale sont limités à 64 Mo."
   }
 }

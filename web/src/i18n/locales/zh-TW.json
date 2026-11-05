@@ -7916,6 +7916,25 @@
     "Voice jobs may reserve account quota before processing. Final charges are reconciled against provider-reported usage.": "語音任務可能會在處理前預扣上游帳戶額度；任務完成後，最終費用會按供應商回報的實際用量結算。",
     "Voice Tools": "語音工具",
     "Write “Name: line” turns and give every speaker their own provider, voice and language.": "每行寫一段「姓名：台詞」，並為每位發言者分別選擇供應商、音色和語言。",
-    "SRT subtitles require speaker separation and word or character timestamps.": "SRT 字幕需要啟用說話者分離，並提供詞級或字元級時間戳。"
+    "SRT subtitles require speaker separation and word or character timestamps.": "SRT 字幕需要啟用說話者分離，並提供詞級或字元級時間戳。",
+    "Invalid voice task request": "語音任務請求無效。",
+    "Media checks are busy; try again shortly": "媒體檢查目前繁忙，請稍後再試。",
+    "only terminal voice tasks may be deleted": "只能刪除已結束的語音任務。",
+    "Speech-to-text is temporarily unavailable because its billing budget is not configured": "語音轉文字暫時無法使用，因為尚未設定計費預算。",
+    "task not found": "找不到任務。",
+    "The selected voice is not ready or available": "所選音色尚未就緒或目前無法使用。",
+    "The uploaded file duration is outside the supported limit": "上傳檔案的長度超出支援範圍。",
+    "The uploaded file must be a supported audio/video file with a verifiable duration": "上傳的檔案必須是支援的音訊/影片檔案，且長度可供驗證。",
+    "This voice is not available to this account": "此帳戶無法使用此音色。",
+    "Too many distinct voices in one task": "單一任務中的不同音色過多。",
+    "Unable to load speech model capabilities": "無法載入語音模型支援資訊。",
+    "Unable to verify voice permissions": "無法驗證音色權限。",
+    "upstream task could not be safely deleted; the local task was retained": "無法安全刪除上游任務；本機任務記錄已保留。",
+    "Use a valid voice ID and separate voice settings": "請使用有效的音色 ID，並分開設定音色參數。",
+    "Voice task JSON requests are limited to 1 MiB": "語音任務 JSON 請求大小不得超過 1 MiB。",
+    "Voice task metadata is too deeply nested": "語音任務中繼資料的巢狀層級過深。",
+    "Voice task not found": "找不到語音任務。",
+    "voice task route not found": "找不到語音任務介面。",
+    "Voice task uploads are limited to 64 MB": "語音任務上傳檔案不得超過 64 MB。"
   }
 }

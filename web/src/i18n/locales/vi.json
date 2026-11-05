@@ -7916,6 +7916,25 @@
     "Voice jobs may reserve account quota before processing. Final charges are reconciled against provider-reported usage.": "Tác vụ giọng nói có thể tạm giữ hạn mức trong tài khoản nhà cung cấp trước khi xử lý. Chi phí cuối cùng được đối soát theo mức sử dụng do nhà cung cấp báo cáo.",
     "Voice Tools": "Công cụ giọng nói",
     "Write “Name: line” turns and give every speaker their own provider, voice and language.": "Viết mỗi lượt theo dạng “Tên: câu thoại” trên một dòng và chọn nhà cung cấp, giọng nói, ngôn ngữ riêng cho từng người.",
-    "SRT subtitles require speaker separation and word or character timestamps.": "Phụ đề SRT yêu cầu tách người nói và dấu thời gian theo từ hoặc ký tự."
+    "SRT subtitles require speaker separation and word or character timestamps.": "Phụ đề SRT yêu cầu tách người nói và dấu thời gian theo từ hoặc ký tự.",
+    "Invalid voice task request": "Yêu cầu tác vụ giọng nói không hợp lệ.",
+    "Media checks are busy; try again shortly": "Đang bận kiểm tra phương tiện; vui lòng thử lại sau ít phút.",
+    "only terminal voice tasks may be deleted": "Chỉ có thể xóa các tác vụ giọng nói đã ở trạng thái kết thúc.",
+    "Speech-to-text is temporarily unavailable because its billing budget is not configured": "Tính năng chuyển lời nói thành văn bản tạm thời không khả dụng vì chưa cấu hình ngân sách tính phí.",
+    "task not found": "Không tìm thấy tác vụ.",
+    "The selected voice is not ready or available": "Giọng đã chọn chưa sẵn sàng hoặc hiện không khả dụng.",
+    "The uploaded file duration is outside the supported limit": "Thời lượng tệp đã tải lên nằm ngoài giới hạn được hỗ trợ.",
+    "The uploaded file must be a supported audio/video file with a verifiable duration": "Tệp tải lên phải là tệp âm thanh/video được hỗ trợ và có thể xác minh thời lượng.",
+    "This voice is not available to this account": "Tài khoản này không thể sử dụng giọng nói này.",
+    "Too many distinct voices in one task": "Có quá nhiều giọng khác nhau trong một tác vụ.",
+    "Unable to load speech model capabilities": "Không thể tải thông tin khả năng của mô hình giọng nói.",
+    "Unable to verify voice permissions": "Không thể xác minh quyền sử dụng giọng nói.",
+    "upstream task could not be safely deleted; the local task was retained": "Không thể xóa tác vụ phía nhà cung cấp một cách an toàn; bản ghi tác vụ cục bộ đã được giữ lại.",
+    "Use a valid voice ID and separate voice settings": "Hãy dùng ID giọng hợp lệ và đặt riêng các thông số giọng nói.",
+    "Voice task JSON requests are limited to 1 MiB": "Yêu cầu JSON cho tác vụ giọng nói bị giới hạn ở 1 MiB.",
+    "Voice task metadata is too deeply nested": "Siêu dữ liệu của tác vụ giọng nói lồng quá nhiều cấp.",
+    "Voice task not found": "Không tìm thấy tác vụ giọng nói.",
+    "voice task route not found": "Không tìm thấy tuyến xử lý tác vụ giọng nói.",
+    "Voice task uploads are limited to 64 MB": "Tệp tải lên cho tác vụ giọng nói được giới hạn ở 64 MB."
   }
 }

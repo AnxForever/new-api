@@ -7921,6 +7921,25 @@
     "Voice conversion model": "Voice conversion model",
     "Voice jobs may reserve account quota before processing. Final charges are reconciled against provider-reported usage.": "Voice jobs may reserve account quota before processing. Final charges are reconciled against provider-reported usage.",
     "Write “Name: line” turns and give every speaker their own provider, voice and language.": "Write “Name: line” turns and give every speaker their own provider, voice and language.",
-    "SRT subtitles require speaker separation and word or character timestamps.": "SRT subtitles require speaker separation and word or character timestamps."
+    "SRT subtitles require speaker separation and word or character timestamps.": "SRT subtitles require speaker separation and word or character timestamps.",
+    "Invalid voice task request": "Invalid voice task request",
+    "Media checks are busy; try again shortly": "Media checks are busy; try again shortly",
+    "only terminal voice tasks may be deleted": "only terminal voice tasks may be deleted",
+    "Speech-to-text is temporarily unavailable because its billing budget is not configured": "Speech-to-text is temporarily unavailable because its billing budget is not configured",
+    "task not found": "task not found",
+    "The selected voice is not ready or available": "The selected voice is not ready or available",
+    "The uploaded file duration is outside the supported limit": "The uploaded file duration is outside the supported limit",
+    "The uploaded file must be a supported audio/video file with a verifiable duration": "The uploaded file must be a supported audio/video file with a verifiable duration",
+    "This voice is not available to this account": "This voice is not available to this account",
+    "Too many distinct voices in one task": "Too many distinct voices in one task",
+    "Unable to load speech model capabilities": "Unable to load speech model capabilities",
+    "Unable to verify voice permissions": "Unable to verify voice permissions",
+    "upstream task could not be safely deleted; the local task was retained": "upstream task could not be safely deleted; the local task was retained",
+    "Use a valid voice ID and separate voice settings": "Use a valid voice ID and separate voice settings",
+    "Voice task JSON requests are limited to 1 MiB": "Voice task JSON requests are limited to 1 MiB",
+    "Voice task metadata is too deeply nested": "Voice task metadata is too deeply nested",
+    "Voice task not found": "Voice task not found",
+    "voice task route not found": "voice task route not found",
+    "Voice task uploads are limited to 64 MB": "Voice task uploads are limited to 64 MB"
   }
 }

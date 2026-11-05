@@ -7916,6 +7916,25 @@
     "Voice jobs may reserve account quota before processing. Final charges are reconciled against provider-reported usage.": "Перед обработкой речевые задачи могут резервировать средства на аккаунте поставщика. Итоговая сумма сверяется с расходом, сообщённым поставщиком.",
     "Voice Tools": "Голосовые инструменты",
     "Write “Name: line” turns and give every speaker their own provider, voice and language.": "Введите реплики по одной на строку в формате «Имя: текст» и задайте для каждого участника поставщика, голос и язык.",
-    "SRT subtitles require speaker separation and word or character timestamps.": "Для субтитров SRT требуется разделение по говорящим и временные метки для слов или символов."
+    "SRT subtitles require speaker separation and word or character timestamps.": "Для субтитров SRT требуется разделение по говорящим и временные метки для слов или символов.",
+    "Invalid voice task request": "Недопустимый запрос голосовой задачи.",
+    "Media checks are busy; try again shortly": "Проверка медиафайлов занята; повторите попытку чуть позже.",
+    "only terminal voice tasks may be deleted": "Удалять можно только голосовые задачи в конечном состоянии.",
+    "Speech-to-text is temporarily unavailable because its billing budget is not configured": "Распознавание речи временно недоступно: бюджет тарификации не настроен.",
+    "task not found": "Задача не найдена.",
+    "The selected voice is not ready or available": "Выбранный голос ещё не готов или недоступен.",
+    "The uploaded file duration is outside the supported limit": "Длительность загруженного файла выходит за допустимые пределы.",
+    "The uploaded file must be a supported audio/video file with a verifiable duration": "Загруженный файл должен иметь поддерживаемый аудио- или видеоформат и проверяемую длительность.",
+    "This voice is not available to this account": "Этому аккаунту недоступен данный голос.",
+    "Too many distinct voices in one task": "В одной задаче слишком много разных голосов.",
+    "Unable to load speech model capabilities": "Не удалось загрузить сведения о возможностях речевых моделей.",
+    "Unable to verify voice permissions": "Не удалось проверить разрешения на использование голоса.",
+    "upstream task could not be safely deleted; the local task was retained": "Не удалось безопасно удалить задачу у поставщика; локальная запись сохранена.",
+    "Use a valid voice ID and separate voice settings": "Укажите действительный ID голоса и задайте параметры голоса отдельно.",
+    "Voice task JSON requests are limited to 1 MiB": "Размер JSON-запроса голосовой задачи не должен превышать 1 МиБ.",
+    "Voice task metadata is too deeply nested": "Метаданные голосовой задачи вложены слишком глубоко.",
+    "Voice task not found": "Голосовая задача не найдена.",
+    "voice task route not found": "Маршрут голосовых задач не найден.",
+    "Voice task uploads are limited to 64 MB": "Размер загружаемого файла для голосовой задачи не должен превышать 64 МБ."
   }
 }

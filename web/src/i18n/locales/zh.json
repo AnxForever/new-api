@@ -7921,6 +7921,25 @@
     "Voice conversion model": "变声模型",
     "Voice jobs may reserve account quota before processing. Final charges are reconciled against provider-reported usage.": "语音任务可能会在处理前预扣上游账户额度；任务完成后，最终费用会按供应商报告的实际用量结算。",
     "Write “Name: line” turns and give every speaker their own provider, voice and language.": "每行写一段“姓名：台词”，并为每位发言人分别选择供应商、音色和语言。",
-    "SRT subtitles require speaker separation and word or character timestamps.": "SRT 字幕需要启用说话人分离，并提供词级或字符级时间戳。"
+    "SRT subtitles require speaker separation and word or character timestamps.": "SRT 字幕需要启用说话人分离，并提供词级或字符级时间戳。",
+    "Invalid voice task request": "语音任务请求无效。",
+    "Media checks are busy; try again shortly": "媒体检查繁忙，请稍后重试。",
+    "only terminal voice tasks may be deleted": "只能删除已结束的语音任务。",
+    "Speech-to-text is temporarily unavailable because its billing budget is not configured": "语音转文字暂时不可用，因为尚未配置计费预算。",
+    "task not found": "未找到任务。",
+    "The selected voice is not ready or available": "所选音色尚未就绪或当前不可用。",
+    "The uploaded file duration is outside the supported limit": "上传文件的时长超出支持范围。",
+    "The uploaded file must be a supported audio/video file with a verifiable duration": "上传的文件必须是受支持的音频/视频文件，且时长可验证。",
+    "This voice is not available to this account": "此账户无法使用该音色。",
+    "Too many distinct voices in one task": "单个任务中的不同音色过多。",
+    "Unable to load speech model capabilities": "无法加载语音模型支持信息。",
+    "Unable to verify voice permissions": "无法验证音色权限。",
+    "upstream task could not be safely deleted; the local task was retained": "无法安全删除上游任务；本地任务记录已保留。",
+    "Use a valid voice ID and separate voice settings": "请使用有效的音色 ID，并单独设置音色参数。",
+    "Voice task JSON requests are limited to 1 MiB": "语音任务 JSON 请求大小不能超过 1 MiB。",
+    "Voice task metadata is too deeply nested": "语音任务元数据的嵌套层级过深。",
+    "Voice task not found": "未找到语音任务。",
+    "voice task route not found": "未找到语音任务接口。",
+    "Voice task uploads are limited to 64 MB": "语音任务上传文件不得超过 64 MB。"
   }
 }
