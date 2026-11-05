@@ -306,6 +306,7 @@ USER_AGENT = (
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 MAX_BODY = 1 << 20
+MAX_UPSTREAM_JSON = 16 << 20
 MAX_AUDIO = 32 << 20
 MAX_VOICE_UPLOAD = 20 << 20
 # Dubbing accepts uploads up to 2 GB in 50 MB chunks; streaming a whole chunk
@@ -614,7 +615,10 @@ class Client:
             req.add_header("Content-Type", content_type)
         try:
             with self.opener.open(req, timeout=timeout or self.cfg.request_timeout) as resp:
-                return resp.status, resp.read(MAX_BODY)
+                payload = resp.read(MAX_UPSTREAM_JSON + 1)
+                if len(payload) > MAX_UPSTREAM_JSON:
+                    raise RuntimeError("upstream JSON response exceeds the adapter limit")
+                return resp.status, payload
         except urllib.error.HTTPError as exc:
             return exc.code, exc.read(MAX_BODY)
         except (urllib.error.URLError, socket.timeout) as exc:
@@ -683,7 +687,9 @@ class Client:
             content_type = resp.headers.get("Content-Type", "")
             if not content_type.startswith("audio/"):
                 raise RuntimeError(f"unexpected content type {content_type!r}")
-            data = resp.read(MAX_AUDIO)
+            data = resp.read(MAX_AUDIO + 1)
+        if len(data) > MAX_AUDIO:
+            raise RuntimeError("synchronous audio exceeds 32 MiB; use an asynchronous voice job")
         if not data:
             raise RuntimeError("empty audio body")
         return data

@@ -172,7 +172,7 @@ class FakeSpeechUpstreamHandler(BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
         if self.path.startswith("/v1/speech-to-text/"):
             self.send_json(200, {"status": "completed", "result": {
-                "text": "synthetic transcript",
+                "text": getattr(self.server.state, "transcript_text", "synthetic transcript"),
                 "additional_formats": [{"file_extension": "srt", "content": "1\n00:00:00,000 --> 00:00:01,000\nHello\n"}],
             }})
             return
@@ -316,6 +316,22 @@ class SpeechHttpContractTests(unittest.TestCase):
         self.assertEqual(len(upstream.submissions), 1)
         self.assertTrue(upstream.submissions[0]["export_transcript"])
         self.assertNotIn("voice_id", upstream.submissions[0])
+
+    def test_long_transcription_json_is_not_silently_truncated_at_one_megabyte(self):
+        adapter_url, upstream = self.make_adapter("complete")
+        upstream.transcript_text = "测" * 400_000
+        with urlopen(adapter_url + "/v1/speech-to-text/synthetic-task-123", timeout=3) as response:
+            result = json.load(response)
+        self.assertEqual(result["result"]["text"], upstream.transcript_text)
+
+    def test_oversized_sync_audio_is_rejected_instead_of_returning_partial_mp3(self):
+        adapter_url, _upstream = self.make_adapter("complete")
+        with patch.object(mod, "MAX_AUDIO", 8):
+            status, _headers, body = self.request_speech(adapter_url, {
+                "model": "eleven-v4", "input": "hello", "voice": "syntheticvoiceid",
+            })
+        self.assertEqual(status, 502)
+        self.assertIn(b"use an asynchronous voice job", body)
 
     def test_stt_inline_attachment_supports_get_and_head(self):
         adapter_url, _ = self.make_adapter("complete")
