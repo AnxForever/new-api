@@ -340,7 +340,7 @@ func CloneUserVoice(c *gin.Context) {
 		LanguageTag: voice.LanguageTag,
 		Gender:      voice.Gender,
 		Status:      voice.Status,
-		Visibility:  model.NormalizeVoiceVisibility(c.Query("visibility")),
+		Visibility:  model.NormalizeNewVoiceVisibility(c.Query("visibility")),
 	}
 	if err := model.CreateUserVoice(record); err != nil {
 		// The clone itself succeeded upstream; the record only carries

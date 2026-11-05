@@ -1,11 +1,52 @@
 package model
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestResolveUserVoiceForSpeech(t *testing.T) {
+	useUserVoiceDB(t)
+	for _, voice := range []*UserVoice{
+		{UserId: 7, VoiceId: "private-done", Status: "done", Visibility: VoiceVisibilityPrivate, CreatedAt: 100},
+		{UserId: 7, VoiceId: "private-processing", Status: "processing", Visibility: VoiceVisibilityPrivate, CreatedAt: 200},
+		{UserId: 8, VoiceId: "public-done", Status: "done", Visibility: VoiceVisibilityPublic},
+	} {
+		require.NoError(t, DB.Create(voice).Error)
+	}
+	for _, tc := range []struct {
+		name  string
+		user  int
+		voice string
+		admin bool
+		want  string
+		err   error
+	}{
+		{name: "own alias selects completed clone", user: 7, voice: "my-clone", want: "private-done"},
+		{name: "own encoded alias still authorizes bare clone", user: 7, voice: "my-clone~s~legacy-tuning", want: "private-done"},
+		{name: "foreign private clone is denied", user: 8, voice: "private-done", err: ErrUserVoiceForbidden},
+		{name: "tuning cannot hide foreign clone identity", user: 8, voice: "private-done~s~legacy-tuning", err: ErrUserVoiceForbidden},
+		{name: "known processing clone is not usable", user: 7, voice: "private-processing", err: ErrUserVoiceNotReady},
+		{name: "no own clone does not use another user", user: 9, voice: "my-clone", err: ErrNoUsableUserClone},
+		{name: "public clone remains available", user: 9, voice: "public-done", want: "public-done"},
+		{name: "public preset remains available", user: 9, voice: "alloy", want: "alloy"},
+		{name: "administrator retains explicit access", user: 9, voice: "private-done", admin: true, want: "private-done"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			voice, err := ResolveUserVoiceForSpeech(tc.user, tc.voice, tc.admin)
+			if tc.err != nil {
+				assert.True(t, errors.Is(err, tc.err))
+				assert.Empty(t, voice)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, voice)
+		})
+	}
+}
 
 func useUserVoiceDB(t *testing.T) {
 	t.Helper()
@@ -20,6 +61,15 @@ func TestNormalizeVoiceVisibility(t *testing.T) {
 	assert.Equal(t, VoiceVisibilityPublic, NormalizeVoiceVisibility("public"))
 	assert.Equal(t, VoiceVisibilityPublic, NormalizeVoiceVisibility(""))
 	assert.Equal(t, VoiceVisibilityPublic, NormalizeVoiceVisibility("shared"))
+}
+
+func TestNormalizeNewVoiceVisibility(t *testing.T) {
+	assert.Equal(t, VoiceVisibilityPublic, NormalizeNewVoiceVisibility("public"))
+	assert.Equal(t, VoiceVisibilityPublic, NormalizeNewVoiceVisibility(" PUBLIC "))
+	assert.Equal(t, VoiceVisibilityPrivate, NormalizeNewVoiceVisibility("private"))
+	// 省略或拼错的可见性按私有处理：新音色默认不给全站用。
+	assert.Equal(t, VoiceVisibilityPrivate, NormalizeNewVoiceVisibility(""))
+	assert.Equal(t, VoiceVisibilityPrivate, NormalizeNewVoiceVisibility("shared"))
 }
 
 func TestVoiceVisibleTo(t *testing.T) {
@@ -78,4 +128,28 @@ func TestUpdateUserVoiceVisibility(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, stored)
 	assert.Equal(t, VoiceVisibilityPublic, stored.Visibility)
+}
+
+func TestGetPreferredUserVoice(t *testing.T) {
+	useUserVoiceDB(t)
+
+	// 没有克隆音色时返回 nil，调用方据此给出明确提示。
+	missing, err := GetPreferredUserVoice(5)
+	require.NoError(t, err)
+	assert.Nil(t, missing)
+
+	older := &UserVoice{UserId: 5, VoiceId: "older", Status: "done", CreatedAt: 100}
+	newer := &UserVoice{UserId: 5, VoiceId: "newer", Status: "done", CreatedAt: 200}
+	processing := &UserVoice{UserId: 5, VoiceId: "processing", Status: "processing", CreatedAt: 300}
+	otherUser := &UserVoice{UserId: 6, VoiceId: "other", Status: "done", CreatedAt: 400}
+	require.NoError(t, DB.Create(older).Error)
+	require.NoError(t, DB.Create(newer).Error)
+	require.NoError(t, DB.Create(processing).Error)
+	require.NoError(t, DB.Create(otherUser).Error)
+
+	// 取本人最新的已完成音色；处理中和他人的音色都不参与。
+	preferred, err := GetPreferredUserVoice(5)
+	require.NoError(t, err)
+	require.NotNil(t, preferred)
+	assert.Equal(t, "newer", preferred.VoiceId)
 }

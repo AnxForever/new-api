@@ -433,7 +433,7 @@ func IsAudioOnlyModel(name string, tags string) bool {
 		return true
 	}
 	lowerName := strings.ToLower(name)
-	return strings.Contains(lowerName, "tts") || strings.HasPrefix(lowerName, "eleven-")
+	return strings.Contains(lowerName, "tts") || strings.HasPrefix(lowerName, "eleven-") || strings.HasPrefix(lowerName, "speech-") || lowerName == "capcut"
 }
 
 // ModelConnection describes an enabled route independently of catalog visibility or price.

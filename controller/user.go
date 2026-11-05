@@ -614,15 +614,14 @@ func generateDefaultSidebarConfig(userRole int) string {
 	return string(configBytes)
 }
 
-func GetUserModels(c *gin.Context) {
+func userEnabledModelNames(c *gin.Context) ([]string, error) {
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
 		id = c.GetInt("id")
 	}
 	user, err := model.GetUserCache(id)
 	if err != nil {
-		common.ApiError(c, err)
-		return
+		return nil, err
 	}
 	groups := service.GetUserUsableGroups(user.Group)
 	group := c.Query("group")
@@ -641,7 +640,15 @@ func GetUserModels(c *gin.Context) {
 			groupsToQuery = []string{group}
 		}
 	}
-	models := service.GetGroupsEnabledModels(groupsToQuery)
+	return service.GetGroupsEnabledModels(groupsToQuery), nil
+}
+
+func GetUserModels(c *gin.Context) {
+	models, err := userEnabledModelNames(c)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	// The playground is a chat UI, so audio-only models cannot serve its
 	// /pg/chat/completions requests. Keep them out of the chat model picker;
 	// they stay usable through /v1/audio/speech. The voice picker asks for the
@@ -653,6 +660,9 @@ func GetUserModels(c *gin.Context) {
 		} else {
 			filtered := make([]string, 0, len(models))
 			for _, modelName := range models {
+				if purpose == "audio" && isVibiVoiceJobModel(modelName) {
+					continue
+				}
 				_, audioOnly := audioModels[modelName]
 				if (purpose == "chat" && !audioOnly) || (purpose == "audio" && audioOnly) {
 					filtered = append(filtered, modelName)

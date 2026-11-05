@@ -17,11 +17,35 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// resolveOwnVoice expands the my-clone alias using the caller's identity, so a
+// private clone can be used without copying its UUID into the client.
+func resolveOwnVoice(c *gin.Context, voice string) (string, *types.NewAPIError) {
+	if model.DB == nil {
+		return "", types.NewError(errors.New("读取音色失败"), types.ErrorCodeQueryDataError, types.ErrOptionWithSkipRetry())
+	}
+	base, tuning, encoded := strings.Cut(voice, "~s~")
+	resolved, err := model.ResolveUserVoiceForSpeech(c.GetInt("id"), base, c.GetInt("role") >= common.RoleAdminUser)
+	if err != nil {
+		if errors.Is(err, model.ErrUserVoiceForbidden) {
+			return "", types.NewError(err, types.ErrorCodeAccessDenied, types.ErrOptionWithStatusCode(http.StatusForbidden), types.ErrOptionWithSkipRetry())
+		}
+		if errors.Is(err, model.ErrNoUsableUserClone) || errors.Is(err, model.ErrUserVoiceNotReady) {
+			return "", types.NewError(err, types.ErrorCodeInvalidRequest, types.ErrOptionWithStatusCode(http.StatusBadRequest), types.ErrOptionWithSkipRetry())
+		}
+		return "", types.NewError(errors.New("读取音色失败"), types.ErrorCodeQueryDataError, types.ErrOptionWithSkipRetry())
+	}
+	if encoded {
+		return resolved + "~s~" + tuning, nil
+	}
+	return resolved, nil
+}
+
 // ensureVoiceUsable blocks synthesis with someone else's private clone. The
 // adapter reaches one shared upstream account, so the relay is the only layer
 // that knows which site user is calling.
 func ensureVoiceUsable(c *gin.Context, voiceId string) *types.NewAPIError {
 	voiceId = strings.TrimSpace(voiceId)
+	voiceId, _, _ = strings.Cut(voiceId, "~s~")
 	if voiceId == "" || model.DB == nil {
 		return nil
 	}
@@ -48,6 +72,11 @@ func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 	if !ok {
 		return types.NewError(errors.New("invalid request type"), types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
 	}
+	voice, newAPIError := resolveOwnVoice(c, audioReq.Voice)
+	if newAPIError != nil {
+		return newAPIError
+	}
+	audioReq.Voice = voice
 	if newAPIError := ensureVoiceUsable(c, audioReq.Voice); newAPIError != nil {
 		return newAPIError
 	}
