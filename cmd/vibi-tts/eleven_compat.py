@@ -41,8 +41,6 @@ MODEL_MAP = {
 DEFAULT_MODEL = "eleven-v4-turbo"
 VOICE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
 LEGACY_MODEL_IDS = {
-    "eleven_turbo_v2",
-    "eleven_flash_v2",
     "eleven_monolingual_v1",
 }
 SUPPORTED_TTS_MODELS = {
@@ -54,6 +52,8 @@ SUPPORTED_TTS_MODELS = {
     "eleven-storytel-v2",
     "eleven-flash-v2.5",
     "eleven-turbo-v2.5",
+    "eleven-turbo-v2",
+    "eleven-flash-v2",
 }
 SUPPORTED_MODEL_MAP = {
     model_id: model
@@ -234,7 +234,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path.rstrip("/")
-        if path == "/v1/voices":
+        if path in ("/v1/voices", "/v1/audio/voices"):
             try:
                 self.send_json(200, self.fetch_voices(include_my_clone=bool(self.token())))
             except (OSError, ValueError) as exc:

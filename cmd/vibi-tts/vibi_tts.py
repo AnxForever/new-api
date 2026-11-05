@@ -14,7 +14,10 @@ from __future__ import annotations
 
 import argparse
 import base64
+from email import policy
+from email.parser import BytesParser
 import hashlib
+import io
 import json
 import logging
 import os
@@ -42,6 +45,24 @@ MODEL_ALIASES = {
     "eleven-flash-v2": "eleven_flash_v2",
     "eleven-storytel-v2": "eleven_storytel_v2",
 }
+# Vibi's current MiniMax models are selected independently from ElevenLabs
+# models. Keep their identifiers exact for the upstream protocol.
+MINIMAX_MODEL_IDS = frozenset(
+    {
+        "speech-2.8-hd",
+        "speech-2.8-turbo",
+        "speech-2.6-hd",
+        "speech-2.6-turbo",
+        "speech-2.5-hd-preview",
+        "speech-2.5-turbo-preview",
+        "speech-02-hd",
+        "speech-02-turbo",
+        "speech-01-hd",
+        "speech-01-turbo",
+    }
+)
+ENGLISH_ONLY_MODELS = frozenset({"eleven_turbo_v2", "eleven_flash_v2"})
+MODEL_ALIASES.update({model_id: model_id for model_id in MINIMAX_MODEL_IDS})
 # Clients that hardcode the OpenAI TTS model names still reach v4.
 MODEL_ALIASES.update(
     {
@@ -65,6 +86,9 @@ MODEL_LIMITS = {
     "eleven_flash_v2": 30000,
     "eleven_storytel_v2": 10000,
 }
+# Vibi has not published per-MiniMax-model character caps; apply the existing
+# conservative default until those limits are documented.
+MODEL_LIMITS.update({model_id: 10000 for model_id in MINIMAX_MODEL_IDS})
 # OpenAI voice names mapped to curated ElevenLabs voices (Mandarin-first).
 VOICE_PRESETS = {
     "alloy": {"id": "El018FmI047NtSsCfyrY", "name": "Nina · 甜系少女", "gender": "female"},
@@ -109,6 +133,8 @@ MINIMAX_SETTINGS = ("speed", "pitch", "vol")
 # CapCut understands speed and pitch; volume is not part of its API.
 CAPCUT_SETTINGS = ("speed", "pitch")
 CAPCUT_MODEL = "capcut"
+MODEL_ALIASES[CAPCUT_MODEL] = CAPCUT_MODEL
+MODEL_LIMITS[CAPCUT_MODEL] = 10000
 
 # Upstream returns language names (the web UI's language tags) rather than
 # codes. MiniMax accepts short codes, so translate the common ones and fall
@@ -371,7 +397,7 @@ def split_voice_param(raw: str) -> tuple[str, dict]:
     return token, data
 
 
-def normalize_voice_settings(raw) -> dict:
+def normalize_voice_settings(raw, provider: str = "elevenlabs") -> dict:
     if raw is None:
         return {}
     if not isinstance(raw, dict):
@@ -393,8 +419,11 @@ def normalize_voice_settings(raw) -> dict:
             speed = float(raw["speed"])
         except (TypeError, ValueError):
             raise ValueError("speed must be a number")
-        if not 0.7 <= speed <= 1.2:
-            raise ValueError("speed must be between 0.7 and 1.2")
+        speed_limits = (0.5, 2.0) if provider in ("minimax", "capcut") else (0.7, 1.2)
+        if not speed_limits[0] <= speed <= speed_limits[1]:
+            raise ValueError(
+                f"speed must be between {speed_limits[0]} and {speed_limits[1]}"
+            )
         out["speed"] = round(speed, 3)
     # MiniMax/CapCut accept pitch and volume; ElevenLabs ignores them, so they
     # are validated here and only forwarded for the MiniMax provider.
@@ -417,12 +446,15 @@ def normalize_voice_settings(raw) -> dict:
     return out
 
 
-def clamp_speed(raw) -> float:
+def clamp_speed(raw, provider: str = "elevenlabs") -> float:
     try:
         speed = float(raw)
     except (TypeError, ValueError):
         raise ValueError("speed must be a number")
-    return round(min(1.2, max(0.7, speed)), 3)
+    minimum, maximum = (0.5, 2.0) if provider in ("minimax", "capcut") else (0.7, 1.2)
+    if provider in ("minimax", "capcut") and not minimum <= speed <= maximum:
+        raise ValueError(f"speed must be between {minimum} and {maximum}")
+    return round(min(maximum, max(minimum, speed)), 3)
 
 
 class TaskFailed(Exception):
@@ -1052,9 +1084,18 @@ class Server:
             path += "?" + urllib.parse.urlencode({"provider": provider})
         return self.proxy_json("GET", path)
 
-    def models(self) -> tuple[int, bytes]:
-        """Return the upstream model catalog with capability flags."""
-        return self.proxy_json("GET", "/v1/models")
+    def models(self, provider: str | None = None) -> tuple[int, bytes]:
+        """Return one Vibi provider's model catalog."""
+        if provider is None:
+            return self.proxy_json("GET", "/v1/models")
+        provider = provider.strip().lower()
+        if provider not in ("elevenlabs", "minimax", "capcut"):
+            raise ValueError("unknown TTS provider")
+        if provider == "elevenlabs":
+            return self.proxy_json("GET", "/v1/models")
+        return self.proxy_json(
+            "GET", "/v1/models?" + urllib.parse.urlencode({"provider": provider})
+        )
 
 
     def targets(self) -> list[Upstream]:
@@ -1154,11 +1195,16 @@ class Server:
     def synthesize(self, model_alias: str, voice: str, text: str, settings: dict | None = None, language: str | None = None, provider_hint: str | None = None) -> tuple[bytes, str]:
         model = MODEL_ALIASES[model_alias.lower().strip()]
         settings = settings or {}
+        minimax_model_selected = model in MINIMAX_MODEL_IDS
         provider = "elevenlabs"
         model_id = model
         lang = language
         clone = self.voice_profile(voice)
-        if provider_hint == "capcut":
+        if provider_hint == "capcut" or model == CAPCUT_MODEL:
+            if model == CAPCUT_MODEL and provider_hint not in (None, "", "capcut"):
+                raise SpeechInputError("CapCut models require the CapCut provider")
+            if minimax_model_selected:
+                raise SpeechInputError("MiniMax models require the MiniMax provider")
             # CapCut voices are numeric like MiniMax system voices, so the
             # caller's explicit provider wins over the shape heuristic.
             provider = "capcut"
@@ -1169,12 +1215,23 @@ class Server:
                 for key, value in settings.items()
                 if key in CAPCUT_SETTINGS and value != defaults.get(key)
             }
-        elif provider_hint == "minimax" or clone or CLONE_ID_RE.match(voice) or SYSTEM_VOICE_RE.match(voice):
+        elif (
+            minimax_model_selected
+            or provider_hint == "minimax"
+            or clone
+            or CLONE_ID_RE.match(voice)
+            or SYSTEM_VOICE_RE.match(voice)
+        ):
+            if provider_hint == "elevenlabs" and minimax_model_selected:
+                raise SpeechInputError("MiniMax models require the MiniMax provider")
             # Voices created through the voice-cloning API and the numeric
             # MiniMax system voices belong to the MiniMax provider, regardless
             # of the ElevenLabs-style model name the client asked for.
             provider = MINIMAX_PROVIDER
-            model_id = self.cfg.minimax_model
+            # Preserve the actual selected Vibi MiniMax model. Older callers
+            # using an ElevenLabs alias with a cloned/system MiniMax voice still
+            # use the configured legacy default model.
+            model_id = model if minimax_model_selected else self.cfg.minimax_model
             if not lang:
                 lang = language_code_for(
                     str((clone or {}).get("language_tag") or ""), self.cfg.language
@@ -1188,6 +1245,10 @@ class Server:
                 for key, value in settings.items()
                 if key in MINIMAX_SETTINGS and value != defaults.get(key)
             }
+        if provider == "elevenlabs" and model_id in ENGLISH_ONLY_MODELS:
+            if lang and lang.lower() != "en":
+                raise SpeechInputError("This model supports English only; select language en or a multilingual model")
+            lang = "en"
         lang = lang or self.cfg.language
         key = hashlib.sha256(
             "\x00".join(
@@ -1218,6 +1279,10 @@ class Busy(Exception):
     pass
 
 
+class SpeechInputError(ValueError):
+    pass
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "vibi-tts"
     protocol_version = "HTTP/1.1"
@@ -1225,6 +1290,87 @@ class Handler(BaseHTTPRequestHandler):
     @property
     def app(self) -> Server:
         return self.server.app  # type: ignore[attr-defined]
+
+    @property
+    def dubbing_jobs(self):
+        from vibi_jobs import DubbingJobManager
+
+        with self.server.voice_jobs_lock:
+            if self.server.voice_jobs is None:
+                self.server.voice_jobs = DubbingJobManager(
+                    self.app.cfg.primary,
+                    self.app.client,
+                    self.app.cfg.cache_dir.parent / "voice-jobs",
+                    ffprobe=env("FFPROBE_BINARY", "ffprobe"),
+                )
+            return self.server.voice_jobs
+
+    def handle_owned_dubbing(self, route: str) -> bool:
+        """Internal-only transfer jobs; the gateway owns public authorization."""
+        prefix = "/v1/voice-jobs/dubbing"
+        if route != prefix and not route.startswith(prefix + "/"):
+            return False
+        from vibi_jobs import DubbingJobError, MAX_SOURCE_BYTES
+
+        try:
+            tail = route[len(prefix):].strip("/")
+            parts = tail.split("/") if tail else []
+            if self.command == "POST" and not parts:
+                content_type = self.headers.get("Content-Type", "")
+                if not content_type.lower().startswith("multipart/form-data"):
+                    raise DubbingJobError(400, "invalid_body", "multipart/form-data required")
+                body = self.body_bytes(MAX_SOURCE_BYTES + (1 << 20))
+                if body is None:
+                    raise DubbingJobError(413, "file_too_large", "The site supports dubbing uploads up to 64 MiB")
+                message = BytesParser(policy=policy.default).parsebytes(
+                    ("Content-Type: " + content_type + "\r\nMIME-Version: 1.0\r\n\r\n").encode() + body
+                )
+                if not message.is_multipart():
+                    raise DubbingJobError(400, "invalid_body", "Invalid multipart boundary")
+                fields = {}
+                upload = None
+                for part in message.iter_parts():
+                    name = part.get_param("name", header="content-disposition")
+                    if not isinstance(name, str) or name in fields:
+                        raise DubbingJobError(400, "invalid_body", "Duplicate or invalid multipart field")
+                    data = part.get_payload(decode=True) or b""
+                    if part.get_filename() is not None:
+                        if name != "file" or upload is not None:
+                            raise DubbingJobError(400, "invalid_file", "Upload exactly one source file")
+                        upload = (data, part.get_filename(), part.get_content_type())
+                    else:
+                        if len(data) > 8192:
+                            raise DubbingJobError(400, "invalid_field", "Upload metadata is too large")
+                        fields[name] = data.decode("utf-8")
+                if upload is None:
+                    raise DubbingJobError(400, "invalid_file", "A source file is required")
+                data, filename, mime_type = upload
+                result = self.dubbing_jobs.submit(
+                    io.BytesIO(data), file_size=len(data), filename=filename,
+                    content_type=mime_type,
+                    source_language=fields.get("source_language", ""),
+                    target_language=fields.get("target_language", ""),
+                    provider=fields.get("provider", "minimax"),
+                    voice_id=fields.get("voice_id", ""),
+                )
+                self.send_json(202, result)
+            elif self.command in ("GET", "HEAD") and len(parts) == 1:
+                self.send_json(200, self.dubbing_jobs.get(parts[0]))
+            elif self.command in ("GET", "HEAD") and len(parts) == 2 and parts[1] in ("audio", "srt"):
+                mime_type, data = self.dubbing_jobs.file(parts[0], parts[1])
+                self.send_bytes(200, mime_type, data)
+            elif self.command == "DELETE" and len(parts) == 1:
+                self.dubbing_jobs.delete(parts[0])
+                self.send_json(200, {"deleted": True})
+            elif self.command == "POST" and len(parts) == 2 and parts[1] == "retry":
+                self.send_json(202, self.dubbing_jobs.retry(parts[0]))
+            else:
+                self.send_error_json(404, "Dubbing job route not found")
+        except DubbingJobError as exc:
+            self.send_error_json(exc.status, str(exc))
+        except (OSError, UnicodeDecodeError, ValueError):
+            self.send_error_json(400, "Invalid dubbing upload")
+        return True
 
     def log_message(self, fmt: str, *args) -> None:  # noqa: A003
         LOG.info("%s - %s", self.address_string(), fmt % args)
@@ -1234,19 +1380,27 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        if status >= 400:
+            self.close_connection = True
+            self.send_header("Connection", "close")
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     def send_error_json(self, status: int, message: str) -> None:
         self.send_json(status, {"error": {"message": message, "type": "upstream_error"}})
 
-    def send_bytes(self, status: int, content_type: str, data: bytes) -> None:
+    def send_bytes(self, status: int, content_type: str, data: bytes, filename: str | None = None) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type or "application/octet-stream")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "private, max-age=300")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if filename:
+            self.send_header("Content-Disposition", 'attachment; filename="' + filename + '"')
         self.end_headers()
-        self.wfile.write(data)
+        if self.command != "HEAD":
+            self.wfile.write(data)
 
     def upstream_call(self, ok_status: int, call) -> None:
         """Run a proxy call and relay its JSON, wrapping transport errors."""
@@ -1322,7 +1476,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     def body_bytes(self, limit: int) -> bytes | None:
         try:
@@ -1380,6 +1535,51 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         route = self.path.split("?")[0].rstrip("/")
+        if self.handle_owned_dubbing(route):
+            return
+        stt_prefix = "/v1/voice-jobs/stt/"
+        if route.startswith(stt_prefix):
+            parts = route[len(stt_prefix):].split("/")
+            formats = {
+                "txt": "text/plain; charset=utf-8", "srt": "application/x-subrip; charset=utf-8",
+                "html": "text/html; charset=utf-8",
+                "segmented_json": "application/json; charset=utf-8", "json": "application/json; charset=utf-8",
+            }
+            if len(parts) != 3 or parts[1] != "additional" or parts[2] not in formats or not self.valid_task_id(parts[0]):
+                self.send_error_json(404, "Transcription attachment not found")
+                return
+            try:
+                task = self.app.task_detail("stt", parts[0])
+                if task.get("status") != "completed":
+                    raise LookupError("Transcription is not ready")
+                result = task.get("result") or {}
+                extension = parts[2]
+                content = None
+                encoded = False
+                if extension == "txt" and isinstance(result.get("text"), str):
+                    content = result["text"]
+                elif extension == "json":
+                    content = json.dumps(result, ensure_ascii=False)
+                else:
+                    for item in result.get("additional_formats") or []:
+                        if isinstance(item, dict) and (str(item.get("file_extension", "")).lstrip(".").lower() == extension or item.get("requested_format") == extension) and isinstance(item.get("content"), str):
+                            content = item["content"]
+                            encoded = item.get("is_base64_encoded") is True or item.get("encoding") == "base64"
+                            break
+                if content is None:
+                    self.send_error_json(404, "Transcription attachment is unavailable")
+                    return
+                if encoded:
+                    data = base64.b64decode(content, validate=True)
+                else:
+                    data = content.encode()
+                suffix = "json" if extension == "segmented_json" else extension
+                self.send_bytes(200, formats[extension], data, "transcript." + suffix)
+            except LookupError as exc:
+                self.send_error_json(409, str(exc))
+            except (RuntimeError, OSError, ValueError, urllib.error.URLError):
+                self.send_error_json(502, "Unable to read transcription attachment")
+            return
         if route in ("/v1/voices", "/v1/audio/voices"):
             self.send_json(200, self.app.catalog())
             return
@@ -1414,7 +1614,18 @@ class Handler(BaseHTTPRequestHandler):
             self.upstream_call(200, lambda: self.app.languages(provider))
             return
         if route == "/v1/models":
-            self.upstream_call(200, self.app.models)
+            params = urllib.parse.parse_qs(
+                urllib.parse.urlsplit(self.path).query, keep_blank_values=True
+            )
+            providers = params.get("provider", [])
+            if len(providers) > 1:
+                self.send_error_json(400, "provider must be specified at most once")
+                return
+            provider = (providers[0] if providers else "").strip()
+            try:
+                self.upstream_call(200, lambda: self.app.models(provider or None))
+            except ValueError as exc:
+                self.send_error_json(400, str(exc))
             return
         if route == "/v1/voices/preview":
             query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
@@ -1454,6 +1665,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_DELETE(self) -> None:  # noqa: N802
         route = self.path.split("?")[0].rstrip("/")
+        if self.handle_owned_dubbing(route):
+            return
         task = self.task_route(route)
         if task and task[2] == "detail":
             kind, task_id, _ = task
@@ -1484,8 +1697,33 @@ class Handler(BaseHTTPRequestHandler):
             self.app.invalidate_voices()
         self.send_upstream(status, payload)
 
+    def do_HEAD(self) -> None:  # noqa: N802
+        self.do_GET()
+
     def do_POST(self) -> None:  # noqa: N802
         route = self.path.split("?")[0].rstrip("/")
+        if self.handle_owned_dubbing(route):
+            return
+        if route == "/v1/voice-jobs/tts":
+            body = self.body_bytes(MAX_BODY)
+            if body is None:
+                self.send_error_json(400, "Invalid asynchronous speech body")
+                return
+            try:
+                payload = json.loads(body)
+                if not isinstance(payload, dict):
+                    raise ValueError("JSON object required")
+                voice = payload.pop("voice_id", "")
+                if not isinstance(voice, str) or not VOICE_ID_RE.fullmatch(voice):
+                    raise ValueError("A valid voice_id is required")
+                if not isinstance(payload.get("text"), str) or not payload["text"].strip():
+                    raise ValueError("text is required")
+                path = "/v1/text-to-speech/" + urllib.parse.quote(voice, safe="")
+            except (ValueError, UnicodeDecodeError) as exc:
+                self.send_error_json(400, str(exc))
+                return
+            self.upstream_call(202, lambda: self.app.proxy_json("POST", path, payload))
+            return
         task = self.task_route(route)
         if task and task[2] == "retry":
             kind, task_id, _ = task
@@ -1583,11 +1821,31 @@ class Handler(BaseHTTPRequestHandler):
         raw_voice = str(req.get("voice") or "")
         try:
             voice_token, embedded = split_voice_param(raw_voice)
-            settings = normalize_voice_settings(embedded.get("settings"))
-            explicit = normalize_voice_settings(req.get("voice_settings"))
+            metadata = req.get("metadata")
+            if metadata is not None and not isinstance(metadata, dict):
+                raise ValueError("metadata must be an object")
+            embedded_provider = str(embedded.get("provider") or "").strip().lower()
+            metadata_provider = str((metadata or {}).get("provider") or "").strip().lower()
+            if embedded_provider and metadata_provider and embedded_provider != metadata_provider:
+                raise ValueError("conflicting provider hints")
+            provider_hint = metadata_provider or embedded_provider
+            if provider_hint not in ("", "elevenlabs", "minimax", "capcut"):
+                raise ValueError("invalid provider")
+
+            provider_for_settings = provider_hint
+            model_hint = str((metadata or {}).get("model") or "").strip()
+            if not provider_for_settings and model_hint in MINIMAX_MODEL_IDS:
+                provider_for_settings = "minimax"
+            if not provider_for_settings and (
+                CLONE_ID_RE.match(voice_token) or SYSTEM_VOICE_RE.match(voice_token)
+            ):
+                provider_for_settings = "minimax"
+
+            settings = normalize_voice_settings(embedded.get("settings"), provider_for_settings)
+            explicit = normalize_voice_settings(req.get("voice_settings"), provider_for_settings)
             settings.update(explicit)
             if req.get("speed") is not None:
-                settings["speed"] = clamp_speed(req.get("speed"))
+                settings["speed"] = clamp_speed(req.get("speed"), provider_for_settings)
             language = normalize_language(
                 str(
                     embedded.get("language")
@@ -1596,9 +1854,6 @@ class Handler(BaseHTTPRequestHandler):
                     or ""
                 )
             )
-            provider_hint = str(embedded.get("provider") or "").strip().lower()
-            if provider_hint not in ("", "elevenlabs", "minimax", "capcut"):
-                raise ValueError("invalid provider")
         except ValueError as exc:
             self.send_error_json(400, str(exc))
             return
@@ -1610,6 +1865,9 @@ class Handler(BaseHTTPRequestHandler):
 
         except Busy as exc:
             self.send_error_json(429, str(exc))
+            return
+        except SpeechInputError as exc:
+            self.send_error_json(400, str(exc))
             return
         except TaskFailed as exc:
             LOG.warning("task failed model=%s err=%s", model, exc)
@@ -1647,6 +1905,8 @@ class AppServer(ThreadingHTTPServer):
     def __init__(self, address, app: Server):
         super().__init__(address, Handler)
         self.app = app
+        self.voice_jobs_lock = threading.Lock()
+        self.voice_jobs = None
 
 
 def main() -> int:

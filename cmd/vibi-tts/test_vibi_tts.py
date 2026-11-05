@@ -7,7 +7,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import PropertyMock, patch
 import urllib.error
 from urllib.request import Request, urlopen
 
@@ -170,6 +170,12 @@ class FakeSpeechUpstreamHandler(BaseHTTPRequestHandler):
         self.send_json(202, {"id": f"task-{len(self.server.state.submissions)}"})
 
     def do_GET(self):  # noqa: N802
+        if self.path.startswith("/v1/speech-to-text/"):
+            self.send_json(200, {"status": "completed", "result": {
+                "text": "synthetic transcript",
+                "additional_formats": [{"file_extension": "srt", "content": "1\n00:00:00,000 --> 00:00:01,000\nHello\n"}],
+            }})
+            return
         if self.path.startswith("/v1/history/"):
             if self.server.state.mode == "missing_voice":
                 self.send_json(
@@ -296,6 +302,56 @@ class SpeechHttpContractTests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertIn(b"The selected voice was not found.", body)
         self.assertEqual(len(upstream.submissions), 1)
+
+    def test_async_tts_returns_a_task_before_polling_or_downloading_audio(self):
+        adapter_url, upstream = self.make_adapter("complete")
+        request = Request(adapter_url + "/v1/voice-jobs/tts", data=json.dumps({
+            "text": "synthetic job", "voice_id": "syntheticvoiceid",
+            "provider": "elevenlabs", "model_id": "eleven_multilingual_v2",
+            "language_code": "en", "export_transcript": True,
+        }).encode(), headers={"Content-Type": "application/json"})
+        with urlopen(request, timeout=3) as response:
+            self.assertEqual(response.status, 202)
+            self.assertEqual(json.load(response)["id"], "task-1")
+        self.assertEqual(len(upstream.submissions), 1)
+        self.assertTrue(upstream.submissions[0]["export_transcript"])
+        self.assertNotIn("voice_id", upstream.submissions[0])
+
+    def test_stt_inline_attachment_supports_get_and_head(self):
+        adapter_url, _ = self.make_adapter("complete")
+        url = adapter_url + "/v1/voice-jobs/stt/task-123456/additional/srt"
+        with urlopen(url, timeout=3) as response:
+            content = response.read()
+            self.assertEqual(response.headers.get_content_type(), "application/x-subrip")
+            self.assertIn(b"Hello", content)
+        with urlopen(Request(url, method="HEAD"), timeout=3) as response:
+            self.assertEqual(response.read(), b"")
+            self.assertEqual(int(response.headers["Content-Length"]), len(content))
+
+    def test_dubbing_http_hook_passes_one_file_without_submitting_the_supplier(self):
+        adapter_url, upstream = self.make_adapter("complete")
+        captured = []
+
+        def submit(fileobj, **metadata):
+            captured.append((fileobj.read(), metadata))
+            return {"id": "a" * 32, "status": "pending"}
+
+        manager = SimpleNamespace(submit=submit)
+        boundary = "synthetic-job-boundary"
+        fields = {"source_language": "en", "target_language": "zh", "provider": "minimax", "voice_id": "Wise_Woman"}
+        chunks = []
+        for name, value in fields.items():
+            chunks.append((f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n').encode())
+        chunks.append((f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="clip.wav"\r\nContent-Type: audio/wav\r\n\r\n').encode() + b"synthetic-file" + (f'\r\n--{boundary}--\r\n').encode())
+        request = Request(adapter_url + "/v1/voice-jobs/dubbing", data=b"".join(chunks), headers={"Content-Type": "multipart/form-data; boundary=" + boundary})
+        with patch.object(mod.Handler, "dubbing_jobs", new_callable=PropertyMock, return_value=manager):
+            with urlopen(request, timeout=3) as response:
+                self.assertEqual(response.status, 202)
+                self.assertEqual(json.load(response)["id"], "a" * 32)
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(captured[0][0], b"synthetic-file")
+        self.assertEqual(captured[0][1]["target_language"], "zh")
+        self.assertEqual(upstream.submissions, [])
 
 
 class FakeLibraryClient:
@@ -486,6 +542,82 @@ class ModelCatalogTests(unittest.TestCase):
         self.assertEqual(server.models(), (200, b"[]"))
         self.assertEqual(calls, [("GET", "/v1/models")])
 
+    def test_provider_model_catalog_is_requested_from_vibi(self):
+        server, _ = make_server([])
+        calls = []
+
+        def fake_get(method, path):
+            calls.append((method, path))
+            return 200, b'[{"model_id":"speech-2.8-hd"}]'
+
+        server.proxy_json = fake_get
+        status, body = server.models("minimax")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)[0]["model_id"], "speech-2.8-hd")
+        self.assertEqual(calls, [("GET", "/v1/models?provider=minimax")])
+
+    def test_invalid_provider_model_catalog_is_rejected_without_upstream_call(self):
+        server, _ = make_server([])
+        calls = []
+
+        def fake_get(method, path):
+            calls.append((method, path))
+            return 200, b'[]'
+
+        server.proxy_json = fake_get
+        with self.assertRaises(ValueError):
+            server.models("not-a-provider")
+        self.assertEqual(calls, [])
+
+    def test_each_supported_minimax_model_keeps_its_selected_provider_model(self):
+        for model in sorted(mod.MINIMAX_MODEL_IDS):
+            with self.subTest(model=model):
+                server, client = make_server([None])
+                data, _ = server.synthesize(
+                    model, "226905123659939", f"test {model}", provider_hint="minimax"
+                )
+                self.assertEqual(data, b"mp3-bytes")
+                self.assertEqual(client.calls[0]["provider"], "minimax")
+                self.assertEqual(client.calls[0]["model"], model)
+
+    def test_minimax_voice_keeps_legacy_default_for_existing_eleven_aliases(self):
+        server, client = make_server([None])
+        data, _ = server.synthesize(
+            "eleven-v4", "226905123659939", "legacy mini voice"
+        )
+        self.assertEqual(data, b"mp3-bytes")
+        self.assertEqual(client.calls[0]["provider"], "minimax")
+        self.assertEqual(client.calls[0]["model"], mod.MINIMAX_MODEL)
+
+    def test_minimax_speed_uses_the_supplier_range_without_silently_clamping(self):
+        self.assertEqual(mod.normalize_voice_settings({"speed": 0.5}, "minimax")["speed"], 0.5)
+        self.assertEqual(mod.normalize_voice_settings({"speed": 2}, "minimax")["speed"], 2)
+        self.assertEqual(mod.normalize_voice_settings({"speed": 1.2})["speed"], 1.2)
+        with self.assertRaisesRegex(ValueError, "0.5 and 2.0"):
+            mod.normalize_voice_settings({"speed": 2.1}, "minimax")
+
+    def test_minimax_provider_metadata_selects_model_for_legacy_voice_ids(self):
+        server, client = make_server([None])
+        audio, _ = server.synthesize(
+            "eleven-v4", "English_ManWithDeepVoice", "metadata provider fixture",
+            settings={"speed": 0.5}, provider_hint="minimax",
+        )
+        self.assertEqual(audio, b"mp3-bytes")
+        self.assertEqual(client.calls[0]["provider"], "minimax")
+        self.assertEqual(client.calls[0]["model"], mod.MINIMAX_MODEL)
+        self.assertEqual(client.calls[0]["settings"]["speed"], 0.5)
+
+    def test_explicit_elevenlabs_provider_rejects_minimax_model(self):
+        server, client = make_server([None])
+        with self.assertRaisesRegex(ValueError, "MiniMax models require the MiniMax provider"):
+            server.synthesize(
+                "speech-2.8-hd",
+                "226905123659939",
+                "incompatible provider fixture",
+                provider_hint="elevenlabs",
+            )
+        self.assertEqual(client.calls, [])
+
 
 class ProxyRetryTests(unittest.TestCase):
     def tearDown(self):
@@ -518,6 +650,28 @@ class ProxyRetryTests(unittest.TestCase):
         server, calls = self._server([(500, b"{}")])
         self.assertEqual(server.proxy_json("POST", "/v1/dialogue", {}), (500, b"{}"))
         self.assertEqual(calls["count"], 1)
+
+
+class FullProviderSelectionTests(unittest.TestCase):
+    def tearDown(self):
+        for key in ("VIBI_API_KEY", "VIBI_CACHE_DIR"):
+            os.environ.pop(key, None)
+
+    def test_explicit_capcut_model_selects_capcut_without_a_hidden_hint(self):
+        server, client = make_server([None])
+        server.voice_profile = lambda _voice: None
+        server.synthesize("capcut", "123456789012345", "provider fixture")
+        self.assertEqual(client.calls[0]["provider"], "capcut")
+        self.assertEqual(client.calls[0]["model"], "capcut")
+
+    def test_english_only_model_uses_english_and_rejects_explicit_chinese(self):
+        server, client = make_server([None])
+        server.voice_profile = lambda _voice: None
+        server.synthesize("eleven-turbo-v2", "publicvoicefixture", "hello")
+        self.assertEqual(client.calls[0]["language"], "en")
+        with self.assertRaisesRegex(mod.SpeechInputError, "English only"):
+            server.synthesize("eleven-flash-v2", "publicvoicefixture", "hello", language="zh")
+        self.assertEqual(len(client.calls), 1)
 
 
 if __name__ == "__main__":

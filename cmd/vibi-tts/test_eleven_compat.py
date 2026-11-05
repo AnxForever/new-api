@@ -14,8 +14,6 @@ import eleven_compat as compat
 
 
 LEGACY_MODEL_IDS = {
-    "eleven_turbo_v2",
-    "eleven_flash_v2",
     "eleven_monolingual_v1",
 }
 PRIVATE_ID = "synthetic-private-id-0001"
@@ -157,11 +155,11 @@ class ElevenCompatHTTPTests(unittest.TestCase):
         ):
             self.assertNotIn(private_value, serialized)
 
-    def test_models_only_advertise_the_eight_supported_tts_models(self):
+    def test_models_advertise_all_ten_supported_tts_models(self):
         status, _headers, body = self.request_json("GET", "/v1/models")
         ids = {item["model_id"] for item in body}
         self.assertEqual(status, 200)
-        self.assertEqual(len(ids), 8)
+        self.assertEqual(len(ids), 10)
         self.assertEqual(ids, set(compat.SUPPORTED_MODEL_MAP))
         self.assertFalse(ids & LEGACY_MODEL_IDS)
 
@@ -171,6 +169,11 @@ class ElevenCompatHTTPTests(unittest.TestCase):
         self.assertEqual(len(anonymous["voices"]), 12)
         self.assertNotIn("my-clone", {item["voice_id"] for item in anonymous["voices"]})
         self.assert_no_private_catalog_data(anonymous)
+
+        status, _headers, audio_alias = self.request_json("GET", "/v1/audio/voices")
+        self.assertEqual(status, 200)
+        self.assertEqual(audio_alias, anonymous)
+        self.assert_no_private_catalog_data(audio_alias)
 
         keyed = {"xi-api-key": "synthetic-client-key"}
         status, _headers, catalog = self.request_json(
