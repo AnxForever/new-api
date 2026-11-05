@@ -185,12 +185,33 @@ export async function createUserVoiceJob(
     timeout: 300_000,
   })
   requireServerSuccess(res.data)
-  const job = (res.data?.data ?? res.data) as Partial<UserVoiceJob> | undefined
-  const id = job?.id ?? job?.task_id
-  if (!job || typeof id !== 'string' || !id) {
+  const response = res.data as Record<string, unknown> | undefined
+  const responseData =
+    response?.data !== null &&
+    typeof response?.data === 'object' &&
+    !Array.isArray(response.data)
+      ? (response.data as Record<string, unknown>)
+      : undefined
+  const envelopeData = response?.success === true ? responseData : undefined
+  const candidates = [
+    response?.id,
+    response?.task_id,
+    envelopeData?.id,
+    envelopeData?.task_id,
+  ]
+  const id = candidates.find(
+    (candidate): candidate is string =>
+      typeof candidate === 'string' && candidate.trim().length > 0
+  )
+  if (!response || !id) {
     throw new Error('The voice service did not return a task ID.')
   }
-  return { ...job, id } as UserVoiceJob
+  const topLevelTask =
+    typeof response.id === 'string' || typeof response.task_id === 'string'
+  const job = topLevelTask
+    ? { ...responseData, ...response }
+    : (envelopeData ?? response)
+  return { ...job, id: id.trim() } as unknown as UserVoiceJob
 }
 
 export async function createDialogue(payload: {
