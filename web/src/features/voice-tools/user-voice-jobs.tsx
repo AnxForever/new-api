@@ -1298,6 +1298,7 @@ function DialogueForm(props: {
         <Textarea
           rows={8}
           maxLength={100_000}
+          aria-label={t('Multi-speaker dialogue')}
           placeholder={'Alice: 你好\nBob: Hi'}
           value={script}
           onChange={(event) => setScript(event.target.value)}
