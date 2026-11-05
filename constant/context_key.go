@@ -85,4 +85,9 @@ const (
 	ContextKeyTokenAuditParams ContextKey = "token_audit_params"
 	// ContextKeyTokenAuditSucceeded disambiguates token responses that exceed the audit buffer.
 	ContextKeyTokenAuditSucceeded ContextKey = "token_audit_succeeded"
+
+	// Set only after server-side dashboard-session authentication. Task-plugin
+	// aliases keep their native URL, so a rewritten URL cannot identify their
+	// virtual token as a playground request for quota accounting.
+	ContextKeyPlaygroundRequest ContextKey = "playground_request"
 )

@@ -21,6 +21,8 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/plugins"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-contrib/gzip"
 	"github.com/gin-gonic/gin"
@@ -1029,18 +1031,49 @@ func TestVibiPlaygroundSessionTokenAuthIsContextScopedAndKeepsAPIKeys(t *testing
 	}).Error)
 	vibiPlugin := &jsplugin.LoadedPlugin{Meta: jsplugin.Meta{Key: "vibi"}}
 	otherPlugin := &jsplugin.LoadedPlugin{Meta: jsplugin.Meta{Key: "other-provider"}}
+	var sessionRelayInfo *relaycommon.RelayInfo
+	var walletAfterPreConsume int
+	var walletAfterRefund int
+	var apiKeyRelayInfo *relaycommon.RelayInfo
 	router := gin.New()
-	router.GET("/session", func(c *gin.Context) {
-		c.Set(jsplugin.ContextKeyPinnedPlugin, jsplugin.PinnedPlugin{Plugin: vibiPlugin})
-		c.Request = c.Request.WithContext(middleware.WithVibiPlaygroundSession(c.Request.Context(), identity))
-		c.Next()
-	}, middleware.VibiPlaygroundSessionTokenAuth(), func(c *gin.Context) {
+	sessionAlias := func(c *gin.Context) {
+		c.Set("auth_identity", identity)
+		c.Set("use_access_token", false)
+		middleware.VibiPlaygroundSession(func(c *gin.Context) {
+			c.Set(jsplugin.ContextKeyPinnedPlugin, jsplugin.PinnedPlugin{Plugin: vibiPlugin})
+			middleware.VibiPlaygroundSessionTokenAuth()(c)
+		})(c)
+	}
+	sessionHandler := func(c *gin.Context) {
+		sessionRelayInfo = relaycommon.GenRelayInfoOpenAIAudio(c, &dto.BaseRequest{})
+		sessionRelayInfo.UserSetting.BillingPreference = "wallet_only"
+		if apiErr := service.PreConsumeBilling(c, 40, sessionRelayInfo); apiErr != nil {
+			c.String(http.StatusInternalServerError, "pre-consume failed: %s", apiErr.Error())
+			return
+		}
+		var err error
+		walletAfterPreConsume, err = model.GetUserQuota(user.Id, true)
+		if err != nil {
+			c.String(http.StatusInternalServerError, "read wallet after pre-consume: %s", err.Error())
+			return
+		}
+		if err = service.SettleBilling(c, sessionRelayInfo, 0); err != nil {
+			c.String(http.StatusInternalServerError, "refund failed: %s", err.Error())
+			return
+		}
+		walletAfterRefund, err = model.GetUserQuota(user.Id, true)
+		if err != nil {
+			c.String(http.StatusInternalServerError, "read wallet after refund: %s", err.Error())
+			return
+		}
 		c.String(http.StatusOK, "user %d group %s", c.GetInt("id"), c.GetString("group"))
-	})
-	router.GET("/api-key", func(c *gin.Context) {
+	}
+	router.GET("/pg/vibi/v1/audio/speech", sessionAlias, sessionHandler)
+	router.GET("/vibi/v1/audio/speech/api-key", func(c *gin.Context) {
 		c.Set(jsplugin.ContextKeyPinnedPlugin, jsplugin.PinnedPlugin{Plugin: vibiPlugin})
 		c.Next()
 	}, middleware.VibiPlaygroundSessionTokenAuth(), func(c *gin.Context) {
+		apiKeyRelayInfo = relaycommon.GenRelayInfoOpenAIAudio(c, &dto.BaseRequest{})
 		c.String(http.StatusOK, "user %d", c.GetInt("id"))
 	})
 	router.GET("/other-plugin", func(c *gin.Context) {
@@ -1051,20 +1084,31 @@ func TestVibiPlaygroundSessionTokenAuthIsContextScopedAndKeepsAPIKeys(t *testing
 		c.String(http.StatusOK, "should not run")
 	})
 
-	request := httptest.NewRequest(http.MethodGet, "/session", nil)
+	request := httptest.NewRequest(http.MethodGet, "/pg/vibi/v1/audio/speech?trace=kept", nil)
 	request.Header.Set("X-NewApi-Vibi-Session", "forged-session-header")
+	request.Header.Set("X-NewApi-Playground-Request", "true")
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
 	assert.Equal(t, fmt.Sprintf("user %d group default", user.Id), recorder.Body.String())
+	require.NotNil(t, sessionRelayInfo)
+	assert.True(t, sessionRelayInfo.IsPlayground)
+	assert.Equal(t, "/vibi/v1/audio/speech?trace=kept", sessionRelayInfo.RequestURLPath)
+	assert.Zero(t, sessionRelayInfo.TokenId, "session auth should keep using its virtual token")
+	assert.Equal(t, 60, walletAfterPreConsume, "playground requests still reserve wallet quota")
+	assert.Equal(t, 100, walletAfterRefund, "settling at zero refunds the complete wallet reservation")
 
-	request = httptest.NewRequest(http.MethodGet, "/api-key", nil)
+	request = httptest.NewRequest(http.MethodGet, "/vibi/v1/audio/speech/api-key", nil)
 	request.Header.Set("Authorization", "Bearer vibisessionapikey")
 	request.Header.Set("X-NewApi-Vibi-Session", "forged-session-header")
+	request.Header.Set("X-NewApi-Playground-Request", "true")
+	request.Header.Set("X-Playground", "true")
 	recorder = httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
 	assert.Equal(t, fmt.Sprintf("user %d", user.Id), recorder.Body.String())
+	require.NotNil(t, apiKeyRelayInfo)
+	assert.False(t, apiKeyRelayInfo.IsPlayground, "API key requests must not inherit a forged playground marker")
 
 	request = httptest.NewRequest(http.MethodGet, "/other-plugin", nil)
 	request.Header.Set("X-NewApi-Vibi-Session", "forged-session-header")

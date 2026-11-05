@@ -77,6 +77,7 @@ func VibiPlaygroundSessionTokenAuth() gin.HandlerFunc {
 			abortWithWebMessage(c, http.StatusInternalServerError, "AUTH_SESSION_REQUIRED", common.NewMessage(accessTokenSessionRequiredMsg))
 			return
 		}
+		common.SetContextKey(c, constant.ContextKeyPlaygroundRequest, true)
 		c.Next()
 	}
 }

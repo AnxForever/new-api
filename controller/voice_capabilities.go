@@ -79,7 +79,7 @@ func GetUserVoiceCapabilities(c *gin.Context) {
 		}
 	}
 	sttBudgetRate, _ := strconv.ParseFloat(strings.TrimSpace(os.Getenv("VIBI_STT_CREDITS_PER_SECOND")), 64)
-	sttBudgetReady := sttBudgetRate > 0 && sttBudgetRate <= 1000000 && !math.IsInf(sttBudgetRate, 0) && !math.IsNaN(sttBudgetRate)
+	sttBudgetReady := sttBudgetRate > 0 && sttBudgetRate <= 1000 && !math.IsInf(sttBudgetRate, 0) && !math.IsNaN(sttBudgetRate)
 	actions := make([]gin.H, 0, len(vibiVoiceJobModels))
 	for _, kind := range []string{"tts", "dialogue", "stt", "changer", "dubbing"} {
 		name := vibiVoiceJobModels[kind]
