@@ -17,14 +17,12 @@ const MEDIA_BYTES_HEADER = "X-NewApi-Vibi-File-Bytes";
 const MEDIA_VERIFIED_HEADER = "X-NewApi-Vibi-Media-Verified";
 const TASK_ID_PATTERN = /^[A-Za-z0-9_-]{8,191}$/;
 const LANGUAGE_CODE_PATTERN = /^[a-z]{2,3}$/i;
-const STT_FORMATS = ["srt", "txt", "docx", "html", "pdf", "segmented_json"];
+const STT_FORMATS = ["srt", "txt", "html", "segmented_json"];
 const STT_ENTITY_TYPES = ["pii", "phi", "pci", "other", "offensive_language"];
 const STT_FORMAT_MIME = {
   srt: "application/x-subrip",
   txt: "text/plain; charset=utf-8",
-  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   html: "text/html; charset=utf-8",
-  pdf: "application/pdf",
   segmented_json: "application/json",
 };
 const TTS_MODEL_RATIOS = {
@@ -167,10 +165,15 @@ function ownedVoice(ctx, value) {
   return requested;
 }
 
-function text(value, name, maximum) {
+function text(value, name, maximum, options) {
   if (typeof value !== "string") throw new Error(name + " must be a string");
-  const normalized = value.trim();
-  if (!normalized || normalized.length > maximum || /[\u0000-\u001f]/.test(normalized)) {
+  const allowContentWhitespace = Boolean(options && options.allowContentWhitespace);
+  const normalized = allowContentWhitespace ? value : value.trim();
+  const normalizedLength = allowContentWhitespace ? Array.from(normalized).length : normalized.length;
+  const invalidControls = allowContentWhitespace
+    ? /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/
+    : /[\u0000-\u001f\u007f]/;
+  if (!normalized.trim() || normalizedLength > maximum || invalidControls.test(value)) {
     throw new Error(name + " is empty or exceeds its supported length");
   }
   return normalized;
@@ -270,7 +273,7 @@ function normalizeTTSConfig(input, options) {
   const model = creditModel(provider, modelId);
   const voiceId = ownedVoice(options.context, input.voice_id);
   const language = text(input.language_code, "language_code", 64);
-  const textValue = text(input.text, "text", options.textLimit || model.maxCharacters);
+  const textValue = text(input.text, "text", options.textLimit || model.maxCharacters, { allowContentWhitespace: true });
   const characterCount = Array.from(textValue).length;
   if (characterCount > model.maxCharacters) throw new Error("text exceeds the selected Vibi model limit");
   const settings = cleanVoiceSettings(input.voice_settings, provider);
@@ -440,6 +443,9 @@ function normalizeSttOptions(form) {
   }
   if (redaction.length && !detection.length) throw new Error("entity_redaction requires entity_detection");
   const formats = sttFormats(form);
+  if (formats.length && (!diarize || granularity === "none")) {
+    throw new Error("additional_formats requires diarize=true and timestamps_granularity=word or character");
+  }
   return {
     language_code: language,
     timestamps_granularity: granularity,
@@ -495,14 +501,15 @@ function decodeTTS(ctx) {
 
 function decodeDialogue(ctx) {
   const input = requireJSONModel(ctx, "vibi-dialogue", ["model", "text", "speakers", "pause_between_turns"]);
-  const script = text(input.text, "dialogue text", MAX_TEXT_CHARS);
+  const script = text(input.text, "dialogue text", MAX_TEXT_CHARS, { allowContentWhitespace: true });
   const inputSpeakers = plainObject(input.speakers);
   if (!inputSpeakers) throw new Error("speakers must be an object");
+  const speakerNames = Object.keys(inputSpeakers);
+  for (const name of speakerNames) text(name, "speaker name", 64);
   const counts = parseDialogueText(script, inputSpeakers);
   const speakers = {};
   let estimated = 0;
-  for (const name of Object.keys(inputSpeakers)) {
-    text(name, "speaker name", 64);
+  for (const name of speakerNames) {
     const source = plainObject(inputSpeakers[name]);
     if (!source) throw new Error("each speaker configuration must be an object");
     assertOnlyKeys(source, ["provider", "voice_id", "model_id", "language_code", "voice_settings"], "speaker");
@@ -791,7 +798,13 @@ function formatNames(data) {
   const found = [];
   for (const item of formats) {
     if (!plainObject(item)) continue;
-    const name = String(item.file_extension || "").toLowerCase();
+    const requested = String(item.requested_format || "").toLowerCase();
+    const extension = String(item.file_extension || "").toLowerCase();
+    const name = requested === "segmented_json"
+      ? requested
+      : STT_FORMATS.includes(extension)
+        ? extension
+        : requested;
     if (STT_FORMATS.includes(name) && typeof item.content === "string") found.push(name);
   }
   return Array.from(new Set(found));

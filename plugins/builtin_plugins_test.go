@@ -296,7 +296,81 @@ func TestBuiltInVibiNativeTaskAndBillingContract(t *testing.T) {
 	assert.Equal(t, "http://127.0.0.1:8090/vibi/v1/voice-jobs/tts", gatewaySubmit["url"])
 	assert.Equal(t, "Bearer gateway-token", gatewaySubmit["headers"].(map[string]any)["Authorization"])
 
-	sttIntentValue, err := plugin.Engine.CallPath(t.Context(), "native", []string{"decodeSTT"}, map[string]any{
+	multilineTTS := "第一行\r\n第二行\t结束"
+	multilineTTSValue, err := plugin.Engine.CallPath(t.Context(), "native", []string{"decodeTTS"}, map[string]any{
+		"body": map[string]any{"kind": "json", "value": map[string]any{
+			"provider": "elevenlabs", "model_id": "eleven_multilingual_v2",
+			"voice_id": "rv30Fd6w5bnbL0kHzWlr", "language_code": "zh", "text": multilineTTS,
+		}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, multilineTTS, multilineTTSValue.(map[string]any)["requestBody"].(map[string]any)["text"])
+
+	dialogueText := "Alice: 你好\r\n继续\t说\nBob: 再见"
+	dialogueValue, err := plugin.Engine.CallPath(t.Context(), "native", []string{"decodeDialogue"}, map[string]any{
+		"body": map[string]any{"kind": "json", "value": map[string]any{
+			"text": dialogueText,
+			"speakers": map[string]any{
+				"Alice": map[string]any{
+					"provider": "elevenlabs", "voice_id": "rv30Fd6w5bnbL0kHzWlr",
+					"model_id": "eleven_multilingual_v2", "language_code": "zh",
+				},
+				"Bob": map[string]any{
+					"provider": "minimax", "voice_id": "English_ManWithDeepVoice",
+					"model_id": "speech-2.8-hd", "language_code": "Chinese",
+				},
+			},
+		}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, dialogueText, dialogueValue.(map[string]any)["requestBody"].(map[string]any)["text"])
+
+	emojiRun := strings.Repeat("😀", 39999)
+	emojiDialogue := "Alice: " + emojiRun + "\nBob: " + emojiRun
+	emojiValue, err := plugin.Engine.CallPath(t.Context(), "native", []string{"decodeDialogue"}, map[string]any{
+		"body": map[string]any{"kind": "json", "value": map[string]any{
+			"text": emojiDialogue,
+			"speakers": map[string]any{
+				"Alice": map[string]any{
+					"provider": "elevenlabs", "voice_id": "rv30Fd6w5bnbL0kHzWlr",
+					"model_id": "eleven_flash_v2_5", "language_code": "en",
+				},
+				"Bob": map[string]any{
+					"provider": "elevenlabs", "voice_id": "rv30Fd6w5bnbL0kHzWlr",
+					"model_id": "eleven_flash_v2_5", "language_code": "en",
+				},
+			},
+		}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, emojiDialogue, emojiValue.(map[string]any)["requestBody"].(map[string]any)["text"])
+
+	_, err = plugin.Engine.CallPath(t.Context(), "native", []string{"decodeTTS"}, map[string]any{
+		"body": map[string]any{"kind": "json", "value": map[string]any{
+			"provider": "elevenlabs", "model_id": "eleven_multilingual_v2",
+			"voice_id": "rv30Fd6w5bnbL0kHzWlr\ninjected", "language_code": "en", "text": "hello",
+		}},
+	})
+	require.ErrorContains(t, err, "voice_id")
+
+	_, err = plugin.Engine.CallPath(t.Context(), "native", []string{"decodeDialogue"}, map[string]any{
+		"body": map[string]any{"kind": "json", "value": map[string]any{
+			"text": "Alice: hello\nBob: hi",
+			"speakers": map[string]any{
+				"Alice\nInjected": map[string]any{
+					"provider": "elevenlabs", "voice_id": "rv30Fd6w5bnbL0kHzWlr",
+					"model_id": "eleven_multilingual_v2", "language_code": "en",
+				},
+				"Bob": map[string]any{
+					"provider": "elevenlabs", "voice_id": "rv30Fd6w5bnbL0kHzWlr",
+					"model_id": "eleven_multilingual_v2", "language_code": "en",
+				},
+			},
+		}},
+	})
+	require.ErrorContains(t, err, "speaker name")
+
+	sttContext := map[string]any{
 		"requestHeaders": map[string]any{
 			"X-NewApi-Vibi-Media-Verified": "1",
 			"X-NewApi-Vibi-File-Bytes": "1024",
@@ -305,17 +379,34 @@ func TestBuiltInVibiNativeTaskAndBillingContract(t *testing.T) {
 		},
 		"body": map[string]any{"kind": "multipart", "fields": map[string]any{
 			"model": []string{"vibi-stt"}, "language_code": []string{"en"},
+			"diarize": []string{"true"}, "timestamps_granularity": []string{"word"},
 			"additional_formats": []string{"srt", "txt"}, "keyterms": []string{"Vibi", "New API"},
 		}},
 		"files": []map[string]any{{
 			"ref": "request_file:file", "field": "file", "filename": "sample.wav",
 			"mimeType": "audio/wav", "size": int64(1024),
 		}},
-	})
+	}
+	sttIntentValue, err := plugin.Engine.CallPath(t.Context(), "native", []string{"decodeSTT"}, sttContext)
 	require.NoError(t, err)
 	sttIntent := sttIntentValue.(map[string]any)
 	sttBody := sttIntent["requestBody"].(map[string]any)
 	assert.EqualValues(t, 10, sttBody["estimated_credits"])
+	sttFields := sttContext["body"].(map[string]any)["fields"].(map[string]any)
+	delete(sttFields, "diarize")
+	_, err = plugin.Engine.CallPath(t.Context(), "native", []string{"decodeSTT"}, sttContext)
+	require.ErrorContains(t, err, "additional_formats requires diarize=true")
+	sttFields["diarize"] = []string{"true"}
+	sttFields["timestamps_granularity"] = []string{"none"}
+	_, err = plugin.Engine.CallPath(t.Context(), "native", []string{"decodeSTT"}, sttContext)
+	require.ErrorContains(t, err, "timestamps_granularity=word or character")
+	sttFields["timestamps_granularity"] = []string{"word"}
+	for _, unsupportedFormat := range []string{"pdf", "docx"} {
+		sttFields["additional_formats"] = []string{unsupportedFormat}
+		_, err = plugin.Engine.CallPath(t.Context(), "native", []string{"decodeSTT"}, sttContext)
+		require.ErrorContains(t, err, "unsupported additional_formats")
+	}
+	sttFields["additional_formats"] = []string{"srt", "txt"}
 	sttRequestValue, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", map[string]any{
 		"baseUrl": "http://127.0.0.1:8090", "upstream": map[string]any{"kind": "vendor"},
 		"action": "stt", "requestBody": sttBody,
@@ -326,6 +417,34 @@ func TestBuiltInVibiNativeTaskAndBillingContract(t *testing.T) {
 	parts := sttRequest["parts"].([]any)
 	assert.Equal(t, "request_file:file", parts[0].(map[string]any)["fileRef"])
 	assert.NotContains(t, sttRequest["url"], "history")
+
+	sttResultValue, err := plugin.Engine.Call(t.Context(), "parseTaskResult",
+		map[string]any{
+			"action": "stt", "state": map[string]any{"kind": "stt", "estimated_credits": 10},
+		},
+		map[string]any{
+			"status": "completed",
+			"result": map[string]any{
+				"text": "example transcript",
+				"additional_formats": []map[string]any{
+					{"file_extension": "srt", "requested_format": "srt", "content": "1\n00:00:00,000 --> 00:00:01,000\nexample\n", "content_type": "str"},
+					{"file_extension": "json", "requested_format": "segmented_json", "content": "{}", "content_type": "str"},
+				},
+			},
+		},
+	)
+	require.NoError(t, err)
+	sttResult := sttResultValue.(map[string]any)
+	sttData := sttResult["data"].(map[string]any)
+	assert.Equal(t, []any{"srt", "segmented_json"}, sttData["artifact_formats"])
+	sttArtifactValue, err := plugin.Engine.Call(t.Context(), "listArtifacts", map[string]any{
+		"action": "stt", "status": "SUCCESS", "data": sttData,
+	})
+	require.NoError(t, err)
+	sttArtifacts := sttArtifactValue.([]any)
+	require.Len(t, sttArtifacts, 2)
+	assert.Equal(t, "segmented_json", sttArtifacts[1].(map[string]any)["key"])
+	assert.Equal(t, "application/json", sttArtifacts[1].(map[string]any)["mimeType"])
 
 	changerContext := map[string]any{
 		"requestHeaders": map[string]any{
