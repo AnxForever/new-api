@@ -148,11 +148,13 @@ func productionPluginRouteHandlers(generation *jsplugin.RoutingGeneration, group
 	return []gin.HandlerFunc{
 		pinRoute,
 		middleware.NativeRouteCredential(keys...),
-		middleware.TokenAuth(),
+		middleware.VibiPlaygroundSessionTokenAuth(),
 		middleware.SystemPerformanceCheck(),
 		middleware.ModelRequestRateLimit(),
+		middleware.VibiMediaProbe(),
 		middleware.PrepareTaskPluginRoute(),
 		middleware.Distribute(),
+		middleware.VibiSubmissionSingleAttempt(),
 		controller.RelayTask,
 	}
 }

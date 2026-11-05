@@ -21,6 +21,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/plugins"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-contrib/gzip"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -998,6 +999,164 @@ func TestNativeRouteCredentialFormsAuthenticateThroughTokenAuth(t *testing.T) {
 			for _, secret := range []string{"nativeauthkey", "nativewrongkey", "nativeiplimited"} {
 				assert.NotContains(t, recorder.Body.String(), secret)
 			}
+		})
+	}
+}
+
+func TestVibiPlaygroundSessionTokenAuthIsContextScopedAndKeepsAPIKeys(t *testing.T) {
+	setupRelayRouterTestDB(t)
+	require.NoError(t, i18n.Init())
+	require.NoError(t, model.DB.AutoMigrate(&model.UserSession{}, &model.Option{}))
+	user := model.User{
+		Username:    "vibi-session-auth-user",
+		Status:      common.UserStatusEnabled,
+		Group:       "default",
+		Quota:       100,
+		AuthVersion: 1,
+	}
+	require.NoError(t, model.DB.Create(&user).Error)
+	identity := service.AuthIdentity{
+		UserID: user.Id, SessionID: "vibi-session-test", UserAuthVersion: 1, SessionVersion: 1,
+	}
+	require.NoError(t, model.DB.Create(&model.UserSession{
+		SID: identity.SessionID, UserID: user.Id, Version: identity.SessionVersion,
+		UserAuthVersion: identity.UserAuthVersion, Status: model.UserSessionStatusActive,
+		RefreshHash: "test-refresh-digest", LoginMethod: "test", ExpiresAt: time.Now().Add(time.Hour).Unix(),
+	}).Error)
+	require.NoError(t, model.DB.Create(&model.Token{
+		UserId: user.Id, Key: "vibisessionapikey", Status: common.TokenStatusEnabled,
+		ExpiredTime: -1, UnlimitedQuota: true, Group: "default",
+	}).Error)
+	vibiPlugin := &jsplugin.LoadedPlugin{Meta: jsplugin.Meta{Key: "vibi"}}
+	otherPlugin := &jsplugin.LoadedPlugin{Meta: jsplugin.Meta{Key: "other-provider"}}
+	router := gin.New()
+	router.GET("/session", func(c *gin.Context) {
+		c.Set(jsplugin.ContextKeyPinnedPlugin, jsplugin.PinnedPlugin{Plugin: vibiPlugin})
+		c.Request = c.Request.WithContext(middleware.WithVibiPlaygroundSession(c.Request.Context(), identity))
+		c.Next()
+	}, middleware.VibiPlaygroundSessionTokenAuth(), func(c *gin.Context) {
+		c.String(http.StatusOK, "user %d group %s", c.GetInt("id"), c.GetString("group"))
+	})
+	router.GET("/api-key", func(c *gin.Context) {
+		c.Set(jsplugin.ContextKeyPinnedPlugin, jsplugin.PinnedPlugin{Plugin: vibiPlugin})
+		c.Next()
+	}, middleware.VibiPlaygroundSessionTokenAuth(), func(c *gin.Context) {
+		c.String(http.StatusOK, "user %d", c.GetInt("id"))
+	})
+	router.GET("/other-plugin", func(c *gin.Context) {
+		c.Set(jsplugin.ContextKeyPinnedPlugin, jsplugin.PinnedPlugin{Plugin: otherPlugin})
+		c.Request = c.Request.WithContext(middleware.WithVibiPlaygroundSession(c.Request.Context(), identity))
+		c.Next()
+	}, middleware.VibiPlaygroundSessionTokenAuth(), func(c *gin.Context) {
+		c.String(http.StatusOK, "should not run")
+	})
+
+	request := httptest.NewRequest(http.MethodGet, "/session", nil)
+	request.Header.Set("X-NewApi-Vibi-Session", "forged-session-header")
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	assert.Equal(t, fmt.Sprintf("user %d group default", user.Id), recorder.Body.String())
+
+	request = httptest.NewRequest(http.MethodGet, "/api-key", nil)
+	request.Header.Set("Authorization", "Bearer vibisessionapikey")
+	request.Header.Set("X-NewApi-Vibi-Session", "forged-session-header")
+	recorder = httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	assert.Equal(t, fmt.Sprintf("user %d", user.Id), recorder.Body.String())
+
+	request = httptest.NewRequest(http.MethodGet, "/other-plugin", nil)
+	request.Header.Set("X-NewApi-Vibi-Session", "forged-session-header")
+	recorder = httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+	assert.Equal(t, http.StatusForbidden, recorder.Code, recorder.Body.String())
+	assert.NotContains(t, recorder.Body.String(), "should not run")
+}
+
+func TestVibiPlaygroundAliasRejectsDashboardAccessTokenAndEnforcesOrigin(t *testing.T) {
+	previousSecure := common.SessionCookieSecure
+	previousTrusted := common.SessionCookieTrustedURLs
+	common.SessionCookieSecure = true
+	common.SessionCookieTrustedURLs = nil
+	t.Cleanup(func() {
+		common.SessionCookieSecure = previousSecure
+		common.SessionCookieTrustedURLs = previousTrusted
+	})
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	handlerReached := false
+	router.POST("/pg/vibi/*path", middleware.SessionCookieOriginGuard(), func(c *gin.Context) {
+		c.Set("use_access_token", true)
+		c.Set("auth_identity", service.AuthIdentity{UserID: 9, SessionID: "session", UserAuthVersion: 1, SessionVersion: 1})
+		middleware.VibiPlaygroundSession(func(c *gin.Context) {
+			handlerReached = true
+			c.Status(http.StatusNoContent)
+		})(c)
+	})
+
+	request := httptest.NewRequest(http.MethodPost, "http://app.example/pg/vibi/v1/voice-jobs/tts", strings.NewReader(`{}`))
+	request.Header.Set("Origin", "http://attacker.example")
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+	assert.Equal(t, http.StatusForbidden, recorder.Code, recorder.Body.String())
+	assert.False(t, handlerReached, "untrusted Origin must be rejected before session alias handling")
+
+	request = httptest.NewRequest(http.MethodPost, "http://app.example/pg/vibi/v1/voice-jobs/tts", strings.NewReader(`{}`))
+	request.Header.Set("Origin", "http://app.example")
+	recorder = httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+	assert.Equal(t, http.StatusForbidden, recorder.Code, recorder.Body.String())
+	assert.False(t, handlerReached, "dashboard AccessTokens are not accepted as Vibi session aliases")
+}
+
+func TestVibiPlaygroundAliasRewritesPathAndAttachesPrivateSessionContext(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	identity := service.AuthIdentity{UserID: 17, SessionID: "server-session", UserAuthVersion: 2, SessionVersion: 3}
+	router := gin.New()
+	router.GET("/pg/vibi/*path", func(c *gin.Context) {
+		c.Set("auth_identity", identity)
+		middleware.VibiPlaygroundSession(func(c *gin.Context) {
+			got, ok := middleware.GetVibiPlaygroundSession(c.Request.Context())
+			if !ok || got != identity {
+				c.AbortWithStatus(http.StatusForbidden)
+				return
+			}
+			c.String(http.StatusOK, c.Request.URL.Path)
+		})(c)
+	})
+
+	request := httptest.NewRequest(http.MethodGet, "/pg/vibi/v1/voice-jobs/tts/task_123", nil)
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+	assert.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	assert.Equal(t, "/vibi/v1/voice-jobs/tts/task_123", recorder.Body.String())
+}
+
+func TestVibiMediaPreflightCoversNativePrefixedRoutesAndStripsCallerFacts(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	plugin := &jsplugin.LoadedPlugin{Meta: jsplugin.Meta{Key: "vibi"}}
+	for _, path := range []string{"/v1/voice-jobs/stt", "/vibi/v1/voice-jobs/stt"} {
+		t.Run(path, func(t *testing.T) {
+			router := gin.New()
+			router.POST("/*path", func(c *gin.Context) {
+				c.Set(jsplugin.ContextKeyPinnedRoute, jsplugin.PinnedRoute{Plugin: plugin})
+				c.Next()
+			}, middleware.VibiMediaProbe(), func(c *gin.Context) {
+				c.Status(http.StatusNoContent)
+			})
+			request := httptest.NewRequest(http.MethodPost, path, nil)
+			request.ContentLength = (64 << 20) + (2 << 20) + 1
+			request.Header.Set("Content-Type", "multipart/form-data; boundary=sample")
+			request.Header.Set("X-NewApi-Vibi-Duration-Seconds", "1")
+			request.Header.Set("X-NewApi-Vibi-File-Bytes", "1")
+			request.Header.Set("X-NewApi-Vibi-Media-Verified", "1")
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, request)
+			assert.Equal(t, http.StatusRequestEntityTooLarge, recorder.Code, recorder.Body.String())
+			assert.Empty(t, request.Header.Get("X-NewApi-Vibi-Duration-Seconds"), "client media facts must be stripped before any plugin hook")
+			assert.Empty(t, request.Header.Get("X-NewApi-Vibi-File-Bytes"), "client media facts must be stripped before any plugin hook")
+			assert.Empty(t, request.Header.Get("X-NewApi-Vibi-Media-Verified"), "client media facts must be stripped before any plugin hook")
 		})
 	}
 }

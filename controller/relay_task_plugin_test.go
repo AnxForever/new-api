@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relay"
@@ -29,6 +30,16 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/schema"
 )
+
+func TestVibiPaidSubmissionDoesNotReplayAnUncertainFailure(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	uncertain := &dto.TaskError{StatusCode: http.StatusBadGateway, Message: "connection closed after submit"}
+	assert.Equal(t, "retry", decideTaskRetry(c, uncertain, 2).Action)
+	c.Set(middleware.VibiSubmissionOnceContextKey, true)
+	decision := decideTaskRetry(c, uncertain, 2)
+	assert.Equal(t, "stop", decision.Action)
+	assert.Equal(t, "non_idempotent_submission", decision.Reason)
+}
 
 type taskSubmissionTestBilling struct {
 	events     *[]string

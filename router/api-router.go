@@ -424,6 +424,15 @@ func SetApiRouter(router *gin.Engine) {
 		mjRoute.GET("/self", middleware.UserAuth(), controller.GetUserMidjourney)
 		mjRoute.GET("/", middleware.AdminAuth(), controller.GetAllMidjourney)
 
+		vibiJobs := apiRouter.Group("/user/voice-jobs")
+		vibiJobs.Use(middleware.DisableCache(), middleware.UserAuth())
+		{
+			vibiJobs.GET("/history", controller.VibiJobList)
+			vibiJobs.GET("/history/:task_id", controller.VibiJobDetail)
+			vibiJobs.DELETE("/:task_id", middleware.CriticalRateLimit(), controller.DeleteVibiJob)
+		}
+		apiRouter.GET("/user/voice-models", middleware.DisableCache(), middleware.UserAuth(), controller.GetUserVoiceCapabilities)
+
 		taskRoute := apiRouter.Group("/task")
 		{
 			taskRoute.GET("/self", middleware.UserAuth(), controller.GetUserTask)

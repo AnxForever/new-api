@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -14,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
@@ -29,6 +31,55 @@ const (
 	accessTokenIdentityContextKey = "access_token_identity"
 	accessTokenSessionRequiredMsg = "a dashboard login session is required"
 )
+
+type vibiPlaygroundSessionContextKey struct{}
+
+// WithVibiPlaygroundSession is used only after the outer dashboard-session
+// middleware has authenticated a Vibi playground request. HTTP headers and
+// request bodies cannot construct this private context value.
+func WithVibiPlaygroundSession(ctx context.Context, identity service.AuthIdentity) context.Context {
+	return context.WithValue(ctx, vibiPlaygroundSessionContextKey{}, identity)
+}
+
+func GetVibiPlaygroundSession(ctx context.Context) (service.AuthIdentity, bool) {
+	identity, ok := ctx.Value(vibiPlaygroundSessionContextKey{}).(service.AuthIdentity)
+	return identity, ok
+}
+
+// VibiPlaygroundSessionTokenAuth keeps the ordinary API-key path unchanged.
+// A live dashboard session may supply a virtual token only to a pinned Vibi
+// task route; model, channel, balance and task-owner checks still run normally.
+func VibiPlaygroundSessionTokenAuth() gin.HandlerFunc {
+	apiKeyAuth := TokenAuth()
+	return func(c *gin.Context) {
+		identity, sessionRequest := GetVibiPlaygroundSession(c.Request.Context())
+		if !sessionRequest {
+			apiKeyAuth(c)
+			return
+		}
+		value, exists := c.Get(jsplugin.ContextKeyPinnedPlugin)
+		pinned, valid := value.(jsplugin.PinnedPlugin)
+		if !exists || !valid || pinned.Plugin == nil || pinned.Plugin.Meta.Key != "vibi" {
+			abortWithWebMessage(c, http.StatusForbidden, "AUTH_SESSION_REQUIRED", common.NewMessage(accessTokenSessionRequiredMsg))
+			return
+		}
+		_, user, err := service.ValidateLoginSession(identity)
+		if err != nil {
+			writeDashboardAuthError(c, err)
+			return
+		}
+		setDashboardAuthContext(c, user, identity, false)
+		if err = SetupContextForToken(c, &model.Token{
+			UserId: user.Id,
+			Name:   "playground-voice-jobs",
+			Group:  user.Group,
+		}); err != nil {
+			abortWithWebMessage(c, http.StatusInternalServerError, "AUTH_SESSION_REQUIRED", common.NewMessage(accessTokenSessionRequiredMsg))
+			return
+		}
+		c.Next()
+	}
+}
 
 type dashboardCredentialKind int
 

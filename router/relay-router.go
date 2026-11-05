@@ -69,6 +69,13 @@ func SetRelayRouter(router *gin.Engine) {
 		playgroundRouter.POST("/chat/completions", controller.Playground)
 		playgroundRouter.POST("/audio/speech", controller.PlaygroundAudio)
 	}
+	// Browser-session Vibi aliases reuse the same Task Plugin routes, owner
+	// model selection and billing without requiring users to mint API tokens.
+	// Token-authenticated clients keep using the plugin's ordinary /vibi prefix.
+	vibiPlaygroundRouter := router.Group("/pg/vibi")
+	vibiPlaygroundRouter.Use(middleware.RouteTag("relay"), middleware.SystemPerformanceCheck(), middleware.UserAuth(), middleware.ModelRequestRateLimit())
+	vibiPlaygroundRouter.GET("/*path", middleware.VibiPlaygroundSession(defaultPluginDispatcher.dispatch))
+	vibiPlaygroundRouter.POST("/*path", middleware.SessionCookieOriginGuard(), middleware.VibiPlaygroundSession(defaultPluginDispatcher.dispatch))
 	relayV1Router := router.Group("/v1")
 	relayV1Router.Use(middleware.RouteTag("relay"))
 	relayV1Router.Use(middleware.SystemPerformanceCheck())
