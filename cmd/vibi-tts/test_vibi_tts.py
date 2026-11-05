@@ -191,7 +191,10 @@ class FakeSpeechUpstreamHandler(BaseHTTPRequestHandler):
                     200,
                     {
                         "status": "completed",
-                        "result": {"audio_url": self.server.state.audio_url},
+                        "result": {
+                            "audio_url": self.server.state.audio_url,
+                            "srt_url": self.server.state.audio_url.replace("/audio.mp3", "/transcript.srt"),
+                        },
                         "credits_deducted": 1,
                     },
                 )
@@ -200,6 +203,14 @@ class FakeSpeechUpstreamHandler(BaseHTTPRequestHandler):
             body = b"ID3-synthetic-mp3"
             self.send_response(200)
             self.send_header("Content-Type", "audio/mpeg")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path == "/transcript.srt":
+            body = b"1\n00:00:00,000 --> 00:00:01,000\nHello\n"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-subrip")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -323,6 +334,13 @@ class SpeechHttpContractTests(unittest.TestCase):
         with urlopen(adapter_url + "/v1/speech-to-text/synthetic-task-123", timeout=3) as response:
             result = json.load(response)
         self.assertEqual(result["result"]["text"], upstream.transcript_text)
+
+    def test_async_tts_srt_attachment_is_served_through_the_adapter(self):
+        adapter_url, _upstream = self.make_adapter("complete")
+        with urlopen(adapter_url + "/v1/history/synthetic-task-123/srt", timeout=3) as response:
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.headers.get_content_type(), "application/x-subrip")
+            self.assertIn(b"00:00:00,000 -->", response.read())
 
     def test_oversized_sync_audio_is_rejected_instead_of_returning_partial_mp3(self):
         adapter_url, _upstream = self.make_adapter("complete")

@@ -343,7 +343,7 @@ TASK_ROUTES = {
         "detail": "/v1/history/{id}",
         "retry": "/v1/history/{id}/retry",
         "delete": "/v1/history/{id}",
-        "files": {"audio": "audio_url"},
+        "files": {"audio": "audio_url", "srt": "srt_url"},
     },
     "stt": {
         "list": "/v1/speech-to-text",
