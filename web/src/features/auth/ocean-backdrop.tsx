@@ -52,7 +52,7 @@ export function OceanBackdrop({ className = '' }: { className?: string }) {
 
       {ready ? (
         <Suspense fallback={null}>
-          <div className='absolute inset-0 animate-fade-in'>
+          <div className='animate-fade-in absolute inset-0'>
             <OceanCanvas colors={PALETTE} animated={canAnimate} />
           </div>
         </Suspense>

@@ -109,5 +109,8 @@ export function isTokenBasedModel(model: PricingModel): boolean {
 }
 
 export function isCharacterBasedModel(model: PricingModel): boolean {
-  return isTokenBasedModel(model) && /^(eleven[-_]|tts-1(?:-hd)?$|gpt-4o-mini-tts$)/i.test(model.model_name)
+  return (
+    isTokenBasedModel(model) &&
+    /^(eleven[-_]|tts-1(?:-hd)?$|gpt-4o-mini-tts$)/i.test(model.model_name)
+  )
 }

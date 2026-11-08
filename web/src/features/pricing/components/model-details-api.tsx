@@ -425,7 +425,11 @@ function buildImageSample(lang: Lang, ctx: SampleContext): string {
 
 function buildSpeechSample(lang: Lang, ctx: SampleContext): string {
   const url = `${ctx.baseUrl}${ctx.endpointPath}`
-  const body = JSON.stringify({ model: ctx.modelName, input: '你好，欢迎使用语音合成。', voice: 'alloy' }, null, 2)
+  const body = JSON.stringify(
+    { model: ctx.modelName, input: '你好，欢迎使用语音合成。', voice: 'alloy' },
+    null,
+    2
+  )
   if (lang === 'curl') {
     return [
       `curl '${url}' \\`,
@@ -470,7 +474,8 @@ function buildSample(
   endpointType: string,
   ctx: SampleContext
 ): string {
-  if (ctx.endpointPath === '/v1/audio/speech') return buildSpeechSample(lang, ctx)
+  if (ctx.endpointPath === '/v1/audio/speech')
+    return buildSpeechSample(lang, ctx)
   if (endpointType === 'anthropic') return buildAnthropicSample(lang, ctx)
   if (endpointType === 'gemini') return buildGeminiSample(lang, ctx)
   if (endpointType === 'embeddings' || endpointType === 'jina-rerank') {
@@ -593,8 +598,17 @@ function CodeSamplesSection(props: {
       </p>
       {isCharacterBasedModel(props.model) && (
         <p className='text-muted-foreground mt-2 text-xs'>
-          {t('Speech returns MP3 audio. Set NEW_API_KEY before running these samples.', { defaultValue: '语音接口返回 MP3 音频。运行示例前请设置 NEW_API_KEY 环境变量。' })}{' '}
-          <a href='/voices' className='text-primary underline underline-offset-4'>
+          {t(
+            'Speech returns MP3 audio. Set NEW_API_KEY before running these samples.',
+            {
+              defaultValue:
+                '语音接口返回 MP3 音频。运行示例前请设置 NEW_API_KEY 环境变量。',
+            }
+          )}{' '}
+          <a
+            href='/voices'
+            className='text-primary underline underline-offset-4'
+          >
             {t('Browse voices', { defaultValue: '试听音色' })}
           </a>
         </p>
@@ -610,13 +624,36 @@ function CodeSamplesSection(props: {
 function SupportedParametersSection(props: { model: PricingModel }) {
   const { t } = useTranslation()
   const params = useMemo(
-    (): SupportedParameter[] => isCharacterBasedModel(props.model)
-      ? [
-          { name: 'model', type: 'string', required: true, descriptionKey: t('Speech model name from the pricing list', { defaultValue: '价格列表中的语音模型名称' }) },
-          { name: 'input', type: 'string', required: true, descriptionKey: t('Input text; character limits are listed in billing details', { defaultValue: '输入文本；字符上限见计费明细' }) },
-          { name: 'voice', type: 'string', descriptionKey: t('Voice ID or preset name from the voice catalog', { defaultValue: '音色目录中的 Voice ID 或预设名称' }) },
-        ]
-      : buildSupportedParameters(props.model),
+    (): SupportedParameter[] =>
+      isCharacterBasedModel(props.model)
+        ? [
+            {
+              name: 'model',
+              type: 'string',
+              required: true,
+              descriptionKey: t('Speech model name from the pricing list', {
+                defaultValue: '价格列表中的语音模型名称',
+              }),
+            },
+            {
+              name: 'input',
+              type: 'string',
+              required: true,
+              descriptionKey: t(
+                'Input text; character limits are listed in billing details',
+                { defaultValue: '输入文本；字符上限见计费明细' }
+              ),
+            },
+            {
+              name: 'voice',
+              type: 'string',
+              descriptionKey: t(
+                'Voice ID or preset name from the voice catalog',
+                { defaultValue: '音色目录中的 Voice ID 或预设名称' }
+              ),
+            },
+          ]
+        : buildSupportedParameters(props.model),
     [props.model, t]
   )
 

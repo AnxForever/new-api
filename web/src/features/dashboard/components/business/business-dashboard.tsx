@@ -31,14 +31,6 @@ import { useMemo, useState, type ComponentType } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from 'recharts'
 
-import {
-  ChartContainer,
-  ChartLegend,
-  ChartLegendContent,
-  ChartTooltip,
-  ChartTooltipContent,
-  type ChartConfig,
-} from '@/components/ui/chart'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -47,6 +39,14 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
+import {
+  ChartContainer,
+  ChartLegend,
+  ChartLegendContent,
+  ChartTooltip,
+  ChartTooltipContent,
+  type ChartConfig,
+} from '@/components/ui/chart'
 import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
 import { Progress } from '@/components/ui/progress'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -71,7 +71,12 @@ import { formatNumber } from '@/lib/format'
 const RANGE_OPTIONS = [7, 30, 90] as const
 type RangeDays = (typeof RANGE_OPTIONS)[number]
 
-const SKELETON_STAT_KEYS = ['revenue', 'consumption', 'users', 'paying'] as const
+const SKELETON_STAT_KEYS = [
+  'revenue',
+  'consumption',
+  'users',
+  'paying',
+] as const
 
 interface BusinessDashboardProps {
   className?: string
@@ -155,12 +160,7 @@ export function BusinessDashboard({ className }: BusinessDashboardProps) {
   }, [refreshKey])
 
   const query = useQuery({
-    queryKey: [
-      'dashboard-business',
-      range.start,
-      range.end,
-      timezoneOffset,
-    ],
+    queryKey: ['dashboard-business', range.start, range.end, timezoneOffset],
     queryFn: () =>
       getBusinessOverview({
         start_timestamp: range.start,

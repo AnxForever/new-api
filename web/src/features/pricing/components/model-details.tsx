@@ -78,7 +78,11 @@ import {
   type DynamicPriceEntry,
 } from '../lib/dynamic-price'
 import { parseTags } from '../lib/filters'
-import { getAvailableGroups, isCharacterBasedModel, isTokenBasedModel } from '../lib/model-helpers'
+import {
+  getAvailableGroups,
+  isCharacterBasedModel,
+  isTokenBasedModel,
+} from '../lib/model-helpers'
 import { withPluginPricing } from '../lib/plugin-pricing'
 import { formatFixedPrice, formatGroupPrice } from '../lib/price'
 import {
@@ -675,12 +679,13 @@ function PriceSection(props: {
     ]
   )
 
-  const primaryPriceTypes: { label: string; type: PriceType }[] = isCharacterBased
-    ? [{ label: t('Input'), type: 'input' }]
-    : [
-        { label: t('Input'), type: 'input' },
-        { label: t('Output'), type: 'output' },
-      ]
+  const primaryPriceTypes: { label: string; type: PriceType }[] =
+    isCharacterBased
+      ? [{ label: t('Input'), type: 'input' }]
+      : [
+          { label: t('Input'), type: 'input' },
+          { label: t('Output'), type: 'output' },
+        ]
   const secondaryPriceTypes: {
     label: string
     type: PriceType
@@ -892,7 +897,9 @@ function PriceSection(props: {
   return (
     <section>
       <SectionTitle>{t('Base Price')}</SectionTitle>
-      <div className={isCharacterBased ? 'grid gap-2' : 'grid grid-cols-2 gap-2'}>
+      <div
+        className={isCharacterBased ? 'grid gap-2' : 'grid grid-cols-2 gap-2'}
+      >
         {primaryPriceTypes.map((item) => (
           <div key={item.type} className='bg-muted/20 rounded-lg border p-3'>
             <div className='text-muted-foreground text-xs'>{item.label}</div>
@@ -1430,7 +1437,8 @@ function ProviderGroupPricingSection(
                         header: t('Output'),
                         className: `${thClass} text-right`,
                         cellClassName: 'py-2.5 text-right font-mono',
-                        cell: (group: string) => renderGroupPrice(group, 'output'),
+                        cell: (group: string) =>
+                          renderGroupPrice(group, 'output'),
                       },
                     ]
                   : []),

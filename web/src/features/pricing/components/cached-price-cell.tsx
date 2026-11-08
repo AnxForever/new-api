@@ -124,7 +124,11 @@ export function CachedPriceCell(props: {
 
   const isTokenBased = isTokenBasedModel(model)
 
-  if (!isTokenBased || isCharacterBasedModel(model) || model.cache_ratio == null) {
+  if (
+    !isTokenBased ||
+    isCharacterBasedModel(model) ||
+    model.cache_ratio == null
+  ) {
     return <span className='text-muted-foreground/30 text-xs'>—</span>
   }
 

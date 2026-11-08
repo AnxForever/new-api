@@ -18,10 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { api } from '@/lib/api'
 
-import type {
-  ApiResponse,
-  UpstreamHealthResponse,
-} from './types'
+import type { ApiResponse, UpstreamHealthResponse } from './types'
 
 // ============================================================================
 // Upstream Model Health

@@ -10,44 +10,89 @@ export function PricingBillingNotes() {
       </h2>
       <ul className='text-muted-foreground mt-3 list-disc space-y-2 pl-5 leading-relaxed'>
         <li>
-          {t('Speech billing counts input Unicode code points, including spaces and newlines. A combined emoji or accented character can contain multiple code points. This is not a token or UTF-8 byte count.', { defaultValue: '语音按输入文本的 Unicode 码点计费，空格、换行也计入；组合 emoji 或组合重音字符可能包含多个码点。不按 token 或 UTF-8 字节计数。' })}
+          {t(
+            'Speech billing counts input Unicode code points, including spaces and newlines. A combined emoji or accented character can contain multiple code points. This is not a token or UTF-8 byte count.',
+            {
+              defaultValue:
+                '语音按输入文本的 Unicode 码点计费，空格、换行也计入；组合 emoji 或组合重音字符可能包含多个码点。不按 token 或 UTF-8 字节计数。',
+            }
+          )}
         </li>
         <li>
-          {t('Speech prices in the model list are per 1,000 input characters. Output audio is not charged separately. Every successful request is billed, including repeated text and cache hits.', { defaultValue: '模型列表中的语音价格均为每 1,000 输入字符的价格，输出音频不另计费。每次成功请求均计费，重复文本、命中缓存也会扣费。' })}
+          {t(
+            'Speech prices in the model list are per 1,000 input characters. Output audio is not charged separately. Every successful request is billed, including repeated text and cache hits.',
+            {
+              defaultValue:
+                '模型列表中的语音价格均为每 1,000 输入字符的价格，输出音频不另计费。每次成功请求均计费，重复文本、命中缓存也会扣费。',
+            }
+          )}
         </li>
         <li>
-          {t('Gemini is billed per request at the price displayed on its card; speech character counting does not apply.', { defaultValue: 'Gemini 按次计费，以其模型卡片显示的价格为准，不适用语音字符计费规则。' })}
+          {t(
+            'Gemini is billed per request at the price displayed on its card; speech character counting does not apply.',
+            {
+              defaultValue:
+                'Gemini 按次计费，以其模型卡片显示的价格为准，不适用语音字符计费规则。',
+            }
+          )}
         </li>
       </ul>
 
       <h3 className='mt-4 font-medium'>
-        {t('Speech input limits per request', { defaultValue: '语音单次输入上限' })}
+        {t('Speech input limits per request', {
+          defaultValue: '语音单次输入上限',
+        })}
       </h3>
       <dl className='text-muted-foreground mt-2 space-y-3 break-words'>
         <div className='grid gap-1 sm:grid-cols-[1fr_auto] sm:gap-4'>
-          <dt><code>eleven-v3</code> / <code>eleven-v3-conversational</code></dt>
+          <dt>
+            <code>eleven-v3</code> / <code>eleven-v3-conversational</code>
+          </dt>
           <dd>{t('5,000 characters', { defaultValue: '5,000 字符' })}</dd>
         </div>
         <div className='grid gap-1 sm:grid-cols-[1fr_auto] sm:gap-4'>
-          <dt><code>eleven-v4</code> / <code>eleven-v4-turbo</code> / <code>eleven-multilingual-v2</code> / <code>eleven-storytel-v2</code></dt>
+          <dt>
+            <code>eleven-v4</code> / <code>eleven-v4-turbo</code> /{' '}
+            <code>eleven-multilingual-v2</code> /{' '}
+            <code>eleven-storytel-v2</code>
+          </dt>
           <dd>{t('10,000 characters', { defaultValue: '10,000 字符' })}</dd>
         </div>
         <div className='grid gap-1 sm:grid-cols-[1fr_auto] sm:gap-4'>
-          <dt><code>eleven-flash-v2.5</code> / <code>eleven-turbo-v2.5</code></dt>
+          <dt>
+            <code>eleven-flash-v2.5</code> / <code>eleven-turbo-v2.5</code>
+          </dt>
           <dd>{t('40,000 characters', { defaultValue: '40,000 字符' })}</dd>
         </div>
       </dl>
 
       <div className='text-muted-foreground mt-4 space-y-2 leading-relaxed break-words'>
         <p>
-          {t('Compatibility aliases: tts-1 and gpt-4o-mini-tts use eleven-v4-turbo; tts-1-hd uses eleven-v4. All three have a 10,000-character limit and are not native OpenAI speech models.', { defaultValue: '兼容别名：tts-1、gpt-4o-mini-tts 映射到 eleven-v4-turbo；tts-1-hd 映射到 eleven-v4。三个别名均限 10,000 字符，并非 OpenAI 原生语音模型。' })}
+          {t(
+            'Compatibility aliases: tts-1 and gpt-4o-mini-tts use eleven-v4-turbo; tts-1-hd uses eleven-v4. All three have a 10,000-character limit and are not native OpenAI speech models.',
+            {
+              defaultValue:
+                '兼容别名：tts-1、gpt-4o-mini-tts 映射到 eleven-v4-turbo；tts-1-hd 映射到 eleven-v4。三个别名均限 10,000 字符，并非 OpenAI 原生语音模型。',
+            }
+          )}
         </p>
         <p>
-          {t('New accounts receive 5,000 standard characters of speech credit at signup. When an invited friend registers, both people receive 2,500 standard characters, and each inviter can earn this reward for up to 10 referrals. Turbo and Flash models cost less per character than standard models, so the same credit covers more characters on those models.', { defaultValue: '新账号注册即赠 5,000 标准字符的语音额度；好友通过邀请注册后，邀请人与被邀请人各得 2,500 标准字符。每位邀请人最多累计获得 10 次邀请奖励。Turbo / Flash 系列模型每字符价格低于标准模型，同样额度可合成更多字符。' })}
+          {t(
+            'New accounts receive 5,000 standard characters of speech credit at signup. Turbo and Flash models cost less per character than standard models, so the same credit covers more characters on those models.',
+            {
+              defaultValue:
+                '新账号注册即赠 5,000 标准字符的语音额度。Turbo / Flash 系列模型每字符价格低于标准模型，同样额度可合成更多字符。',
+            }
+          )}
         </p>
         <p>
-          <a href='/voices' className='text-primary underline underline-offset-4'>
-            {t('Listen to voices and copy voice IDs', { defaultValue: '试听音色并复制 Voice ID' })}
+          <a
+            href='/voices'
+            className='text-primary underline underline-offset-4'
+          >
+            {t('Listen to voices and copy voice IDs', {
+              defaultValue: '试听音色并复制 Voice ID',
+            })}
           </a>
         </p>
       </div>

@@ -34,7 +34,6 @@ For commercial licensing, please contact support@quantumnous.com
  * it positive proof of a bind flow.
  */
 
-
 const OAUTH_POPUP_FLOW_KEY_PREFIX = 'oauth_popup_flow:'
 
 export function rememberOAuthLoginRedirect(

@@ -43,17 +43,20 @@ import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
 
-const schema = z.object({
-  enabled: z.boolean(),
-  minQuota: z.coerce.number().int().min(0),
-  maxQuota: z.coerce.number().int().min(0),
-}).refine((values) => !values.enabled || values.minQuota > 0, {
-  path: ['minQuota'],
-  message: 'Minimum check-in quota must be greater than zero',
-}).refine((values) => !values.enabled || values.maxQuota >= values.minQuota, {
-  path: ['maxQuota'],
-  message: 'Maximum check-in quota must be at least the minimum',
-})
+const schema = z
+  .object({
+    enabled: z.boolean(),
+    minQuota: z.coerce.number().int().min(0),
+    maxQuota: z.coerce.number().int().min(0),
+  })
+  .refine((values) => !values.enabled || values.minQuota > 0, {
+    path: ['minQuota'],
+    message: 'Minimum check-in quota must be greater than zero',
+  })
+  .refine((values) => !values.enabled || values.maxQuota >= values.minQuota, {
+    path: ['maxQuota'],
+    message: 'Maximum check-in quota must be at least the minimum',
+  })
 
 type Values = z.infer<typeof schema>
 
@@ -88,9 +91,10 @@ export function CheckinSettingsSection({
       updates.push({ key: 'checkin_setting.enabled', value: 'false' })
     }
 
-    const quotaFields = values.minQuota > defaultValues.maxQuota
-      ? (['maxQuota', 'minQuota'] as const)
-      : (['minQuota', 'maxQuota'] as const)
+    const quotaFields =
+      values.minQuota > defaultValues.maxQuota
+        ? (['maxQuota', 'minQuota'] as const)
+        : (['minQuota', 'maxQuota'] as const)
     for (const field of quotaFields) {
       if (values[field] !== defaultValues[field]) {
         updates.push({
