@@ -74,7 +74,7 @@ export function VoiceCloneDialog({
   const [language, setLanguage] = useState('Chinese')
   const [gender, setGender] = useState('Female')
   const [removeNoise, setRemoveNoise] = useState(true)
-  const [visibility, setVisibility] = useState<'public' | 'private'>('public')
+  const [visibility, setVisibility] = useState<'public' | 'private'>('private')
   const [previewText, setPreviewText] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
 
@@ -84,7 +84,7 @@ export function VoiceCloneDialog({
     setLanguage('Chinese')
     setGender('Female')
     setRemoveNoise(true)
-    setVisibility('public')
+    setVisibility('private')
     setPreviewText('')
     if (inputRef.current) inputRef.current.value = ''
   }
