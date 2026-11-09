@@ -84,7 +84,7 @@ def main():
     parser.add_argument("--shim-key", default="vibi-tts", help="placeholder key stored in the channel")
     parser.add_argument("--v4-price", type=float, default=80.0, help="retail CNY per 1M chars for eleven-v4")
     parser.add_argument("--turbo-price", type=float, default=45.0, help="retail CNY per 1M chars for eleven-v4-turbo")
-    parser.add_argument("--new-user-quota", type=int, default=20000, help="signup trial quota")
+    parser.add_argument("--new-user-quota", type=int, default=0, help="signup trial quota")
     args = parser.parse_args()
 
     options = call(args.base, args.token, args.user_id, "GET", "/api/option/")

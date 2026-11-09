@@ -252,17 +252,16 @@ Key 创建页也只会显示这一个分组。
 | 计费倍率 | v4 / v3 / multilingual / storytel：120.45；turbo / flash / conversational：60.225（`USDExchangeRate=1`） |
 | 折合人民币 | 标准档实扣 ¥0.2409 / 1000 字符；Turbo/Flash 实扣 ¥0.12045 / 1000 字符。宣传四舍五入时写“约 ¥0.24 / 约 ¥0.12” |
 | 显示货币 | `QuotaDisplayType=CNY`、`USDExchangeRate=1`、`Price=1`：**充值 ¥1 = 余额 ¥1 = 500,000 配额** |
-| 注册赠送 | `QuotaForNewUser=602250` = **¥1.2045 面值**；对外按模型折算为字符，不保证所有模型同字符量 |
-| 赠送可合成 | v4 约 5,000 字符（≈18 分钟音频）；turbo 约 10,000 字符（≈36 分钟） |
+| 注册赠送 | `QuotaForNewUser=0`：2026-11-09 起关闭，注册不再赠送额度 |
 | 注册方式 | QQ 邮箱 + 邮箱验证码；`EmailVerificationEnabled=true`、`EmailDomainRestrictionEnabled=true`、`EmailDomainWhitelist=["qq.com"]` |
-| 邀请奖励 | `QuotaForInviter=301125`、`QuotaForInvitee=301125`（双方各得 2,500 字符，≈¥0.60 余额/人，合计成本 ¥0.69/次） |
-| 邀请码 | `RegisterInvitationCodeEnabled=false`（开放 QQ 邮箱注册；邀请奖励通过用户的 aff 邀请链接触发） |
+| 邀请奖励 | `QuotaForInviter=0`、`QuotaForInvitee=0`：2026-11-09 起关闭 |
+| 邀请码 | `RegisterInvitationCodeEnabled=false`（开放 QQ 邮箱注册） |
 
-- 邀请上限：`MaxInviteCountPerUser=10`，每个用户最多拿到 10 次邀请奖励；达到后新用户仍可正常注册，但不再计入邀请奖励。
+- 邀请上限：`MaxInviteCountPerUser=10`；当前邀请奖励为 0，限额实际不触发。
 - `eleven-turbo-v2` / `eleven-flash-v2` 不支持中文语言码，已从渠道和模型库下架，避免用户选到必报错的模型。
 
 按金额设赠送额度：`配额 = 人民币金额 × 500000`。例如 ¥0.5 → 250000、¥1 → 500000、¥2 → 1000000。
-当前 602250 是为了送约 5,000 个 v4 字符。
+当前值为 0（不赠送）；如需恢复，在后台设置额度。
 后台路径：系统设置 → 运营设置 → 新用户注册赠送额度。
 
 模型库包含 8 个文字转语音模型和 3 个兼容别名；兼容名的描述与供应商均指向实际 ElevenLabs 通道，不能误标为 OpenAI 原生模型。

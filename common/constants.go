@@ -117,9 +117,9 @@ var TurnstileSecretKey = ""
 var TelegramBotToken = ""
 var TelegramBotName = ""
 
-var QuotaForNewUser = 20000
-var QuotaForInviter = 50000
-var QuotaForInvitee = 10000
+var QuotaForNewUser = 0
+var QuotaForInviter = 0
+var QuotaForInvitee = 0
 
 // MaxInviteCountPerUser limits lifetime rewarded referrals, not account creation.
 const MaxInviteCountPerUser = 10

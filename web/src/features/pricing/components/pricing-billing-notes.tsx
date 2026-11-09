@@ -77,15 +77,6 @@ export function PricingBillingNotes() {
           )}
         </p>
         <p>
-          {t(
-            'New accounts receive 5,000 standard characters of speech credit at signup. Turbo and Flash models cost less per character than standard models, so the same credit covers more characters on those models.',
-            {
-              defaultValue:
-                '新账号注册即赠 5,000 标准字符的语音额度。Turbo / Flash 系列模型每字符价格低于标准模型，同样额度可合成更多字符。',
-            }
-          )}
-        </p>
-        <p>
           <a
             href='/voices'
             className='text-primary underline underline-offset-4'
