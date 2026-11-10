@@ -25,6 +25,8 @@ import { getUserGroups } from '@/features/playground/api'
 import { PlaygroundVoice } from '@/features/playground/components/voice/playground-voice'
 import { usePlaygroundVoice } from '@/features/playground/hooks/use-playground-voice'
 
+import { VoiceStudioGuide } from './guide'
+
 /**
  * Standalone voice studio. It reuses the playground's voice hook and panel so
  * the voice configured here is exactly the one the playground reads replies
@@ -57,11 +59,14 @@ export function VoiceStudio() {
   }
 
   return (
-    <PlaygroundVoice
-      voice={voice}
-      groups={groups}
-      group={group}
-      onGroupChange={setGroup}
-    />
+    <>
+      <VoiceStudioGuide />
+      <PlaygroundVoice
+        voice={voice}
+        groups={groups}
+        group={group}
+        onGroupChange={setGroup}
+      />
+    </>
   )
 }
