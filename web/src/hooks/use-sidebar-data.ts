@@ -32,6 +32,7 @@ import {
   PlugZap,
   Radio,
   HeartPulse,
+  Image as ImageIcon,
   ServerCog,
   Settings,
   ShieldCheck,
@@ -68,6 +69,13 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             title: t('Voice Studio'),
             url: '/voice-studio',
             icon: AudioLines,
+          },
+          {
+            // 生图工作台是独立静态页，用整页跳转而不是前端路由
+            title: '生图',
+            url: '/studio/',
+            icon: ImageIcon,
+            external: true,
           },
           {
             title: t('Voice Tools'),

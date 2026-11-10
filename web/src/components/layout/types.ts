@@ -34,6 +34,11 @@ type BaseNavItem = {
    * `useSidebarView`). Route-level guards still enforce access independently.
    */
   requiredRole?: number
+  /**
+   * 同源但不属于控制台路由的页面（如 /studio/）。设 true 时用普通 <a> 跳转，
+   * 交给浏览器整页加载，而不是让前端路由去匹配一个不存在的路径。
+   */
+  external?: boolean
 }
 
 /**
