@@ -31,6 +31,8 @@ export type HeaderNavModules = {
   rankings: ModuleAccess
   docs: boolean
   about: boolean
+  /** 生图工作台入口；本站自带页面，默认打开 */
+  studio: boolean
   [key: string]: boolean | ModuleAccess
 }
 
@@ -41,6 +43,7 @@ const DEFAULT_HEADER_NAV_MODULES: HeaderNavModules = {
   rankings: { enabled: true, requireAuth: false },
   docs: true,
   about: true,
+  studio: true,
 }
 
 const DEFAULTS: Record<HeaderNavModule, ModuleAccess> = {
