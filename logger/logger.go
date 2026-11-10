@@ -33,6 +33,14 @@ var currentLogPath string
 var currentLogPathMu sync.RWMutex
 var currentLogFile *os.File
 
+type sensitiveRequestLogKey struct{}
+
+// WithSensitiveRequest marks requests whose prompts, responses and credentials
+// must never be written to adapter logs, even while global debug logging is on.
+func WithSensitiveRequest(ctx context.Context) context.Context {
+	return context.WithValue(ctx, sensitiveRequestLogKey{}, true)
+}
+
 func GetCurrentLogPath() string {
 	currentLogPathMu.RLock()
 	defer currentLogPathMu.RUnlock()
@@ -97,6 +105,18 @@ func LogDebug(ctx context.Context, msg string, args ...any) {
 }
 
 func logHelper(ctx context.Context, level string, msg string) {
+	requestContext := ctx
+	if c, ok := ctx.(*gin.Context); ok && c.Request != nil {
+		requestContext = c.Request.Context()
+	}
+	if requestContext != nil && requestContext.Value(sensitiveRequestLogKey{}) == true {
+		if level == loggerDebug {
+			return
+		}
+		// Adaptors sometimes include upstream response bodies in warning/error
+		// strings as well. Preserve event severity without retaining that text.
+		msg = "Sensitive request event; details omitted"
+	}
 	var id any = "SYSTEM"
 	if ctx != nil {
 		if requestID := ctx.Value(common.RequestIdKey); requestID != nil {

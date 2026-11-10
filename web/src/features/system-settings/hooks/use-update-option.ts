@@ -28,6 +28,9 @@ import type { UpdateOptionRequest, UpdatePasskeyDomainsRequest } from '../types'
 
 // Configuration keys that require status refresh
 const STATUS_RELATED_KEYS = new Set([
+  'assistant_setting.enabled',
+  'assistant_setting.allow_write_actions',
+  'assistant_setting.daily_limit',
   'HeaderNavModules',
   'SidebarModulesAdmin',
   'Notice',

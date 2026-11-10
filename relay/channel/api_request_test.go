@@ -4,13 +4,49 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+type cancelledRequestAdaptor struct {
+	Adaptor
+	url string
+}
+
+func (a cancelledRequestAdaptor) GetRequestURL(*relaycommon.RelayInfo) (string, error) {
+	return a.url, nil
+}
+
+func (cancelledRequestAdaptor) SetupRequestHeader(*gin.Context, *http.Header, *relaycommon.RelayInfo) error {
+	return nil
+}
+
+func TestDoAPIRequestInheritsClientCancellation(t *testing.T) {
+	service.InitHttpClient()
+	requests := make(chan struct{}, 1)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests <- struct{}{}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx, cancel := context.WithCancel(context.Background())
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/assistant/chat", nil).WithContext(ctx)
+	cancel()
+	response, err := DoApiRequest(cancelledRequestAdaptor{url: upstream.URL}, c,
+		&relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{}}, strings.NewReader(`{}`))
+	if response != nil {
+		require.NoError(t, response.Body.Close())
+	}
+	require.Error(t, err)
+	assert.Empty(t, requests, "a cancelled assistant turn must not start an upstream request")
+}
 
 func TestNewTaskAPIRequestInheritsClientCancellation(t *testing.T) {
 	recorder := httptest.NewRecorder()

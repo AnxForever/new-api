@@ -325,6 +325,14 @@ func SetApiRouter(router *gin.Engine) {
 		handlePermissionRoute(apiRouter.Group("", middleware.AdminAuth()), http.MethodGet, "/task_plugin_options", authz.TaskPluginBind, controller.GetTaskPluginOptions)
 		registerChannelRoutes(apiRouter)
 		registerAuthzRoutes(apiRouter)
+		assistantRoute := apiRouter.Group("/assistant")
+		assistantRoute.Use(middleware.DisableCache(), middleware.UserAuth())
+		{
+			assistantRoute.POST("/chat", middleware.UserCriticalRateLimit("assistant-chat"), controller.AssistantChat)
+			assistantRoute.POST("/actions/:id/confirm", controller.AssistantConfirmAction)
+			assistantRoute.POST("/actions/:id/cancel", controller.AssistantCancelAction)
+		}
+
 		tokenRoute := apiRouter.Group("/token")
 		tokenRoute.Use(middleware.UserAuth())
 		tokenRoute.Use(middleware.TokenOperationAudit())

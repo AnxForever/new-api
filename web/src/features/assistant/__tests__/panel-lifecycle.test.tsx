@@ -1,0 +1,218 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { api } from '@/lib/api'
+import { STATUS_QUERY_KEY } from '@/lib/status-query'
+import { useAuthStore } from '@/stores/auth-store'
+
+import { AssistantLauncher } from '../components/assistant-launcher'
+
+const originalAdapter = api.defaults.adapter
+const originalInnerWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth')
+let client: QueryClient
+
+beforeEach(() => {
+  useAuthStore.setState(useAuthStore.getInitialState(), true)
+  window.localStorage.clear()
+  window.sessionStorage.clear()
+  Object.defineProperty(window, 'innerWidth', {
+    configurable: true,
+    value: 1280,
+  })
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+})
+
+afterEach(() => {
+  cleanup()
+  client.clear()
+  api.defaults.adapter = originalAdapter
+  useAuthStore.setState(useAuthStore.getInitialState(), true)
+  window.localStorage.clear()
+  window.sessionStorage.clear()
+  if (originalInnerWidth) {
+    Object.defineProperty(window, 'innerWidth', originalInnerWidth)
+  }
+})
+
+function AssistantPage() {
+  return (
+    <>
+      <button type='button'>Background action</button>
+      <AssistantLauncher />
+    </>
+  )
+}
+
+async function renderLauncher(status: Record<string, unknown>) {
+  client.setQueryData(STATUS_QUERY_KEY, status)
+  const router = createRouter({
+    routeTree: createRootRoute({ component: AssistantPage }),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  })
+  await router.load()
+  return render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
+  )
+}
+
+describe('assistant panel lifecycle', () => {
+  it.each([{}, { assistant_enabled: false }, { assistant_enabled: 'true' }])(
+    'hides the entry unless the feature flag is exactly true: %j',
+    async (status) => {
+      await renderLauncher(status)
+      expect(
+        screen.queryByRole('button', { name: 'AI Assistant' })
+      ).not.toBeInTheDocument()
+    }
+  )
+
+  it('shows a sign-in invitation for a guest without a composer or assistant requests', async () => {
+    const adapter = vi.fn(async () => {
+      throw new Error('Opening a guest panel must not send an API request')
+    })
+    api.defaults.adapter = adapter
+    const openXHR = vi.spyOn(XMLHttpRequest.prototype, 'open')
+    await renderLauncher({ assistant_enabled: true })
+
+    await userEvent.click(screen.getByRole('button', { name: 'AI Assistant' }))
+    // The first open imports the real Markdown stack. Allow its cold module
+    // transform under concurrent suites without changing the UI contract.
+    const panel = await screen.findByRole(
+      'complementary',
+      {
+        name: 'AI Assistant',
+      },
+      { timeout: 15000 }
+    )
+    expect(panel).toHaveTextContent('Sign in to chat')
+    expect(screen.getByRole('button', { name: 'Sign in' })).toHaveAttribute(
+      'href',
+      expect.stringContaining('/sign-in')
+    )
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Send message' })
+    ).not.toBeInTheDocument()
+    expect(adapter).not.toHaveBeenCalled()
+    expect(openXHR).not.toHaveBeenCalled()
+  })
+
+  it('focuses the signed-in composer and returns focus to the entry when Escape closes the panel', async () => {
+    useAuthStore.getState().auth.setUser({ id: 1, username: 'alice', role: 1 })
+    const user = userEvent.setup()
+    await renderLauncher({ assistant_enabled: true, assistant_daily_limit: 20 })
+    const launcher = screen.getByRole('button', { name: 'AI Assistant' })
+
+    await user.click(launcher)
+    const composer = await screen.findByRole('textbox', {
+      name: 'Ask the assistant',
+    })
+    await waitFor(() => expect(composer).toHaveFocus())
+    expect(launcher).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled()
+
+    await user.keyboard('{Escape}')
+    expect(
+      screen.queryByRole('complementary', { name: 'AI Assistant' })
+    ).not.toBeInTheDocument()
+    expect(launcher).toHaveAttribute('aria-expanded', 'false')
+    expect(launcher).toHaveFocus()
+  })
+
+  it('uses a full-screen mobile panel with a working close button', async () => {
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      value: 390,
+    })
+    useAuthStore.getState().auth.setUser({ id: 1, username: 'alice', role: 1 })
+    await renderLauncher({ assistant_enabled: true })
+    const launcher = screen.getByRole('button', { name: 'AI Assistant' })
+    await userEvent.click(launcher)
+
+    const panel = await screen.findByRole('dialog', { name: 'AI Assistant' })
+    expect(panel).toHaveClass('fixed', 'inset-0')
+    expect(
+      screen.getByRole('textbox', { name: 'Ask the assistant' })
+    ).toBeVisible()
+    expect(screen.queryByRole('complementary')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Close panel' }))
+    expect(
+      screen.queryByRole('dialog', { name: 'AI Assistant' })
+    ).not.toBeInTheDocument()
+    expect(launcher).toHaveFocus()
+  })
+
+  it('keeps keyboard focus inside the mobile dialog instead of the background page', async () => {
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      value: 390,
+    })
+    useAuthStore.getState().auth.setUser({ id: 1, username: 'alice', role: 1 })
+    const user = userEvent.setup()
+    await renderLauncher({ assistant_enabled: true })
+    const background = screen.getByRole('button', { name: 'Background action' })
+    await user.click(screen.getByRole('button', { name: 'AI Assistant' }))
+    const panel = await screen.findByRole('dialog', { name: 'AI Assistant' })
+
+    for (let step = 0; step < 8; step += 1) {
+      await user.tab()
+      expect(panel).toContainElement(document.activeElement as HTMLElement)
+      expect(background).not.toHaveFocus()
+    }
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'AI Assistant' })).toHaveFocus()
+  })
+
+  it('unmounts an open panel as soon as a status refresh disables the feature', async () => {
+    useAuthStore.getState().auth.setUser({ id: 1, username: 'alice', role: 1 })
+    await renderLauncher({ assistant_enabled: true })
+    await userEvent.click(screen.getByRole('button', { name: 'AI Assistant' }))
+    expect(
+      await screen.findByRole('textbox', { name: 'Ask the assistant' })
+    ).toBeVisible()
+
+    act(() => {
+      client.setQueryData(STATUS_QUERY_KEY, { assistant_enabled: false })
+    })
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: 'AI Assistant' })
+      ).not.toBeInTheDocument()
+    )
+    expect(
+      screen.queryByRole('textbox', { name: 'Ask the assistant' })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('complementary', { name: 'AI Assistant' })
+    ).not.toBeInTheDocument()
+  })
+})

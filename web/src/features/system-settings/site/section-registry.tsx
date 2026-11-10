@@ -28,6 +28,7 @@ import { NoticeSection } from '../maintenance/notice-section'
 import { SidebarModulesSection } from '../maintenance/sidebar-modules-section'
 import type { SiteSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
+import { AssistantSettingsSection } from './assistant-settings-section'
 
 const SITE_SECTIONS = [
   {
@@ -52,6 +53,13 @@ const SITE_SECTIONS = [
           },
         }}
       />
+    ),
+  },
+  {
+    id: 'assistant',
+    titleKey: 'AI Assistant',
+    build: (settings: SiteSettings) => (
+      <AssistantSettingsSection defaultValues={settings} />
     ),
   },
   {

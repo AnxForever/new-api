@@ -1,0 +1,74 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+export type AssistantHistoryMessage = {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+export type AssistantQuota = {
+  remaining: number
+  limit: number
+  resetAt: number
+}
+
+export type AssistantToolName =
+  | 'get_my_balance'
+  | 'list_my_api_keys'
+  | 'get_model_price'
+  | 'generate_api_call_example'
+  | 'propose_create_api_key'
+
+export type AssistantToolStatus = 'running' | 'completed' | 'failed'
+
+export type AssistantActionSummary = {
+  kind: 'create_api_key'
+  name: string
+  unlimited_quota: boolean
+  expired_days: number | null
+}
+
+export type AssistantConfirmation = {
+  id: string
+  kind: 'confirmation'
+  actionId: string
+  nonce: string
+  summary: AssistantActionSummary
+  expiresAt: number
+}
+
+// A created credential deliberately has no representation in chat history.
+// Only the confirmation card may keep this response in its component state.
+export type CreatedAssistantKey = {
+  token_id: number
+  name: string
+  key: string
+  created_time: number
+  expired_time: number
+}
+
+export type ChatItem =
+  | { id: string; kind: 'user' | 'assistant'; content: string }
+  | {
+      id: string
+      kind: 'tool'
+      name: AssistantToolName
+      status: AssistantToolStatus
+    }
+  | AssistantConfirmation
+  | { id: string; kind: 'error'; code: string; messageKey: string }

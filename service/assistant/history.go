@@ -1,0 +1,100 @@
+package assistant
+
+import (
+	"regexp"
+	"strings"
+
+	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/setting/assistant_setting"
+)
+
+var (
+	apiKeyPattern     = regexp.MustCompile(`sk-[A-Za-z0-9_-]{16,}`)
+	bearerPattern     = regexp.MustCompile(`(?i)bearer\s+[A-Za-z0-9._\-]{12,}`)
+	longSecretPattern = regexp.MustCompile(`[A-Za-z0-9]{48,}`)
+)
+
+// Sanitize redacts credential-looking strings so a pasted key never reaches
+// the model, the upstream provider or the logs.
+func Sanitize(text string) string {
+	text = apiKeyPattern.ReplaceAllString(text, "[REDACTED]")
+	text = bearerPattern.ReplaceAllString(text, "[REDACTED]")
+	text = longSecretPattern.ReplaceAllString(text, "[REDACTED]")
+	return text
+}
+
+// BuildMessages converts client history into model messages. Client input can
+// never contribute a system or tool message.
+func BuildMessages(cfg assistant_setting.AssistantSetting, history []ChatMessage) ([]dto.Message, error) {
+	clean := make([]ChatMessage, 0, len(history))
+	for _, msg := range history {
+		role := strings.ToLower(strings.TrimSpace(msg.Role))
+		if role != "user" && role != "assistant" {
+			return nil, NewError(CodeInvalidRequest, "unsupported message role")
+		}
+		content := strings.TrimSpace(msg.Content)
+		if content == "" {
+			return nil, NewError(CodeInvalidRequest, "empty message")
+		}
+		content = truncateRunes(Sanitize(content), cfg.MaxInputChars)
+		clean = append(clean, ChatMessage{Role: role, Content: content})
+	}
+	if len(clean) == 0 {
+		return nil, NewError(CodeInvalidRequest, "empty conversation")
+	}
+	if clean[len(clean)-1].Role != "user" {
+		return nil, NewError(CodeInvalidRequest, "last message must be from the user")
+	}
+
+	// Keep the newest messages within both the count and the character budget.
+	limit := cfg.MaxHistoryMessages
+	if limit < 1 {
+		limit = 1
+	}
+	start := len(clean) - limit
+	if start < 0 {
+		start = 0
+	}
+	clean = clean[start:]
+
+	budget := cfg.MaxInputChars * 4
+	total := 0
+	cut := len(clean)
+	for i := len(clean) - 1; i >= 0; i-- {
+		total += len([]rune(clean[i].Content))
+		if total > budget && i != len(clean)-1 {
+			break
+		}
+		cut = i
+	}
+	clean = clean[cut:]
+
+	messages := make([]dto.Message, 0, len(clean)+1)
+	messages = append(messages, dto.Message{Role: "system", Content: cfg.SystemPrompt})
+	for _, msg := range clean {
+		messages = append(messages, dto.Message{Role: msg.Role, Content: msg.Content})
+	}
+	// The first non-system message must be the user so providers that reject
+	// assistant-first conversations keep working.
+	if messages[1].Role != "user" {
+		messages[1].Role = "user"
+	}
+	return messages, nil
+}
+
+// ValidateHistory checks the client payload without keeping the built messages.
+func ValidateHistory(cfg assistant_setting.AssistantSetting, history []ChatMessage) error {
+	_, err := BuildMessages(cfg, history)
+	return err
+}
+
+func truncateRunes(value string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	runes := []rune(value)
+	if len(runes) <= limit {
+		return value
+	}
+	return string(runes[:limit-1]) + "…"
+}

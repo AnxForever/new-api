@@ -140,7 +140,25 @@ export type SystemTaskFilters = {
   offset?: number
 }
 
-export type SiteSettings = {
+export type AssistantSettings = {
+  'assistant_setting.enabled': boolean
+  'assistant_setting.model': string
+  'assistant_setting.group': string
+  'assistant_setting.channel_id': number
+  'assistant_setting.daily_limit': number
+  'assistant_setting.max_tool_rounds': number
+  'assistant_setting.max_history_messages': number
+  'assistant_setting.max_input_chars': number
+  'assistant_setting.max_output_tokens': number
+  'assistant_setting.max_concurrent': number
+  'assistant_setting.allow_write_actions': boolean
+  'assistant_setting.confirm_ttl_seconds': number
+  'assistant_setting.temperature': number
+  'assistant_setting.request_timeout_seconds': number
+  'assistant_setting.system_prompt': string
+}
+
+export type SiteSettings = AssistantSettings & {
   Notice: string
   SystemName: string
   Logo: string

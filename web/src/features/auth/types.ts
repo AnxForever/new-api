@@ -92,6 +92,9 @@ export interface SystemStatus {
   message?: string
   data?: {
     version?: string
+    assistant_enabled?: boolean
+    assistant_write_enabled?: boolean
+    assistant_daily_limit?: number
     system_name?: string
     logo?: string
     github_oauth?: boolean
@@ -140,6 +143,9 @@ export interface SystemStatus {
     [key: string]: unknown
   }
   // Allow direct access to common properties
+  assistant_enabled?: boolean
+  assistant_write_enabled?: boolean
+  assistant_daily_limit?: number
   version?: string
   system_name?: string
   logo?: string

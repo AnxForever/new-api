@@ -38,6 +38,21 @@ const defaultSiteSettings: SiteSettings = {
   'legal.privacy_policy': '',
   HeaderNavModules: '',
   SidebarModulesAdmin: '',
+  'assistant_setting.enabled': false,
+  'assistant_setting.model': 'glm-4.5-flash',
+  'assistant_setting.group': 'default',
+  'assistant_setting.channel_id': 0,
+  'assistant_setting.daily_limit': 20,
+  'assistant_setting.max_tool_rounds': 3,
+  'assistant_setting.max_history_messages': 12,
+  'assistant_setting.max_input_chars': 2000,
+  'assistant_setting.max_output_tokens': 800,
+  'assistant_setting.max_concurrent': 50,
+  'assistant_setting.allow_write_actions': true,
+  'assistant_setting.confirm_ttl_seconds': 300,
+  'assistant_setting.temperature': 0.3,
+  'assistant_setting.request_timeout_seconds': 90,
+  'assistant_setting.system_prompt': '',
 }
 
 export function SiteSettings() {
