@@ -494,4 +494,13 @@ func SetApiRouter(router *gin.Engine) {
 			deploymentsRoute.DELETE("/:id", controller.DeleteDeployment)
 		}
 	}
+
+	// 生图作品墙：只对管理员开放，密钥在服务端，前端拿到的是代理后的数据
+	galleryRoute := apiRouter.Group("/gallery")
+	galleryRoute.Use(middleware.AdminAuth())
+	{
+		galleryRoute.GET("/works", controller.GetGalleryWorks)
+		galleryRoute.DELETE("/works/:id", controller.DeleteGalleryWork)
+		galleryRoute.PATCH("/works/:id", controller.UpdateGalleryWork)
+	}
 }

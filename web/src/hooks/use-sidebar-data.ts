@@ -169,6 +169,12 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             icon: Users,
           },
           {
+            title: '作品墙',
+            url: '/gallery',
+            icon: ImageIcon,
+            requiredRole: ROLE.ADMIN,
+          },
+          {
             title: t('Model Health'),
             url: '/upstream-health',
             icon: HeartPulse,
