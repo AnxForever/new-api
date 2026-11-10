@@ -17,6 +17,24 @@
     <!-- Resolve the theme before first paint so the page never flashes light
          and one-shot detectors (e.g. Dark Reader) see the real theme.
          Keep in sync with ThemeProvider and THEME_STORAGE_KEYS.mode. -->
+    <!-- 历史上根作用域注册过 Service Worker，它会拿缓存里的旧页面，
+         表现就是刷新后白屏。页面只要能加载成功一次就把它清掉；
+         只清作用域为 / 的，别误伤 /studio/ 自己的 PWA。 -->
+    <script>
+      ;(function () {
+        if (!('serviceWorker' in navigator)) return
+        navigator.serviceWorker
+          .getRegistrations()
+          .then(function (items) {
+            items.forEach(function (item) {
+              try {
+                if (new URL(item.scope).pathname === '/') item.unregister()
+              } catch (e) {}
+            })
+          })
+          .catch(function () {})
+      })()
+    </script>
     <script>
       ;(function () {
         var theme = 'system'

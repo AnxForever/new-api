@@ -136,13 +136,12 @@ export function useNotifications() {
   const handleOpenPopover = (tab?: 'notice' | 'announcements') => {
     const nextTab = tab || activeTab
 
-    // Mark currently visible content as read when opening the notification center
+    // 打开通知中心即视为全部已读：公告只在切到「时间线」页签时才清零的话，
+    // 角标会一直挂着（用户看到通知面板就以为已经看过了）
     if (noticeContent) {
       markNoticeRead(noticeContent)
     }
-    if (nextTab === 'announcements') {
-      markAnnouncementsAsRead()
-    }
+    markAnnouncementsAsRead()
 
     setActiveTab(nextTab)
     setPopoverOpen(true)
