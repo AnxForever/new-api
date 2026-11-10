@@ -68,16 +68,20 @@ func BuildMessages(cfg assistant_setting.AssistantSetting, history []ChatMessage
 		cut = i
 	}
 	clean = clean[cut:]
+	// A trimmed window may start halfway through a user/assistant exchange.
+	// Drop the orphaned reply rather than forging a user role for that text.
+	for len(clean) > 0 && clean[0].Role == "assistant" {
+		clean = clean[1:]
+	}
 
 	messages := make([]dto.Message, 0, len(clean)+1)
-	messages = append(messages, dto.Message{Role: "system", Content: cfg.SystemPrompt})
+	systemPrompt := cfg.SystemPrompt
+	if !cfg.AllowWriteActions {
+		systemPrompt += "\n\n本轮写操作已关闭：你不能提议或执行创建 API 密钥，也不能声称可以生成客服确认卡。需要创建密钥时，请明确说明当前客服为只读模式，并引导用户前往控制台的 API 密钥页面手动创建。此权限约束优先于自定义客服提示中的创建能力说明。"
+	}
+	messages = append(messages, dto.Message{Role: "system", Content: systemPrompt})
 	for _, msg := range clean {
 		messages = append(messages, dto.Message{Role: msg.Role, Content: msg.Content})
-	}
-	// The first non-system message must be the user so providers that reject
-	// assistant-first conversations keep working.
-	if messages[1].Role != "user" {
-		messages[1].Role = "user"
 	}
 	return messages, nil
 }

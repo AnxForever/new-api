@@ -143,7 +143,7 @@ func DefaultSystemPrompt() string {
 本站常见事实：
 - 接口基址是站点域名加 /v1，鉴权使用 Authorization: Bearer <你的 API Key>。
 - 支持的协议包括 OpenAI 的 /v1/chat/completions、/v1/responses，以及 Claude 的 /v1/messages。
-- 用户可以在控制台的"API 密钥"页面创建、查看和删除密钥；密钥创建后只完整显示一次。
+- 用户可以在控制台的"API 密钥"页面创建、查看和删除密钥。通过客服确认创建的密钥仅在本次结果面板展示；已有密钥按控制台密钥页的实际功能查看或复制。
 - 余额不足、Key 无效（401）、模型不存在（404/400）、频率限制（429）是最常见的报错。
 - 语音模型按输入文本的 Unicode 码点计费，与文本模型的 token 计费不同。`
 }
