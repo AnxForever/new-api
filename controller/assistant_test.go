@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -445,4 +446,310 @@ func TestAssistantChatAcceptsRealDashboardSession(t *testing.T) {
 	router.ServeHTTP(response, request)
 	assert.Equal(t, http.StatusBadRequest, response.Code, "the real session must reach assistant validation")
 	assert.Contains(t, response.Body.String(), "invalid_request")
+}
+
+// Run the external cases only against disposable loopback instances, for example:
+// ASSISTANT_TEST_MYSQL_DSN=root@tcp(127.0.0.1:53317)/mysql?parseTime=true
+// ASSISTANT_TEST_POSTGRES_DSN=postgres://runner@127.0.0.1:55443/postgres?sslmode=disable
+// newAuditTestDatabase creates a unique database instead of changing the supplied one.
+func TestAssistantDatabaseMatrix(t *testing.T) {
+	for _, engine := range []struct{ kind, env string }{
+		{kind: "sqlite"},
+		{kind: "mysql", env: "ASSISTANT_TEST_MYSQL_DSN"},
+		{kind: "postgres", env: "ASSISTANT_TEST_POSTGRES_DSN"},
+	} {
+		t.Run(engine.kind, func(t *testing.T) {
+			dsn := os.Getenv(engine.env)
+			if engine.env != "" && dsn == "" {
+				t.Skipf("set %s to a disposable loopback database", engine.env)
+			}
+			for _, upgrade := range []bool{false, true} {
+				t.Run(fmt.Sprintf("upgrade=%t", upgrade), func(t *testing.T) {
+					db, logDB, user := setupAssistantMatrixDatabase(t, engine.kind, dsn, upgrade)
+					const nonce = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG"
+					sum := sha256.Sum256([]byte(nonce))
+					body := fmt.Sprintf(`{"nonce":%q}`, nonce)
+					newAction := func(name string, expiresAt int64) *model.AssistantPendingAction {
+						action := &model.AssistantPendingAction{
+							Id: uuid.NewString(), UserId: user.Id, Kind: model.AssistantActionKindCreateAPIKey,
+							Payload: fmt.Sprintf(`{"name":%q}`, name), NonceHash: hex.EncodeToString(sum[:]),
+							Status: model.AssistantActionStatusPending, CreatedAt: time.Now().Unix(), ExpiresAt: expiresAt,
+						}
+						require.NoError(t, model.CreateAssistantPendingAction(action))
+						return action
+					}
+
+					t.Run("owner_nonce_and_single_creation", func(t *testing.T) {
+						action := newAction("matrix-created", time.Now().Add(time.Minute).Unix())
+						assert.Equal(t, http.StatusNotFound, assistantRequest(AssistantConfirmAction, user.Id+100, action.Id, body).Code)
+						assert.Equal(t, http.StatusForbidden, assistantRequest(AssistantConfirmAction, user.Id, action.Id, `{"nonce":"`+strings.Repeat("x", 43)+`"}`).Code)
+						pending, err := model.GetAssistantPendingAction(action.Id, user.Id)
+						require.NoError(t, err)
+						assert.Equal(t, model.AssistantActionStatusPending, pending.Status)
+						assert.Equal(t, action.NonceHash, pending.NonceHash)
+						response := assistantRequest(AssistantConfirmAction, user.Id, action.Id, body)
+						require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+						assert.Equal(t, "no-store", response.Header().Get("Cache-Control"))
+						var created struct {
+							Data struct {
+								Key     string `json:"key"`
+								TokenID int    `json:"token_id"`
+							} `json:"data"`
+						}
+						require.NoError(t, common.Unmarshal(response.Body.Bytes(), &created))
+						token, err := model.GetTokenByIds(created.Data.TokenID, user.Id)
+						require.NoError(t, err)
+						assert.Equal(t, "sk-"+token.Key, created.Data.Key)
+						assert.Equal(t, "matrix-created", token.Name)
+						pending, err = model.GetAssistantPendingAction(action.Id, user.Id)
+						require.NoError(t, err)
+						assert.Equal(t, model.AssistantActionStatusDone, pending.Status)
+						assert.Greater(t, pending.ConsumedAt, int64(0))
+						assert.Equal(t, http.StatusConflict, assistantRequest(AssistantConfirmAction, user.Id, action.Id, body).Code)
+						var count int64
+						require.NoError(t, db.Model(&model.Token{}).Where("user_id = ? AND name = ?", user.Id, "matrix-created").Count(&count).Error)
+						assert.EqualValues(t, 1, count)
+						var audit model.AuditLog
+						require.NoError(t, logDB.Where("action = ? AND user_id = ?", "assistant.create_api_key", user.Id).First(&audit).Error)
+						auditJSON, err := common.Marshal(audit)
+						require.NoError(t, err)
+						assert.Contains(t, string(auditJSON), action.Id)
+						assert.NotContains(t, string(auditJSON), nonce)
+						assert.NotContains(t, string(auditJSON), token.Key)
+					})
+
+					t.Run("concurrent_confirmation", func(t *testing.T) {
+						action := newAction("matrix-concurrent", time.Now().Add(time.Minute).Unix())
+						start := make(chan struct{})
+						results := make(chan int, 2)
+						for range 2 {
+							go func() { <-start; results <- assistantRequest(AssistantConfirmAction, user.Id, action.Id, body).Code }()
+						}
+						close(start)
+						assert.ElementsMatch(t, []int{http.StatusOK, http.StatusConflict}, []int{<-results, <-results})
+						var count int64
+						require.NoError(t, db.Model(&model.Token{}).Where("user_id = ? AND name = ?", user.Id, "matrix-concurrent").Count(&count).Error)
+						assert.EqualValues(t, 1, count)
+					})
+
+					t.Run("concurrent_atomic_claim", func(t *testing.T) {
+						action := newAction("matrix-claim", time.Now().Add(time.Minute).Unix())
+						type claimResult struct {
+							claimed bool
+							err     error
+						}
+						start := make(chan struct{})
+						results := make(chan claimResult, 2)
+						for range 2 {
+							go func() {
+								<-start
+								claimed, err := model.ClaimAssistantPendingAction(action.Id, user.Id, time.Now().Unix())
+								results <- claimResult{claimed: claimed, err: err}
+							}()
+						}
+						close(start)
+						first, second := <-results, <-results
+						require.NoError(t, first.err)
+						require.NoError(t, second.err)
+						assert.NotEqual(t, first.claimed, second.claimed)
+					})
+
+					t.Run("expiry_cancellation_and_claim", func(t *testing.T) {
+						expired := newAction("matrix-expired", time.Now().Unix())
+						claimed, err := model.ClaimAssistantPendingAction(expired.Id, user.Id, expired.ExpiresAt)
+						require.NoError(t, err)
+						assert.False(t, claimed)
+						assert.Equal(t, http.StatusGone, assistantRequest(AssistantConfirmAction, user.Id, expired.Id, body).Code)
+						require.NoError(t, model.ExpireAssistantPendingActions(time.Now().Unix()))
+						row, err := model.GetAssistantPendingAction(expired.Id, user.Id)
+						require.NoError(t, err)
+						assert.Equal(t, model.AssistantActionStatusExpired, row.Status)
+						assert.Equal(t, http.StatusGone, assistantRequest(AssistantConfirmAction, user.Id, expired.Id, body).Code)
+						cancelled := newAction("matrix-cancelled", time.Now().Add(time.Minute).Unix())
+						assert.Equal(t, http.StatusNotFound, assistantRequest(AssistantCancelAction, user.Id+100, cancelled.Id, "").Code)
+						assert.Equal(t, http.StatusOK, assistantRequest(AssistantCancelAction, user.Id, cancelled.Id, "").Code)
+						claimed, err = model.ClaimAssistantPendingAction(cancelled.Id, user.Id, time.Now().Unix())
+						require.NoError(t, err)
+						assert.False(t, claimed)
+						assert.Equal(t, http.StatusConflict, assistantRequest(AssistantConfirmAction, user.Id, cancelled.Id, body).Code)
+					})
+
+					t.Run("database_insert_failure_consumes_action", func(t *testing.T) {
+						// Fail an actual INSERT at the database boundary, rather than a
+						// Go callback. The action must fail closed without creating a key.
+						installAssistantTokenFailure(t, db, engine.kind)
+						action := newAction("matrix-insert-failure", time.Now().Add(time.Minute).Unix())
+						response := assistantRequest(AssistantConfirmAction, user.Id, action.Id, body)
+						assert.Equal(t, http.StatusInternalServerError, response.Code)
+						row, err := model.GetAssistantPendingAction(action.Id, user.Id)
+						require.NoError(t, err)
+						assert.Equal(t, model.AssistantActionStatusFailed, row.Status)
+						assert.Equal(t, http.StatusConflict, assistantRequest(AssistantConfirmAction, user.Id, action.Id, body).Code)
+						var count int64
+						require.NoError(t, db.Model(&model.Token{}).Where("name = ?", "matrix-insert-failure").Count(&count).Error)
+						assert.Zero(t, count)
+					})
+
+					t.Run("token_transaction_commit_and_rollback", func(t *testing.T) {
+						// Production confirmation uses a durable claim followed by
+						// separate writes. This case verifies model composition inside
+						// explicit transactions; it does not claim the HTTP flow is atomic.
+						for _, commit := range []bool{false, true} {
+							tx := db.Begin()
+							require.NoError(t, tx.Error)
+							defer tx.Rollback()
+							defer func() { model.DB = db }()
+							model.DB = tx
+							action := newAction(fmt.Sprintf("matrix-tx-%t", commit), time.Now().Add(time.Minute).Unix())
+							claimed, err := model.ClaimAssistantPendingAction(action.Id, user.Id, time.Now().Unix())
+							require.NoError(t, err)
+							require.True(t, claimed)
+							token, _, err := createTokenForAssistant(user.Id, fmt.Sprintf("matrix-tx-%t", commit), -1)
+							require.NoError(t, err)
+							require.NoError(t, model.FinishAssistantPendingAction(action.Id, model.AssistantActionStatusDone))
+							if commit {
+								require.NoError(t, tx.Commit().Error)
+							} else {
+								require.NoError(t, tx.Rollback().Error)
+							}
+							model.DB = db
+							var tokens, actions int64
+							require.NoError(t, db.Model(&model.Token{}).Where("id = ?", token.Id).Count(&tokens).Error)
+							require.NoError(t, db.Model(&model.AssistantPendingAction{}).Where("id = ?", action.Id).Count(&actions).Error)
+							if commit {
+								assert.EqualValues(t, 1, tokens)
+								assert.EqualValues(t, 1, actions)
+							} else {
+								assert.Zero(t, tokens)
+								assert.Zero(t, actions)
+							}
+						}
+					})
+				})
+			}
+		})
+	}
+}
+
+func setupAssistantMatrixDatabase(t *testing.T, kind, dsn string, upgrade bool) (*gorm.DB, *gorm.DB, *model.User) {
+	t.Helper()
+	previousDB, previousLogDB := model.DB, model.LOG_DB
+	previousMain, previousLog := common.MainDatabaseType(), common.LogDatabaseType()
+	previousRedis, previousMemory := common.RedisEnabled, common.MemoryCacheEnabled
+	saved := map[string]string{}
+	for key, value := range config.GlobalConfig.ExportAllConfigs() {
+		if strings.HasPrefix(key, "assistant_setting.") {
+			saved[key] = value
+		}
+	}
+	t.Cleanup(func() {
+		model.DB, model.LOG_DB = previousDB, previousLogDB
+		common.SetDatabaseTypes(previousMain, previousLog)
+		common.RedisEnabled, common.MemoryCacheEnabled = previousRedis, previousMemory
+		require.NoError(t, config.GlobalConfig.LoadFromDB(saved))
+	})
+	initModelListColumnNames(t)
+	db, _ := newAuditTestDatabase(t, kind, dsn)
+	mainSQL, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, mainSQL.Close()) })
+	logDB, _ := newAuditTestDatabase(t, kind, dsn)
+	logSQL, err := logDB.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, logSQL.Close()) })
+	if kind == "sqlite" {
+		mainSQL.SetMaxOpenConns(1)
+		logSQL.SetMaxOpenConns(1)
+	} else {
+		mainSQL.SetMaxOpenConns(4)
+		logSQL.SetMaxOpenConns(4)
+	}
+	var version string
+	versionSQL := "SELECT version()"
+	dbType := common.DatabaseTypePostgreSQL
+	if kind == "sqlite" {
+		versionSQL, dbType = "SELECT sqlite_version()", common.DatabaseTypeSQLite
+	} else if kind == "mysql" {
+		dbType = common.DatabaseTypeMySQL
+	}
+	require.NoError(t, db.Raw(versionSQL).Scan(&version).Error)
+	t.Logf("database runtime: %s", version)
+	common.SetDatabaseTypes(dbType, dbType)
+	common.RedisEnabled, common.MemoryCacheEnabled = false, false
+	model.DB, model.LOG_DB = db, logDB
+	gin.SetMode(gin.TestMode)
+	// User/Token/Option are unchanged from pre-assistant commit a188a37f0.
+	// Their rows and indexes represent the existing data this additive migration
+	// must preserve. The separate audit database receives no new table/schema.
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.Option{}))
+	require.NoError(t, logDB.AutoMigrate(&model.AuditLog{}))
+	var legacyUser model.User
+	var legacyToken model.Token
+	if upgrade {
+		legacyUser = model.User{Username: "pre-assistant", Password: "unused", AffCode: "legacy-aff", Group: "default", Quota: 12345, Role: common.RoleCommonUser, Status: common.UserStatusEnabled, AuthVersion: 1}
+		require.NoError(t, db.Create(&legacyUser).Error)
+		legacyToken = model.Token{UserId: legacyUser.Id, Key: strings.Repeat("z", 48), Name: "pre-assistant-key", ExpiredTime: -1, UnlimitedQuota: true}
+		require.NoError(t, db.Create(&legacyToken).Error)
+		require.NoError(t, db.Create(&model.Option{Key: "assistant-matrix-marker", Value: "preserve"}).Error)
+		require.NoError(t, logDB.Create(&model.AuditLog{EventId: "pre-assistant-audit", UserId: legacyUser.Id, ActorRole: common.RoleCommonUser, Content: "preserve", Other: model.AuditOther{}}).Error)
+	}
+	assert.False(t, db.Migrator().HasTable(&model.AssistantPendingAction{}))
+	require.NoError(t, db.AutoMigrate(&model.AssistantPendingAction{}))
+	preserved := &model.AssistantPendingAction{Id: uuid.NewString(), UserId: 1, Kind: model.AssistantActionKindCreateAPIKey, Payload: `{"name":"migration-preserved"}`, NonceHash: strings.Repeat("a", 64), Status: model.AssistantActionStatusPending, ExpiresAt: time.Now().Add(time.Hour).Unix(), CreatedAt: time.Now().Unix()}
+	require.NoError(t, model.CreateAssistantPendingAction(preserved))
+	require.NoError(t, db.AutoMigrate(&model.AssistantPendingAction{}))
+	row, err := model.GetAssistantPendingAction(preserved.Id, preserved.UserId)
+	require.NoError(t, err)
+	assert.Equal(t, preserved, row)
+	duplicate := *preserved
+	assert.Error(t, db.Create(&duplicate).Error, "pending action IDs must remain unique after migration")
+	indexes, err := db.Migrator().GetIndexes(&model.AssistantPendingAction{})
+	require.NoError(t, err)
+	found := false
+	for _, index := range indexes {
+		if index.Name() == "idx_assistant_action_user_status" {
+			found = true
+			assert.Equal(t, []string{"user_id", "status", "expires_at"}, index.Columns())
+		}
+	}
+	assert.True(t, found)
+	assert.True(t, db.Migrator().HasIndex(&model.Token{}, "idx_tokens_key"))
+	if upgrade {
+		var actualUser model.User
+		var actualToken model.Token
+		require.NoError(t, db.First(&actualUser, legacyUser.Id).Error)
+		require.NoError(t, db.First(&actualToken, legacyToken.Id).Error)
+		assert.Equal(t, legacyUser.Quota, actualUser.Quota)
+		assert.Equal(t, legacyToken.Key, actualToken.Key)
+		var option model.Option
+		require.NoError(t, db.Where(&model.Option{Key: "assistant-matrix-marker"}).First(&option).Error)
+		assert.Equal(t, "preserve", option.Value)
+		var audit model.AuditLog
+		require.NoError(t, logDB.Where("event_id = ?", "pre-assistant-audit").First(&audit).Error)
+		assert.Equal(t, "preserve", audit.Content)
+	}
+	user := &model.User{Username: "matrix-current", Password: "unused", AffCode: "current-aff", Group: "default", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, AuthVersion: 1}
+	require.NoError(t, db.Create(user).Error)
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{"assistant_setting.enabled": "true", "assistant_setting.allow_write_actions": "true"}))
+	return db, logDB, user
+}
+
+func installAssistantTokenFailure(t *testing.T, db *gorm.DB, kind string) {
+	t.Helper()
+	var create, drop string
+	switch kind {
+	case "sqlite":
+		create = "CREATE TRIGGER assistant_reject_token BEFORE INSERT ON tokens BEGIN SELECT RAISE(ABORT, 'synthetic insert failure'); END"
+		drop = "DROP TRIGGER assistant_reject_token"
+	case "mysql":
+		create = "CREATE TRIGGER assistant_reject_token BEFORE INSERT ON tokens FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'synthetic insert failure'"
+		drop = "DROP TRIGGER assistant_reject_token"
+	default:
+		require.NoError(t, db.Exec("CREATE FUNCTION assistant_reject_token_fn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic insert failure'; END $$").Error)
+		create = "CREATE TRIGGER assistant_reject_token BEFORE INSERT ON tokens FOR EACH ROW EXECUTE PROCEDURE assistant_reject_token_fn()"
+		drop = "DROP TRIGGER assistant_reject_token ON tokens"
+		t.Cleanup(func() { require.NoError(t, db.Exec("DROP FUNCTION assistant_reject_token_fn()").Error) })
+	}
+	require.NoError(t, db.Exec(create).Error)
+	t.Cleanup(func() { require.NoError(t, db.Exec(drop).Error) })
 }

@@ -444,8 +444,8 @@ bun run i18n:sync      # 历史语言文件尚有缺项：须审查增量，勿�
 部署到首尔：
 
 - 生产：`anxforever.shop`（`korea-seoul`，`/opt/new-api`，前端静态目录 `/opt/new-api-web`）。
-- 全量发布脚本：`powershell -File D:\new-api\scripts\deploy-seoul.ps1 -Note "..."`。
-- **只改前端时**可走轻量路径：本机 `bun run build` → tar `dist` → scp 到 `/tmp` → 服务器备份 `/opt/new-api-web` 后解包覆盖（保留旧静态资源）。
+- 历史全量脚本是 `scripts/deploy-seoul.ps1`，**本轮不能原样运行，包括 `-DryRun`**：它构建当前脏工作区，DryRun 也会公开上传；静态资源和数据库备份/回滚边界不足。新的固定提交发布包和本地安装计划见 §17。
+- 本轮只在 D 盘准备包和安装/回滚模板，未上传、未替换生产文件、未重启服务。部署时需保留旧 hashed assets，并在新后端健康验证后最后原子切换 index。
 - SSH 需要绑定本机地址：`ssh -b <本机WLAN IP> korea-seoul`；`scp` 用 `-o BindAddress=<IP>`。
 - 注意 PowerShell 里 `tar` 需 `C:\Windows\System32` 优先，避免 Git Bash 的 tar。
 
@@ -453,12 +453,11 @@ bun run i18n:sync      # 历史语言文件尚有缺项：须审查增量，勿�
 
 ## 11. 上线与回滚
 
-1. 部署后先在后台把 `assistant_setting.enabled` 保持 `false`；
-2. 用测试账号把 `enabled=true`、`daily_limit=5`、`allow_write_actions=false`，验证只读问答；
-3. 确认模型支持工具调用：让它查余额。如果模型不支持 tools，会只回答不调用 → 换模型（见 §12）；
-4. 打开 `allow_write_actions=true`，验证确认流程；
-5. 全量：`daily_limit=20`；
-6. 回滚：把 `enabled` 设回 `false` 即可，待确认操作会自然过期。
+1. 首次部署保持 `assistant_setting.enabled=false`、`allow_write_actions=false`，迁移仍会执行，须先验证数据库并备份。
+2. **这些设置都是全站配置；没有用户白名单，不能称为“测试账号灰度”。** 真实账号的只读/建 Key 验收应在隔离实例或受控入口完成；不能通过公开实例打开全局开关来模拟单账号灰度。
+3. 本轮仅做了真实上游的合成工具回环，见 §17；这不等于真实账户数据和生产 UI 的端到端验收。
+4. 正式开放前固定已验证渠道、设置较低每日限额，并在明确的全站开放窗口启用只读问答；写操作须另经确认流程验收后才开放。
+5. 功能降级可关闭 `enabled`，待确认操作自然过期。二进制发布失败则同时恢复旧二进制、index 和部署记录；不自动用旧数据库快照覆盖发布后的业务增量。
 
 ---
 
@@ -534,6 +533,8 @@ bun run i18n:sync      # 历史语言文件尚有缺项：须审查增量，勿�
 
 ### 必须继续验证
 
+> 下列为首轮交接时的缺口记录；三库矩阵和真实上游 tools 在下一轮已有进展，最新状态以 §17 为准，保留历史记录避免混淆验证边界。
+
 1. **真实渠道**：本轮没有调用生产渠道；`glm-4.5-flash` tools、四类真实数据问答、实际充值/价格匹配、代理 SSE 行为均未做现场验收。生产开关未动，默认仍为关闭。
 2. **三数据库矩阵**：Docker daemon 未运行，本机没有可用 PostgreSQL。MySQL / PostgreSQL 的全新建库、代表性旧库升级及二次启动迁移未做；不宣称数据库兼容验收完成。
 3. **全仓检查历史问题**：全仓 `bun run lint` 仍报旧错误（如 `confirm-dialog`、`prompt-input`、首页等）；原有五个非中英语言文件尚缺 6 个历史键且有旧 extra。未将这些无关改动混入本任务，不能写成全仓 lint / sync 全绿。
@@ -541,3 +542,46 @@ bun run i18n:sync      # 历史语言文件尚有缺项：须审查增量，勿�
 5. **完整后端测试**：完整相关包测试中 `controller` 失败（179.138s），旧测试的 `audit.db` 在 Windows 下未释放，导致 `TempDir RemoveAll cleanup` 报文件占用；`relay/channel`、`relay/channel/aws` 包通过。用未修改 HEAD 的 `git archive` 隔离基线执行 `go test ./controller -run '^TestAuditDatabaseMatrix$/^sqlite$' -count=1 -timeout=30s`，同样在 fresh/upgrade 两例复现占用失败（7.768s）。没有把这些历史测试改动混入任务，也不宣称完整 controller 测试全绿。日志在 `D:\codex-work\_tmp\new-api-assistant\`。
 
 接手时另有 `web/src/features/pricing/components/pricing-billing-notes.tsx` 的未提交改动，本轮保留，不纳入客服提交。
+
+## 17. 二次验证与固定提交发布候选（2026-11-10）
+
+### 三数据库矩阵已补齐
+
+在独立 D 盘数据目录、独立 loopback 端口运行真实 SQLite **3.50.4**、MySQL **5.7.26**、PostgreSQL **16.15**，未连接生产数据库。
+
+- 现有 `controller/assistant_test.go` 增加 opt-in `TestAssistantDatabaseMatrix`，通过 `ASSISTANT_TEST_MYSQL_DSN` / `ASSISTANT_TEST_POSTGRES_DSN` 连接可丢弃实例；辅助函数创建唯一测试数据库，缺 DSN 时明确跳过相应引擎。
+- fresh / upgrade × 三引擎，共六组。每组两次 `AutoMigrate`，验证既有用户、Key、配置、独立审计行、pending 行、主键唯一性与 `(user_id,status,expires_at)` 复合索引保留。升级代表数据使用 pre-assistant 提交中未变的 User / Token / Option 模型。
+- 六组 × 六流程，**36 个场景通过**：归属/nonce/单次创建、并发确认、并发原子 claim、过期/取消、真实 DB trigger 注入 INSERT 失败、显式事务 commit/rollback。**HTTP 确认仍是 claim→insert→finish 分步写入，事务测试没有把它变成单事务，也没有消除 §12 的进程崩溃窗口。**
+- 最终集中命令：`GOARCH=amd64 go test ./service/assistant/... ./controller/... ./relay/channel ./relay/channel/aws ./logger -run '^TestAssistant|^TestDoAPIRequestInheritsClientCancellation' -count=1 -timeout=90s -v`（配置上述两个测试 DSN），controller **4.167s**，矩阵本体 **3.57s**；`go vet ./controller` 和 `git diff --check` 通过。
+- 清除外部 DSN 后再次执行矩阵，SQLite 通过、其余两引擎正确 SKIP。两台临时数据库已正常关闭；证据位于 `D:\codex-work\_tmp\new-api-assistant\db-matrix-20261110\matrix-final.txt`，未提交数据或凭据。
+
+这补齐的是本次新增表/写流程在上述版本的矩阵，不代表已复现所有历史版本数据库或完整生产启动迁移。
+
+### 真实模型 tools 已有一条渠道通过
+
+通过 SSH stdin 执行只读查询和受限合成探测；渠道凭据始终留在服务器进程内，未打印、未放入模型消息、未下载到本地。没有创建生产用户或 Key，也没有改线上配置。
+
+`glm-4.5-flash` 在一条启用的 default 渠道上完成两轮：`tool_choice=auto` 自动产生 `get_my_balance({})` → 提供合成余额工具结果 → 生成最终文本。两次 HTTP 200，finish_reason 分别为 `tool_calls` / `stop`，用时约 17s / 4s。另两条同模型候选渠道 HTTP **429**，未重试；因此不能声称随机选渠道均可用，首次开放应固定已验证渠道，真实 ID 仅在私有部署计划中保留。
+
+此证据证明该渠道可做工具回环，**尚不等于经过本项目完整登录、助手 Relay、真实用户余额/价格/确认建 Key 和公开代理链路的端到端验收**。相关账户数据验收在部署到受控隔离入口后继续；生产总开关仍未打开。
+
+### 固定提交发布包已准备，尚未上传或安装
+
+候选源码为 **`6bd059193edeb9a188702ac0497e5b415bb38482`**，版本 **`v0.0.0+6bd059193`**。本次仅新增测试/交接记录，生产逻辑与该候选一致。
+
+从 `git archive` 导出干净快照，逐文件核对 **2812** 个源码文件；从同一份 dist 构建 Linux/amd64（CGO=0）二进制并打静态包。前端 `build:check`、Go 交叉构建、Windows 原生 tar 均通过。价格说明 WIP 的工作区哈希未改变，快照等于提交内版本且与 WIP 不同。依赖只通过已校验的 D→D junction 复用，没有混入源码包。
+
+产物位于 `.local-tests/assistant-release-20261110/`（不提交）：
+
+| 产物 | 大小 | SHA256 |
+|---|---:|---|
+| `artifacts/new-api-linux-amd64-6bd059193` | 164356667 bytes | `63beab9b52c88f6ea88611928a17b5dddbdcde360e9cf8ced94e52febad6d81b` |
+| `artifacts/web-dist-6bd059193.tar.gz` | 19228309 bytes | `40a744eaaadb8a7aca25a807427fe0a111f851a868a5cad27734ceab9e4e06bb` |
+
+`manifest.json` 记录源码、工具链、命令、各产物/入口页摘要和 WIP 排除证据；构建没有修改快照中任何已跟踪源码。
+
+只读生产巡检：服务正常，磁盘约剩 **6.2GiB**（84% 已用），实际 `/api/status` 版本为 `v0.0.0+8d283ad4f`，旧部署记录仍记更早提交，不能信记录代替实际 binary/index SHA 校验。当前主库为 SQLite，未存任何 `assistant_setting.*`，无新增 pending 表。`/api/` Nginx read/send timeout 为 600s；公开 SSE 端到端仍未验收。
+
+安装/回滚计划放 `.local-tests/assistant-rollout-20261110/`：锁定旧 binary/index 摘要、备份一致性 SQLite 与旧资源、保留旧 hashed chunks、同文件系统原子替换、校验版本和关闭状态后最后发布 index；失败同时恢复二进制、入口和部署记录，不自动恢复数据库快照覆盖新业务数据。所有模板仅本地准备，未执行生产写入。
+
+**待批准的首阶段只做关闭入口的部署，禁止将它描述成全站已上线或测试账号灰度。** 公开开关、写操作开放及真实账户端到端验收仍需后续明确执行。重要发布标签仅在实际部署并验证后建立。
