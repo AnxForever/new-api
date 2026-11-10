@@ -117,9 +117,10 @@ var TurnstileSecretKey = ""
 var TelegramBotToken = ""
 var TelegramBotName = ""
 
-var QuotaForNewUser = 0
-var QuotaForInviter = 0
-var QuotaForInvitee = 0
+// 602250 / 301125 对应 QuotaPerUnit=500000、Price=1 下的 ¥1.2045 / ¥0.60225。
+var QuotaForNewUser = 602250
+var QuotaForInviter = 301125
+var QuotaForInvitee = 301125
 
 // MaxInviteCountPerUser limits lifetime rewarded referrals, not account creation.
 const MaxInviteCountPerUser = 10
