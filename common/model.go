@@ -56,3 +56,29 @@ func IsImageGenerationModel(modelName string) bool {
 	}
 	return false
 }
+
+// nonLLMModelSubstrings keeps audio, embedding, moderation, video and other
+// non-chat models out of the OpenAI/Anthropic/Gemini chat endpoint matrix.
+var nonLLMModelSubstrings = []string{
+	"tts", "whisper", "speech", "audio", "eleven-", "vibi-", "capcut",
+	"embed", "rerank", "parse", "guard", "moderation", "safety",
+	"codex", "video", "sora", "veo", "kling", "midjourney", "suno",
+	"nanobanana", "imagine", "diffusion",
+}
+
+// IsLLMChatModel reports whether a model can be served through the three
+// chat relay formats (OpenAI chat completions, Anthropic messages, Gemini
+// generateContent). The routing layer converts between formats, so any
+// regular text chat model qualifies.
+func IsLLMChatModel(modelName string) bool {
+	if IsImageGenerationModel(modelName) || IsOpenAIResponseOnlyModel(modelName) {
+		return false
+	}
+	modelName = strings.ToLower(modelName)
+	for _, m := range nonLLMModelSubstrings {
+		if strings.Contains(modelName, m) {
+			return false
+		}
+	}
+	return true
+}

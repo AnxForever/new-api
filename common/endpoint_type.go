@@ -1,6 +1,10 @@
 package common
 
-import "github.com/QuantumNous/new-api/constant"
+import (
+	"slices"
+
+	"github.com/QuantumNous/new-api/constant"
+)
 
 // GetEndpointTypesByChannelType 获取渠道最优先端点类型（所有的渠道都支持 OpenAI 端点）
 func GetEndpointTypesByChannelType(channelType int, modelName string) []constant.EndpointType {
@@ -59,6 +63,20 @@ func GetEndpointTypesByChannelType(channelType int, modelName string) []constant
 			endpointTypes = []constant.EndpointType{constant.EndpointTypeOpenAIResponse}
 		} else {
 			endpointTypes = []constant.EndpointType{constant.EndpointTypeOpenAI}
+		}
+	}
+	// All regular LLM chat models can be called through the OpenAI, Anthropic
+	// and Gemini relay formats; the relay converts requests to the upstream
+	// channel's native format.
+	if IsLLMChatModel(modelName) {
+		for _, extra := range []constant.EndpointType{
+			constant.EndpointTypeOpenAI,
+			constant.EndpointTypeAnthropic,
+			constant.EndpointTypeGemini,
+		} {
+			if !slices.Contains(endpointTypes, extra) {
+				endpointTypes = append(endpointTypes, extra)
+			}
 		}
 	}
 	if IsImageGenerationModel(modelName) {
