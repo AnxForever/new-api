@@ -84,6 +84,11 @@ export function GroupRatioBadge(props: GroupRatioBadgeProps) {
     return null
   }
 
+  // 1x 没有信息量：按次分组的价格写在分组描述里，按量分组的倍率才显示徽标
+  if (typeof props.ratio === 'number' && props.ratio === 1) {
+    return null
+  }
+
   return (
     <GroupMultiplierBadge
       ratio={typeof props.ratio === 'number' ? props.ratio : undefined}

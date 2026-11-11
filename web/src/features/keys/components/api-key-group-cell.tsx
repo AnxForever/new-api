@@ -45,7 +45,9 @@ export function ApiKeyGroupCell(props: ApiKeyGroupCellProps) {
   const group = props.group?.trim() || ''
   if (group !== 'auto') {
     const ratio =
-      group && typeof props.ratio === 'number' ? props.ratio : undefined
+      group && typeof props.ratio === 'number' && props.ratio !== 1
+        ? props.ratio
+        : undefined
     return (
       <TruncatedCell
         className={isMobile ? 'w-full' : 'max-w-50'}
