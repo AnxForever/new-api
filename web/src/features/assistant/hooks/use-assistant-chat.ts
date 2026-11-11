@@ -28,11 +28,12 @@ import {
   parseAssistantEvent,
 } from '../api'
 import { sanitizeAssistantText, selectHistory } from '../lib/history'
-import type { AssistantQuota, ChatItem } from '../types'
+import type { AssistantQuota, AssistantSource, ChatItem } from '../types'
 
 type ActiveRequest = {
   generation: number
   source: InstanceType<typeof SSE> | null
+  references: AssistantSource[]
   timer?: ReturnType<typeof setTimeout>
 }
 
@@ -124,6 +125,7 @@ export function useAssistantChat() {
       const request: ActiveRequest = {
         generation: ++generationRef.current,
         source: null,
+        references: [],
       }
       requestRef.current = request
       const turnId = crypto.randomUUID()
@@ -197,6 +199,17 @@ export function useAssistantChat() {
             const parsed = parseAssistantEvent(event.type, event.data)
             const data = parsed.data
             switch (parsed.type) {
+              case 'sources':
+                request.references = parsed.data.sources
+                updateItems((previous) =>
+                  previous.map((item) => {
+                    if (item.id !== assistantId || item.kind !== 'assistant') {
+                      return item
+                    }
+                    return { ...item, sources: request.references }
+                  })
+                )
+                break
               case 'meta':
                 setQuota({
                   remaining: parsed.data.remaining,
@@ -219,6 +232,7 @@ export function useAssistantChat() {
                   id: assistantId,
                   kind: 'assistant',
                   content: sanitizeAssistantText(previousText + text),
+                  sources: request.references,
                 }
                 updateItems((previous) =>
                   current
@@ -280,6 +294,7 @@ export function useAssistantChat() {
           'confirmation',
           'done',
           'assistant_error',
+          'sources',
         ]) {
           source.addEventListener(event, onEvent)
         }

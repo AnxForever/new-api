@@ -22,6 +22,15 @@ func (r *Runner) Run(ctx context.Context, history []ChatMessage) error {
 	if err != nil {
 		return err
 	}
+	if r.Cfg.KnowledgeEnabled {
+		selection := SelectKnowledge(r.Cfg.KnowledgeEntries, messages)
+		messages[0].Content = assistantSystemPrompt(r.Cfg, knowledgeSystemContext(selection))
+		if err := r.Emit(Event{Type: EventSources, Data: struct {
+			Sources []KnowledgeSource `json:"sources"`
+		}{selection.Sources}}); err != nil {
+			return err
+		}
+	}
 	env := toolEnv{Cfg: r.Cfg, UserID: r.UserID, BaseURL: r.BaseURL}
 	tools := ToolSpecs(r.Cfg)
 

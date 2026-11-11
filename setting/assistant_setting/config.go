@@ -40,6 +40,11 @@ type AssistantSetting struct {
 	MaxConcurrent int     `json:"max_concurrent"`
 
 	SystemPrompt string `json:"system_prompt"`
+
+	// Public help is a separate reviewed catalog. Existing FAQ entries and
+	// internal documents are never automatically ingested.
+	KnowledgeEnabled bool   `json:"knowledge_enabled"`
+	KnowledgeEntries string `json:"knowledge_entries"`
 }
 
 var assistantSetting = AssistantSetting{
@@ -60,6 +65,8 @@ var assistantSetting = AssistantSetting{
 	MaxModelRatio:            0.5,
 	MaxConcurrent:            50,
 	SystemPrompt:             "",
+	KnowledgeEnabled:         false,
+	KnowledgeEntries:         "[]",
 }
 
 func init() {

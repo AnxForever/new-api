@@ -31,11 +31,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api'
 
 import { SettingsPageProvider } from '../../components/settings-page-context'
+import {
+  getOptionValue,
+  useSystemOptions,
+} from '../../hooks/use-system-options'
 import type { AssistantSettings, UpdateOptionRequest } from '../../types'
 import { AssistantSettingsSection } from '../assistant-settings-section'
 
 const defaults: AssistantSettings = {
   'assistant_setting.enabled': false,
+  'assistant_setting.knowledge_enabled': false,
+  'assistant_setting.knowledge_entries': '[]',
   'assistant_setting.model': 'glm-4.5-flash',
   'assistant_setting.group': 'default',
   'assistant_setting.channel_id': 0,
@@ -52,7 +58,19 @@ const defaults: AssistantSettings = {
   'assistant_setting.system_prompt': '',
 }
 
-async function renderSettings(overrides: Partial<AssistantSettings> = {}) {
+function LiveSettings() {
+  const query = useSystemOptions()
+  return (
+    <AssistantSettingsSection
+      defaultValues={getOptionValue(query.data?.data, defaults)}
+    />
+  )
+}
+
+async function renderSettings(
+  overrides: Partial<AssistantSettings> = {},
+  live = false
+) {
   const client = new QueryClient({
     defaultOptions: { mutations: { retry: false } },
   })
@@ -63,9 +81,13 @@ async function renderSettings(overrides: Partial<AssistantSettings> = {}) {
       <QueryClientProvider client={client}>
         <div ref={setContainer} />
         <SettingsPageProvider actionsContainer={container}>
-          <AssistantSettingsSection
-            defaultValues={{ ...defaults, ...overrides }}
-          />
+          {live ? (
+            <LiveSettings />
+          ) : (
+            <AssistantSettingsSection
+              defaultValues={{ ...defaults, ...overrides }}
+            />
+          )}
         </SettingsPageProvider>
       </QueryClientProvider>
     )
@@ -175,6 +197,12 @@ describe('AI Assistant settings', () => {
     expect(
       screen.getByRole('switch', { name: 'Enable AI Assistant' })
     ).toHaveAttribute('aria-disabled', 'true')
+    expect(
+      screen.getByRole('button', { name: 'Add knowledge entry' })
+    ).toBeDisabled()
+    expect(
+      screen.getByRole('button', { name: 'Import public FAQ as drafts' })
+    ).toBeDisabled()
     await act(async () => failSave(new Error('Request failed')))
 
     await waitFor(() =>
@@ -233,5 +261,141 @@ describe('AI Assistant settings', () => {
       { key: 'assistant_setting.enabled', value: 'false' },
       { key: 'assistant_setting.model', value: 'tool-model' },
     ])
+  })
+
+  it('keeps entry authoring local until Save Changes and saves the catalog before enabling knowledge', async () => {
+    const user = userEvent.setup()
+    await renderSettings()
+    await user.click(
+      screen.getByRole('button', { name: 'Add knowledge entry' })
+    )
+    await user.type(
+      screen.getByRole('textbox', { name: 'Knowledge title' }),
+      'Public guide'
+    )
+    await user.type(
+      screen.getByRole('textbox', { name: 'Public help content' }),
+      'Open the public documentation.'
+    )
+    await user.click(screen.getByRole('button', { name: 'Apply entry' }))
+    await screen.findByText('Public guide')
+    expect(api.put).not.toHaveBeenCalled()
+    await user.click(
+      screen.getByRole('switch', { name: 'Use reviewed knowledge' })
+    )
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(2))
+    const requests = vi
+      .mocked(api.put)
+      .mock.calls.map(([, body]) => body as UpdateOptionRequest)
+    expect(requests.map((request) => request.key)).toEqual([
+      'assistant_setting.knowledge_entries',
+      'assistant_setting.knowledge_enabled',
+    ])
+    expect(JSON.parse(String(requests[0].value))[0]).toMatchObject({
+      title: 'Public guide',
+      revision: 1,
+    })
+    expect(requests[1].value).toBe('true')
+  })
+
+  it('allows disabling knowledge while preserving malformed stored entries', async () => {
+    const user = userEvent.setup()
+    await renderSettings({
+      'assistant_setting.knowledge_enabled': true,
+      'assistant_setting.knowledge_entries': '{broken catalog}',
+    })
+    await user.click(
+      screen.getByRole('switch', { name: 'Use reviewed knowledge' })
+    )
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1))
+    expect(api.put).toHaveBeenCalledWith('/api/option/', {
+      key: 'assistant_setting.knowledge_enabled',
+      value: 'false',
+    })
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Existing knowledge data has been preserved.'
+    )
+  })
+
+  it('refuses to enable knowledge while the stored catalog is malformed', async () => {
+    const user = userEvent.setup()
+    await renderSettings({
+      'assistant_setting.knowledge_entries': '{broken catalog}',
+    })
+    await user.click(
+      screen.getByRole('switch', { name: 'Use reviewed knowledge' })
+    )
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+    await waitFor(() =>
+      expect(
+        screen.getAllByText('Assistant knowledge must be a valid entry list')
+          .length
+      ).toBeGreaterThan(0)
+    )
+    expect(api.put).not.toHaveBeenCalled()
+  })
+
+  it('keeps all knowledge controls disabled when the catalog save refreshes defaults before the enable request finishes', async () => {
+    const saved: Record<string, string | boolean | number> = { ...defaults }
+    const get = vi.spyOn(api, 'get').mockImplementation(async () => ({
+      data: {
+        success: true,
+        data: Object.entries(saved).map(([key, value]) => ({
+          key,
+          value: String(value),
+        })),
+      },
+    }))
+    let finishEnable: () => void = () => undefined
+    vi.mocked(api.put).mockImplementation(async (_url, body) => {
+      const request = body as UpdateOptionRequest
+      if (request.key === 'assistant_setting.knowledge_enabled') {
+        await new Promise<void>((resolve) => {
+          finishEnable = resolve
+        })
+      }
+      saved[request.key] = request.value
+      return { data: { success: true, message: '' } } as never
+    })
+    const user = userEvent.setup()
+    await renderSettings({}, true)
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1))
+    await user.click(
+      screen.getByRole('button', { name: 'Add knowledge entry' })
+    )
+    await user.type(
+      screen.getByRole('textbox', { name: 'Knowledge title' }),
+      'Public guide'
+    )
+    await user.type(
+      screen.getByRole('textbox', { name: 'Public help content' }),
+      'Open the public documentation.'
+    )
+    await user.click(screen.getByRole('button', { name: 'Apply entry' }))
+    await screen.findByText('Public guide')
+    await user.click(
+      screen.getByRole('switch', { name: 'Use reviewed knowledge' })
+    )
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2))
+
+    expect(
+      screen.getByRole('button', { name: 'Add knowledge entry' })
+    ).toBeDisabled()
+    expect(
+      screen.getByRole('switch', { name: 'Use reviewed knowledge' })
+    ).toHaveAttribute('aria-disabled', 'true')
+    await act(async () => finishEnable())
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Add knowledge entry' })
+      ).toBeEnabled()
+    )
   })
 })

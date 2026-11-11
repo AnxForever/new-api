@@ -27,6 +27,14 @@ export type AssistantQuota = {
   resetAt: number
 }
 
+export type AssistantSource = {
+  id: string
+  title: string
+  url?: string
+  revision: number
+  reviewed_at: string
+}
+
 export type AssistantToolName =
   | 'get_my_balance'
   | 'list_my_api_keys'
@@ -63,7 +71,13 @@ export type CreatedAssistantKey = {
 }
 
 export type ChatItem =
-  | { id: string; kind: 'user' | 'assistant'; content: string }
+  | { id: string; kind: 'user'; content: string }
+  | {
+      id: string
+      kind: 'assistant'
+      content: string
+      sources?: AssistantSource[]
+    }
   | {
       id: string
       kind: 'tool'

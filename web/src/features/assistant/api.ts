@@ -21,6 +21,7 @@ import { z } from 'zod'
 
 import { api } from '@/lib/api'
 
+import { parseAssistantSources } from './lib/sources'
 import type { CreatedAssistantKey } from './types'
 
 const errorMessageKeys: Record<string, string> = {
@@ -144,6 +145,20 @@ const assistantEventSchema = z.discriminatedUnion('type', [
 ])
 
 export function parseAssistantEvent(type: string, data: unknown) {
+  if (type === 'sources') {
+    try {
+      const payload =
+        typeof data === 'string' && data.length <= 262144
+          ? JSON.parse(data)
+          : undefined
+      return {
+        type: 'sources' as const,
+        data: { sources: parseAssistantSources(payload) },
+      }
+    } catch {
+      return { type: 'sources' as const, data: { sources: [] } }
+    }
+  }
   if (typeof data !== 'string' || data.length > 262144) {
     throw new AssistantRequestError('invalid_response')
   }

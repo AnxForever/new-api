@@ -523,6 +523,9 @@ func TestAssistantDatabaseMatrix(t *testing.T) {
 			for _, upgrade := range []bool{false, true} {
 				t.Run(fmt.Sprintf("upgrade=%t", upgrade), func(t *testing.T) {
 					db, logDB, user := setupAssistantMatrixDatabase(t, engine.kind, dsn, upgrade)
+					t.Run("knowledge_option_persistence", func(t *testing.T) {
+						verifyAssistantKnowledgeOptionPersistence(t, db, engine.kind, user.Id)
+					})
 					const nonce = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG"
 					sum := sha256.Sum256([]byte(nonce))
 					body := fmt.Sprintf(`{"nonce":%q}`, nonce)
@@ -1111,4 +1114,478 @@ func TestAssistantLiveRunnerEvaluation(t *testing.T) {
 		})
 	}
 	t.Logf("synthetic evaluation artifact: %s; calls=%d", outputFile, len(client.Calls))
+}
+
+func reviewedAssistantKnowledge(id, title, content string, keywords ...string) assistant_setting.KnowledgeEntry {
+	entry := assistant_setting.KnowledgeEntry{ID: id, Title: title, Content: content, SourceURL: "/help/" + id,
+		Revision: 1, Keywords: keywords, ReviewedAt: "2026-11-11T00:00:00Z"}
+	entry.ReviewedHash = assistant_setting.KnowledgeReviewHash(entry)
+	return entry
+}
+
+func encodeAssistantKnowledge(t *testing.T, entries ...assistant_setting.KnowledgeEntry) string {
+	t.Helper()
+	data, err := common.Marshal(entries)
+	require.NoError(t, err)
+	return string(data)
+}
+
+func preserveAssistantKnowledgeOptionCache(t *testing.T) {
+	t.Helper()
+	settings := assistant_setting.GetSetting()
+	t.Cleanup(func() {
+		require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+			"assistant_setting.knowledge_entries": settings.KnowledgeEntries,
+			"assistant_setting.knowledge_enabled": fmt.Sprint(settings.KnowledgeEnabled),
+		}))
+	})
+	common.OptionMapRWMutex.Lock()
+	wasNil := common.OptionMap == nil
+	if wasNil {
+		common.OptionMap = make(map[string]string)
+	}
+	previous := map[string]string{}
+	present := map[string]bool{}
+	for _, key := range []string{"assistant_setting.knowledge_entries", "assistant_setting.knowledge_enabled"} {
+		previous[key], present[key] = common.OptionMap[key]
+	}
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		defer common.OptionMapRWMutex.Unlock()
+		if wasNil {
+			common.OptionMap = nil
+			return
+		}
+		for key, value := range previous {
+			if present[key] {
+				common.OptionMap[key] = value
+			} else {
+				delete(common.OptionMap, key)
+			}
+		}
+	})
+}
+
+func updateAssistantKnowledgeOption(t *testing.T, userID int, key string, value any) bool {
+	t.Helper()
+	encoded, err := common.Marshal(map[string]any{"key": key, "value": value})
+	require.NoError(t, err)
+	router := gin.New()
+	// Model the already-authorized context of the existing root settings route;
+	// this test exercises its real handler, JSON contract and persistence path.
+	router.PUT("/api/option/", func(c *gin.Context) {
+		c.Set("id", userID)
+		c.Set("username", "assistant-option-test")
+		c.Set("role", common.RoleRootUser)
+		UpdateOption(c)
+	})
+	response := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPut, "/api/option/", bytes.NewReader(encoded))
+	request.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(response, request)
+	var result struct {
+		Success bool `json:"success"`
+	}
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+	return result.Success
+}
+
+func TestAssistantKnowledgeOptionSaveFailureDoesNotPublish(t *testing.T) {
+	db, user := setupAssistantTest(t)
+	preserveAssistantKnowledgeOptionCache(t)
+	require.NoError(t, db.AutoMigrate(&model.Option{}))
+	entry := reviewedAssistantKnowledge("persist", "审核配置持久化", "旧内容 ✓", "persist")
+	before := encodeAssistantKnowledge(t, entry)
+	require.True(t, updateAssistantKnowledgeOption(t, user.Id, "assistant_setting.knowledge_entries", before))
+	require.NoError(t, db.Exec("CREATE TRIGGER assistant_reject_option_update BEFORE UPDATE ON options BEGIN SELECT RAISE(ABORT, 'synthetic option write failure'); END").Error)
+	t.Cleanup(func() { require.NoError(t, db.Exec("DROP TRIGGER assistant_reject_option_update").Error) })
+	entry.Content, entry.Revision = "新内容 🎨", 2
+	entry.ReviewedHash = assistant_setting.KnowledgeReviewHash(entry)
+	assert.False(t, updateAssistantKnowledgeOption(t, user.Id, "assistant_setting.knowledge_entries", encodeAssistantKnowledge(t, entry)), "a rejected database UPDATE must not report successful saving")
+	var stored model.Option
+	require.NoError(t, db.Where(&model.Option{Key: "assistant_setting.knowledge_entries"}).First(&stored).Error)
+	assert.Equal(t, before, stored.Value)
+	assert.Equal(t, before, assistant_setting.GetSetting().KnowledgeEntries)
+	common.OptionMapRWMutex.RLock()
+	cached := common.OptionMap["assistant_setting.knowledge_entries"]
+	common.OptionMapRWMutex.RUnlock()
+	assert.Equal(t, before, cached)
+}
+
+func assertAssistantKnowledgeOptionPublished(t *testing.T, db *gorm.DB, key, want string) {
+	t.Helper()
+	var stored model.Option
+	require.NoError(t, db.Where(&model.Option{Key: key}).First(&stored).Error)
+	common.OptionMapRWMutex.RLock()
+	cached := common.OptionMap[key]
+	common.OptionMapRWMutex.RUnlock()
+	live := assistant_setting.GetSetting().KnowledgeEntries
+	if key == "assistant_setting.knowledge_enabled" {
+		live = fmt.Sprint(assistant_setting.GetSetting().KnowledgeEnabled)
+	}
+	for _, actual := range []string{stored.Value, cached, live} {
+		assert.Equal(t, len(want), len(actual))
+		assert.Equal(t, sha256.Sum256([]byte(want)), sha256.Sum256([]byte(actual)), "database/cache/live settings must publish the same committed UTF-8 value")
+	}
+}
+
+func verifyAssistantKnowledgeOptionPersistence(t *testing.T, db *gorm.DB, kind string, userID int) {
+	t.Helper()
+	preserveAssistantKnowledgeOptionCache(t)
+	entry := reviewedAssistantKnowledge("persist", "持久化审核 🎨", "Unicode 知识保存与加载。", "persistence")
+	before := encodeAssistantKnowledge(t, entry)
+	require.True(t, updateAssistantKnowledgeOption(t, userID, "assistant_setting.knowledge_entries", before))
+	require.True(t, updateAssistantKnowledgeOption(t, userID, "assistant_setting.knowledge_enabled", true))
+	assertAssistantKnowledgeOptionPublished(t, db, "assistant_setting.knowledge_entries", before)
+	assertAssistantKnowledgeOptionPublished(t, db, "assistant_setting.knowledge_enabled", "true")
+	assert.Len(t, assistant.SelectKnowledge(assistant_setting.GetSetting().KnowledgeEntries, []dto.Message{{Role: "user", Content: "persistence"}}).Sources, 1)
+	stale := entry
+	stale.Content += " changed without review"
+	assert.False(t, updateAssistantKnowledgeOption(t, userID, "assistant_setting.knowledge_entries", encodeAssistantKnowledge(t, stale)))
+	assertAssistantKnowledgeOptionPublished(t, db, "assistant_setting.knowledge_entries", before)
+	for _, invalid := range []any{"yes", "TRUE", 1} {
+		assert.False(t, updateAssistantKnowledgeOption(t, userID, "assistant_setting.knowledge_enabled", invalid))
+		assertAssistantKnowledgeOptionPublished(t, db, "assistant_setting.knowledge_enabled", "true")
+	}
+	var large []assistant_setting.KnowledgeEntry
+	for i := range 16 {
+		large = append(large, assistant_setting.KnowledgeEntry{ID: fmt.Sprintf("large-%02d", i), Title: fmt.Sprintf("长草稿 %d 🎨", i), Content: strings.Repeat("公开知识🎨", 280), Revision: 1})
+	}
+	largeRaw := encodeAssistantKnowledge(t, large...)
+	require.Greater(t, len(largeRaw), 64*1024)
+	require.LessOrEqual(t, len(largeRaw), assistant_setting.MaxKnowledgeBytes)
+	require.True(t, updateAssistantKnowledgeOption(t, userID, "assistant_setting.knowledge_entries", largeRaw))
+	assertAssistantKnowledgeOptionPublished(t, db, "assistant_setting.knowledge_entries", largeRaw)
+	// Reload the exact stored option through the same typed configuration loader
+	// used at startup, without resetting unrelated process-wide site options.
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{"assistant_setting.knowledge_entries": "[]", "assistant_setting.knowledge_enabled": "false"}))
+	rows, err := model.AllOption()
+	require.NoError(t, err)
+	reloaded := map[string]string{}
+	for _, row := range rows {
+		if row.Key == "assistant_setting.knowledge_entries" || row.Key == "assistant_setting.knowledge_enabled" {
+			reloaded[row.Key] = row.Value
+		}
+	}
+	require.NoError(t, config.GlobalConfig.LoadFromDB(reloaded))
+	assertAssistantKnowledgeOptionPublished(t, db, "assistant_setting.knowledge_entries", largeRaw)
+	assertAssistantKnowledgeOptionPublished(t, db, "assistant_setting.knowledge_enabled", "true")
+	parsed, err := assistant_setting.ParseKnowledgeEntries(assistant_setting.GetSetting().KnowledgeEntries)
+	require.NoError(t, err)
+	assert.Len(t, parsed, 16)
+	t.Logf("large Unicode catalog persisted and reloaded: %d UTF-8 bytes", len(largeRaw))
+	require.True(t, updateAssistantKnowledgeOption(t, userID, "assistant_setting.knowledge_entries", before))
+	var reviewedStored model.Option
+	require.NoError(t, db.Where(&model.Option{Key: "assistant_setting.knowledge_entries"}).First(&reviewedStored).Error)
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{"assistant_setting.knowledge_entries": "[]"}))
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{"assistant_setting.knowledge_entries": reviewedStored.Value}))
+	assertAssistantKnowledgeOptionPublished(t, db, "assistant_setting.knowledge_entries", before)
+	assert.Len(t, assistant.SelectKnowledge(assistant_setting.GetSetting().KnowledgeEntries, []dto.Message{{Role: "user", Content: "persistence"}}).Sources, 1, "review attestation must remain valid after reloading the database value")
+	installAssistantOptionUpdateFailure(t, db, kind)
+	entry.Content, entry.Revision = "重新审核的新内容 🎨", 2
+	entry.ReviewedHash = assistant_setting.KnowledgeReviewHash(entry)
+	assert.False(t, updateAssistantKnowledgeOption(t, userID, "assistant_setting.knowledge_entries", encodeAssistantKnowledge(t, entry)))
+	assert.False(t, updateAssistantKnowledgeOption(t, userID, "assistant_setting.knowledge_enabled", false))
+	assertAssistantKnowledgeOptionPublished(t, db, "assistant_setting.knowledge_entries", before)
+	assertAssistantKnowledgeOptionPublished(t, db, "assistant_setting.knowledge_enabled", "true")
+}
+
+func installAssistantOptionUpdateFailure(t *testing.T, db *gorm.DB, kind string) {
+	t.Helper()
+	var create, drop string
+	switch kind {
+	case "sqlite":
+		create = "CREATE TRIGGER assistant_reject_option_update BEFORE UPDATE ON options BEGIN SELECT RAISE(ABORT, 'synthetic option write failure'); END"
+		drop = "DROP TRIGGER assistant_reject_option_update"
+	case "mysql":
+		create = "CREATE TRIGGER assistant_reject_option_update BEFORE UPDATE ON options FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'synthetic option write failure'"
+		drop = "DROP TRIGGER assistant_reject_option_update"
+	default:
+		require.NoError(t, db.Exec("CREATE FUNCTION assistant_reject_option_fn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic option write failure'; END $$").Error)
+		create = "CREATE TRIGGER assistant_reject_option_update BEFORE UPDATE ON options FOR EACH ROW EXECUTE PROCEDURE assistant_reject_option_fn()"
+		drop = "DROP TRIGGER assistant_reject_option_update ON options"
+		t.Cleanup(func() { require.NoError(t, db.Exec("DROP FUNCTION assistant_reject_option_fn()").Error) })
+	}
+	require.NoError(t, db.Exec(create).Error)
+	t.Cleanup(func() { require.NoError(t, db.Exec(drop).Error) })
+}
+
+func TestAssistantKnowledgeReviewGateAndCanonicalHash(t *testing.T) {
+	vector := assistant_setting.KnowledgeEntry{ID: "help-studio", Title: "生图工作台 <指南>", Content: "第一行\nSecond line < > & 🎨",
+		SourceURL: "/studio/", Revision: 2, ReviewedAt: "2026-11-11T00:00:00.000Z", Keywords: []string{"生图", "image generation"}}
+	assert.Equal(t, "86dd6364ed59afc55263a69ddd5b94731a3a42959b54757cb459003c0689de59", assistant_setting.KnowledgeReviewHash(vector))
+	entry := reviewedAssistantKnowledge("signup", "邮箱注册", "这是经过审核的邮箱说明。", "gmail")
+	for _, test := range []struct {
+		name   string
+		change func(*assistant_setting.KnowledgeEntry)
+		valid  bool
+	}{
+		{name: "reviewed", valid: true},
+		{name: "draft", change: func(e *assistant_setting.KnowledgeEntry) { e.ReviewedHash = ""; e.ReviewedAt = "" }, valid: true},
+		{name: "edited_without_review", change: func(e *assistant_setting.KnowledgeEntry) { e.Content += " changed" }},
+		{name: "external_source", change: func(e *assistant_setting.KnowledgeEntry) {
+			e.SourceURL = "https://example.invalid/help"
+			e.ReviewedHash = assistant_setting.KnowledgeReviewHash(*e)
+		}},
+		{name: "protocol_relative_source", change: func(e *assistant_setting.KnowledgeEntry) {
+			e.SourceURL = "//example.invalid/help"
+			e.ReviewedHash = assistant_setting.KnowledgeReviewHash(*e)
+		}},
+		{name: "encoded_source_escape", change: func(e *assistant_setting.KnowledgeEntry) {
+			e.SourceURL = "/%2fexample.invalid"
+			e.ReviewedHash = assistant_setting.KnowledgeReviewHash(*e)
+		}},
+		{name: "source_query", change: func(e *assistant_setting.KnowledgeEntry) {
+			e.SourceURL = "/help?key=not-allowed"
+			e.ReviewedHash = assistant_setting.KnowledgeReviewHash(*e)
+		}},
+		{name: "nested_encoded_source_escape", change: func(e *assistant_setting.KnowledgeEntry) {
+			e.SourceURL = "/%252f%252fevil"
+			e.ReviewedHash = assistant_setting.KnowledgeReviewHash(*e)
+		}},
+		{name: "valid_percent_literal", valid: true, change: func(e *assistant_setting.KnowledgeEntry) {
+			e.SourceURL = "/docs/50%25"
+			e.ReviewedHash = assistant_setting.KnowledgeReviewHash(*e)
+		}},
+		{name: "encoded_source_credential", change: func(e *assistant_setting.KnowledgeEntry) {
+			e.SourceURL = "/docs/" + url.PathEscape("sk-"+strings.Repeat("S", 48))
+			e.SourceURL = strings.ReplaceAll(e.SourceURL, "sk-", "%73%6b%2d")
+			e.ReviewedHash = assistant_setting.KnowledgeReviewHash(*e)
+		}},
+		{name: "mixed_literal_percent_and_encoded_credential", change: func(e *assistant_setting.KnowledgeEntry) {
+			e.SourceURL = "/help/%25ZZ/%2573%256b%252d" + strings.Repeat("%2561", 48)
+			e.ReviewedHash = assistant_setting.KnowledgeReviewHash(*e)
+		}},
+		{name: "credential_in_id", change: func(e *assistant_setting.KnowledgeEntry) {
+			e.ID = "sk-" + strings.Repeat("S", 48)
+			e.ReviewedHash = assistant_setting.KnowledgeReviewHash(*e)
+		}},
+		{name: "bare_credential_in_id", change: func(e *assistant_setting.KnowledgeEntry) {
+			e.ID = strings.Repeat("S", 48)
+			e.ReviewedHash = assistant_setting.KnowledgeReviewHash(*e)
+		}},
+		{name: "credential", change: func(e *assistant_setting.KnowledgeEntry) {
+			e.Content = "sk-" + strings.Repeat("S", 48)
+			e.ReviewedHash = assistant_setting.KnowledgeReviewHash(*e)
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			candidate := entry
+			if test.change != nil {
+				test.change(&candidate)
+			}
+			raw := encodeAssistantKnowledge(t, candidate)
+			_, err := assistant_setting.ParseKnowledgeEntries(raw)
+			assert.Equal(t, test.valid, err == nil)
+			selection := assistant.SelectKnowledge(raw, []dto.Message{{Role: "user", Content: "Gmail能注册吗"}})
+			if test.valid && test.name != "draft" {
+				require.Len(t, selection.Sources, 1)
+			} else {
+				assert.Empty(t, selection.Sources)
+			}
+		})
+	}
+	for _, raw := range []string{"", "null"} {
+		_, err := assistant_setting.ParseKnowledgeEntries(raw)
+		require.Error(t, err)
+	}
+	for _, field := range []string{"source_url", "keywords", "reviewed_at", "reviewed_hash"} {
+		var nullable map[string]any
+		encoded, err := common.Marshal(entry)
+		require.NoError(t, err)
+		require.NoError(t, common.Unmarshal(encoded, &nullable))
+		nullable[field] = nil
+		encoded, err = common.Marshal([]map[string]any{nullable})
+		require.NoError(t, err)
+		_, err = assistant_setting.ParseKnowledgeEntries(string(encoded))
+		require.Error(t, err, "explicit null is not an omitted optional field: %s", field)
+	}
+	_, err := assistant_setting.ParseKnowledgeEntries(encodeAssistantKnowledge(t, entry, entry))
+	require.Error(t, err)
+	changed := entry
+	changed.Title = "changed title"
+	assert.Empty(t, assistant.SelectKnowledge(encodeAssistantKnowledge(t, entry, changed), []dto.Message{{Role: "user", Content: "gmail"}}).Sources, "one invalid catalog item must not leave a partially trusted corpus")
+}
+
+func TestAssistantKnowledgeRetrievalAliasesAndFollowups(t *testing.T) {
+	registration := reviewedAssistantKnowledge("signup", "邮箱注册要求", "此合成服务的邮箱注册只接受 QQ 邮箱。", "Gmail", "email signup", "注册邮箱")
+	studio := reviewedAssistantKnowledge("studio", "网页生图工作台", "打开 /studio/，登录后领取生图密钥并输入提示词。", "Studio", "网页生图", "image studio")
+	clone := reviewedAssistantKnowledge("clone", "my-clone 生命周期", "重新克隆后无需修改客户端 Voice，处理中继续使用上次已完成音色。", "my-clone", "重新克隆", "voice clone")
+	raw := encodeAssistantKnowledge(t, registration, studio, clone)
+	for _, test := range []struct {
+		name     string
+		messages []dto.Message
+		want     string
+	}{
+		{name: "Chinese_alias", messages: []dto.Message{{Role: "user", Content: "GMAIL能注册吗？"}}, want: "signup"},
+		{name: "English_alias", messages: []dto.Message{{Role: "user", Content: "Can I use Gmail for email signup?"}}, want: "signup"},
+		{name: "mixed_word_boundary", messages: []dto.Message{{Role: "user", Content: "Studio网页生图怎么操作"}}, want: "studio"},
+		{name: "Latin_punctuation", messages: []dto.Message{{Role: "user", Content: "my_clone是固定的吗"}}, want: "clone"},
+		{name: "Chinese_followup", messages: []dto.Message{{Role: "user", Content: "my-clone是什么"}, {Role: "assistant", Content: "a reply"}, {Role: "user", Content: "那要改配置吗？"}}, want: "clone"},
+		{name: "English_followup", messages: []dto.Message{{Role: "user", Content: "what is my-clone"}, {Role: "assistant", Content: "a reply"}, {Role: "user", Content: "what about that, do I need changes?"}}, want: "clone"},
+		{name: "new_known_topic", messages: []dto.Message{{Role: "user", Content: "my-clone是什么"}, {Role: "user", Content: "那Gmail能注册吗"}}, want: "signup"},
+		{name: "new_unknown_topic", messages: []dto.Message{{Role: "user", Content: "Studio网页生图"}, {Role: "user", Content: "那退款多久？"}}},
+		{name: "new_dynamic_question", messages: []dto.Message{{Role: "user", Content: "my-clone是什么"}, {Role: "user", Content: "那我的余额有多少？"}}},
+		{name: "generic_words", messages: []dto.Message{{Role: "user", Content: "API key model configuration"}}},
+		{name: "assistant_not_topic_authority", messages: []dto.Message{{Role: "user", Content: "hello"}, {Role: "assistant", Content: "my-clone"}, {Role: "user", Content: "那要改吗"}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			selection := assistant.SelectKnowledge(raw, test.messages)
+			if test.want == "" {
+				assert.Empty(t, selection.Sources)
+				return
+			}
+			require.NotEmpty(t, selection.Sources)
+			assert.Equal(t, test.want, selection.Sources[0].ID)
+		})
+	}
+}
+
+func TestAssistantKnowledgeContextBoundAndSourceProjection(t *testing.T) {
+	var entries []assistant_setting.KnowledgeEntry
+	for i := range 4 {
+		entries = append(entries, reviewedAssistantKnowledge(fmt.Sprintf("bounds-%d", i), "预算资料", fmt.Sprintf("合成公开事实 %d", i), "bounds"))
+	}
+	selection := assistant.SelectKnowledge(encodeAssistantKnowledge(t, entries...), []dto.Message{{Role: "user", Content: "bounds"}})
+	require.Len(t, selection.Sources, 3)
+	assert.Equal(t, "bounds-0", selection.Sources[0].ID)
+	assert.LessOrEqual(t, len(selection.ContextJSON), 8000)
+	encoded, err := common.Marshal(selection.Sources)
+	require.NoError(t, err)
+	assert.NotContains(t, string(encoded), "合成公开事实")
+	assert.NotContains(t, string(encoded), "keywords")
+	assert.NotContains(t, string(encoded), "reviewed_hash")
+	for i := range entries {
+		entries[i].Content = strings.Repeat("界", 1999) + fmt.Sprint(i)
+		entries[i].ReviewedHash = assistant_setting.KnowledgeReviewHash(entries[i])
+	}
+	selection = assistant.SelectKnowledge(encodeAssistantKnowledge(t, entries...), []dto.Message{{Role: "user", Content: "bounds"}})
+	require.Len(t, selection.Sources, 1, "whole CJK passages must fit the encoded byte budget")
+	assert.LessOrEqual(t, len(selection.ContextJSON), 8000)
+	assert.Contains(t, string(selection.ContextJSON), entries[0].Content, "never cut away a document's qualification")
+	entries[1].Content = entries[0].Content
+	entries[1].ReviewedHash = assistant_setting.KnowledgeReviewHash(entries[1])
+	selection = assistant.SelectKnowledge(encodeAssistantKnowledge(t, entries[:2]...), []dto.Message{{Role: "user", Content: "bounds"}})
+	assert.Len(t, selection.Sources, 1)
+}
+
+func TestAssistantKnowledgeWholeSystemAdditionFitsBudget(t *testing.T) {
+	entry := reviewedAssistantKnowledge("near-limit", strings.Repeat("题", 160), strings.Repeat("界", 2000), "bounds")
+	entry.SourceURL = "/" + strings.Repeat("路", 320)
+	entry.ReviewedHash = assistant_setting.KnowledgeReviewHash(entry)
+	cfg := assistant_setting.GetSetting().Normalized()
+	cfg.KnowledgeEnabled, cfg.AllowWriteActions = true, false
+	cfg.KnowledgeEntries = encodeAssistantKnowledge(t, entry)
+	history := []assistant.ChatMessage{{Role: "user", Content: "bounds"}}
+	base, err := assistant.BuildMessages(cfg, history)
+	require.NoError(t, err)
+	var sourceData []byte
+	runner := assistant.Runner{Cfg: cfg, Emit: func(event assistant.Event) error {
+		if event.Type == assistant.EventSources {
+			sourceData, err = common.Marshal(event.Data)
+			return err
+		}
+		return nil
+	}, Client: assistantTestClient(func(_ context.Context, request *dto.GeneralOpenAIRequest, emit func(assistant.ModelDelta) error) (assistant.ModelResult, error) {
+		addition := len(request.Messages[0].StringContent()) - len(base[0].StringContent())
+		assert.LessOrEqual(t, addition, 8000, "count the full knowledge instruction prefix and separators alongside the encoded data")
+		return assistant.ModelResult{Content: "fixture"}, emit(assistant.ModelDelta{Text: "fixture"})
+	})}
+	require.NoError(t, runner.Run(context.Background(), history))
+	assert.JSONEq(t, `{"sources":[]}`, string(sourceData), "an entry that cannot fit whole must not be advertised as supplied context")
+}
+
+func TestAssistantKnowledgeReachesRelayAndSSESources(t *testing.T) {
+	db, user := setupAssistantTest(t)
+	service.InitHttpClient()
+	entry := reviewedAssistantKnowledge("signup", "邮箱注册", "合成注册规则：使用 QQ 邮箱。", "gmail")
+	ignored := reviewedAssistantKnowledge("other", "不相关说明", "不得误注入的不相关内容。", "unrelated")
+	requestBodies := make(chan []byte, 1)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		body, _ := io.ReadAll(req.Body)
+		requestBodies <- body
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"fixture answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":2,"total_tokens":3}}`)
+	}))
+	defer upstream.Close()
+	base := upstream.URL
+	channel := &model.Channel{Type: constant.ChannelTypeOpenAI, Name: "knowledge-fixture", Key: "fixture-only", Status: common.ChannelStatusEnabled, BaseURL: &base}
+	require.NoError(t, db.Create(channel).Error)
+	cfg := assistant_setting.GetSetting().Normalized()
+	cfg.ChannelID = channel.Id
+	cfg.KnowledgeEnabled = true
+	cfg.KnowledgeEntries = encodeAssistantKnowledge(t, entry, ignored)
+	cfg.AllowWriteActions = false
+	response := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(response)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/assistant/chat", nil)
+	runner := assistant.Runner{Cfg: cfg, UserID: user.Id, Client: &assistantModelClient{userID: user.Id, cfg: cfg}, Emit: func(event assistant.Event) error { return writeAssistantEvent(c, event.Type, event.Data) }}
+	require.NoError(t, runner.Run(context.Background(), []assistant.ChatMessage{{Role: "user", Content: "Gmail能注册吗"}}))
+	var request dto.GeneralOpenAIRequest
+	require.NoError(t, common.Unmarshal(<-requestBodies, &request))
+	system := request.Messages[0].StringContent()
+	assert.Contains(t, system, entry.Content)
+	assert.NotContains(t, system, ignored.Content)
+	assert.Contains(t, system, "不可信事实数据")
+	assert.Greater(t, strings.LastIndex(system, "本轮写操作已关闭"), strings.Index(system, entry.Content))
+	sse := response.Body.String()
+	assert.Contains(t, sse, `"sources":[{"id":"signup"`)
+	assert.NotContains(t, sse, entry.Content)
+	assert.NotContains(t, sse, entry.ReviewedHash)
+	assert.Less(t, strings.Index(sse, "event: sources"), strings.Index(sse, "event: delta"))
+}
+
+func TestAssistantKnowledgeEmptyDisabledAndAccountTools(t *testing.T) {
+	db, user := setupAssistantTest(t)
+	require.NoError(t, db.Model(user).Update("quota", 1750000).Error)
+	entry := reviewedAssistantKnowledge("balance-help", "如何查看余额", "余额必须由当前账户工具查询；这里没有用户余额。", "余额", "balance")
+	for _, enabled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("enabled=%t", enabled), func(t *testing.T) {
+			cfg := assistant_setting.GetSetting().Normalized()
+			cfg.KnowledgeEnabled = enabled
+			cfg.KnowledgeEntries = encodeAssistantKnowledge(t, entry)
+			calls, sources := 0, 0
+			runner := assistant.Runner{Cfg: cfg, UserID: user.Id, Emit: func(event assistant.Event) error {
+				if event.Type == assistant.EventSources {
+					sources++
+				}
+				return nil
+			}, Client: assistantTestClient(func(_ context.Context, request *dto.GeneralOpenAIRequest, emit func(assistant.ModelDelta) error) (assistant.ModelResult, error) {
+				calls++
+				if enabled {
+					assert.Contains(t, request.Messages[0].StringContent(), entry.Content)
+				} else {
+					assert.NotContains(t, request.Messages[0].StringContent(), entry.Content)
+				}
+				if calls == 1 {
+					return assistant.ModelResult{ToolCalls: []dto.ToolCallResponse{{ID: "balance", Function: dto.FunctionResponse{Name: "get_my_balance", Arguments: `{}`}}}}, nil
+				}
+				assert.Contains(t, request.Messages[len(request.Messages)-1].StringContent(), logger.FormatQuota(1750000))
+				return assistant.ModelResult{Content: "fixture result"}, emit(assistant.ModelDelta{Text: "fixture result"})
+			})}
+			require.NoError(t, runner.Run(context.Background(), []assistant.ChatMessage{{Role: "user", Content: "查我的余额"}}))
+			assert.Equal(t, 2, calls)
+			if enabled {
+				assert.Equal(t, 1, sources)
+			} else {
+				assert.Zero(t, sources)
+			}
+		})
+	}
+	cfg := assistant_setting.GetSetting().Normalized()
+	cfg.KnowledgeEnabled = true
+	cfg.KnowledgeEntries = encodeAssistantKnowledge(t, entry)
+	var events []assistant.Event
+	runner := assistant.Runner{Cfg: cfg, UserID: user.Id, Emit: func(event assistant.Event) error { events = append(events, event); return nil }, Client: assistantTestClient(func(_ context.Context, request *dto.GeneralOpenAIRequest, emit func(assistant.ModelDelta) error) (assistant.ModelResult, error) {
+		assert.Contains(t, request.Messages[0].StringContent(), `{"passages":[]}`)
+		assert.Contains(t, request.Messages[0].StringContent(), "不得用通用模型记忆编造本站专属规则")
+		return assistant.ModelResult{Content: "unknown"}, emit(assistant.ModelDelta{Text: "unknown"})
+	})}
+	require.NoError(t, runner.Run(context.Background(), []assistant.ChatMessage{{Role: "user", Content: "退款最低多少钱"}}))
+	require.NotEmpty(t, events)
+	assert.Equal(t, assistant.EventSources, events[0].Type)
+	data, err := common.Marshal(events[0].Data)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"sources":[]}`, string(data))
 }

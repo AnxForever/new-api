@@ -73,6 +73,14 @@ type Event struct {
 
 type Emitter func(Event) error
 
+type KnowledgeSource struct {
+	ID         string `json:"id"`
+	Title      string `json:"title"`
+	URL        string `json:"url,omitempty"`
+	Revision   int    `json:"revision"`
+	ReviewedAt string `json:"reviewed_at"`
+}
+
 // Runner executes one assistant turn, including tool rounds.
 type Runner struct {
 	Cfg     assistant_setting.AssistantSetting
@@ -84,6 +92,7 @@ type Runner struct {
 
 const (
 	EventMeta         = "meta"
+	EventSources      = "sources"
 	EventDelta        = "delta"
 	EventTool         = "tool"
 	EventConfirmation = "confirmation"

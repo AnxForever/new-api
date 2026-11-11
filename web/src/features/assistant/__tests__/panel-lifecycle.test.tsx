@@ -84,6 +84,17 @@ async function renderLauncher(status: Record<string, unknown>) {
 }
 
 describe('assistant panel lifecycle', () => {
+  it('keeps the launcher below application dialogs while the open chat retains its own foreground layer', async () => {
+    await renderLauncher({ assistant_enabled: true })
+    const launcher = screen.getByRole('button', { name: 'AI Assistant' })
+    expect(launcher).toHaveClass('z-40')
+    await userEvent.click(launcher)
+    const panel = await screen.findByRole('complementary', {
+      name: 'AI Assistant',
+    })
+    expect(panel).toHaveClass('z-[75]')
+  })
+
   it.each([{}, { assistant_enabled: false }, { assistant_enabled: 'true' }])(
     'hides the entry unless the feature flag is exactly true: %j',
     async (status) => {

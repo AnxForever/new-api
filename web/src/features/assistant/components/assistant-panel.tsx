@@ -44,6 +44,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import { useAssistantChat } from '../hooks/use-assistant-chat'
 import type { ChatItem } from '../types'
 import { AssistantConfirmationCard } from './assistant-confirmation-card'
+import { AssistantSources } from './assistant-sources'
 
 function AssistantChatItem(props: { item: ChatItem; writeEnabled: boolean }) {
   const { t } = useTranslation()
@@ -96,7 +97,10 @@ function AssistantChatItem(props: { item: ChatItem; writeEnabled: boolean }) {
         className='min-w-0 py-2 break-words'
       >
         {item.kind === 'assistant' ? (
-          <Response final>{item.content}</Response>
+          <>
+            <Response final>{item.content}</Response>
+            <AssistantSources sources={item.sources} />
+          </>
         ) : (
           <p className='whitespace-pre-wrap'>{item.content}</p>
         )}

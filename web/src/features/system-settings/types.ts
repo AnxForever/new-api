@@ -141,6 +141,8 @@ export type SystemTaskFilters = {
 }
 
 export type AssistantSettings = {
+  'assistant_setting.knowledge_enabled': boolean
+  'assistant_setting.knowledge_entries': string
   'assistant_setting.enabled': boolean
   'assistant_setting.model': string
   'assistant_setting.group': string

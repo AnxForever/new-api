@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/assistant_setting"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/console_setting"
 	"github.com/QuantumNous/new-api/setting/model_setting"
@@ -415,6 +416,16 @@ func UpdateOption(c *gin.Context) {
 				return
 			}
 		}
+	case "assistant_setting.knowledge_enabled":
+		if option.Value.(string) != "true" && option.Value.(string) != "false" {
+			common.ApiErrorT(c, "Assistant knowledge setting must be true or false")
+			return
+		}
+	case "assistant_setting.knowledge_entries":
+		if _, validationErr := assistant_setting.ParseKnowledgeEntries(option.Value.(string)); validationErr != nil {
+			common.ApiError(c, validationErr)
+			return
+		}
 	case "console_setting.api_info":
 		err = console_setting.ValidateConsoleSettings(option.Value.(string), "ApiInfo")
 		if err != nil {
@@ -451,7 +462,17 @@ func UpdateOption(c *gin.Context) {
 		common.ApiSuccess(c, change)
 		return
 	}
-	err = model.UpdateOption(option.Key, option.Value.(string))
+	if option.Key == "assistant_setting.knowledge_entries" || option.Key == "assistant_setting.knowledge_enabled" {
+		// A knowledge publication must not acknowledge or publish an in-memory
+		// change after a failed database write. The existing bulk path checks
+		// transaction errors before updating the configuration cache.
+		err = model.UpdateOptionsBulk(map[string]string{option.Key: option.Value.(string)})
+		if err != nil {
+			err = common.NewMessage("Failed to save assistant knowledge settings")
+		}
+	} else {
+		err = model.UpdateOption(option.Key, option.Value.(string))
+	}
 	if err != nil {
 		if errors.Is(err, system_setting.ErrPasskeyRPIDInvalid) {
 			writeSecurityOperationError(c, err)

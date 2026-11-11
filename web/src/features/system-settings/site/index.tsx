@@ -39,6 +39,8 @@ const defaultSiteSettings: SiteSettings = {
   HeaderNavModules: '',
   SidebarModulesAdmin: '',
   'assistant_setting.enabled': false,
+  'assistant_setting.knowledge_enabled': false,
+  'assistant_setting.knowledge_entries': '[]',
   'assistant_setting.model': 'glm-4.5-flash',
   'assistant_setting.group': 'default',
   'assistant_setting.channel_id': 0,

@@ -46,7 +46,7 @@ export function AssistantLauncher() {
       <Button
         ref={launcher}
         size='icon'
-        className='fixed right-6 bottom-6 z-[70] size-12 rounded-full shadow-lg print:hidden'
+        className='fixed right-6 bottom-6 z-40 size-12 rounded-full shadow-lg print:hidden'
         style={import.meta.env.DEV ? { bottom: '5rem' } : undefined}
         aria-label={t('AI Assistant')}
         aria-expanded={open}

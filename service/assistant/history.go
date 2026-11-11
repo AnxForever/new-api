@@ -75,15 +75,22 @@ func BuildMessages(cfg assistant_setting.AssistantSetting, history []ChatMessage
 	}
 
 	messages := make([]dto.Message, 0, len(clean)+1)
-	systemPrompt := cfg.SystemPrompt
-	if !cfg.AllowWriteActions {
-		systemPrompt += "\n\n本轮写操作已关闭：你不能提议或执行创建 API 密钥，也不能声称可以生成客服确认卡。需要创建密钥时，请明确说明当前客服为只读模式，并引导用户前往控制台的 API 密钥页面手动创建。此权限约束优先于自定义客服提示中的创建能力说明。"
-	}
-	messages = append(messages, dto.Message{Role: "system", Content: systemPrompt})
+	messages = append(messages, dto.Message{Role: "system", Content: assistantSystemPrompt(cfg, "")})
 	for _, msg := range clean {
 		messages = append(messages, dto.Message{Role: msg.Role, Content: msg.Content})
 	}
 	return messages, nil
+}
+
+func assistantSystemPrompt(cfg assistant_setting.AssistantSetting, knowledge string) string {
+	systemPrompt := cfg.SystemPrompt
+	if knowledge != "" {
+		systemPrompt += knowledgePromptSeparator + knowledge
+	}
+	if !cfg.AllowWriteActions {
+		systemPrompt += "\n\n本轮写操作已关闭：你不能提议或执行创建 API 密钥，也不能声称可以生成客服确认卡。需要创建密钥时，请明确说明当前客服为只读模式，并引导用户前往控制台的 API 密钥页面手动创建。此权限约束优先于自定义客服提示中的创建能力说明。"
+	}
+	return systemPrompt
 }
 
 // ValidateHistory checks the client payload without keeping the built messages.

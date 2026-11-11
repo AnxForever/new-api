@@ -19,6 +19,25 @@ For commercial licensing, please contact support@quantumnous.com
 // Static translation keys that don't get picked up by the t('...') regex.
 // These cover dynamic labels (e.g. constants, configs) that are passed into t at runtime.
 export const STATIC_I18N_KEYS = [
+  // Public assistant knowledge validation and draft lifecycle messages.
+  'Assistant knowledge setting must be true or false',
+  'Failed to save assistant knowledge settings',
+  'Assistant knowledge catalog is too large',
+  'Assistant knowledge must be a valid entry list',
+  'Assistant knowledge entry IDs must be unique',
+  'Assistant knowledge sources must use site-relative paths',
+  'Assistant knowledge must not contain credentials',
+  'Assistant knowledge changes require a new review',
+  'Knowledge title must contain 1 to 160 characters without control characters',
+  'Knowledge content must contain 1 to 2000 characters',
+  'Knowledge sources must use site-relative paths without query parameters',
+  'Each keyword must contain 1 to 40 characters without control characters',
+  'Use at most 20 keywords',
+  'Knowledge review requires HTTPS or a trusted local browser connection',
+  'No public FAQ entries are available to import',
+  'Public FAQ entries do not fit the knowledge limits',
+  'Knowledge changed while editing. Reopen the entry and try again.',
+  'Unable to prepare knowledge entry. Please try again.',
   // Assistant error codes and confirmation outcomes use safe message mappings.
   'AI Assistant is currently unavailable',
   'Assistant could not respond. Please try again.',

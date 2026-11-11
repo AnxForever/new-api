@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import type { TFunction } from 'i18next'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
 
@@ -50,6 +51,12 @@ import { useSettingsForm } from '../hooks/use-settings-form'
 import { useUpdateOption } from '../hooks/use-update-option'
 import type { AssistantSettings } from '../types'
 import { safeNumberFieldProps } from '../utils/numeric-field'
+import {
+  knowledgeErrorKey,
+  parseKnowledgeEntries,
+  validateKnowledgeReviews,
+} from './assistant-knowledge'
+import { AssistantKnowledgeEditor } from './assistant-knowledge-editor'
 
 type AssistantSettingsSectionProps = {
   defaultValues: AssistantSettings
@@ -66,6 +73,7 @@ function assistantIntegerSchema(min: number, max: number, t: TFunction) {
 export function AssistantSettingsSection(props: AssistantSettingsSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
+  const [batchSaving, setBatchSaving] = useState(false)
   const temperatureError = t('Enter a number between {{min}} and {{max}}', {
     min: 0,
     max: 2,
@@ -73,6 +81,8 @@ export function AssistantSettingsSection(props: AssistantSettingsSectionProps) {
   const schema = z.object({
     assistant_setting: z.object({
       enabled: z.boolean(),
+      knowledge_enabled: z.boolean(),
+      knowledge_entries: z.string(),
       model: z.string().trim().min(1, t('Model name is required')),
       group: z.string().trim().min(1, t('Group is required')),
       channel_id: assistantIntegerSchema(0, Number.MAX_SAFE_INTEGER, t),
@@ -99,55 +109,89 @@ export function AssistantSettingsSection(props: AssistantSettingsSectionProps) {
     ]: FormValues['assistant_setting'][K] extends number ? K : never
   }[keyof FormValues['assistant_setting']]
 
-  const { form, handleSubmit, handleReset, isDirty, isSubmitting } =
-    useSettingsForm<FormValues>({
-      resolver: zodResolver(schema),
-      defaultValues: {
-        assistant_setting: {
-          enabled: props.defaultValues['assistant_setting.enabled'],
-          model: props.defaultValues['assistant_setting.model'],
-          group: props.defaultValues['assistant_setting.group'],
-          channel_id: props.defaultValues['assistant_setting.channel_id'],
-          daily_limit: props.defaultValues['assistant_setting.daily_limit'],
-          max_tool_rounds:
-            props.defaultValues['assistant_setting.max_tool_rounds'],
-          max_history_messages:
-            props.defaultValues['assistant_setting.max_history_messages'],
-          max_input_chars:
-            props.defaultValues['assistant_setting.max_input_chars'],
-          max_output_tokens:
-            props.defaultValues['assistant_setting.max_output_tokens'],
-          max_concurrent:
-            props.defaultValues['assistant_setting.max_concurrent'],
-          allow_write_actions:
-            props.defaultValues['assistant_setting.allow_write_actions'],
-          confirm_ttl_seconds:
-            props.defaultValues['assistant_setting.confirm_ttl_seconds'],
-          temperature: props.defaultValues['assistant_setting.temperature'],
-          request_timeout_seconds:
-            props.defaultValues['assistant_setting.request_timeout_seconds'],
-          system_prompt: props.defaultValues['assistant_setting.system_prompt'],
-        },
+  const {
+    form,
+    handleSubmit,
+    handleReset,
+    isDirty,
+    isSubmitting: formSubmitting,
+  } = useSettingsForm<FormValues>({
+    resolver: zodResolver(schema),
+    defaultValues: {
+      assistant_setting: {
+        enabled: props.defaultValues['assistant_setting.enabled'],
+        knowledge_enabled:
+          props.defaultValues['assistant_setting.knowledge_enabled'],
+        knowledge_entries:
+          props.defaultValues['assistant_setting.knowledge_entries'],
+        model: props.defaultValues['assistant_setting.model'],
+        group: props.defaultValues['assistant_setting.group'],
+        channel_id: props.defaultValues['assistant_setting.channel_id'],
+        daily_limit: props.defaultValues['assistant_setting.daily_limit'],
+        max_tool_rounds:
+          props.defaultValues['assistant_setting.max_tool_rounds'],
+        max_history_messages:
+          props.defaultValues['assistant_setting.max_history_messages'],
+        max_input_chars:
+          props.defaultValues['assistant_setting.max_input_chars'],
+        max_output_tokens:
+          props.defaultValues['assistant_setting.max_output_tokens'],
+        max_concurrent: props.defaultValues['assistant_setting.max_concurrent'],
+        allow_write_actions:
+          props.defaultValues['assistant_setting.allow_write_actions'],
+        confirm_ttl_seconds:
+          props.defaultValues['assistant_setting.confirm_ttl_seconds'],
+        temperature: props.defaultValues['assistant_setting.temperature'],
+        request_timeout_seconds:
+          props.defaultValues['assistant_setting.request_timeout_seconds'],
+        system_prompt: props.defaultValues['assistant_setting.system_prompt'],
       },
-      onSubmit: async (_values, changedFields) => {
+    },
+    onSubmit: async (values, changedFields) => {
+      setBatchSaving(true)
+      try {
+        const knowledgeKey = 'assistant_setting.knowledge_entries'
+        if (
+          knowledgeKey in changedFields ||
+          changedFields['assistant_setting.knowledge_enabled'] === true ||
+          (changedFields['assistant_setting.enabled'] === true &&
+            values.assistant_setting.knowledge_enabled)
+        ) {
+          try {
+            await validateKnowledgeReviews(
+              parseKnowledgeEntries(values.assistant_setting.knowledge_entries)
+            )
+          } catch (failure) {
+            form.setError('assistant_setting.knowledge_entries', {
+              message: t(knowledgeErrorKey(failure)),
+            })
+            throw failure
+          }
+        }
         const enabledKey = 'assistant_setting.enabled'
+        const knowledgeEnabledKey = 'assistant_setting.knowledge_enabled'
         // Disable before changing other settings; enable only after they save.
         const updates = Object.entries(changedFields).filter(
-          ([key]) => key !== enabledKey
+          ([key]) => key !== enabledKey && key !== knowledgeEnabledKey
         )
-        if (enabledKey in changedFields) {
+        for (const toggleKey of [knowledgeEnabledKey, enabledKey]) {
+          if (!(toggleKey in changedFields)) continue
           const enabledUpdate: [string, unknown] = [
-            enabledKey,
-            changedFields[enabledKey],
+            toggleKey,
+            changedFields[toggleKey],
           ]
-          if (changedFields[enabledKey] === true) updates.push(enabledUpdate)
+          if (changedFields[toggleKey] === true) updates.push(enabledUpdate)
           else updates.unshift(enabledUpdate)
         }
         for (const [key, value] of updates) {
           await updateOption.mutateAsync({ key, value: String(value) })
         }
-      },
-    })
+      } finally {
+        setBatchSaving(false)
+      }
+    },
+  })
+  const isSubmitting = formSubmitting || batchSaving
 
   const numericGroups: {
     title: string
@@ -303,6 +347,52 @@ export function AssistantSettingsSection(props: AssistantSettingsSectionProps) {
                       <FormDescription>
                         {t('Use 0 to select a channel automatically.')}
                       </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </SettingsFormGrid>
+            </SettingsCard>
+            <SettingsCard
+              title={t('Assistant knowledge')}
+              description={t(
+                'Only reviewed public help is available to the assistant. Existing FAQ settings are managed separately.'
+              )}
+            >
+              <SettingsFormGrid>
+                <FormField
+                  control={form.control}
+                  name='assistant_setting.knowledge_enabled'
+                  render={({ field }) => (
+                    <SettingsSwitchItem>
+                      <SettingsSwitchContent>
+                        <FormLabel>{t('Use reviewed knowledge')}</FormLabel>
+                        <FormDescription>
+                          {t(
+                            'Keep disabled until the public entries have been reviewed and saved.'
+                          )}
+                        </FormDescription>
+                      </SettingsSwitchContent>
+                      <FormControl>
+                        <Switch
+                          checked={field.value}
+                          onCheckedChange={field.onChange}
+                          disabled={isSubmitting}
+                        />
+                      </FormControl>
+                    </SettingsSwitchItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name='assistant_setting.knowledge_entries'
+                  render={({ field }) => (
+                    <FormItem data-settings-form-span='full'>
+                      <AssistantKnowledgeEditor
+                        value={field.value}
+                        onChange={field.onChange}
+                        disabled={isSubmitting}
+                      />
                       <FormMessage />
                     </FormItem>
                   )}

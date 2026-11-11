@@ -23,6 +23,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { useAssistantChat } from '../hooks/use-assistant-chat'
+import type { AssistantSource } from '../types'
 
 type StreamEvent = Event & {
   data?: unknown
@@ -114,6 +115,163 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers()
+})
+
+const reference: AssistantSource = {
+  id: 'help-studio',
+  title: 'Instruction text that belongs only to the source disclosure',
+  url: '/studio/#help',
+  revision: 3,
+  reviewed_at: '2026-11-10T08:00:00Z',
+}
+
+describe('assistant reference lifecycle', () => {
+  it.each(['before', 'after'] as const)(
+    'associates references arriving %s the answer with that answer only',
+    async (timing) => {
+      const { result } = renderHook(() => useAssistantChat())
+      await act(async () => {
+        await result.current.sendMessage('How do I use Studio?')
+      })
+      const source = runtime.sources[0]
+      act(() => {
+        if (timing === 'before') {
+          source.emit('sources', JSON.stringify({ sources: [reference] }))
+        }
+        source.emit('delta', JSON.stringify({ text: 'Open Studio.' }))
+        if (timing === 'after') {
+          source.emit('sources', JSON.stringify({ sources: [reference] }))
+        }
+        source.emit('delta', JSON.stringify({ text: ' Use your account.' }))
+        source.emit('done', JSON.stringify({ finish_reason: 'stop' }))
+      })
+      expect(
+        result.current.items.filter((item) => item.kind === 'assistant')
+      ).toEqual([
+        expect.objectContaining({
+          content: 'Open Studio. Use your account.',
+          sources: [reference],
+        }),
+      ])
+      expect(result.current.items.some((item) => item.kind === 'error')).toBe(
+        false
+      )
+    }
+  )
+
+  it('keeps the next model request text-only and does not inherit references across turns or late events', async () => {
+    const { result } = renderHook(() => useAssistantChat())
+    await act(async () => {
+      await result.current.sendMessage('First question')
+    })
+    const previous = runtime.sources[0]
+    act(() => {
+      previous.emit('sources', JSON.stringify({ sources: [reference] }))
+      previous.emit('delta', JSON.stringify({ text: 'First answer.' }))
+      previous.emit('done', JSON.stringify({ finish_reason: 'stop' }))
+    })
+    await act(async () => {
+      await result.current.sendMessage('Second question')
+    })
+    const current = runtime.sources[1]
+    expect(JSON.parse(String(current.options.payload))).toEqual({
+      messages: [
+        { role: 'user', content: 'First question' },
+        { role: 'assistant', content: 'First answer.' },
+        { role: 'user', content: 'Second question' },
+      ],
+    })
+    act(() => {
+      previous.emit(
+        'sources',
+        JSON.stringify({ sources: [{ ...reference, title: 'late metadata' }] })
+      )
+      current.emit('delta', JSON.stringify({ text: 'Second answer.' }))
+      current.emit('done', JSON.stringify({ finish_reason: 'stop' }))
+    })
+    const answers = result.current.items.filter(
+      (item) => item.kind === 'assistant'
+    )
+    expect(answers[0]).toMatchObject({
+      content: 'First answer.',
+      sources: [reference],
+    })
+    expect(answers[1]).toMatchObject({ content: 'Second answer.', sources: [] })
+  })
+
+  it.each(['empty', 'malformed', 'unsafe'] as const)(
+    'clears %s optional provenance without stopping a normal answer',
+    async (kind) => {
+      const { result } = renderHook(() => useAssistantChat())
+      await act(async () => {
+        await result.current.sendMessage('Question')
+      })
+      const source = runtime.sources[0]
+      act(() => {
+        source.emit('sources', JSON.stringify({ sources: [reference] }))
+        source.emit('delta', JSON.stringify({ text: 'The answer' }))
+        let data = JSON.stringify({ sources: [] })
+        if (kind === 'malformed') data = '{invalid'
+        if (kind === 'unsafe') {
+          data = JSON.stringify({
+            sources: [{ ...reference, url: '//outside.example' }],
+          })
+        }
+        source.emit('sources', data)
+        source.emit('delta', JSON.stringify({ text: ' continues.' }))
+        source.emit('done', JSON.stringify({ finish_reason: 'stop' }))
+      })
+      expect(result.current.items).toContainEqual(
+        expect.objectContaining({
+          content: 'The answer continues.',
+          sources: [],
+        })
+      )
+      expect(result.current.items.some((item) => item.kind === 'error')).toBe(
+        false
+      )
+      expect(result.current.isStreaming).toBe(false)
+    }
+  )
+
+  it('replaces repeated source snapshots without duplicating references', async () => {
+    const { result } = renderHook(() => useAssistantChat())
+    await act(async () => {
+      await result.current.sendMessage('Question')
+    })
+    const source = runtime.sources[0]
+    act(() => {
+      source.emit('delta', JSON.stringify({ text: 'The answer.' }))
+      source.emit(
+        'sources',
+        JSON.stringify({ sources: [reference, reference] })
+      )
+      source.emit('sources', JSON.stringify({ sources: [reference] }))
+      source.emit('done', JSON.stringify({ finish_reason: 'stop' }))
+    })
+    expect(result.current.items).toContainEqual(
+      expect.objectContaining({ kind: 'assistant', sources: [reference] })
+    )
+  })
+
+  it('clears reference metadata when the account changes without writing it to browser storage', async () => {
+    const local = vi.spyOn(window.localStorage, 'setItem')
+    const session = vi.spyOn(window.sessionStorage, 'setItem')
+    const { result } = renderHook(() => useAssistantChat())
+    await act(async () => {
+      await result.current.sendMessage('Question')
+    })
+    const source = runtime.sources[0]
+    act(() => {
+      source.emit('sources', JSON.stringify({ sources: [reference] }))
+      source.emit('delta', JSON.stringify({ text: 'Private answer.' }))
+      signIn(2)
+      source.emit('sources', JSON.stringify({ sources: [reference] }))
+    })
+    expect(result.current.items).toEqual([])
+    expect(local).not.toHaveBeenCalled()
+    expect(session).not.toHaveBeenCalled()
+  })
 })
 
 describe('assistant chat lifecycle', () => {
