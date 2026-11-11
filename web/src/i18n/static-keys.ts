@@ -19,7 +19,20 @@ For commercial licensing, please contact support@quantumnous.com
 // Static translation keys that don't get picked up by the t('...') regex.
 // These cover dynamic labels (e.g. constants, configs) that are passed into t at runtime.
 export const STATIC_I18N_KEYS = [
+  // Fixed clarification is the only localized assistant reply template.
+  'More verified information is needed. Which page or client are you using, and where are you stuck? Account credits and permissions need support to verify them. Do not send API keys or recordings.',
+  // Voice studio guidance on availability, access and model compatibility.
+  'Using voices? Start with these three tips',
+  'Check voice availability and model compatibility before generating speech.',
+  'Choose an available voice first.',
+  'Prefer voices available on this site or your own completed clones. Clicking Use selects a voice; it does not verify synthesis access.',
+  'A preview is not synthesis authorization.',
+  'Community visibility, previews and selection do not guarantee synthesis access here. Adding a voice to a personal external account does not guarantee access on this site.',
+  'Match the model to the voice.',
+  'Choose a speech model compatible with the selected voice. Do not assume every voice works with the same model.',
+  'If synthesis reports voice not found, choose another available voice or contact support to check access.',
   // Public assistant knowledge validation and draft lifecycle messages.
+  'Load Chinese voice help drafts',
   'Assistant knowledge setting must be true or false',
   'Failed to save assistant knowledge settings',
   'Assistant knowledge catalog is too large',

@@ -8070,6 +8070,17 @@
     "Title only": "Chỉ tiêu đề",
     "Use reviewed knowledge": "Sử dụng kiến thức đã duyệt",
     "Assistant knowledge setting must be true or false": "Cài đặt kiến thức của trợ lý phải là true hoặc false",
-    "Failed to save assistant knowledge settings": "Không thể lưu cài đặt kiến thức của trợ lý"
+    "Failed to save assistant knowledge settings": "Không thể lưu cài đặt kiến thức của trợ lý",
+    "Load Chinese voice help drafts": "Tải bản nháp hướng dẫn giọng nói bằng tiếng Trung",
+    "A preview is not synthesis authorization.": "Nghe thử không đồng nghĩa với quyền tổng hợp giọng nói.",
+    "Check voice availability and model compatibility before generating speech.": "Trước khi tạo giọng nói, hãy kiểm tra giọng có sẵn và tương thích với mô hình.",
+    "Choose a speech model compatible with the selected voice. Do not assume every voice works with the same model.": "Chọn mô hình giọng nói tương thích với giọng đã chọn. Không phải mọi giọng đều dùng được cùng một mô hình.",
+    "Choose an available voice first.": "Trước tiên, chọn một giọng có sẵn.",
+    "Community visibility, previews and selection do not guarantee synthesis access here. Adding a voice to a personal external account does not guarantee access on this site.": "Giọng hiển thị trong cộng đồng, nghe thử được hoặc đã được chọn không đảm bảo quyền tổng hợp tại đây. Thêm giọng vào tài khoản cá nhân ở dịch vụ bên ngoài cũng không đảm bảo dùng được trên website này.",
+    "If synthesis reports voice not found, choose another available voice or contact support to check access.": "Nếu quá trình tổng hợp báo không tìm thấy giọng, hãy chọn giọng có sẵn khác hoặc liên hệ hỗ trợ để kiểm tra quyền sử dụng.",
+    "Match the model to the voice.": "Chọn mô hình phù hợp với giọng.",
+    "Prefer voices available on this site or your own completed clones. Clicking Use selects a voice; it does not verify synthesis access.": "Ưu tiên giọng có sẵn trên website này hoặc giọng bạn đã nhân bản xong. Nút Sử dụng chỉ chọn giọng, không kiểm tra quyền tổng hợp giọng nói.",
+    "Using voices? Start with these three tips": "Ba lưu ý trước khi sử dụng giọng nói",
+    "More verified information is needed. Which page or client are you using, and where are you stuck? Account credits and permissions need support to verify them. Do not send API keys or recordings.": "Cần thêm thông tin có thể xác minh. Bạn đang dùng trang hoặc ứng dụng khách nào, và gặp vướng mắc ở bước nào? Bộ phận hỗ trợ cần xác minh hạn mức và quyền của tài khoản. Đừng gửi khóa API hoặc bản ghi âm."
   }
 }

@@ -22,6 +22,8 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
+import { VoiceStudioGuide } from '@/features/voice-studio/guide'
+
 import * as voiceApi from '../../../api'
 import type { VoiceProvider } from '../../../lib/voice/voice-model-options'
 import type { VoiceLibraryItem } from '../../../types'
@@ -56,7 +58,13 @@ function spyOnLibrary() {
   return vi.spyOn(voiceApi, 'getUserVoiceLibrary')
 }
 
-function LibraryHarness({ provider }: { provider?: VoiceProvider }) {
+function LibraryHarness({
+  provider,
+  onSelect,
+}: {
+  provider?: VoiceProvider
+  onSelect?: (voice: VoiceLibraryItem) => void
+}) {
   const [open, setOpen] = useState(true)
   return (
     <QueryClientProvider client={client}>
@@ -69,13 +77,14 @@ function LibraryHarness({ provider }: { provider?: VoiceProvider }) {
         model='eleven-v4-turbo'
         group='default'
         provider={provider}
-        onSelect={vi.fn()}
+        onSelect={onSelect ?? vi.fn()}
       />
     </QueryClientProvider>
   )
 }
 
 beforeEach(() => {
+  window.localStorage.removeItem('newapi:voice-guide:v1')
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   vi.stubGlobal('Audio', PreviewAudio)
   getLibrary = spyOnLibrary()
@@ -88,12 +97,55 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  window.localStorage.removeItem('newapi:voice-guide:v1')
   client.clear()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 
 describe('voice library loading', () => {
+  test('community guidance explains access limits without blocking the Use action', async () => {
+    const onSelect = vi.fn()
+    render(<LibraryHarness onSelect={onSelect} />)
+    await screen.findByText('Alpha')
+    fireEvent.click(screen.getByRole('button', { name: 'Community library' }))
+    expect(
+      await screen.findByText(
+        'Community visibility, previews and selection do not guarantee synthesis access here. Adding a voice to a personal external account does not guarantee access on this site.'
+      )
+    ).toBeVisible()
+    const use = (await screen.findAllByRole('button', { name: 'Use' }))[0]
+    expect(use).toBeEnabled()
+    fireEvent.click(use)
+    expect(onSelect).toHaveBeenCalledWith(alpha)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  test('first-visit guidance distinguishes selection, access and compatible models while preserving dismissal', async () => {
+    render(<VoiceStudioGuide />)
+    expect(
+      await screen.findByRole('dialog', {
+        name: 'Using voices? Start with these three tips',
+      })
+    ).toBeVisible()
+    expect(screen.getByText('Choose an available voice first.')).toBeVisible()
+    expect(
+      screen.getByText('A preview is not synthesis authorization.')
+    ).toBeVisible()
+    expect(screen.getByText('Match the model to the voice.')).toBeVisible()
+    expect(
+      screen.getByText(
+        'If synthesis reports voice not found, choose another available voice or contact support to check access.'
+      )
+    ).toBeVisible()
+    expect(
+      screen.queryByText(/eleven-v4 \/ eleven-v3 \/ eleven-flash/)
+    ).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(window.localStorage.getItem('newapi:voice-guide:v1')).toBe('1')
+  })
+
   test('renders the voices returned for the default library', async () => {
     render(<LibraryHarness />)
 

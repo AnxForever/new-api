@@ -33,6 +33,7 @@ import { statusQueryOptions } from '@/lib/status-query'
 
 import {
   importPublicFAQs,
+  importVoiceHelpDrafts,
   knowledgeErrorKey,
   MAX_KNOWLEDGE_ENTRIES,
   parseKnowledgeEntries,
@@ -41,6 +42,7 @@ import {
   type AssistantKnowledgeEntry,
 } from './assistant-knowledge'
 import { AssistantKnowledgeEntryDialog } from './assistant-knowledge-entry-dialog'
+import voiceHelpDrafts from './assistant-voice-help-drafts.json'
 
 type AssistantKnowledgeEditorProps = {
   value: string
@@ -164,6 +166,19 @@ export function AssistantKnowledgeEditor(props: AssistantKnowledgeEditorProps) {
     setOperationError('')
   }
 
+  const handleVoiceDraftImport = () => {
+    if (busy || invalid) return
+    setOperationError('')
+    try {
+      const entries = importVoiceHelpDrafts(parsed.entries, voiceHelpDrafts)
+      if (entries.length !== parsed.entries.length) {
+        props.onChange(serializeKnowledgeEntries(entries))
+      }
+    } catch (failure) {
+      setOperationError(knowledgeErrorKey(failure))
+    }
+  }
+
   return (
     <div className='w-full max-w-full min-w-0 space-y-4'>
       <fieldset
@@ -178,6 +193,19 @@ export function AssistantKnowledgeEditor(props: AssistantKnowledgeEditorProps) {
             })}
           </p>
           <div className='flex max-w-full min-w-0 flex-wrap gap-2'>
+            <Button
+              type='button'
+              variant='outline'
+              className='h-auto min-h-8 max-w-full whitespace-normal'
+              disabled={
+                busy ||
+                Boolean(invalid) ||
+                parsed.entries.length >= MAX_KNOWLEDGE_ENTRIES
+              }
+              onClick={handleVoiceDraftImport}
+            >
+              {t('Load Chinese voice help drafts')}
+            </Button>
             <Button
               type='button'
               variant='outline'

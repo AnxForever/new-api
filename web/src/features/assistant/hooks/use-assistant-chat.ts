@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import i18next from 'i18next'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { SSE } from 'sse.js'
 
@@ -218,12 +219,16 @@ export function useAssistantChat() {
                 })
                 break
               case 'delta': {
-                const text = parsed.data.text
+                const text = parsed.data.message_key
+                  ? i18next.t(parsed.data.message_key)
+                  : parsed.data.text
                 const current = itemsRef.current.find(
                   (item) => item.id === assistantId
                 )
                 const previousText =
-                  current?.kind === 'assistant' ? current.content : ''
+                  current?.kind === 'assistant' && !parsed.data.message_key
+                    ? current.content
+                    : ''
                 if (previousText.length + text.length > 65536) {
                   fail(new AssistantRequestError('invalid_response'))
                   return

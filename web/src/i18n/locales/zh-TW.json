@@ -8070,6 +8070,17 @@
     "Title only": "僅標題",
     "Use reviewed knowledge": "使用已審核知識",
     "Assistant knowledge setting must be true or false": "客服知識開關僅能設為 true 或 false",
-    "Failed to save assistant knowledge settings": "客服知識設定儲存失敗"
+    "Failed to save assistant knowledge settings": "客服知識設定儲存失敗",
+    "Load Chinese voice help drafts": "載入中文音色說明草稿",
+    "A preview is not synthesis authorization.": "能試聽不等於有合成權限。",
+    "Check voice availability and model compatibility before generating speech.": "產生語音前，請確認音色可用，並與所選模型相容。",
+    "Choose a speech model compatible with the selected voice. Do not assume every voice works with the same model.": "請選擇與目前音色相容的語音模型。並非所有音色都能使用同一個模型。",
+    "Choose an available voice first.": "先選擇目前可用的音色。",
+    "Community visibility, previews and selection do not guarantee synthesis access here. Adding a voice to a personal external account does not guarantee access on this site.": "社群可見、能試聽或已選取，都不代表已取得本站的合成權限。將音色新增至個人站外帳號，也不能保證本站可用。",
+    "If synthesis reports voice not found, choose another available voice or contact support to check access.": "若合成提示找不到音色，請改選其他可用音色，或聯絡客服檢查使用權限。",
+    "Match the model to the voice.": "選擇與音色相容的模型。",
+    "Prefer voices available on this site or your own completed clones. Clicking Use selects a voice; it does not verify synthesis access.": "優先選擇本站可用的音色，或您已完成複製的音色。按「使用」只是選取音色，並不驗證合成權限。",
+    "Using voices? Start with these three tips": "使用音色前，先看這三項提示",
+    "More verified information is needed. Which page or client are you using, and where are you stuck? Account credits and permissions need support to verify them. Do not send API keys or recordings.": "這項還需要進一步核實。你使用的是哪個頁面或用戶端，具體卡在哪一步？帳戶額度與權限需由人工核實，請勿在對話中傳送 API 金鑰或錄音。"
   }
 }

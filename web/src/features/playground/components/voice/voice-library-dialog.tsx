@@ -531,8 +531,9 @@ export function VoiceLibraryDialog({
 
       {source === 'shared' ? (
         <p className='rounded-lg bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800 dark:bg-amber-300/10 dark:text-amber-200'>
-          社区音色属于别人的账号，需要先在 ElevenLabs 官方「添加到我的音色」才能用；
-          直接「使用」会报 The selected voice was not found。
+          {t(
+            'Community visibility, previews and selection do not guarantee synthesis access here. Adding a voice to a personal external account does not guarantee access on this site.'
+          )}
         </p>
       ) : null}
 

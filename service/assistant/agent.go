@@ -11,8 +11,9 @@ import (
 )
 
 const (
-	maxToolCallsPerRound = 4
-	maxToolResultBytes   = 8 * 1024
+	maxToolCallsPerRound         = 4
+	maxToolResultBytes           = 8 * 1024
+	EvidenceClarificationMessage = "More verified information is needed. Which page or client are you using, and where are you stuck? Account credits and permissions need support to verify them. Do not send API keys or recordings."
 )
 
 // Run executes one assistant turn: model call, tool rounds, then the final
@@ -22,8 +23,10 @@ func (r *Runner) Run(ctx context.Context, history []ChatMessage) error {
 	if err != nil {
 		return err
 	}
+	hasEvidence := false
 	if r.Cfg.KnowledgeEnabled {
 		selection := SelectKnowledge(r.Cfg.KnowledgeEntries, messages)
+		hasEvidence = len(selection.Sources) > 0
 		messages[0].Content = assistantSystemPrompt(r.Cfg, knowledgeSystemContext(selection))
 		if err := r.Emit(Event{Type: EventSources, Data: struct {
 			Sources []KnowledgeSource `json:"sources"`
@@ -44,8 +47,13 @@ func (r *Runner) Run(ctx context.Context, history []ChatMessage) error {
 			// open another tool round (including when max_tool_rounds is zero).
 			request.ToolChoice = "none"
 		}
+		var buffered strings.Builder
 		result, err := r.Client.Complete(ctx, request, func(delta ModelDelta) error {
 			if delta.Text == "" {
+				return nil
+			}
+			if r.Cfg.KnowledgeEnabled {
+				buffered.WriteString(delta.Text)
 				return nil
 			}
 			return r.Emit(Event{Type: EventDelta, Data: map[string]string{"text": Sanitize(delta.Text)}})
@@ -55,7 +63,24 @@ func (r *Runner) Run(ctx context.Context, history []ChatMessage) error {
 		}
 
 		if len(result.ToolCalls) == 0 {
-			if strings.TrimSpace(result.Content) == "" {
+			if r.Cfg.KnowledgeEnabled && !hasEvidence {
+				if err := r.Emit(Event{Type: EventDelta, Data: map[string]string{
+					"text": EvidenceClarificationMessage, "message_key": EvidenceClarificationMessage,
+				}}); err != nil {
+					return err
+				}
+				return r.Emit(Event{Type: EventDone, Data: map[string]any{"finish_reason": "stop"}})
+			}
+			text := result.Content
+			if buffered.Len() > 0 {
+				text = buffered.String()
+			}
+			if r.Cfg.KnowledgeEnabled && strings.TrimSpace(text) != "" {
+				if err := r.Emit(Event{Type: EventDelta, Data: map[string]string{"text": Sanitize(text)}}); err != nil {
+					return err
+				}
+			}
+			if strings.TrimSpace(text) == "" {
 				_ = r.Emit(Event{Type: EventDelta, Data: map[string]string{
 					"text": "No usable reply was received. Please rephrase your question.",
 				}})
@@ -70,7 +95,7 @@ func (r *Runner) Run(ctx context.Context, history []ChatMessage) error {
 			result.ToolCalls = result.ToolCalls[:maxToolCallsPerRound]
 		}
 		assistantMessage := dto.Message{Role: "assistant"}
-		if result.Content != "" {
+		if result.Content != "" && (!r.Cfg.KnowledgeEnabled || hasEvidence) {
 			assistantMessage.Content = Sanitize(result.Content)
 		}
 		assistantMessage.SetToolCalls(result.ToolCalls)
@@ -113,13 +138,25 @@ func (r *Runner) Run(ctx context.Context, history []ChatMessage) error {
 			}
 
 			payload, marshalErr := common.Marshal(outcome.ModelContent)
+			usablePayload := marshalErr == nil && len(payload) <= maxToolResultBytes
 			if marshalErr != nil {
 				payload = []byte(`{"ok":false,"error":"tool_failed"}`)
 			}
 			if len(payload) > maxToolResultBytes {
 				payload = []byte(`{"ok":false,"error":"tool_result_too_large"}`)
 			}
-			messages = append(messages, toolResultMessage(call.ID, json.RawMessage(payload)))
+			toolMessage := toolResultMessage(call.ID, json.RawMessage(payload))
+			messages = append(messages, toolMessage)
+			if r.Cfg.KnowledgeEnabled && !spec.Write && usablePayload {
+				var evidence struct {
+					OK bool `json:"ok"`
+				}
+				if common.Unmarshal([]byte(toolMessage.StringContent()), &evidence) == nil && evidence.OK {
+					// This result is part of the next model request. A write proposal
+					// or a failed/replaced read result cannot unlock free text.
+					hasEvidence = true
+				}
+			}
 			if err := r.Emit(Event{Type: EventTool, Data: map[string]any{"name": spec.Name, "status": "completed"}}); err != nil {
 				return err
 			}

@@ -47,6 +47,9 @@ const errorResponseSchema = z.object({
   limit: z.number().int().nonnegative().optional(),
 })
 
+const assistantClarificationKey =
+  'More verified information is needed. Which page or client are you using, and where are you stuck? Account credits and permissions need support to verify them. Do not send API keys or recordings.'
+
 export class AssistantRequestError extends Error {
   readonly code: string
   readonly messageKey: string
@@ -99,7 +102,17 @@ const assistantEventSchema = z.discriminatedUnion('type', [
   }),
   z.object({
     type: z.literal('delta'),
-    data: z.object({ text: z.string().max(65536) }),
+    data: z.object({
+      text: z.string().max(65536),
+      message_key: z
+        .unknown()
+        .optional()
+        .transform((value) =>
+          value === assistantClarificationKey
+            ? assistantClarificationKey
+            : undefined
+        ),
+    }),
   }),
   z.object({
     type: z.literal('tool'),

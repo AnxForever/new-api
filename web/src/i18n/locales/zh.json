@@ -8075,6 +8075,17 @@
     "Title only": "仅标题",
     "Use reviewed knowledge": "使用已审核知识",
     "Assistant knowledge setting must be true or false": "客服知识开关只能设为 true 或 false",
-    "Failed to save assistant knowledge settings": "客服知识配置保存失败"
+    "Failed to save assistant knowledge settings": "客服知识配置保存失败",
+    "Load Chinese voice help drafts": "加载中文音色帮助草稿",
+    "A preview is not synthesis authorization.": "能试听不等于有合成权限。",
+    "Check voice availability and model compatibility before generating speech.": "生成语音前，请确认音色可用，并与所选模型兼容。",
+    "Choose a speech model compatible with the selected voice. Do not assume every voice works with the same model.": "请选择与当前音色兼容的语音模型。并非所有音色都能使用同一个模型。",
+    "Choose an available voice first.": "先选择当前可用的音色。",
+    "Community visibility, previews and selection do not guarantee synthesis access here. Adding a voice to a personal external account does not guarantee access on this site.": "社区可见、能试听或已选中，都不代表已取得本站的合成权限。将音色添加到个人站外账号，也不能保证本站可用。",
+    "If synthesis reports voice not found, choose another available voice or contact support to check access.": "若合成提示找不到音色，请改选其他可用音色，或联系客服检查使用权限。",
+    "Match the model to the voice.": "选择与音色兼容的模型。",
+    "Prefer voices available on this site or your own completed clones. Clicking Use selects a voice; it does not verify synthesis access.": "优先选择本站可用的音色，或您已完成克隆的音色。点击“使用”只是选中音色，并不验证合成权限。",
+    "Using voices? Start with these three tips": "使用音色前，先看这三条提示",
+    "More verified information is needed. Which page or client are you using, and where are you stuck? Account credits and permissions need support to verify them. Do not send API keys or recordings.": "这项还需要进一步核实。你用的是哪个页面或客户端，具体卡在哪一步？账号额度和权限需由人工核实，请不要在聊天中发送 API 密钥或录音。"
   }
 }

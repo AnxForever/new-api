@@ -23,12 +23,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   editKnowledgeEntry,
   importPublicFAQs,
+  importVoiceHelpDrafts,
   knowledgeReviewHash,
   parseKnowledgeEntries,
   validateKnowledgeReviews,
   validKnowledgeSourceURL,
   type AssistantKnowledgeEntry,
 } from '../assistant-knowledge'
+import voiceHelpDrafts from '../assistant-voice-help-drafts.json'
 
 const reviewed: AssistantKnowledgeEntry = {
   id: 'help-studio',
@@ -224,6 +226,62 @@ describe('knowledge validation and review contract', () => {
       importPublicFAQs(imported, [
         { question: 'x'.repeat(161), answer: 'Answer.' },
       ])
+    ).toThrow()
+  })
+
+  it('preserves edited voice entries and stable IDs while skipping identical imported content', () => {
+    const existing: AssistantKnowledgeEntry[] = [
+      {
+        ...voiceHelpDrafts[0],
+        id: 'edited-voice-help',
+        revision: 7,
+        content: 'My edited public voice instructions.',
+      },
+      { ...voiceHelpDrafts[1], id: 'existing-voice-help', revision: 2 },
+    ]
+    const imported = importVoiceHelpDrafts(existing, voiceHelpDrafts)
+    expect(imported).toHaveLength(voiceHelpDrafts.length + 1)
+    expect(imported.slice(0, 2)).toEqual(existing)
+    expect(importVoiceHelpDrafts(imported, voiceHelpDrafts)).toEqual(imported)
+  })
+
+  it('rejects over-budget voice imports without changing the existing catalog', () => {
+    const existing = Array.from(
+      { length: 51 - voiceHelpDrafts.length },
+      (_, index) => ({
+        ...draft,
+        id: `existing-${index}`,
+        title: `Existing voice guide ${index}`,
+      })
+    )
+    const snapshot = JSON.stringify(existing)
+    expect(() => importVoiceHelpDrafts(existing, voiceHelpDrafts)).toThrow()
+    expect(JSON.stringify(existing)).toBe(snapshot)
+    const tooLarge = Array.from({ length: 34 }, (_, index) => ({
+      title: `Voice guide ${index}`,
+      content: '🎨'.repeat(2000),
+    }))
+    expect(() => importVoiceHelpDrafts([], tooLarge)).toThrow('too large')
+  })
+
+  it('refuses credentials and approval metadata in voice draft imports', () => {
+    expect(() =>
+      importVoiceHelpDrafts(
+        [],
+        [{ title: 'Public voice guide', content: `Bearer ${'x'.repeat(20)}` }]
+      )
+    ).toThrow('credentials')
+    expect(() =>
+      importVoiceHelpDrafts(
+        [],
+        [
+          {
+            ...voiceHelpDrafts[0],
+            reviewed_at: reviewed.reviewed_at,
+            reviewed_hash: reviewed.reviewed_hash,
+          },
+        ]
+      )
     ).toThrow()
   })
 })

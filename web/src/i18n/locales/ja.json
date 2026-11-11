@@ -8070,6 +8070,17 @@
     "Title only": "タイトルのみ",
     "Use reviewed knowledge": "確認済みナレッジを使用",
     "Assistant knowledge setting must be true or false": "アシスタントのナレッジ設定は true または false にしてください",
-    "Failed to save assistant knowledge settings": "アシスタントのナレッジ設定を保存できませんでした"
+    "Failed to save assistant knowledge settings": "アシスタントのナレッジ設定を保存できませんでした",
+    "Load Chinese voice help drafts": "中国語の音声ヘルプの下書きを読み込む",
+    "A preview is not synthesis authorization.": "試聴できても音声合成の利用権限があるとは限りません。",
+    "Check voice availability and model compatibility before generating speech.": "音声を生成する前に、音声が利用可能でモデルに対応しているか確認してください。",
+    "Choose a speech model compatible with the selected voice. Do not assume every voice works with the same model.": "選択した音声に対応する音声モデルを選んでください。すべての音声が同じモデルで使えるとは限りません。",
+    "Choose an available voice first.": "まず利用可能な音声を選んでください。",
+    "Community visibility, previews and selection do not guarantee synthesis access here. Adding a voice to a personal external account does not guarantee access on this site.": "コミュニティでの表示、試聴、選択は、このサイトでの音声合成の利用権限を保証しません。外部サービスの個人アカウントに音声を追加しても、このサイトで利用できるとは限りません。",
+    "If synthesis reports voice not found, choose another available voice or contact support to check access.": "音声合成で音声が見つからない場合は、別の利用可能な音声を選ぶか、サポートに利用権限の確認を依頼してください。",
+    "Match the model to the voice.": "音声に対応したモデルを選んでください。",
+    "Prefer voices available on this site or your own completed clones. Clicking Use selects a voice; it does not verify synthesis access.": "このサイトで利用可能な音声や、作成済みの自分のクローン音声を優先してください。「使用」は音声を選択するだけで、音声合成の利用権限は確認しません。",
+    "Using voices? Start with these three tips": "音声を使う前に確認したい3つのポイント",
+    "More verified information is needed. Which page or client are you using, and where are you stuck? Account credits and permissions need support to verify them. Do not send API keys or recordings.": "確認できる情報がまだ不足しています。どのページやクライアントを使い、どの手順で困っていますか？アカウントの利用枠や権限はサポートによる確認が必要です。API キーや録音は送信しないでください。"
   }
 }

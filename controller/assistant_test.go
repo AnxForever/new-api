@@ -1442,6 +1442,159 @@ func TestAssistantKnowledgeRetrievalAliasesAndFollowups(t *testing.T) {
 	}
 }
 
+func TestAssistantKnowledgeConditionalFollowupsKeepUserTopic(t *testing.T) {
+	entry := reviewedAssistantKnowledge("custom-voice", "自定义音色帮助", "此合成指南说明自定义音色操作流程。", "自定义音色")
+	raw := encodeAssistantKnowledge(t, entry)
+	for _, test := range []struct {
+		name      string
+		questions []string
+		want      bool
+	}{
+		{name: "conditional", questions: []string{"如果支持，具体怎么操作或配置？", "如果可以，具体怎么操作或配置？"}, want: true},
+		{name: "procedural", questions: []string{"那要怎么操作？", "怎么操作或配置？"}, want: true},
+		{name: "new_topic", questions: []string{"如果退款多久到账？", "如果可以退款，多久到账？"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			for _, question := range test.questions {
+				selection := assistant.SelectKnowledge(raw, []dto.Message{
+					{Role: "user", Content: "中转站支持自定义音色吗"},
+					{Role: "assistant", Content: "这条回复并不是检索主题的权威来源。"},
+					{Role: "user", Content: question},
+				})
+				if test.want {
+					require.Len(t, selection.Sources, 1, question)
+					assert.Equal(t, "custom-voice", selection.Sources[0].ID)
+				} else {
+					assert.Empty(t, selection.Sources, question)
+				}
+			}
+		})
+	}
+}
+
+func TestAssistantKnowledgeMinimumEvidenceBeforeText(t *testing.T) {
+	const clarification = "More verified information is needed. Which page or client are you using, and where are you stuck? Account credits and permissions need support to verify them. Do not send API keys or recordings."
+	const unverified = "未核实的错误步骤：创建 API Key 就会获得角色字符。"
+	const preamble = "未核实的前言：操作已经完成。"
+	for _, test := range []struct {
+		name              string
+		knowledge         bool
+		source            bool
+		tool, args        string
+		wantAnswer        string
+		wantClarification bool
+		confirmation      bool
+	}{
+		{name: "unsupported_answer", knowledge: true, wantClarification: true},
+		{name: "reviewed_source", knowledge: true, source: true, wantAnswer: "合成帮助已支持的答复。"},
+		{name: "successful_read", knowledge: true, tool: "get_my_balance", args: `{}`, wantAnswer: "实际余额已查到。"},
+		{name: "read_error", knowledge: true, tool: "get_my_balance", args: `{"user_id":999}`, wantClarification: true},
+		{name: "read_not_found", knowledge: true, tool: "get_model_price", args: `{"model":"missing-model"}`, wantClarification: true},
+		{name: "read_result_replaced", knowledge: true, tool: "generate_api_call_example", args: `{"model":"fixture","language":"curl"}`, wantClarification: true},
+		{name: "knowledge_disabled_compatibility", wantAnswer: unverified},
+		{name: "explicit_create_confirmation", knowledge: true, tool: "propose_create_api_key", args: `{"name":"evidence-pending"}`, confirmation: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			db, user := setupAssistantTest(t)
+			require.NoError(t, db.AutoMigrate(&model.Ability{}, &model.Model{}, &model.Vendor{}))
+			model.InvalidatePricingCache()
+			t.Cleanup(model.InvalidatePricingCache)
+			require.NoError(t, db.Model(user).Update("quota", 1750000).Error)
+			cfg := assistant_setting.GetSetting().Normalized()
+			cfg.KnowledgeEnabled = test.knowledge
+			cfg.KnowledgeEntries = "[]"
+			if test.source {
+				cfg.KnowledgeEntries = encodeAssistantKnowledge(t, reviewedAssistantKnowledge("characters", "角色帮助", "需要人工支持核验角色字符。", "角色"))
+			}
+			var events []assistant.Event
+			calls := 0
+			client := assistantTestClient(func(_ context.Context, request *dto.GeneralOpenAIRequest, emit func(assistant.ModelDelta) error) (assistant.ModelResult, error) {
+				calls++
+				if calls == 1 && test.tool != "" {
+					require.NoError(t, emit(assistant.ModelDelta{Text: preamble}))
+					return assistant.ModelResult{Content: preamble, ToolCalls: []dto.ToolCallResponse{{ID: "evidence-call", Function: dto.FunctionResponse{Name: test.tool, Arguments: test.args}}}}, nil
+				}
+				if test.tool != "" {
+					toolMessage := request.Messages[len(request.Messages)-1].StringContent()
+					if test.name == "successful_read" {
+						assert.Contains(t, toolMessage, logger.FormatQuota(1750000))
+					}
+					if test.name == "read_not_found" {
+						assert.Contains(t, toolMessage, "model_not_found")
+					}
+					if test.name == "read_result_replaced" {
+						assert.Contains(t, toolMessage, "tool_result_too_large")
+					}
+				}
+				text := test.wantAnswer
+				if text == "" {
+					text = unverified
+				}
+				require.NoError(t, emit(assistant.ModelDelta{Text: text}))
+				if test.knowledge {
+					for _, event := range events {
+						assert.NotEqual(t, assistant.EventDelta, event.Type, "model text must remain buffered until the model round finishes")
+					}
+				}
+				return assistant.ModelResult{Content: text}, nil
+			})
+			baseURL := "https://example.invalid"
+			if test.name == "read_result_replaced" {
+				baseURL += "/" + strings.Repeat("a/", 4500)
+			}
+			runner := assistant.Runner{Cfg: cfg, UserID: user.Id, BaseURL: baseURL, Client: client, Emit: func(event assistant.Event) error { events = append(events, event); return nil }}
+			question := "新注册没有角色字符，怎么办？"
+			if test.confirmation {
+				question = "请帮我创建一个名为 evidence-pending 的 API Key，我会点击确认。"
+			}
+			require.NoError(t, runner.Run(context.Background(), []assistant.ChatMessage{{Role: "user", Content: question}}))
+			var text strings.Builder
+			var messageKey, finish string
+			confirmations := 0
+			for _, event := range events {
+				data, err := common.Marshal(event.Data)
+				require.NoError(t, err)
+				if event.Type == assistant.EventDelta {
+					var delta struct {
+						Text       string `json:"text"`
+						MessageKey string `json:"message_key"`
+					}
+					require.NoError(t, common.Unmarshal(data, &delta))
+					text.WriteString(delta.Text)
+					messageKey = delta.MessageKey
+				}
+				if event.Type == assistant.EventDone {
+					var done struct {
+						Finish string `json:"finish_reason"`
+					}
+					require.NoError(t, common.Unmarshal(data, &done))
+					finish = done.Finish
+				}
+				if event.Type == assistant.EventConfirmation {
+					confirmations++
+				}
+			}
+			if test.wantClarification {
+				assert.Equal(t, clarification, text.String())
+				assert.Equal(t, clarification, messageKey)
+				assert.NotContains(t, text.String(), unverified)
+			} else if test.confirmation {
+				assert.Empty(t, text.String())
+				assert.Equal(t, 1, confirmations)
+				assert.Equal(t, "confirmation", finish)
+			} else {
+				assert.Equal(t, test.wantAnswer, text.String())
+			}
+			if test.knowledge {
+				assert.NotContains(t, text.String(), preamble)
+			}
+			if !test.confirmation {
+				assert.Equal(t, "stop", finish)
+			}
+		})
+	}
+}
+
 func TestAssistantKnowledgeContextBoundAndSourceProjection(t *testing.T) {
 	var entries []assistant_setting.KnowledgeEntry
 	for i := range 4 {

@@ -8070,6 +8070,17 @@
     "Title only": "Titre uniquement",
     "Use reviewed knowledge": "Utiliser les connaissances validées",
     "Assistant knowledge setting must be true or false": "Le réglage des connaissances de l’assistant doit être true ou false",
-    "Failed to save assistant knowledge settings": "Échec de l’enregistrement des paramètres de connaissances de l’assistant"
+    "Failed to save assistant knowledge settings": "Échec de l’enregistrement des paramètres de connaissances de l’assistant",
+    "Load Chinese voice help drafts": "Charger les brouillons d’aide vocale en chinois",
+    "A preview is not synthesis authorization.": "Un aperçu ne vaut pas autorisation de synthèse.",
+    "Check voice availability and model compatibility before generating speech.": "Avant de générer la parole, vérifiez la disponibilité de la voix et sa compatibilité avec le modèle.",
+    "Choose a speech model compatible with the selected voice. Do not assume every voice works with the same model.": "Choisissez un modèle vocal compatible avec la voix sélectionnée. Un même modèle ne convient pas nécessairement à toutes les voix.",
+    "Choose an available voice first.": "Choisissez d’abord une voix disponible.",
+    "Community visibility, previews and selection do not guarantee synthesis access here. Adding a voice to a personal external account does not guarantee access on this site.": "Une voix visible dans la communauté, écoutée en aperçu ou sélectionnée n’est pas forcément accessible pour la synthèse ici. L’ajouter à un compte personnel externe ne garantit pas son accès sur ce site.",
+    "If synthesis reports voice not found, choose another available voice or contact support to check access.": "Si la synthèse indique que la voix est introuvable, choisissez une autre voix disponible ou contactez l’assistance pour vérifier l’accès.",
+    "Match the model to the voice.": "Choisissez un modèle adapté à la voix.",
+    "Prefer voices available on this site or your own completed clones. Clicking Use selects a voice; it does not verify synthesis access.": "Privilégiez les voix disponibles sur ce site ou vos propres clones terminés. Le bouton Utiliser sélectionne une voix sans vérifier les droits de synthèse.",
+    "Using voices? Start with these three tips": "Trois conseils pour utiliser les voix",
+    "More verified information is needed. Which page or client are you using, and where are you stuck? Account credits and permissions need support to verify them. Do not send API keys or recordings.": "Il me manque des informations vérifiables. Quelle page ou quel client utilisez-vous, et à quelle étape êtes-vous bloqué ? Le support doit vérifier les crédits et les droits du compte. N’envoyez ni clés API ni enregistrements audio."
   }
 }

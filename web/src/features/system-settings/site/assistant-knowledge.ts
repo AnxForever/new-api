@@ -280,6 +280,30 @@ export function importPublicFAQs(
   return parseKnowledgeEntries(JSON.stringify(entries))
 }
 
+export function importVoiceHelpDrafts(
+  existing: AssistantKnowledgeEntry[],
+  raw: unknown
+): AssistantKnowledgeEntry[] {
+  const drafts = z.array(knowledgeContentSchema.strict()).min(1).safeParse(raw)
+  if (!drafts.success) {
+    throw new Error('Assistant knowledge must be a valid entry list')
+  }
+  const entries = [...existing]
+  for (const draft of drafts.data) {
+    if (
+      entries.some(
+        (entry) =>
+          entry.title === draft.title && entry.content === draft.content
+      )
+    ) {
+      continue
+    }
+    entries.push({ ...draft, id: `kb_${nanoid()}`, revision: 1 })
+  }
+  serializeKnowledgeEntries(entries)
+  return entries
+}
+
 export function knowledgeErrorKey(error: unknown): string {
   const safeMessages = new Set([
     'Assistant knowledge catalog is too large',

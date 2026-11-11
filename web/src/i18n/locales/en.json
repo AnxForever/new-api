@@ -8075,6 +8075,17 @@
     "Title only": "Title only",
     "Use reviewed knowledge": "Use reviewed knowledge",
     "Assistant knowledge setting must be true or false": "Assistant knowledge setting must be true or false",
-    "Failed to save assistant knowledge settings": "Failed to save assistant knowledge settings"
+    "Failed to save assistant knowledge settings": "Failed to save assistant knowledge settings",
+    "Load Chinese voice help drafts": "Load Chinese voice help drafts",
+    "A preview is not synthesis authorization.": "A preview is not synthesis authorization.",
+    "Check voice availability and model compatibility before generating speech.": "Check voice availability and model compatibility before generating speech.",
+    "Choose a speech model compatible with the selected voice. Do not assume every voice works with the same model.": "Choose a speech model compatible with the selected voice. Do not assume every voice works with the same model.",
+    "Choose an available voice first.": "Choose an available voice first.",
+    "Community visibility, previews and selection do not guarantee synthesis access here. Adding a voice to a personal external account does not guarantee access on this site.": "Community visibility, previews and selection do not guarantee synthesis access here. Adding a voice to a personal external account does not guarantee access on this site.",
+    "If synthesis reports voice not found, choose another available voice or contact support to check access.": "If synthesis reports voice not found, choose another available voice or contact support to check access.",
+    "Match the model to the voice.": "Match the model to the voice.",
+    "Prefer voices available on this site or your own completed clones. Clicking Use selects a voice; it does not verify synthesis access.": "Prefer voices available on this site or your own completed clones. Clicking Use selects a voice; it does not verify synthesis access.",
+    "Using voices? Start with these three tips": "Using voices? Start with these three tips",
+    "More verified information is needed. Which page or client are you using, and where are you stuck? Account credits and permissions need support to verify them. Do not send API keys or recordings.": "More verified information is needed. Which page or client are you using, and where are you stuck? Account credits and permissions need support to verify them. Do not send API keys or recordings."
   }
 }

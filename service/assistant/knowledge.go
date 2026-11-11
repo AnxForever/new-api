@@ -223,7 +223,7 @@ func knowledgeTerms(text string) map[string]bool {
 func knowledgeFollowup(question string) bool {
 	query := normalizeKnowledgeText(question)
 	followup := false
-	for _, prefix := range []string{"那", "那么", "这个", "那个", "它", "这样", "what about", "then", "and ", "does it", "does that", "do i", "can i"} {
+	for _, prefix := range []string{"那", "那么", "这个", "那个", "它", "这样", "如果支持", "如果可以", "怎么操作", "怎么配置", "what about", "then", "and ", "does it", "does that", "do i", "can i"} {
 		if strings.HasPrefix(query, prefix) {
 			followup = true
 			break
@@ -237,7 +237,7 @@ func knowledgeFollowup(question string) bool {
 		query = strings.ReplaceAll(query, " "+word+" ", " ")
 		query = strings.TrimSpace(query)
 	}
-	for _, word := range []string{"那么", "这个", "那个", "这样", "我的", "还需要", "需要", "配置", "设置", "修改", "操作", "可以", "以后", "还是", "为什么", "为何", "具体", "怎么", "如何", "那", "它", "我", "还", "要", "改", "用", "弄", "吗", "呢", "了"} {
+	for _, word := range []string{"如果支持", "如果可以", "的话", "或者", "那么", "这个", "那个", "这样", "我的", "还需要", "需要", "配置", "设置", "修改", "操作", "可以", "以后", "还是", "为什么", "为何", "具体", "怎么", "如何", "或", "和", "与", "那", "它", "我", "还", "要", "改", "用", "弄", "吗", "呢", "了"} {
 		query = strings.ReplaceAll(query, word, "")
 	}
 	return strings.TrimSpace(query) == ""

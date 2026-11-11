@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { act, renderHook } from '@testing-library/react'
+import i18next from 'i18next'
 import type { SSEOptions } from 'sse.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -124,6 +125,132 @@ const reference: AssistantSource = {
   revision: 3,
   reviewed_at: '2026-11-10T08:00:00Z',
 }
+
+describe('verified clarification replies', () => {
+  const clarificationKey =
+    'More verified information is needed. Which page or client are you using, and where are you stuck? Account credits and permissions need support to verify them. Do not send API keys or recordings.'
+  const translatedClarification =
+    '还需要核实信息。你在使用哪个页面或客户端，具体卡在哪一步？账户额度和权限需要人工核查。请勿发送 API Key 或录音。'
+  let previousLanguage: string
+  let previousChineseBundle: Record<string, unknown> | null
+
+  beforeEach(() => {
+    previousLanguage = i18next.language
+    previousChineseBundle = i18next.hasResourceBundle('zh', 'translation')
+      ? structuredClone(i18next.getResourceBundle('zh', 'translation'))
+      : null
+    i18next.addResourceBundle(
+      'zh',
+      'translation',
+      {
+        [clarificationKey]: translatedClarification,
+        'Unexpected message key': '这条任意翻译不应被使用',
+      },
+      true,
+      true
+    )
+  })
+
+  afterEach(async () => {
+    i18next.removeResourceBundle('zh', 'translation')
+    if (previousChineseBundle) {
+      i18next.addResourceBundle('zh', 'translation', previousChineseBundle)
+    }
+    await i18next.changeLanguage(previousLanguage)
+  })
+
+  it('translates the approved clarification in the language current at arrival and sends that actual question in later history', async () => {
+    const { result } = renderHook(() => useAssistantChat())
+    await act(async () => {
+      await result.current.sendMessage('Can you fix my voice access?')
+    })
+    await i18next.changeLanguage('zh')
+    act(() => {
+      runtime.sources[0].emit(
+        'delta',
+        JSON.stringify({
+          text: 'Unverified draft: paid access already active.',
+        })
+      )
+      runtime.sources[0].emit(
+        'delta',
+        JSON.stringify({
+          text: 'Unverified: your permission has been restored.',
+          message_key: clarificationKey,
+        })
+      )
+      runtime.sources[0].emit('done', JSON.stringify({ finish_reason: 'stop' }))
+    })
+    expect(result.current.items).toContainEqual(
+      expect.objectContaining({
+        kind: 'assistant',
+        content: translatedClarification,
+      })
+    )
+    expect(result.current.items.some((item) => item.kind === 'error')).toBe(
+      false
+    )
+    await act(async () => {
+      await result.current.sendMessage('我在音色工坊卡住了')
+    })
+    const payload = JSON.parse(String(runtime.sources[1].options.payload))
+    expect(payload.messages.at(-2)).toEqual({
+      role: 'assistant',
+      content: translatedClarification,
+    })
+    expect(String(runtime.sources[1].options.payload)).not.toContain(
+      'your permission has been restored'
+    )
+    expect(String(runtime.sources[1].options.payload)).not.toContain(
+      'paid access already active'
+    )
+  })
+
+  it('keeps ordinary model text unchanged when no trusted message key is supplied', async () => {
+    await i18next.changeLanguage('zh')
+    const { result } = renderHook(() => useAssistantChat())
+    await act(async () => {
+      await result.current.sendMessage('Question')
+    })
+    act(() => {
+      runtime.sources[0].emit(
+        'delta',
+        JSON.stringify({ text: clarificationKey })
+      )
+      runtime.sources[0].emit('done', JSON.stringify({ finish_reason: 'stop' }))
+    })
+    expect(result.current.items).toContainEqual(
+      expect.objectContaining({ kind: 'assistant', content: clarificationKey })
+    )
+  })
+
+  it('ignores an unknown message key and keeps the normal text reply', async () => {
+    await i18next.changeLanguage('zh')
+    const { result } = renderHook(() => useAssistantChat())
+    await act(async () => {
+      await result.current.sendMessage('Question')
+    })
+    act(() => {
+      runtime.sources[0].emit(
+        'delta',
+        JSON.stringify({
+          text: 'A normal answer with unknown metadata.',
+          message_key: 'Unexpected message key',
+        })
+      )
+      runtime.sources[0].emit('done', JSON.stringify({ finish_reason: 'stop' }))
+    })
+    expect(result.current.items).toContainEqual(
+      expect.objectContaining({
+        kind: 'assistant',
+        content: 'A normal answer with unknown metadata.',
+      })
+    )
+    expect(result.current.items.some((item) => item.kind === 'error')).toBe(
+      false
+    )
+  })
+})
 
 describe('assistant reference lifecycle', () => {
   it.each(['before', 'after'] as const)(

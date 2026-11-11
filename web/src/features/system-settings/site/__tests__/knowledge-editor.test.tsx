@@ -32,6 +32,7 @@ import {
   type AssistantKnowledgeEntry,
 } from '../assistant-knowledge'
 import { AssistantKnowledgeEditor } from '../assistant-knowledge-editor'
+import voiceHelpDrafts from '../assistant-voice-help-drafts.json'
 
 const approvalLabel =
   'I checked that this content is public and may be used by the assistant'
@@ -122,6 +123,9 @@ describe('knowledge authoring', () => {
     ).toBeDisabled()
     expect(
       screen.getByRole('button', { name: 'Import public FAQ as drafts' })
+    ).toBeDisabled()
+    expect(
+      screen.getByRole('button', { name: 'Load Chinese voice help drafts' })
     ).toBeDisabled()
     expect(changed).not.toHaveBeenCalled()
   })
@@ -274,6 +278,33 @@ describe('knowledge authoring', () => {
     )[0] as AssistantKnowledgeEntry
     expect(entry.source_url).toBeUndefined()
     expect(entry.reviewed_hash).toBeUndefined()
+  })
+
+  it('loads Chinese voice help into the local draft without API requests or automatic review', async () => {
+    const get = vi.spyOn(api, 'get')
+    const put = vi.spyOn(api, 'put')
+    const { changed, user } = renderEditor()
+    await user.click(
+      screen.getByRole('button', { name: 'Load Chinese voice help drafts' })
+    )
+
+    await screen.findByText(voiceHelpDrafts[0].title)
+    const entries = JSON.parse(
+      changed.mock.lastCall?.[0] ?? ''
+    ) as AssistantKnowledgeEntry[]
+    expect(entries).toHaveLength(voiceHelpDrafts.length)
+    expect(new Set(entries.map((entry) => entry.id)).size).toBe(entries.length)
+    for (const entry of entries) {
+      expect(entry.revision).toBe(1)
+      expect(entry.reviewed_at).toBeUndefined()
+      expect(entry.reviewed_hash).toBeUndefined()
+    }
+    expect(get).not.toHaveBeenCalled()
+    expect(put).not.toHaveBeenCalled()
+    await user.click(
+      screen.getByRole('button', { name: 'Load Chinese voice help drafts' })
+    )
+    expect(changed).toHaveBeenCalledTimes(1)
   })
 
   it('discards a late FAQ response after the catalog has changed', async () => {

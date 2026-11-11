@@ -8070,6 +8070,17 @@
     "Title only": "Только заголовок",
     "Use reviewed knowledge": "Использовать проверенные знания",
     "Assistant knowledge setting must be true or false": "Настройка базы знаний помощника должна иметь значение true или false",
-    "Failed to save assistant knowledge settings": "Не удалось сохранить настройки базы знаний помощника"
+    "Failed to save assistant knowledge settings": "Не удалось сохранить настройки базы знаний помощника",
+    "Load Chinese voice help drafts": "Загрузить черновики справки по голосам на китайском",
+    "A preview is not synthesis authorization.": "Предпрослушивание не даёт права на синтез.",
+    "Check voice availability and model compatibility before generating speech.": "Перед генерацией речи проверьте доступность голоса и совместимость с моделью.",
+    "Choose a speech model compatible with the selected voice. Do not assume every voice works with the same model.": "Выберите речевую модель, совместимую с выбранным голосом. Не все голоса работают с одной и той же моделью.",
+    "Choose an available voice first.": "Сначала выберите доступный голос.",
+    "Community visibility, previews and selection do not guarantee synthesis access here. Adding a voice to a personal external account does not guarantee access on this site.": "Отображение в сообществе, предпрослушивание и выбор голоса не гарантируют доступ к синтезу здесь. Добавление голоса в личный аккаунт внешнего сервиса также не гарантирует доступ на этом сайте.",
+    "If synthesis reports voice not found, choose another available voice or contact support to check access.": "Если при синтезе голос не найден, выберите другой доступный голос или обратитесь в поддержку для проверки доступа.",
+    "Match the model to the voice.": "Подберите модель для голоса.",
+    "Prefer voices available on this site or your own completed clones. Clicking Use selects a voice; it does not verify synthesis access.": "Предпочитайте голоса, доступные на этом сайте, или свои готовые клоны. Кнопка «Использовать» только выбирает голос и не проверяет права на синтез.",
+    "Using voices? Start with these three tips": "Три совета перед использованием голосов",
+    "More verified information is needed. Which page or client are you using, and where are you stuck? Account credits and permissions need support to verify them. Do not send API keys or recordings.": "Нужна дополнительная проверенная информация. Какую страницу или клиент вы используете и на каком шаге возникла проблема? Квоту и права аккаунта должна проверить поддержка. Не отправляйте API-ключи или аудиозаписи."
   }
 }
