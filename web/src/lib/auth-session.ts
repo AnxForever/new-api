@@ -33,7 +33,7 @@ import {
 export type RefreshOutcome =
   | { kind: 'authenticated'; bundle: AuthBundle }
   | { kind: 'anonymous' }
-  | { kind: 'transient_error'; error: unknown }
+  | { kind: 'transient_error'; error: unknown; status?: number }
   | { kind: 'out_of_sync'; code?: string }
 
 export interface AuthRefreshHTTPResponse {
@@ -79,6 +79,45 @@ const authClient = axios.create({
 const refreshRaceDelays = [80, 200, 500] as const
 let refreshPromise: Promise<RefreshOutcome> | null = null
 let authEpoch = 0
+
+// /api/user/auth/refresh is rate limited per client IP. Every API call that
+// finds a stale access token asks for a refresh, so retrying a 429 right away
+// turns one rejection into a storm that keeps the console locked out for the
+// rest of the window. Back off instead, doubling the delay up to the cap, and
+// let a successful refresh reset it.
+const rateLimitBaseDelay = 5_000
+const rateLimitMaxDelay = 60_000
+
+export interface RefreshRateLimitGate {
+  blocked: (now: number) => boolean
+  record: (outcome: RefreshOutcome, now: number) => void
+}
+
+export function createRefreshRateLimitGate(): RefreshRateLimitGate {
+  let blockedUntil = 0
+  let delay = rateLimitBaseDelay
+  return {
+    blocked: (now) => now < blockedUntil,
+    record: (outcome, now) => {
+      if (outcome.kind === 'transient_error' && outcome.status === 429) {
+        blockedUntil = now + delay
+        delay = Math.min(delay * 2, rateLimitMaxDelay)
+        return
+      }
+      if (outcome.kind === 'authenticated' || outcome.kind === 'anonymous') {
+        blockedUntil = 0
+        delay = rateLimitBaseDelay
+      }
+    },
+  }
+}
+
+const refreshRateLimitGate = createRefreshRateLimitGate()
+const rateLimitedOutcome: RefreshOutcome = {
+  kind: 'transient_error',
+  status: 429,
+  error: new Error('Authentication refresh is rate limited'),
+}
 
 class AuthRefreshSupersededError extends Error {
   constructor() {
@@ -259,6 +298,7 @@ export function createRefreshRunner(
       runtime.markTransient()
       return {
         kind: 'transient_error',
+        status: response.status,
         error: response.error ?? response.data,
       }
     }
@@ -333,12 +373,19 @@ async function performRefreshWithBrowserLock(
 }
 
 export function refreshAuthentication(): Promise<RefreshOutcome> {
-  if (!refreshPromise) {
-    const refreshEpoch = authEpoch
-    refreshPromise = performRefreshWithBrowserLock(refreshEpoch).finally(() => {
+  if (refreshPromise) return refreshPromise
+  if (refreshRateLimitGate.blocked(Date.now())) {
+    return Promise.resolve(rateLimitedOutcome)
+  }
+  const refreshEpoch = authEpoch
+  refreshPromise = performRefreshWithBrowserLock(refreshEpoch)
+    .then((outcome) => {
+      refreshRateLimitGate.record(outcome, Date.now())
+      return outcome
+    })
+    .finally(() => {
       refreshPromise = null
     })
-  }
   return refreshPromise
 }
 

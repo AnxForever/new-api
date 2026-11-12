@@ -24,9 +24,11 @@ import {
   applyAuthRotation,
   bootstrapAuthentication,
   clearAuthenticatedClientState,
+  createRefreshRateLimitGate,
   createRefreshRunner,
   isAuthBundle,
   type AuthRefreshRuntime,
+  type RefreshOutcome,
 } from './auth-session'
 
 const bundle: AuthBundle = {
@@ -165,8 +167,38 @@ describe('authentication session coordination', () => {
     const outcome = await createRefreshRunner(runtime)()
 
     expect(outcome.kind).toBe('transient_error')
+    expect(outcome).toMatchObject({ status: 429 })
     expect(clearCount).toBe(0)
     expect(transientCount).toBe(1)
+  })
+
+  test('a 429 refresh backs off instead of retrying on every call', () => {
+    const gate = createRefreshRateLimitGate()
+    const rateLimited: RefreshOutcome = {
+      kind: 'transient_error',
+      status: 429,
+      error: new Error('rate limited'),
+    }
+    const succeeded: RefreshOutcome = { kind: 'authenticated', bundle }
+
+    expect(gate.blocked(0)).toBe(false)
+
+    gate.record(rateLimited, 0)
+    expect(gate.blocked(0)).toBe(true)
+    expect(gate.blocked(4_999)).toBe(true)
+    expect(gate.blocked(5_000)).toBe(false)
+
+    // The delay doubles while the server keeps answering 429.
+    gate.record(rateLimited, 10_000)
+    expect(gate.blocked(19_999)).toBe(true)
+    expect(gate.blocked(20_000)).toBe(false)
+
+    // A converged refresh clears the cooldown for the next attempt.
+    gate.record(succeeded, 30_000)
+    expect(gate.blocked(30_000)).toBe(false)
+    gate.record(rateLimited, 30_000)
+    expect(gate.blocked(34_999)).toBe(true)
+    expect(gate.blocked(35_000)).toBe(false)
   })
 
   test('an exhausted refresh race clears the unusable local session', async () => {
