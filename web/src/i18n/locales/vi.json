@@ -1399,7 +1399,7 @@
     "Configure your account preferences and integrations": "Cấu hình các tùy chọn và tích hợp tài khoản của bạn",
     "Configured": "Đã cấu hình",
     "Configured as PayMethods JSON. The type value decides which payment flow is used: stripe for Stripe, waffo_pancake for Waffo Pancake, and other values are sent to Epay as the type parameter.": "Được lưu dưới dạng JSON PayMethods. Giá trị type quyết định luồng thanh toán sẽ dùng: stripe cho Stripe, waffo_pancake cho Waffo Pancake, các giá trị khác được gửi tới Epay dưới dạng tham số type.",
-    "Configured routes and latency checks": "Tuyến đã cấu hình và kiểm tra độ trễ",
+    "Configured routes and latency checks": "Điền vào ứng dụng theo thứ tự: URL, khóa, tên mô hình",
     "Confirm": "Xác nhận",
     "Confirm Action": "Xác nhận hành động",
     "Confirm and enable": "Xác nhận và bật",

@@ -1399,7 +1399,7 @@
     "Configure your account preferences and integrations": "Configure your account preferences and integrations",
     "Configured": "Configured",
     "Configured as PayMethods JSON. The type value decides which payment flow is used: stripe for Stripe, waffo_pancake for Waffo Pancake, and other values are sent to Epay as the type parameter.": "Configured as PayMethods JSON. The type value decides which payment flow is used: stripe for Stripe, waffo_pancake for Waffo Pancake, and other values are sent to Epay as the type parameter.",
-    "Configured routes and latency checks": "Configured routes and latency checks",
+    "Configured routes and latency checks": "Fill these into your client in order: URL, key, model",
     "Confirm": "Confirm",
     "Confirm Action": "Confirm Action",
     "Confirm and enable": "Confirm and enable",
