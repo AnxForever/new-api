@@ -298,8 +298,8 @@ func TestBuiltInVibiNativeTaskAndBillingContract(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, multilineTTS, multilineTTSValue.(map[string]any)["requestBody"].(map[string]any)["text"])
 
-	// ElevenLabs' legacy v2 models reject language_code upstream; the studio
-	// always sends one, so the plugin must drop it for those models.
+	// ElevenLabs' legacy v2 flash/turbo models are English-only upstream: a
+	// requested "zh" must be pinned to "en" instead of failing the job.
 	legacyTTSValue, err := plugin.Engine.CallPath(t.Context(), "native", []string{"decodeTTS"}, map[string]any{
 		"body": map[string]any{"kind": "json", "value": map[string]any{
 			"provider": "elevenlabs", "model_id": "eleven_flash_v2",
@@ -308,7 +308,7 @@ func TestBuiltInVibiNativeTaskAndBillingContract(t *testing.T) {
 	})
 	require.NoError(t, err)
 	legacyRequestBody := legacyTTSValue.(map[string]any)["requestBody"].(map[string]any)
-	assert.NotContains(t, legacyRequestBody, "language_code")
+	assert.Equal(t, "en", legacyRequestBody["language_code"], "legacy v2 models are English-only")
 	multilingualRequestBody := ttsIntent["requestBody"].(map[string]any)
 	assert.Equal(t, "en", multilingualRequestBody["language_code"], "language-capable models keep the requested language")
 
