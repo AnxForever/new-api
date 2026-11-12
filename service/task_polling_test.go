@@ -825,6 +825,60 @@ func TestSweepTimedOutTasksAtTheDefaultDeadline(t *testing.T) {
 	assert.Equal(t, initialQuota+taskQuota, getUserQuota(t, userID))
 }
 
+// A voice job settles in minutes. A stuck one must not hold the user's quota
+// for the whole 72-hour async-task window while it can be neither deleted nor
+// retried, so it is swept at TASK_VOICE_TIMEOUT_MINUTES instead.
+func TestSweepTimedOutTasksUsesTheShorterVoiceDeadline(t *testing.T) {
+	truncate(t)
+
+	const userID, initialQuota, taskQuota = 405, 10_000, 1_500
+	seedUser(t, userID, initialQuota)
+
+	voiceStuck := makeTask(userID, 0, taskQuota, 0, BillingSourceWallet, 0)
+	voiceStuck.TaskID = "voice_stuck_for_3_hours"
+	voiceStuck.Platform = constant.TaskPlatformVibi
+	voiceStuck.Progress = "92%"
+	voiceStuck.SubmitTime = time.Now().Add(-3 * time.Hour).Unix()
+	require.NoError(t, model.DB.Create(voiceStuck).Error)
+
+	voiceRunning := makeTask(userID, 0, taskQuota, 0, BillingSourceWallet, 0)
+	voiceRunning.TaskID = "voice_running_for_10_minutes"
+	voiceRunning.Platform = constant.TaskPlatformVibi
+	voiceRunning.Progress = "50%"
+	voiceRunning.SubmitTime = time.Now().Add(-10 * time.Minute).Unix()
+	require.NoError(t, model.DB.Create(voiceRunning).Error)
+
+	videoRunning := makeTask(userID, 0, taskQuota, 0, BillingSourceWallet, 0)
+	videoRunning.TaskID = "video_running_for_3_hours"
+	videoRunning.Platform = "video"
+	videoRunning.Progress = "50%"
+	videoRunning.SubmitTime = time.Now().Add(-3 * time.Hour).Unix()
+	require.NoError(t, model.DB.Create(videoRunning).Error)
+
+	previousTimeout, previousVoiceTimeout := constant.TaskTimeoutMinutes, constant.TaskVoiceTimeoutMinutes
+	constant.TaskTimeoutMinutes = 4320
+	constant.TaskVoiceTimeoutMinutes = 120
+	t.Cleanup(func() {
+		constant.TaskTimeoutMinutes = previousTimeout
+		constant.TaskVoiceTimeoutMinutes = previousVoiceTimeout
+	})
+
+	sweepTimedOutTasks(context.Background())
+
+	var reloadedStuck, reloadedVoiceRunning, reloadedVideo model.Task
+	require.NoError(t, model.DB.First(&reloadedStuck, voiceStuck.ID).Error)
+	require.NoError(t, model.DB.First(&reloadedVoiceRunning, voiceRunning.ID).Error)
+	require.NoError(t, model.DB.First(&reloadedVideo, videoRunning.ID).Error)
+	assert.EqualValues(t, model.TaskStatusFailure, reloadedStuck.Status)
+	assert.Zero(t, reloadedStuck.Quota)
+	assert.Equal(t, "Task timed out", reloadedStuck.FailReason)
+	assert.NotEqualValues(t, model.TaskStatusFailure, reloadedVoiceRunning.Status)
+	assert.Equal(t, taskQuota, reloadedVoiceRunning.Quota)
+	assert.NotEqualValues(t, model.TaskStatusFailure, reloadedVideo.Status)
+	assert.Equal(t, taskQuota, reloadedVideo.Quota)
+	assert.Equal(t, initialQuota+taskQuota, getUserQuota(t, userID))
+}
+
 type scriptedPollingAdaptor struct {
 	statusCode int
 	body       []byte

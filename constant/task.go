@@ -5,6 +5,9 @@ type TaskPlatform string
 const (
 	TaskPlatformSuno       TaskPlatform = "suno"
 	TaskPlatformMidjourney              = "mj"
+	// TaskPlatformVibi serves the voice jobs (tts/dialogue/stt/dubbing) through
+	// the vibi task plugin.
+	TaskPlatformVibi = "vibi"
 )
 
 const (

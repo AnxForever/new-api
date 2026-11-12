@@ -69,22 +69,40 @@ var GetTaskAdaptorFunc func(platform constant.TaskPlatform) TaskPollingAdaptor
 // sweepTimedOutTasks 在主轮询之前独立清理超时任务。
 // 每次最多处理 100 条，剩余的下个周期继续处理。
 // 使用 per-task CAS (UpdateWithStatus) 防止覆盖被正常轮询已推进的任务。
+//
+// 语音任务走单独的超时时间：配音这类任务几分钟内就该有结果，一条提交结果
+// 未确认的任务如果等满全局超时，用户要白白占住额度好几天，而且既不能删除也
+// 不能重试。查询先按两者中较短的那个截断，再逐条按自己适用的截止时间判断。
 func sweepTimedOutTasks(ctx context.Context) {
-	if constant.TaskTimeoutMinutes <= 0 {
+	globalMinutes := constant.TaskTimeoutMinutes
+	if globalMinutes <= 0 {
 		return
 	}
-	cutoff := time.Now().Unix() - int64(constant.TaskTimeoutMinutes)*60
-	tasks := model.GetTimedOutUnfinishedTasks(cutoff, 100)
+	voiceMinutes := constant.TaskVoiceTimeoutMinutes
+	if voiceMinutes <= 0 || voiceMinutes > globalMinutes {
+		voiceMinutes = globalMinutes
+	}
+	now := time.Now().Unix()
+	deadline := func(minutes int) int64 { return now - int64(minutes)*60 }
+	tasks := model.GetTimedOutUnfinishedTasks(deadline(voiceMinutes), 100)
 	if len(tasks) == 0 {
 		return
 	}
 
 	reason := "Task timed out"
 	legacyReason := "Task timed out (a task left by the old system is not refunded; contact the administrator)"
-	now := time.Now().Unix()
 	timedOutCount := 0
 
 	for _, task := range tasks {
+		minutes := globalMinutes
+		if task.Platform == constant.TaskPlatformVibi {
+			minutes = voiceMinutes
+		}
+		// SubmitTime == 0 predates the column and stays due so an old orphan
+		// cannot outlive the sweep.
+		if task.SubmitTime > 0 && task.SubmitTime >= deadline(minutes) {
+			continue
+		}
 		isLegacy := task.SubmitTime > 0 && task.SubmitTime < model.TaskRefundLegacyCutoff
 
 		oldStatus := task.Status

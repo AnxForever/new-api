@@ -209,6 +209,10 @@ func initConstantEnv() {
 	constant.TaskQueryLimit = GetEnvOrDefault("TASK_QUERY_LIMIT", 1000)
 	// 异步任务超时时间（分钟），超过此时间未完成的任务将被标记为失败并退款。0 表示禁用。
 	constant.TaskTimeoutMinutes = GetEnvOrDefault("TASK_TIMEOUT_MINUTES", 4320)
+	// 语音任务（tts/dialogue/stt/dubbing）单独的超时时间（分钟）。配音等任务通常几
+	// 分钟就有结果，等满 72 小时只会让用户的白白占住额度；0 或大于全局超时值时按
+	// 全局超时处理。
+	constant.TaskVoiceTimeoutMinutes = GetEnvOrDefault("TASK_VOICE_TIMEOUT_MINUTES", 120)
 	// Consecutive unrecognized/transient poll failures before the task is failed and refunded.
 	constant.TaskPollMaxFailures = GetEnvOrDefault("TASK_POLL_MAX_FAILURES", 20)
 	// 声明式任务协议桥只观察数据库；这些值控制一次客户端观察连接，
