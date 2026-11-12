@@ -298,6 +298,20 @@ func TestBuiltInVibiNativeTaskAndBillingContract(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, multilineTTS, multilineTTSValue.(map[string]any)["requestBody"].(map[string]any)["text"])
 
+	// ElevenLabs' legacy v2 models reject language_code upstream; the studio
+	// always sends one, so the plugin must drop it for those models.
+	legacyTTSValue, err := plugin.Engine.CallPath(t.Context(), "native", []string{"decodeTTS"}, map[string]any{
+		"body": map[string]any{"kind": "json", "value": map[string]any{
+			"provider": "elevenlabs", "model_id": "eleven_flash_v2",
+			"voice_id": "rv30Fd6w5bnbL0kHzWlr", "language_code": "zh", "text": "你好",
+		}},
+	})
+	require.NoError(t, err)
+	legacyRequestBody := legacyTTSValue.(map[string]any)["requestBody"].(map[string]any)
+	assert.NotContains(t, legacyRequestBody, "language_code")
+	multilingualRequestBody := ttsIntent["requestBody"].(map[string]any)
+	assert.Equal(t, "en", multilingualRequestBody["language_code"], "language-capable models keep the requested language")
+
 	dialogueText := "Alice: 你好\r\n继续\t说\nBob: 再见"
 	dialogueValue, err := plugin.Engine.CallPath(t.Context(), "native", []string{"decodeDialogue"}, map[string]any{
 		"body": map[string]any{"kind": "json", "value": map[string]any{

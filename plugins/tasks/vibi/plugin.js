@@ -73,6 +73,10 @@ const TTS_MODEL_LIMITS = {
   "speech-01-turbo": 10000,
   capcut: 10000,
 };
+// ElevenLabs' legacy v2 models detect the language themselves and reject a
+// language_code parameter outright. The studio always sends one, so drop it
+// for these models instead of failing the job upstream.
+const ELEVEN_LANGUAGE_AGNOSTIC_MODELS = new Set(["eleven_flash_v2", "eleven_turbo_v2", "eleven_storytel_v2"]);
 const MODELS = [
   "vibi-tts-async",
   "vibi-dialogue",
@@ -284,11 +288,12 @@ function normalizeTTSConfig(input, options) {
     throw new Error("dialogue transcript export is not documented as supported");
   }
   const estimatedCredits = ceilCredits(characterCount * model.ratio * (exportTranscript ? 1.15 : 1), true);
+  const omitLanguage = provider === "elevenlabs" && ELEVEN_LANGUAGE_AGNOSTIC_MODELS.has(modelId);
   return {
     provider: provider,
     model_id: modelId,
     voice_id: voiceId,
-    language_code: language,
+    ...(omitLanguage ? {} : { language_code: language }),
     text: textValue,
     voice_settings: settings,
     ...(options.allowExport ? { export_transcript: exportTranscript } : {}),
@@ -527,7 +532,7 @@ function decodeDialogue(ctx) {
       provider: job.provider,
       model_id: job.model_id,
       voice_id: job.voice_id,
-      language_code: job.language_code,
+      ...(job.language_code === undefined ? {} : { language_code: job.language_code }),
       voice_settings: job.voice_settings,
     };
   }
