@@ -189,6 +189,7 @@ export async function synthesizeSpeech(
   settings?: Partial<VoiceSettings>,
   language?: string,
   provider?: string,
+  group?: string,
   signal?: AbortSignal
 ): Promise<Blob> {
   const payload: Record<string, unknown> = {
@@ -199,6 +200,7 @@ export async function synthesizeSpeech(
   }
   if (language) payload.language = language
   if (provider) payload.metadata = { provider }
+  if (group) payload.group = group
   if (settings) {
     const voiceSettings: Record<string, number | boolean> = {}
     if (settings.stability !== undefined) {

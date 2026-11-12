@@ -189,6 +189,23 @@ func TestGetModelRequestAssignsDeepSeekToolRoutingNames(t *testing.T) {
 	}
 }
 
+// The voice workshop posts to /pg/audio/speech with a user-chosen group, just
+// like the chat playground. Both paths must route by that group instead of the
+// session's default group.
+func TestGetModelRequestReadsPlaygroundGroupForAudioSpeech(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/pg/audio/speech", strings.NewReader(`{"model":"eleven-v4","group":"语音"}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+
+	modelRequest, shouldSelectChannel, err := getModelRequest(c)
+	require.NoError(t, err)
+	assert.True(t, shouldSelectChannel)
+	assert.Equal(t, "eleven-v4", modelRequest.Model)
+	assert.Equal(t, "语音", modelRequest.Group)
+	assert.Equal(t, "语音", common.GetContextKeyString(c, constant.ContextKeyTokenGroup))
+}
+
 func TestTokenModelLimitAllowsExemptAtNameByFullName(t *testing.T) {
 	settings := model_setting.GetGlobalSettings()
 	original := append([]string(nil), settings.ThinkingModelBlacklist...)

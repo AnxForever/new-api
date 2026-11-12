@@ -621,7 +621,8 @@ export function usePlaygroundVoice({
           config.voiceId,
           settings,
           language,
-          provider
+          provider,
+          group
         )
       } catch (error) {
         toast.error(await describeSpeechError(error))
@@ -637,6 +638,7 @@ export function usePlaygroundVoice({
       modelProvider,
       providerMismatch,
       config.libraryVoice?.labels?.language,
+      group,
       t,
     ]
   )

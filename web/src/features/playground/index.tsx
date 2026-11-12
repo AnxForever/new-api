@@ -29,6 +29,7 @@ import {
   usePlaygroundOptions,
   usePlaygroundState,
   usePlaygroundVoice,
+  useSpeechGroups,
 } from './hooks'
 
 export function Playground() {
@@ -81,7 +82,13 @@ export function Playground() {
     updateConfig,
   })
 
-  const voice = usePlaygroundVoice({ group: config.group, messages })
+  // Read-aloud runs on a speech group, not on whatever chat group the
+  // conversation is using; fall back to the chat group until the probe lands.
+  const { groups: speechGroups } = useSpeechGroups(groups)
+  const voice = usePlaygroundVoice({
+    group: speechGroups[0]?.value ?? config.group,
+    messages,
+  })
   const voiceReady = !!voice.config.model && !!voice.config.voiceId
 
   const handleSpeakMessage = (content: string, key: string) => {

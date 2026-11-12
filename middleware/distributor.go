@@ -31,6 +31,12 @@ type ModelRequest struct {
 	Group string `json:"group,omitempty"`
 }
 
+// isPlaygroundRelayPath reports whether path is a session-authenticated
+// playground relay whose JSON body may carry a user-chosen group.
+func isPlaygroundRelayPath(path string) bool {
+	return path == "/pg/chat/completions" || path == "/pg/audio/speech"
+}
+
 func Distribute() func(c *gin.Context) {
 	return func(c *gin.Context) {
 		var channel *model.Channel
@@ -78,8 +84,8 @@ func Distribute() func(c *gin.Context) {
 					abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorModelNameRequired))
 					return
 				}
-				// check path is /pg/chat/completions
-				if strings.HasPrefix(c.Request.URL.Path, "/pg/chat/completions") {
+				// check path is a playground relay
+				if isPlaygroundRelayPath(c.Request.URL.Path) {
 					usingGroup := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
 					playgroundRequest := &dto.PlayGroundRequest{}
 					err = common.UnmarshalBodyReusable(c, playgroundRequest)
@@ -534,8 +540,8 @@ func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 		}
 		c.Set("relay_mode", relayMode)
 	}
-	if strings.HasPrefix(c.Request.URL.Path, "/pg/chat/completions") {
-		// playground chat completions
+	if isPlaygroundRelayPath(c.Request.URL.Path) {
+		// playground relays (chat + audio speech)
 		req, err := getModelFromRequest(c)
 		if err != nil {
 			return nil, false, err

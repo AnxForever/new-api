@@ -21,9 +21,10 @@ import { Loader2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { getUserGroups, getUserModels } from '@/features/playground/api'
+import { getUserGroups } from '@/features/playground/api'
 import { PlaygroundVoice } from '@/features/playground/components/voice/playground-voice'
 import { usePlaygroundVoice } from '@/features/playground/hooks/use-playground-voice'
+import { useSpeechGroups } from '@/features/playground/hooks/use-speech-groups'
 
 import { VoiceStudioGuide } from './guide'
 
@@ -38,35 +39,14 @@ export function VoiceStudio() {
     queryKey: ['playground-groups'],
     queryFn: getUserGroups,
   })
+  const { groups: speechGroups, isLoading: isProbingSpeechGroups } =
+    useSpeechGroups(groups)
   const [group, setGroup] = useState('')
 
-  // Open on a group that actually serves speech models. Falling back to
-  // groups[0] is wrong once a site splits groups by purpose: the first group is
-  // often chat/image-only (e.g. "Claude"), and the studio would open on
-  // "no speech model in this group" with the group picker hidden behind the
-  // empty state, leaving the user stuck.
-  const { data: defaultGroup = '' } = useQuery({
-    queryKey: [
-      'voice-studio-default-group',
-      groups.map((item) => item.value).join(','),
-    ],
-    enabled: groups.length > 0 && group === '',
-    staleTime: 5 * 60 * 1000,
-    queryFn: async () => {
-      const results = await Promise.all(
-        groups.map(async (item) => ({
-          value: item.value,
-          models: await getUserModels(item.value, 'audio').catch(() => []),
-        }))
-      )
-      return (
-        results.find((item) => item.models.length > 0)?.value ??
-        groups.find((item) => item.value === 'default')?.value ??
-        groups[0]?.value ??
-        ''
-      )
-    },
-  })
+  // Open on the first group that actually serves speech models. Falling back to
+  // groups[0] would strand the studio on "no speech model in this group" once a
+  // site splits groups by purpose.
+  const defaultGroup = speechGroups[0]?.value ?? groups[0]?.value ?? ''
 
   useEffect(() => {
     if (group || !defaultGroup) return
@@ -75,10 +55,12 @@ export function VoiceStudio() {
 
   const voice = usePlaygroundVoice({ group, messages: [] })
 
-  if (isLoading || !group) {
+  if (isLoading || isProbingSpeechGroups || !group) {
     return (
       <div className='text-muted-foreground flex flex-1 items-center justify-center gap-2 py-20 text-sm'>
-        {isLoading ? <Loader2 className='size-4 animate-spin' /> : null}
+        {isLoading || isProbingSpeechGroups ? (
+          <Loader2 className='size-4 animate-spin' />
+        ) : null}
         {t('Loading...')}
       </div>
     )
@@ -89,7 +71,7 @@ export function VoiceStudio() {
       <VoiceStudioGuide />
       <PlaygroundVoice
         voice={voice}
-        groups={groups}
+        groups={speechGroups}
         group={group}
         onGroupChange={setGroup}
       />
