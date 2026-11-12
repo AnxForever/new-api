@@ -61,6 +61,19 @@ func TestNewTaskAPIRequestInheritsClientCancellation(t *testing.T) {
 	require.ErrorIs(t, upstream.Context().Err(), context.Canceled)
 }
 
+func TestNewTaskAPIRequestWithoutBodyKeepsClosableBody(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/voice-jobs/dialogue/task_1/retry", nil)
+
+	// Retry routes submit no body. A nil Body makes the shared doRequest path
+	// panic when it closes the request, so the constructor must never leave it nil.
+	upstream, err := newTaskAPIRequest(c, "https://provider.example/tasks", nil)
+	require.NoError(t, err)
+	require.NotNil(t, upstream.Body)
+	require.NoError(t, upstream.Body.Close())
+}
+
 func TestProcessHeaderOverride_ChannelTestSkipsPassthroughRules(t *testing.T) {
 	t.Parallel()
 
