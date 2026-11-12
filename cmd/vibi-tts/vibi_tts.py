@@ -1878,7 +1878,14 @@ class Handler(BaseHTTPRequestHandler):
         except TaskFailed as exc:
             LOG.warning("task failed model=%s err=%s", model, exc)
             if str(exc).strip().rstrip(".").casefold() == "the selected voice was not found":
-                self.send_error_json(400, str(exc))
+                # Keep the upstream wording so clients matching on it still
+                # work, and add what to do next: the id is not in this
+                # account's catalog, so retrying it will fail forever.
+                self.send_error_json(
+                    400,
+                    f"{str(exc).strip()} 该音色不在本站账号的可用列表里，"
+                    "请先调用 GET /v1/voices 取一个可用音色 id，不要反复重试同一个 id。",
+                )
                 return
             self.send_error_json(502, f"upstream generation failed: {exc}")
             return
