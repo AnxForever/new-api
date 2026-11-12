@@ -69,10 +69,19 @@ func VibiPlaygroundSessionTokenAuth() gin.HandlerFunc {
 			return
 		}
 		setDashboardAuthContext(c, user, identity, false)
+		// Voice-task routes are reached with the dashboard session, but the
+		// task plugin re-enters channel distribution with this virtual token.
+		// Pin the token to a group that actually serves the requested model so
+		// a chat-group user is not answered with "no available channel".
+		group := user.Group
+		if resolved := resolveVoiceTaskGroup(c, user.Group); resolved != "" {
+			group = resolved
+			common.SetContextKey(c, constant.ContextKeyUsingGroup, resolved)
+		}
 		if err = SetupContextForToken(c, &model.Token{
 			UserId: user.Id,
 			Name:   "playground-voice-jobs",
-			Group:  user.Group,
+			Group:  group,
 		}); err != nil {
 			abortWithWebMessage(c, http.StatusInternalServerError, "AUTH_SESSION_REQUIRED", common.NewMessage(accessTokenSessionRequiredMsg))
 			return

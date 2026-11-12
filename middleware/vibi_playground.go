@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
@@ -64,30 +63,39 @@ func VibiPlaygroundSession(next gin.HandlerFunc) gin.HandlerFunc {
 	}
 }
 
-// ensureVoiceTaskGroup keeps browser-session voice tasks on a group that serves
-// their model. Sites split groups by purpose, so the session's chat group often
-// has no voice channel and the task plugin would answer 503 no eligible channel.
-// An explicit, already-working group is left untouched.
-func ensureVoiceTaskGroup(c *gin.Context) {
+// ensureVoiceTaskGroup is a no-op placeholder: the group must be chosen inside
+// the plugin engine, see resolveVoiceTaskGroup.
+func ensureVoiceTaskGroup(*gin.Context) {}
+
+// resolveVoiceTaskGroup returns the group a browser-session voice task should
+// route through. Sites split groups by purpose, so the session's chat group
+// often has no voice channel and the task plugin would answer 503 no eligible
+// channel. Returns "" when the user's own group already serves the model.
+func resolveVoiceTaskGroup(c *gin.Context, userGroup string) string {
 	request := &struct {
 		Model string `json:"model"`
 	}{}
 	if err := common.UnmarshalBodyReusable(c, request); err != nil || request.Model == "" {
-		return
+		return ""
 	}
-	group := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
-	filter := []dto.ChannelFilter{{Kind: dto.FilterRequestPath, RequestPath: c.Request.URL.Path}}
-	if channel, err := model.GetChannel(group, request.Model, 0, filter); err == nil && channel != nil && channel.Status == common.ChannelStatusEnabled {
-		return
+	filter := []dto.ChannelFilter{
+		{Kind: dto.FilterTaskPluginIdentity, TaskPluginKey: "vibi"},
+		{Kind: dto.FilterRequestPath, RequestPath: c.Request.URL.Path},
 	}
-	userCache, err := model.GetUserCache(c.GetInt("id"))
-	if err != nil {
-		return
+	if value, exists := c.Get(jsplugin.ContextKeyPinnedPlugin); exists {
+		if pinned, valid := value.(jsplugin.PinnedPlugin); valid && pinned.Plugin != nil && pinned.Plugin.Meta.Key == "vibi" {
+			for _, channelType := range pinned.Plugin.Meta.ChannelTypes {
+				filter[0].TaskPluginChannelTypes = append(filter[0].TaskPluginChannelTypes, channelType)
+			}
+		}
 	}
-	usable := service.GetUserUsableGroups(userCache.Group)
+	if channel, err := model.GetChannel(userGroup, request.Model, 0, filter); err == nil && channel != nil && channel.Status == common.ChannelStatusEnabled {
+		return ""
+	}
+	usable := service.GetUserUsableGroups(userGroup)
 	candidates := make([]string, 0, len(usable))
 	for name := range usable {
-		if name != group {
+		if name != userGroup {
 			candidates = append(candidates, name)
 		}
 	}
@@ -97,9 +105,9 @@ func ensureVoiceTaskGroup(c *gin.Context) {
 		if channelErr != nil || channel == nil || channel.Status != common.ChannelStatusEnabled {
 			continue
 		}
-		common.SetContextKey(c, constant.ContextKeyUsingGroup, name)
-		return
+		return name
 	}
+	return ""
 }
 
 func rewriteVibiPlaygroundPath(request *http.Request) bool {
