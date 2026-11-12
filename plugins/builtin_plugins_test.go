@@ -513,6 +513,24 @@ func TestBuiltInVibiNativeTaskAndBillingContract(t *testing.T) {
 	assert.NotContains(t, dubbingData, "source_audio_url")
 	assert.NotContains(t, dubbingData, "credits_deducted")
 
+	// The dubbing adapter reports credits_deducted null until the supplier
+	// settles. That is "not reported yet", not a malformed usage report, so it
+	// must not raise a billing anomaly or hide the outcome_unknown status.
+	pendingResultValue, err := plugin.Engine.Call(t.Context(), "parseTaskResult",
+		map[string]any{
+			"action": "dubbing", "taskId": "public-task-12345678", "baseUrl": "http://127.0.0.1:8090",
+			"state": map[string]any{"kind": "dubbing", "estimated_credits": 500, "dubbing_adapter_job_id": "adapter-job-12345678"},
+		},
+		map[string]any{
+			"id": "adapter-job-12345678", "status": "processing", "outcome_unknown": true,
+			"credits_deducted": nil,
+		},
+	)
+	require.NoError(t, err)
+	pendingData := pendingResultValue.(map[string]any)["taskData"].(map[string]any)
+	assert.Equal(t, "outcome_unknown", pendingData["billing_status"])
+	assert.NotContains(t, pendingResultValue.(map[string]any)["state"].(map[string]any), "billing_anomaly")
+
 	artifactValue, err := plugin.Engine.Call(t.Context(), "listArtifacts", map[string]any{
 		"action": "dubbing", "status": "SUCCESS",
 		"data": map[string]any{"kind": "dubbing", "audio_present": true, "srt_present": true},

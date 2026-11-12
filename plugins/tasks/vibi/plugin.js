@@ -942,8 +942,13 @@ function safeTaskView(rawInput, kind, context) {
     };
   }
   if (raw.outcome_unknown === true) data.billing_status = "outcome_unknown";
-  const actual = Object.prototype.hasOwnProperty.call(raw, "credits_deducted") ? boundedCredits(raw.credits_deducted) : null;
-  if (Object.prototype.hasOwnProperty.call(raw, "credits_deducted") && actual === null) {
+  // A null credits_deducted means "not settled yet", not a malformed report:
+  // the dubbing adapter returns it on every pending job. Only a present,
+  // non-null value that fails validation is a reported-usage anomaly.
+  const reported = raw.credits_deducted;
+  const hasReported = Object.prototype.hasOwnProperty.call(raw, "credits_deducted") && reported !== null && reported !== undefined;
+  const actual = hasReported ? boundedCredits(reported) : null;
+  if (hasReported && actual === null) {
     data.billing_status = "reported_usage_invalid";
   }
   const reserved = boundedCredits(request.estimated_credits);
