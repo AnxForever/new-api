@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 
@@ -70,9 +71,33 @@ func resolveVoiceChannel(c *gin.Context, modelName string) (*model.Channel, erro
 			}
 		}
 	}
-	channel, err := model.GetChannel(group, modelName, 0, []dto.ChannelFilter{{Kind: dto.FilterRequestPath, RequestPath: "/v1/audio/speech"}})
+	voiceFilter := []dto.ChannelFilter{{Kind: dto.FilterRequestPath, RequestPath: "/v1/audio/speech"}}
+	channel, err := model.GetChannel(group, modelName, 0, voiceFilter)
 	if err != nil {
 		return nil, fmt.Errorf("查询语音渠道失败: %w", err)
+	}
+	if channel == nil || channel.Status != common.ChannelStatusEnabled {
+		// Sites that split groups by purpose keep the speech models in their own
+		// group while users default to a chat group, so the session group often
+		// has no voice channel even though the user may use the voice group.
+		if userCache, cacheErr := model.GetUserCache(c.GetInt("id")); cacheErr == nil {
+			usable := service.GetUserUsableGroups(userCache.Group)
+			candidates := make([]string, 0, len(usable))
+			for name := range usable {
+				if name != group {
+					candidates = append(candidates, name)
+				}
+			}
+			sort.Strings(candidates)
+			for _, name := range candidates {
+				candidate, channelErr := model.GetChannel(name, modelName, 0, voiceFilter)
+				if channelErr != nil || candidate == nil || candidate.Status != common.ChannelStatusEnabled {
+					continue
+				}
+				channel = candidate
+				break
+			}
+		}
 	}
 	if channel == nil || channel.Status != common.ChannelStatusEnabled {
 		return nil, errors.New("当前模型没有可用的语音渠道")
