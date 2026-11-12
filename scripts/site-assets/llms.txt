@@ -1,0 +1,1088 @@
+# anxforever.shop · AI 接入说明
+
+> 这份文档是写给 **AI 助手 / Agent** 的，不是营销页。
+> 人类把本文地址（`https://anxforever.shop/llms.txt`）发给自己的 AI，AI 读完就能完成接入；如果人类额外给了「访问令牌」，AI 还可以自己创建 API Key。
+>
+> - 站点：`https://anxforever.shop`
+> - OpenAI 兼容基址：`https://anxforever.shop/v1`
+> - 文档版本：2026-11-12
+> - 维护者：站点管理员
+
+---
+
+## 0. 给 AI 的执行约定
+
+1. **先确认人类给了你哪种凭据**，再走对应流程：
+   - 一串 48 位、没有前缀的随机字符 → 这是 **API Key**，直接走 [§3](#3-路径-a已有-api-key)。
+   - 以 `nap_` 开头的字符串 → 这是 **访问令牌（PAT）**，走 [§4](#4-路径-b只有-pat自己创建-api-key) 自助创建 Key。
+   - 什么都没有 → 让人类先按 [§4.1](#41-前提人类必须先创建一个访问令牌) 或网页步骤建 Key。
+2. **不要臆造接口、字段或模型名。** 本文没写的，先用 `GET /v1/models` 或 `GET /api/pricing` 查询；仍不确定就问人类。
+3. **不要复述完整密钥。** 拿到 Key 后只写入配置文件/环境变量，回复人类时只显示末 4 位。访问令牌（`nap_`）权限更大，更不要回显。
+4. **管理端路径注意结尾斜杠。** `/api/token/` 有斜杠；少了会返回 **301** 重定向，部分客户端不跟随。
+5. **出错先读响应 JSON 的 `message` / `code` 字段**，不要只看 HTTP 状态码。管理端很多错误是 HTTP 200 + `success: false`。
+6. 你只能操作**当前凭据所属账号**的数据；不要尝试访问别人的数据，也不要尝试改变计费或权限。
+
+---
+
+## 1. TL;DR (English)
+
+- Base URL: `https://anxforever.shop`; OpenAI-compatible base: `https://anxforever.shop/v1`.
+- Relay auth: `Authorization: Bearer <API_KEY>` (48-char key; optional `sk-` prefix is stripped). Anthropic clients may use `x-api-key`, Gemini clients `x-goog-api-key` or `?key=`.
+- Endpoints: `/v1/chat/completions`, `/v1/messages` (Anthropic), `/v1beta/models/{model}:generateContent` (Gemini), `/v1/responses`, `/v1/embeddings`, `/v1/images/generations`, `/v1/audio/speech`, `/v1/models`.
+- A key belongs to exactly one **group** (`对话`, `Claude`, `生图`, `语音`, `Gemini按次`, `Gemini按量`). The group decides which models work and how billing works.
+- If the human gives you a dashboard **access token** (`nap_…`) with scopes `profile:read`, `api_key:read`, `api_key:write`, `api_key:reveal`, you can create a relay key yourself:
+  `POST /api/token/` → `GET /api/token/` (find id) → `POST /api/token/{id}/key` (reveal full key).
+- Management API auth: `Authorization: Bearer nap_…`. No extra headers, no cookies.
+- With no credential at all you can still discover the site: `GET /api/user/groups` (groups) and `GET /api/pricing` (models, ratios, per-call prices) are public.
+- Never echo full keys. Never store them in chat logs.
+
+---
+
+## 2. 两种凭据，别搞混
+
+| | API Key（推理用） | 访问令牌 PAT（管理用） |
+|---|---|---|
+| 长相 | 48 位随机字符，无固定前缀 | `nap_` + 43 位随机字符 |
+| 用途 | 调用模型：`/v1/...` | 调用控制台 API：`/api/...` |
+| 来源 | 网页「API 密钥」页创建，或 AI 用 PAT 创建 | 人类在网页「安全 → 访问令牌」创建（需安全验证） |
+| 权限 | 只能用它所属的分组模型、扣账号余额 | 按勾选的 scope 访问控制台接口 |
+| 能互相替代吗 | 不能 | 不能 |
+
+> 本文里的「Key」= API Key；「PAT」= 访问令牌。
+
+---
+
+## 3. 路径 A：已有 API Key
+
+### 3.1 第一步：验证 Key 和分组
+
+```bash
+curl https://anxforever.shop/v1/models \
+  -H "Authorization: Bearer $API_KEY"
+```
+
+返回 OpenAI 格式：
+
+```json
+{"object":"list","success":true,"data":[{"id":"gpt-5.6-sol","object":"model","created":0,"owned_by":"openai"}]}
+```
+
+`data[].id` 就是**当前 Key 能用的全部模型**。列表为空或没有你想要的模型 → Key 分组不对，换分组或让人类重建 Key。
+
+如果返回 `401 Invalid token` → Key 复制不完整、已删除，或不是本站的 Key。
+
+### 3.2 最小对话请求
+
+```bash
+curl https://anxforever.shop/v1/chat/completions \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "gpt-5.6-sol",
+    "messages": [
+      {"role": "system", "content": "你是一个角色扮演助手"},
+      {"role": "user", "content": "你好"}
+    ],
+    "temperature": 0.9
+  }'
+```
+
+返回标准 OpenAI 结构，正文在 `choices[0].message.content`，用量在 `usage`。
+
+### 3.3 流式（RP 客户端通常要开）
+
+请求体加 `"stream": true`，响应是 SSE：
+
+```
+data: {"id":"...","choices":[{"delta":{"content":"你"},"index":0}]}
+data: {"id":"...","choices":[{"delta":{"content":"好"},"index":0}]}
+data: {"id":"...","choices":[{"delta":{},"finish_reason":"stop"}],"usage":{...}}
+data: [DONE]
+```
+
+解析规则：逐行读，忽略空行和以 `:` 开头的注释行（心跳帧是 `: PING`）；`data: [DONE]` 结束；每个 JSON 取 `choices[0].delta.content`。
+
+两个容易漏的点：
+
+- **默认就会带用量块**：`include_usage` 默认 `true`，所以流末尾通常有一个 `choices` 为空、带 `usage` 的块。客户端如果假设「每块都有 `delta.content`」，会在这里抛异常；按 `delta.content` 缺失就跳过处理。不想要这个块就传 `"stream_options":{"include_usage":false}`。
+- **流中途出错**也是 SSE：会先来一帧 `data: {"error":{...}}`，再 `data: [DONE]`，HTTP 状态码仍是 200。所以流式下不能只看状态码，要检查每个块里有没有 `error`。
+
+### 3.4 另外两种原生协议
+
+同一个 Key 也能直接走 Anthropic / Gemini 原生格式（网关会转换）：
+
+```bash
+# Anthropic 原生
+curl https://anxforever.shop/v1/messages \
+  -H "x-api-key: $API_KEY" \
+  -H "anthropic-version: 2023-06-01" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"claude-sonnet-4-6","max_tokens":512,"messages":[{"role":"user","content":"你好"}]}'
+```
+
+```bash
+# Gemini 原生
+curl "https://anxforever.shop/v1beta/models/gemini-3.8-flash:generateContent" \
+  -H "x-goog-api-key: $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"contents":[{"parts":[{"text":"你好"}]}]}'
+```
+
+> 注意：能走哪种协议由**模型**决定，不是由 Key 决定。`GET /v1/models` 的返回里没有协议字段时，聊天模型三种都可以试。
+
+### 3.5 生图与语音
+
+- 生图：`POST /v1/images/generations`，需要「生图」分组的 Key，模型如 `gpt-image-2`、`gpt-image-2.6`、`gpt-image-2-4k`。`prompt` 必填，`n` 最多 128。4K 要带 `"size":"4096x4096"`（`size` 原样透传给上游，网关不校验）。返回 `data[].url` 或 `data[].b64_json`；生成通常 10–60 秒，超时设 120 秒以上。
+- 语音：`POST /v1/audio/speech`，需要「语音」分组的 Key，模型如 `eleven-v4-turbo`、`eleven-v4`、`tts-1`，返回音频二进制（`Content-Type` 由上游决定，多为 `audio/mpeg`）。自己的克隆音色填 `"voice":"my-clone"`，或填音色 UUID。**音色必须与模型供应商匹配**，完整规则与真实报错对照见 [§6.6](#66-语音)。
+
+详见 [§6.5](#65-生图)、[§6.6](#66-语音)。
+
+### 3.6 写入客户端
+
+OpenAI 兼容客户端（SillyTavern、Cherry Studio、LibreChat 等）：
+
+| 字段 | 值 |
+|---|---|
+| API / Base URL | `https://anxforever.shop/v1` |
+| API Key | 人类的 48 位 Key |
+| Model | 从 `GET /v1/models` 选，RP 推荐见 [§7.3](#73-rp-常用模型) |
+| Streaming | 开 |
+
+如果客户端要求填“服务器地址”而不是“API 地址”，填 `https://anxforever.shop`。
+
+---
+
+## 4. 路径 B：只有 PAT，自己创建 API Key
+
+### 4.1 前提：人类必须先创建一个访问令牌
+
+**AI 无法自己创建 PAT。** 创建 PAT 需要浏览器登录态 + 安全验证（2FA/Passkey/邮箱验证码），这是刻意设计。如果人类只给了你账号密码，不要尝试登录网页；请让人类按下面步骤创建：
+
+1. 打开 `https://anxforever.shop/security` 并登录。
+2. 找到「访问令牌 / Access tokens」→「创建访问令牌」。
+3. 名称随意（建议 `AI 助手`），有效期按需（默认 30 天）。
+4. 勾选权限：
+   - **个人资料 → 查看**（读账号、分组、可用模型）
+   - **API 密钥 → 查看**（列出已有 Key）
+   - **API 密钥 → 编辑**（创建/删除 Key）
+   - **API 密钥 → 查看完整密钥**（取出明文 Key）
+   - 可选：**用量 → 查看**（核对消耗）
+5. 完成安全验证，复制返回的 `nap_...` 字符串。
+
+> 只做「建 Key」这一件事，不需要给钱包、账号安全、用户管理等任何其他权限。
+
+### 4.2 认证
+
+```bash
+curl https://anxforever.shop/api/user/self \
+  -H "Authorization: Bearer $PAT"
+```
+
+- 只需要 `Authorization: Bearer nap_...`。
+- 不需要 Cookie，不需要 `New-Api-User` 之类的头。
+- Cookie 登录态和 PAT 都能调管理端；本文只讲 PAT。
+
+### 4.3 建立 Key 的完整步骤
+
+#### 步骤 1：确认 PAT 生效、拿到账号信息
+
+```bash
+curl -s https://anxforever.shop/api/user/self \
+  -H "Authorization: Bearer $PAT"
+```
+
+```json
+{
+  "success": true,
+  "message": "",
+  "data": {
+    "id": 123,
+    "username": "player",
+    "group": "对话",
+    "quota": 500000000,
+    "used_quota": 12500000
+  }
+}
+```
+
+`data.group` 是账号所属分组（新用户默认 `对话`）。`quota` 是剩余额度，单位见 [§8](#8-计费与额度)。
+
+#### 步骤 2：查这个账号能选哪些分组
+
+如果手上还没有任何凭据，分组列表也有一个**公开接口**（不需要 Key / PAT）：
+
+```bash
+curl -s https://anxforever.shop/api/user/groups
+```
+
+有 PAT 时用这个版本（结果相同，另外会带上你账号的分组限制）：
+
+```bash
+curl -s https://anxforever.shop/api/user/self/groups \
+  -H "Authorization: Bearer $PAT"
+```
+
+```json
+{
+  "success": true,
+  "message": "",
+  "data": {
+    "对话":   {"desc": "按 token 计费", "ratio": 1},
+    "Claude": {"desc": "按 token 计费 · 0.6x", "ratio": 1},
+    "生图":   {"desc": "按次计费 · ¥0.02/张", "ratio": 1},
+    "语音":   {"desc": "按输入字符计费 · 约 ¥0.12–0.24/千字", "ratio": 1},
+    "Gemini按次": {"desc": "按次计费 · ¥0.01/次", "ratio": 1},
+    "Gemini按量": {"desc": "按 token 计费 · 0.16x", "ratio": 0.16}
+  }
+}
+```
+
+`data` 的键才是可用的分组名。**建 Key 时 `group` 必须原样使用这里的键**（中文也要原样，不要翻译、不要加空格）。
+
+#### 步骤 3：按用途选分组并确认模型
+
+| 用途 | 分组 | 原因 |
+|---|---|---|
+| RP 文字对话（默认） | `对话` | GPT / Grok / Gemini / GLM 等主力文本模型 |
+| 想用 Claude Sonnet | `Claude` | 只有 `claude-sonnet-4-6` |
+| 生图 | `生图` | `gpt-image-*`、`imagen-*` 等，按张计费 |
+| TTS / 克隆音色 | `语音` | `eleven-*`、`tts-1` 等，按输入字符计费 |
+| Gemini 按次 | `Gemini按次` | 同一批 Gemini 模型，¥0.01/次 |
+| Gemini 按 token | `Gemini按量` | 同一批 Gemini 模型，0.16x 按 token |
+
+查某个分组的模型：
+
+```bash
+curl -s "https://anxforever.shop/api/user/models?group=对话&purpose=chat" \
+  -H "Authorization: Bearer $PAT"
+```
+
+```json
+{"success":true,"message":"","data":["gpt-5.6-sol","gpt-5.5","grok-4.7","gemini-3.8-flash","gpt-4o-mini"]}
+```
+
+- `group` 省略时返回所有可用分组的并集。
+- `purpose=chat` 排除纯语音模型；`purpose=audio` 只返回语音模型。
+
+#### 步骤 4：创建 Key
+
+```bash
+curl -s -X POST https://anxforever.shop/api/token/ \
+  -H "Authorization: Bearer $PAT" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "RP-AI-20261112-1",
+    "group": "对话",
+    "unlimited_quota": true,
+    "remain_quota": 0,
+    "expired_time": -1,
+    "model_limits_enabled": false,
+    "model_limits": "",
+    "allow_ips": ""
+  }'
+```
+
+```json
+{"success": true, "message": ""}
+```
+
+字段说明：
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `name` | string | 建议 | Key 名称，≤ 50 字符；建议带日期，便于找回。允许重名 |
+| `group` | string | 建议 | 步骤 2 里的分组键。`""`（省略）= 跟随账号自己的分组；`"auto"` = 自动分组（需另传 `auto_groups`）。**推荐显式写具体分组**，行为最可预期 |
+| `unlimited_quota` | bool | 否 | `true` = 不单独限制这个 Key，直接扣账号余额（推荐）。若为 `false` 且 `remain_quota` 是 0，这个 Key 一用就判「额度用尽」 |
+| `remain_quota` | int | 否 | `unlimited_quota=false` 时的 Key 额度（quota 单位，上限 5e14） |
+| `expired_time` | int | 否 | Unix 秒；`-1` 或 **`0` 或省略**都等于永不过期。要设过期必须给一个 > 0 的时间戳 |
+| `model_limits_enabled` | bool | 否 | 是否限制这个 Key 只能调部分模型 |
+| `model_limits` | string | 否 | 启用限制时的模型名，逗号分隔 |
+| `allow_ips` | string | 否 | IP 白名单，换行分隔；`""` 或省略 = 不限制 |
+| `status` | int | — | **创建时不能设**，建出来就是 1（启用）。要建完即停用，见 §5 的 `?status_only=true` |
+
+**响应里没有 Key 本身，也没有新 Key 的 id**，这是正常的。需要下面两步取。
+
+#### 步骤 5：找到刚建的 Key 的 id
+
+```bash
+curl -s "https://anxforever.shop/api/token/?p=1&page_size=20" \
+  -H "Authorization: Bearer $PAT"
+```
+
+```json
+{
+  "success": true,
+  "data": {
+    "page": 1,
+    "page_size": 20,
+    "total": 3,
+    "items": [
+      {
+        "id": 456,
+        "name": "RP-AI-20261112-1",
+        "key": "abcd**********wxyz",
+        "group": "对话",
+        "status": 1,
+        "unlimited_quota": true,
+        "expired_time": -1,
+        "remain_quota": 0,
+        "used_quota": 0
+      }
+    ]
+  }
+}
+```
+
+列表按 id 倒序，最新建的排最前。用 `name` 精确匹配（重名时取 id 最大的那个）。
+
+几个字段：
+
+- `key`：掩码（前 4 + `**********` + 后 4），不能当 Key 用。
+- `status`：`1` 启用、`2` 禁用、`3` 已过期、`4` 已用尽。
+- `used_quota`：这个 Key 自己的累计消耗，用来按 Key 对账最省事。
+
+#### 步骤 6：取出完整 Key
+
+```bash
+curl -s -X POST https://anxforever.shop/api/token/456/key \
+  -H "Authorization: Bearer $PAT"
+```
+
+```json
+{"success": true, "message": "", "data": {"key": "<48 位完整 Key>"}}
+```
+
+这个接口需要 `api_key:reveal` 权限。返回的是裸 48 位串；如果客户端要求以 `sk-` 开头，写成 `sk-` + 这 48 位即可（网关会去掉前缀）。限流：同一 IP 20 次 / 20 分钟。
+
+#### 步骤 7：验证
+
+```bash
+curl -s https://anxforever.shop/v1/models \
+  -H "Authorization: Bearer <完整 Key>"
+```
+
+能列出模型就成功了。再做一次最小对话，确认分组和模型匹配：
+
+```bash
+curl -s https://anxforever.shop/v1/chat/completions \
+  -H "Authorization: Bearer <完整 Key>" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"<从列表里选一个>","messages":[{"role":"user","content":"ping"}],"max_tokens":8}'
+```
+
+#### 步骤 8：交付与清理
+
+把 Key 写进客户端配置或环境变量，回复人类时**只显示末 4 位**。如果这个 Key 只是临时用，可以让人类在网页删除，或：
+
+```bash
+curl -s -X DELETE https://anxforever.shop/api/token/456 \
+  -H "Authorization: Bearer $PAT"
+```
+
+### 4.4 一键脚本（bash + jq）
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+BASE=https://anxforever.shop
+PAT=${PAT:?set PAT to a nap_... token}
+GROUP=${GROUP:-对话}
+NAME=${NAME:-RP-AI-$(date +%Y%m%d-%H%M%S)}
+
+# 1) 确认权限
+curl -sf "$BASE/api/user/self" -H "Authorization: Bearer $PAT" >/dev/null
+
+# 2) 建 Key
+curl -sf -X POST "$BASE/api/token/" \
+  -H "Authorization: Bearer $PAT" -H "Content-Type: application/json" \
+  -d "{\"name\":\"$NAME\",\"group\":\"$GROUP\",\"unlimited_quota\":true,\"remain_quota\":0,\"expired_time\":-1,\"model_limits_enabled\":false,\"model_limits\":\"\",\"allow_ips\":\"\"}" >/dev/null
+
+# 3) 找 id（按名字匹配，取最大 id）
+ID=$(curl -sf "$BASE/api/token/?p=1&page_size=100" -H "Authorization: Bearer $PAT" \
+  | jq -r --arg n "$NAME" '[.data.items[] | select(.name==$n) | .id] | max')
+
+# 4) 取明文
+KEY=$(curl -sf -X POST "$BASE/api/token/$ID/key" -H "Authorization: Bearer $PAT" | jq -r .data.key)
+
+# 5) 验证
+curl -sf "$BASE/v1/models" -H "Authorization: Bearer $KEY" >/dev/null
+echo "OK id=$ID key=****${KEY: -4}"
+```
+
+### 4.5 管理端错误对照
+
+| HTTP | `code` / 现象 | 含义 | 处理 |
+|---|---|---|---|
+| 401 | `AUTH_UNAUTHORIZED` | PAT 无效/已删除/不是 `nap_` | 让人类重新创建 |
+| 401 | `ACCESS_TOKEN_EXPIRED` | PAT 过期 | 重新创建 |
+| 401 | `AUTH_USER_DISABLED` | 账号被封 | 停手，让人类联系站长 |
+| 403 | `ACCESS_TOKEN_SCOPE_DENIED` | 缺少 scope，message 会写具体缺哪个 | 补权限：建 Key 缺 `api_key:write`，读取明文缺 `api_key:reveal` |
+| 403 | `AUTH_SESSION_REQUIRED` | 这个接口只允许浏览器会话（创建/管理 PAT 本身） | 让人类在网页操作，AI 不要重试 |
+| 403 | `ACCESS_TOKEN_ROUTE_UNDECLARED` | 这个路径没对 PAT 开放 | 别再用这个路径 |
+| 429 | 空 body，只有 `Retry-After` 头 | 限流（取明文 20 次/20 分钟、搜索 10 次/分钟） | 按 `Retry-After` 等待 |
+| 200 | `success:false` + `message` | 参数/额度/数量限制等业务错误 | 读 `message`，常见见下表 |
+
+常见业务错误：
+
+- `Maximum number of tokens reached (N)`：每个账号的 Key 数量到上限（默认 1000），删掉不用的。
+- `Token name is too long`：名称超过 50 字符。
+- `Quota value cannot be negative` / `Quota value exceeds valid range`：`remain_quota` 不合法。
+- `Auto group ... is unavailable or unauthorized`：用了 `group:"auto"` 但没配合法的 `auto_groups`；直接指定具体分组即可。
+- `record not found`：`GET|DELETE /api/token/:id` 查不到（含重复删除）。按幂等处理，不要当网络错误重试。
+
+---
+
+## 5. 管理 API 参考（PAT）
+
+统一约定：
+
+- Base：`https://anxforever.shop`
+- Header：`Authorization: Bearer nap_...`
+- 成功：HTTP 200，`{"success":true,"message":"","data":...}`
+- 失败：可能是 HTTP 401/403，也可能是 HTTP 200 + `{"success":false,"message":"..."}`；两种都要处理。
+- 路径区分结尾斜杠：`/api/token/` ≠ `/api/token`（后者 301 跳转，curl 不加 `-L` 不会跟）。
+
+| 方法 | 路径 | 作用 | 需要 scope |
+|---|---|---|---|
+| GET | `/api/user/self` | 账号、分组、余额 | `profile:read` |
+| GET | `/api/user/self/groups` | 可选分组 | `profile:read` |
+| GET | `/api/user/models?group=&purpose=` | 分组内模型 | `profile:read` |
+| GET | `/api/token/?p=1&page_size=20` | Key 列表（掩码） | `api_key:read` |
+| GET | `/api/token/search?keyword=` | 按名称/Key 搜索 | `api_key:read` |
+| GET | `/api/token/:id` | 单个 Key 详情 | `api_key:read` |
+| GET | `/api/token/auto-groups` | auto 分组候选，返回 `{"groups":[...],"max_count":5}` | `api_key:read` |
+| POST | `/api/token/` | 创建 Key | `api_key:write` |
+| PUT | `/api/token/` | 修改 Key（请求体带 `id`） | `api_key:write` |
+| DELETE | `/api/token/:id` | 删除 Key（软删除） | `api_key:write` |
+| POST | `/api/token/batch` | 批量删除，body `{"ids":[1,2]}` | `api_key:write` |
+| POST | `/api/token/:id/key` | 取完整 Key | `api_key:reveal` |
+| POST | `/api/token/batch/keys` | 批量取完整 Key，body `{"ids":[1,2]}`，返回 `data.keys`（对象，键是 id 字符串） | `api_key:reveal` |
+| GET | `/api/log/self` | 自己的用量日志（`type=2` 只看消费） | `usage:read` |
+| GET | `/api/log/self/stat` | 用量汇总，返回 `{"quota":..,"rpm":..,"tpm":..}` | `usage:read` |
+
+`GET /api/token/` 的分页参数：`p`（页码，从 1 开始）、`page_size`（也接受 `ps` / `size`，默认 10，最大 100）。
+
+`PUT /api/token/` **是整对象覆盖，不是 PATCH**：只改一个字段也必须把 `name`、`group`、`expired_time`、`unlimited_quota`、`remain_quota`、`model_limits_enabled`、`model_limits`、`allow_ips` 一起回传，否则这些字段会被清空。只想启停就别整对象覆盖，用：
+
+```bash
+curl -s -X PUT "https://anxforever.shop/api/token/?status_only=true" \
+  -H "Authorization: Bearer $PAT" -H "Content-Type: application/json" \
+  -d '{"id":456,"status":2}'   # 2=禁用，1=启用
+```
+
+`GET /api/log/self` 的非管理员可查时间窗默认 365 天；超窗会报 `The time range cannot exceed 365 days`。
+
+---
+
+## 6. 推理 API 参考
+
+### 6.1 鉴权
+
+| 客户端习惯 | 写法 |
+|---|---|
+| OpenAI | `Authorization: Bearer <KEY>` |
+| Anthropic | `x-api-key: <KEY>` + `anthropic-version: 2023-06-01` |
+| Gemini | `x-goog-api-key: <KEY>`，或 `?key=<KEY>` |
+
+Key 是 48 位随机串。客户端硬要加 `sk-` 前缀也可以，网关会去掉；但不加更稳。
+
+> 网关的规范化顺序是：去掉 `Bearer ` → 去掉 `sk-` → **按 `-` 截断取第一段**。所以 Key 本身不要含 `-`（本站生成的 Key 不含）。
+
+回报头里有 `X-Oneapi-Request-Id` / `X-Upstream-Request-Id`，报障时带上前者即可。
+
+### 6.2 端点
+
+| 端点 | 协议 | 说明 |
+|---|---|---|
+| `POST /v1/chat/completions` | OpenAI | 聊天，RP 主力 |
+| `POST /v1/completions` | OpenAI | 旧版文本补全 |
+| `POST /v1/responses` | OpenAI | Responses API，支持工具（另有 GET 走 WebSocket） |
+| `POST /v1/responses/compact` | OpenAI | 上下文压缩 |
+| `POST /v1/messages` | Anthropic | Claude 原生格式 |
+| `POST /v1beta/models/{model}:generateContent` | Gemini | Gemini 原生格式 |
+| `POST /v1beta/models/{model}:streamGenerateContent` | Gemini | Gemini 流式 |
+| `GET /v1beta/models` | Gemini | 当前 Key 可用模型（Gemini 形状） |
+| `GET /v1beta/openai/models` | OpenAI | 同上，但返回 OpenAI 形状 |
+| `GET /v1/models` | 三协议 | 当前 Key 可用模型，**按请求头切换形状**（见 §6.4） |
+| `GET /v1/models/{model}` | OpenAI / Anthropic | 单个模型详情 |
+| `POST /v1/embeddings` | OpenAI | 向量 |
+| `POST /v1/rerank` | OpenAI 风格 | 重排 |
+| `POST /v1/images/generations` | OpenAI | 生图 |
+| `POST /v1/images/edits` | OpenAI | 改图（multipart） |
+| `POST /v1/audio/speech` | OpenAI | TTS |
+| `POST /v1/audio/transcriptions` | OpenAI | 语音转文字 |
+| `POST /v1/audio/translations` | OpenAI | 语音翻译 |
+| `POST /v1/moderations` | OpenAI | 内容审核 |
+
+### 6.3 聊天参数
+
+常用且会被透传/处理的字段：
+
+`model`、`messages`、`stream`、`stream_options`、`temperature`、`top_p`、`max_tokens`、`stop`、`presence_penalty`、`frequency_penalty`、`seed`、`tools`、`tool_choice`、`response_format`、`user`。
+
+- **输出长度用 `max_tokens`（或 `max_completion_tokens`）**。两者都接受；若都传了，非 0 的 `max_completion_tokens` 优先。对 GPT-5 / o 系列，网关会自动把 `max_tokens` 转成上游要求的 `max_completion_tokens`，客户端不用区分。**不要传 0**。
+- 网关只校验 `max_tokens` 的上界（约 64 万），不校验下界；设成 64 不报错，但输出会被硬截断。
+- **Claude（`/v1/messages`）不传 `max_tokens` 或传 `0` 时，网关会注入默认 8192。** 「我明明没限制，怎么正好停在 8192」就是这里；要更长就显式传，别超上界。
+- 网关**不裁剪**消息历史，超上下文由上游拒绝（常见 `context_length_exceeded`）。RP 长对话必须客户端自己裁剪历史。
+- 请求体上限默认 128MB；角色卡 + 世界书 + 长历史一起塞时这是硬上限。
+- 不支持的字段通常会被忽略或返回 400，看 `message`。
+- `stream: true` 时不能再用普通 JSON 解析，要按 SSE 读（见 [§3.3](#33-流式rp-客户端通常要开)）。
+- RP 长对话建议：`temperature` 0.8–1.0，`max_tokens` 至少 512，上下文接近上限时客户端要主动裁剪历史。
+
+### 6.4 `GET /v1/models` 的三种形状
+
+`/v1/models` 一个路径、三种形状，**由请求头决定**（不是由 Key 决定）：
+
+| 请求头 | 返回形状 |
+|---|---|
+| 有 `x-api-key` **且**有 `anthropic-version` | Anthropic |
+| 有 `x-goog-api-key` 或 URL 带 `?key=` | Gemini |
+| 其他（含 `Authorization: Bearer`） | OpenAI |
+
+```bash
+# OpenAI
+curl https://anxforever.shop/v1/models -H "Authorization: Bearer $KEY"
+# {"object":"list","success":true,"data":[{"id":"gpt-5.6-sol",...}]}
+
+# Anthropic（两个头都要）
+curl https://anxforever.shop/v1/models \
+  -H "x-api-key: $KEY" -H "anthropic-version: 2023-06-01"
+# {"data":[{"id":"...","display_name":"...","type":"model"}],"first_id":"...","last_id":"...","has_more":false}
+
+# Gemini
+curl "https://anxforever.shop/v1beta/models?key=$KEY"
+# {"models":[{"name":"...","displayName":"..."}],"nextPageToken":null}
+
+# Gemini 路径但想要 OpenAI 形状
+curl "https://anxforever.shop/v1beta/openai/models?key=$KEY"
+```
+
+只想确认 Key 能不能用，用最简单的 OpenAI 那条即可。
+
+两个坑：
+
+- **URL 里带 `?key=` 就会切成 Gemini 形状**，哪怕同时发了 `Authorization: Bearer`。OpenAI 客户端若把 Key 拼进 URL，解析 `data[]` 会拿到空。用 `Authorization` 头最稳。
+- `GET /v1/models/{model}` 查不存在的模型，返回的是 **HTTP 200** + `{"error":{"message":"The model '...' does not exist","type":"invalid_request_error","code":"model_not_found"}}`，不是 404。判断存在性要看 body 里有没有 `error`。
+
+### 6.5 生图
+
+```bash
+curl https://anxforever.shop/v1/images/generations \
+  -H "Authorization: Bearer $IMAGE_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"gpt-image-2","prompt":"一只白桌上的红苹果，棚拍光","n":1,"size":"1024x1024"}'
+```
+
+- 需要 `生图` 分组的 Key。
+- 常用模型：`gpt-image-2`、`gpt-image-2.6`、`gpt-image-2-4k`、`gpt-image-2-2k`、`gpt-image-2.6-flare`、`gpt-image-2.6-sunburst`。
+- 必填 `prompt` 和 `model`；`n` 最大 128（超过报错）。
+- 4K 必须显式 `"size":"4096x4096"`；不带 size 默认不是 4K。`size` 网关不校验、原样转给上游，写错了由上游报错。
+- `response_format` 可用 `url`（默认）或 `b64_json`。要 `b64_json` 时网关会先把上游返回的 `data[].url` 下载下来再内联成 base64——响应会明显变慢、体积变大，除非客户端只接受 base64，否则用默认 `url`。
+- 按张计费，失败不扣费；单张通常 10–60 秒，客户端超时建议 ≥ 120 秒。
+- 改图：`POST /v1/images/edits`，`multipart/form-data`，字段含 `image`、`prompt`、`model`、`size`。注意 `/v1/edits` 是另一条旧路径，不是同一个接口。
+- `/v1/images/variations`、`/v1/files`、`/v1/fine-tunes` 未实现，返回 501。
+
+### 6.6 语音（TTS）
+
+> 本节是本站最常用的一章。语音接入的失败几乎都出在**音色与模型的供应商不匹配**，先把 6.6.2 的对照表看完再动手。
+
+#### 6.6.1 三条路径，先选一条
+
+| 想做的事 | 用什么 | 需要 Key 吗 |
+|---|---|---|
+| 把文字读出来、导出 MP3 | 网页「**音色工坊**」`https://anxforever.shop/voice-studio` | 不需要，登录即用，按字符扣账号额度 |
+| 程序/客户端里合成 | `POST /v1/audio/speech`（OpenAI 形状） | 需要「语音」分组的 Key |
+| 长文本（几万字）、对白、转写、配音、变声 | 网页「**语音工具**」`/voice-tools`（异步任务） | 网页用会话；API 走 `vibi-*` 异步模型 |
+
+网页两条路径**不需要 API Key**，也不占用 Key 的额度配置，直接从账号余额扣。人类说「我不会写代码，只想让角色读出来」时，先给网页路径，不要先给 curl。
+
+#### 6.6.2 模型与供应商：先对齐，再选音色
+
+「语音」分组当前 13 个同步模型，模型名全部映射到 ElevenLabs 渠道；克隆音色与 MiniMax 系统音色由服务端按 ID 自动切到 MiniMax：
+
+| 模型 | 单次上限（字符） | 档位 |
+|---|---:|---|
+| `eleven-v4` | 10000 | 标准（`model_ratio` 120.45） |
+| `eleven-v4-turbo` | 10000 | 半价（60.225） |
+| `eleven-v3` | 5000 | 标准 |
+| `eleven-v3-conversational` | 5000 | 半价 |
+| `eleven-multilingual-v2` | 10000 | 标准 |
+| `eleven-storytel-v2` | 10000 | 标准 |
+| `eleven-flash-v2.5` | 40000 | 半价 |
+| `eleven-turbo-v2.5` | 40000 | 半价 |
+| `eleven-flash-v2` | 30000 | 半价（**仅英文**） |
+| `eleven-turbo-v2` | 30000 | 半价（**仅英文**） |
+| `tts-1` | 10000 | 别名 → `eleven-v4-turbo` |
+| `tts-1-hd` | 10000 | 别名 → `eleven-v4` |
+| `gpt-4o-mini-tts` | 见价格页 | 别名 → `eleven-v4-turbo` |
+
+`tts-1` / `tts-1-hd` / `gpt-4o-mini-tts` **不是 OpenAI 原生模型**，只是为了让写死模型名的客户端能跑。RP 场景默认用 `eleven-v4-turbo`（半价、10 万字符内够用），要更自然的上 `eleven-v4`，要一次读 4 万字用 `eleven-flash-v2.5`。
+
+音色分三种来源，**ID 不能跨来源混用**：
+
+| 音色来源 | ID 长相 | 实际供应商 | 配哪个模型 |
+|---|---|---|---|
+| 12 个预置音色（6.6.3） | 别名（`alloy`…）或短 ID | ElevenLabs | 上表任意 `eleven-*` |
+| 自己克隆的音色（6.6.5） | UUID（`xxxxxxxx-xxxx-…`） | **MiniMax** | 上表任意模型名都行——服务端按 UUID 自动切供应商 |
+| MiniMax 系统音色（音色库） | 15 位纯数字 | MiniMax | 同上，自动切 |
+
+三条铁律：
+
+1. **克隆音色不用改模型名。** 传克隆 UUID + `eleven-v4` 是完全正常的写法，服务端会按 UUID 自动路由到 MiniMax，`eleven-v4` 只决定计费档。
+2. **别把别家平台的 Voice ID 直接粘过来。** 火山 `zh_female_*_bigtts`、MiniMax 官网 ID、ElevenLabs 官网 ID 都可能"长得像"合法 ID，网关会原样转发，然后上游报 `The selected voice was not found.` 或 `official voice not found: ...`。这是本站最高频的用户报错。
+3. **网页下拉会按当前模型的供应商过滤音色，但克隆音色不受这条限制。** 克隆音色挂在服务该模型的通道上，选了 ElevenLabs 模型时自己的克隆仍然出现在下拉里，也能直接合成。若某个克隆确实没出现，先刷新页面或确认它的状态是「已完成」。
+
+#### 6.6.3 预置音色：12 个中文音色
+
+`GET /v1/voices` 无需鉴权，返回 `voice_id`、`name`、`aliases`、`labels`、`preview_url`，可直接拿来给人类列菜单。人类试听页是 `https://anxforever.shop/voices`。
+
+| 别名（`voice` 填这个） | 音色 | 性别 |
+|---|---|---|
+| `alloy` / `girlfriend` | Nina · 甜系少女 | 女 |
+| `nova` | 珊珊 · 活力少女 | 女 |
+| `shimmer` | 婷婷 · 温柔甜美 | 女 |
+| `coral` | Yoko · 治愈女声 | 女 |
+| `fable` | Yun · 播音女声 | 女 |
+| `sage` | 小宸 · 温柔台腔 | 女 |
+| `anime` | Lulu · 活泼动漫 | 女 |
+| `echo` / `boyfriend` | 小凡 · 温柔少年 | 男 |
+| `onyx` | Jason · 低沉磁性 | 男 |
+| `ash` | 星河 · 温暖磁性 | 男 |
+| `ballad` | Adam · 沉稳旁白 | 男 |
+| `verse` / `asmr` | 阿曼 · 轻柔 ASMR | 男 |
+
+- 别名大小写不敏感。
+- **既不是别名、又不像 Voice ID 的字符串会被静默替换成站点默认音色，不报错。** 用户说"我改的音色没生效"，先核对拼写。
+- 传 `voice_id`（从 `/v1/voices` 拿到的真实 ID）与传别名等价。
+
+#### 6.6.4 音色库：站内四类来源
+
+网页「音色工坊」→ 音色选择器旁「**浏览音色库**」按钮打开弹窗，内部四个来源（不是页面 tab）：
+
+| 来源 | 内容 | 数量 | 能否直接合成 |
+|---|---|---|---|
+| ElevenLabs 预置 | 上游官方预置 | 21 | 可以 |
+| 社区共享库 | ElevenLabs 社区公开音色，可搜索/分页 | 很多 | 多数可以；个别无权限 → `The selected voice was not found.` |
+| MiniMax 系统音色 | 上游原生音色库 | 669+ | 可以（数字 ID 自动切 MiniMax） |
+| CapCut 音色 | 上游 CapCut 库 | — | 仅当模型属于 CapCut 时出现 |
+
+- 界面上有明确提示：**能试听、能选中 ≠ 有本站合成权限**。社区音色由上游账户权限决定，失败就换一个，不要反复重试同一个。
+- 社区音色**不需要先"添加到我的音色"**，选中即可合成。
+- 社区/系统音色的试听音频来自上游 CDN，偶发 SSL EOF，重试即可；CapCut 试听走本站同源代理。
+- API 侧浏览音色库：`GET /api/user/voices/library?source=default|shared|minimax|capcut&search=&page=&page_size=&gender=&language=`（**登录会话**鉴权，不是 API Key）。MiniMax 语言筛选必须传上游完整标签（`Chinese (Mandarin)`、`Cantonese`、`English`），传 `zh` 会静默返回空列表。
+
+#### 6.6.5 克隆自己的音色：从录到用
+
+**网页步骤（推荐给普通用户）**
+
+1. 登录 → 左侧「**音色工坊**」（`/voice-studio`）。页面是单页，没有 tab；克隆入口在下半部「自定义音色」区右上角的「**克隆音色**」按钮（「自定义音色」区空着时，中间那块虚线框本身也可以点）。
+2. 上传一段干净录音：**10 秒～5 分钟、小于 20 MB、MP3 / WAV / M4A**，**30 秒以上更稳**；背景噪声大就保持「去除背景噪声」开启。
+3. 填音色名称（≤64 字）、语言（10 选 1）、性别。
+4. 选可见性：**私有（默认）** 或 **公开**，见 6.6.6。
+5. 点「开始克隆」。提交后卡片显示「处理中」，**通常几分钟**，没有固定时限；有处理中的音色时列表每 4 秒自动刷新。
+6. 完成后这条音色会出现在音色下拉里，模型保持当前所选（**不会**再自动切到 MiniMax），直接选它即可合成。
+7. 接第三方客户端时，点卡片上的「**复制音色 ID**」（tooltip：复制音色 ID（用于 API 调用））拿到 UUID。
+
+**API 步骤**
+
+```bash
+# 1) 提交克隆（multipart）
+curl -X POST 'https://anxforever.shop/api/user/voices/clone?model=eleven-v4&visibility=private' \
+  -H "Authorization: Bearer <会话或 PAT>" \
+  -F 'file=@sample.mp3' \
+  -F 'voice_name=我的音色' \
+  -F 'language_tag=zh' \
+  -F 'gender=female' \
+  -F 'need_noise_reduction=true' \
+  -F 'preview_text=你好，这是我的音色。'
+
+# 2) 查状态（status: processing → done / failed）
+curl 'https://anxforever.shop/api/user/voices?model=eleven-v4' -H "Authorization: Bearer <会话或 PAT>"
+```
+
+| 操作 | 路径 | 鉴权 |
+|---|---|---|
+| 音色目录（预置 + 克隆合并） | `GET /api/user/voices?model=&group=` | 会话 / PAT |
+| 提交克隆（≤20 MB） | `POST /api/user/voices/clone?model=&visibility=` | 会话 / PAT，有频率限制 |
+| 切换私有/公开 | `POST /api/user/voices/{id}/visibility`，body `{"visibility":"public"\|"private"}` | 会话 / PAT |
+| 删除 | `DELETE /api/user/voices/{id}?model=eleven-v4` | 仅本人或管理员 |
+| 重试失败克隆 | `POST /api/user/voices/{id}/retry` | 本人或管理员 |
+
+- **克隆本身不扣费**，合成时才按字符计费。
+- `status=failed` 在网页上**没有重试按钮**：删掉重新上传；不要拿同一段录音反复提交。API 有 retry。
+- 没有重命名接口。
+- 克隆音色的实际供应商是 **MiniMax**，所以：`speed` 范围变成 0.5–2.0，只认 `speed`/`pitch`/`vol`，ElevenLabs 的 `stability`/`similarity_boost`/`style` 会被忽略。
+
+#### 6.6.6 私有 / 公开，以及 `my-clone`
+
+- **新克隆默认私有**：只出现在创建者（和管理员）的列表里。
+- 别人拿到私有 Voice ID 直接调用 → 403 `该音色不可由当前账号使用，请选择自己的音色`（另一条路径文案是 `该音色是私有的，只有创建者可以使用`）。
+- 设为**公开**后，全站登录用户都能看到并使用；创建者随时可在卡片上用地球/锁图标切回私有。私有和公开**计费相同**。
+- 没登记归属的音色（站点外克隆、早期数据）按全站共享处理。
+- 克隆音色**不会**出现在"浏览音色库"弹窗里；它出现在音色下拉的「我的克隆音色」和「克隆音色」分组。
+
+`my-clone` 是给第三方客户端的省事别名：
+
+- 解析为**当前 Key 所属账号最新一条 `status=done`** 的克隆。
+- 最新那条还在处理中 → 跳过它，继续用上一条可用的旧克隆；一条都没有 → 400 `还没有可用的克隆音色，请先在语音工坊克隆一个`。
+- 你显式传的那条还在处理 → 400 `音色尚未完成处理，请等待完成后再使用`。
+- 网页端发的是**真实 UUID**，不是 `my-clone`；`my-clone` 只存在于服务端别名解析和客户端文档里。
+
+#### 6.6.7 请求示例与调音参数
+
+```bash
+curl https://anxforever.shop/v1/audio/speech \
+  -H "Authorization: Bearer $VOICE_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "eleven-v4-turbo",
+    "input": "要合成的文字",
+    "voice": "my-clone",
+    "response_format": "mp3",
+    "voice_settings": {"speed": 1.0}
+  }' \
+  --output out.mp3
+```
+
+- 需要「语音」分组的 Key；返回音频二进制，`Content-Type` 由上游决定（多为 `audio/mpeg`，不要写死假设）。
+- 只有 `model` 必填；`input`、`voice`、`response_format` 建议显式给，都有服务端默认值。
+- 同步返回整段 MP3（最大 32 MiB），**没有真正的流式分块**；`stream_format: "sse"` 也只是等整段生成完再发一帧。客户端超时给 ≥ 60 秒。
+- 延迟：短句 2–5 秒，首次或冷启动可能 10 秒以上。
+
+**`voice_settings`（推荐写法，顶层字段）**
+
+| 字段 | 范围 | 适用供应商 |
+|---|---|---|
+| `stability` / `similarity_boost` / `style` | 0–1 | ElevenLabs |
+| `use_speaker_boost` | bool | ElevenLabs |
+| `speed` | 0.7–1.2（ElevenLabs）/ 0.5–2.0（MiniMax） | 全部 |
+| `pitch` | 整数 -12–12 | MiniMax |
+| `vol` | 0.01–10 | 仅 MiniMax |
+
+- 顶层 `speed`（0.25–4）也会生效，超范围会被夹到合法区间；`voice_settings.speed` 超范围直接 400。
+- 不适用于所选供应商的字段会被静默过滤，不报错——所以"调了没感觉"通常是调错了字段。
+- **`language`**：顶层传 2–3 字母语言码（`zh`、`en`、`ja`）。注意同步接口认的是 `language`，**不是** `language_code`（那是异步任务的字段，同步接口会丢弃它）。不传则用克隆音色自带语言或站点默认 `zh`。`eleven-flash-v2` / `eleven-turbo-v2` 仅英文，传其他语言会 400。
+
+**`~s~` 兼容写法（仅当客户端不让你加字段时用）**
+
+`voice` 写成 `<音色>~s~<blob>`，`blob` = **URL-safe Base64（无 padding）的 JSON 对象**，≤1024 字符：
+
+```json
+{"provider":"minimax","language":"zh","settings":{"speed":1.1,"pitch":0,"vol":1.0}}
+```
+
+- 网关只负责切开、校验归属、拼回，不解析内容。
+- 异步语音任务明确拒绝带 `~s~` 的 voice（`Use a valid voice ID and separate voice settings`）。
+
+#### 6.6.8 计费
+
+- 当前 13 个语音模型**全部 `quota_type=0`，按输入字符计费**，输出音频不另收费。报价前仍要查 `GET /api/pricing` 的 `quota_type`，不要背历史数字。
+- 每字符人民币 ≈ `model_ratio × group_ratio / 500000`。按当前倍率：60.225 档 ≈ **¥0.12 / 1000 字符**，120.45 档 ≈ **¥0.24 / 1000 字符**。
+- 私有不加价，公开也不加价；克隆动作不扣费。
+- 失败请求通常不扣费；上游任务失败会退款。
+
+#### 6.6.9 排查：真实用户报错对照
+
+| 报错 | 真正的原因 | 怎么修 |
+|---|---|---|
+| `The selected voice was not found.` | Voice ID 不属于该模型/供应商（最常见：把别家 ID 粘过来，或用 ElevenLabs 预置 ID 配了 MiniMax 音色） | 换本站预置别名、自己的克隆 UUID，或 `my-clone` |
+| `official voice not found: zh_female_*_bigtts` | 火山引擎的预置音色 ID，本站没有这个音色 | 用 6.6.3 的表 |
+| `input exceeds N characters for <model>` | 单次超过模型上限 | 拆段；或换 `.5` 系列（40000）；或走异步任务 |
+| `speed must be between 0.7 and 1.2` | ElevenLabs 系模型速度越界 | 收到范围内；克隆音色可用 0.5–2.0 |
+| `speed must be between 0.5 and 2.0` | MiniMax（克隆）音色速度越界 | 收到 0.5–2.0 |
+| `This model supports English only...` / `language_code 'zh' is not supported by model 'eleven_flash_v2'` | 用了仅英文模型 | 换 `eleven-v4` / `.5`，或 `language` 设 `en` |
+| `language_code is required` | 异步任务没传语言 | 传 2–3 字母 `language_code` |
+| `还没有可用的克隆音色，请先在语音工坊克隆一个` | 用了 `my-clone`，账号没有已完成克隆 | 先去音色工坊克隆；或改用预置音色 |
+| `音色尚未完成处理，请等待完成后再使用` | 显式传的克隆还在 processing | 等 `status=done`；或改用 `my-clone` 先跑旧克隆 |
+| `该音色不可由当前账号使用，请选择自己的音色` | 用了别人的私有克隆 | 换自己的、公开的，或预置音色 |
+| `429 server busy` | 并发合成排队已满 | 退避重试，降低并发 |
+| `unknown model` | `model` 不是语音模型 | 用 6.6.2 里的名字 |
+| 网页下拉里看不到自己的音色 | 当前模型的供应商与音色不匹配 | 切模型，或用 API 直接传 Voice ID |
+| 网页点克隆是灰的 | 当前分组没有 MiniMax 语音模型 | 切到「语音」分组；或让站长检查渠道 |
+
+#### 6.6.10 常见用户问题（可直接照答）
+
+- **"能用自己捏的音色吗？"** 能，见 6.6.5；网页就能克隆，不需要 API。
+- **"能用音色库里的音色吗？"** 能，见 6.6.4；预置和 MiniMax 系统音色都能直接合成，社区音色大多可以。
+- **"怎么克隆自己的声音？"** 音色工坊 → 滚到「自定义音色」→ 点「克隆音色」→ 上传 30 秒以上的干净录音。
+- **"我怎么没找到自定义语音入口？"** 左边菜单叫「音色工坊」（`/voice-studio`），不是"语音"或"TTS"；手机端在侧边栏折叠菜单里。
+- **"我新注册的，怎么没有任何字符？"** 本站不发明文"字符余额"，额度只有一个（¥）。注册赠送的额度大约够合成 **5000–10000 字**（标准档约 5000 字，半价档约 1 万字）；用完在钱包充值。
+- **"生成很慢/超时？"** 上游是异步任务，短句 2–5 秒，长文本几十秒；客户端超时调到 60 秒以上，长文本用「语音工具」的异步任务。
+
+### 6.7 错误格式
+
+推理端错误统一为：
+
+```json
+{"error":{"code":"","message":"Invalid token (request id: 2026...)","type":"new_api_error"}}
+```
+
+| 现象 | 含义 | 处理 |
+|---|---|---|
+| 401 `Invalid token` / `invalid_token` | Key 错/被删/复制不全 | 重新复制或重建 |
+| 403 `This token has no access to model <model>` | Key 设了 `model_limits`，该模型不在名单里 | 换模型或让人类改 Key 的模型限制 |
+| 403 `无权限` / `无权访问 <组> 分组` | Key 分组不包含该模型 | 换对应分组的 Key |
+| 403 `insufficient_user_quota` | 账号余额不足 | 让人类充值；不要重试 |
+| 404/400 `model_not_found` / `The model ... does not exist` | 模型名不对或分组没这个模型 | 用 `GET /v1/models` 核对 |
+| 503 `model_not_found` / `No available channel for model ...` | 该模型当前没有可用上游 | 换模型或稍后重试 |
+| 429 | 频率限制 | 退避重试（1s、2s、4s…），降低并发 |
+| 400 `content_policy_violation` | 内容策略拒绝 | 不要重试同一内容，改写提示词 |
+| 400 `max_tokens is invalid` | `max_tokens` 超过上界 | 调小 |
+| 400 `还没有可用的克隆音色，请先在语音工坊克隆一个` | 用了 `my-clone` 但账号没有完成的克隆 | 去语音工坊克隆，或改用公共音色 |
+| 400 `音色尚未完成处理，请等待完成后再使用` | 自己的克隆还在处理中 | 等 `status=done` |
+| 403 `该音色不可由当前账号使用，请选择自己的音色` | 显式传了别人的私有 Voice ID | 换自己的 ID 或 `my-clone` |
+| 400 `The selected voice was not found.` | Voice ID 与所选模型/供应商不匹配 | 见 [§6.6.9](#669-排查真实用户报错对照) |
+| 400 `official voice not found: zh_female_*_bigtts` | 火山引擎等第三方的音色 ID | 用本站预置音色 |
+| 400 `speed must be between 0.7 and 1.2` / `0.5 and 2.0` | 语速越界（ElevenLabs / MiniMax） | 收到范围内 |
+| 400 `language_code is required` | 异步语音任务没传语言 | 传 2–3 字母 `language_code` |
+| 500/502/503 上游错误 | 上游抖动 | 重试 1 次；仍失败换模型 |
+
+错误 message 里的 `request id` 要保留，报障时提供给站长。
+
+---
+
+## 7. 分组与模型
+
+### 7.1 分组决定三件事
+
+1. **能用哪些模型**：Key 只能调自己分组内的模型。
+2. **怎么计费**：同一批 Gemini 模型，`Gemini按次` 按次、`Gemini按量` 按 token。
+3. **价格倍率**：见 `GET /api/user/self/groups` 的 `ratio` 和价格页。
+
+一个 Key 只能属于一个分组。跨组调用会失败，不是 bug。
+
+### 7.2 当前分组
+
+| 分组 | 内容 | 计费 |
+|---|---|---|
+| `对话` | GPT、Grok、Gemini、GLM、Nemotron 等文本模型 | 按 token |
+| `Claude` | `claude-sonnet-4-6` | 按 token |
+| `生图` | `gpt-image-*`、`imagen-*`、Gemini 图像模型 | 按张 ¥0.02 |
+| `语音` | 13 个 `eleven-*` / `tts-1` / `gpt-4o-mini-tts`（详见 §6.6.2） | 全部按输入字符 |
+| `Gemini按次` | Gemini 正式模型 | 按次 ¥0.01 |
+| `Gemini按量` | 同一批 Gemini 模型 | 按 token，0.16x |
+
+> 分组会调整；以 `GET /api/user/self/groups` 和 `GET /api/pricing` 的实时结果为准。
+>
+> 同一个公开模型名在 `Gemini按次` / `Gemini按量` 都能调，**模型名不变**，只是网关在计费时换成另一个内部定价身份。所以「选哪个组」= 「选哪种计费方式」。
+
+### 7.3 RP 常用模型
+
+| 模型 | 分组 | 特点 |
+|---|---|---|
+| `gpt-5.6-sol` | `对话` | 主力，稳定，适合长期 RP |
+| `gpt-5.5` | `对话` | 上一代主力 |
+| `grok-4.7` | `对话` | 风格活泼，适合角色对话 |
+| `gemini-3.8-flash` | `对话` / `Gemini按次` / `Gemini按量` | 快、便宜，长上下文 |
+| `claude-sonnet-4-6` | `Claude` | 文风细腻，适合情感向 RP |
+
+模型名必须精确匹配。列表会变，先查再用。
+
+### 7.4 查实时价格
+
+`GET https://anxforever.shop/api/pricing` 是公开接口，不需要 Key。返回里有：
+
+- `data[]`：每个模型的 `model_name`、`model_ratio`（按 token 倍率）、`model_price`（按次单价，人民币）、`quota_type`（`0`=按 token/字符，`1`=按次）、`enable_groups`、`supported_endpoint_types`。同一模型在不同组可能有不同的 `group_pricing`（计费身份不同，但客户端仍用公开模型名）。
+- `group_ratio`：分组倍率。
+- `usable_group`：当前可用的分组及描述。
+
+### 7.5 RP 客户端怎么填（SillyTavern 等）
+
+**对话（OpenAI 兼容）**
+
+| 配置项 | 值 |
+|---|---|
+| API 类型 | OpenAI Compatible / Custom (OpenAI-compatible) |
+| Base URL | `https://anxforever.shop/v1`（**要带 `/v1`**，客户端会自己拼 `/chat/completions`） |
+| API Key | 本站 48 位 Key（`Authorization: Bearer`） |
+| Model | 从 `GET /v1/models` 里选，精确匹配 |
+| Streaming | 开（请求体 `"stream": true`） |
+
+**TTS（SillyTavern 的 OpenAI-Compatible TTS）**
+
+1. 扩展设置 → TTS → 启用。
+2. Provider 选 **OpenAI-Compatible**（内置 OpenAI 音色是写死的六个，不要选它）。
+3. Provider Endpoint 填**完整地址**：`https://anxforever.shop/v1/audio/speech`。
+4. API Key 填本站 Key；Model 推荐 `eleven-v4-turbo`（半价、上限 1 万字），或 `tts-1`。
+5. Available Voices 填自己的克隆 Voice ID（逗号分隔），也可以直接填 `my-clone`；只用预置音色就填 `alloy,nova,shimmer,onyx` 这类别名。
+6. Voice Map 里给角色指定音色。
+
+```json
+{
+  "model": "eleven-v4-turbo",
+  "input": "要合成的文字",
+  "voice": "my-clone",
+  "response_format": "mp3",
+  "voice_settings": {"speed": 1.0}
+}
+```
+
+`voice_settings` 按音色的供应商生效：预置音色（ElevenLabs）认 `stability` / `similarity_boost` / `style` / `use_speaker_boost` / `speed`(0.7–1.2)；克隆音色（MiniMax）只认 `speed`(0.5–2.0) / `pitch`(-12–12) / `vol`(0.01–10)，其余字段被静默过滤。详见 [§6.6.7](#667-请求示例与调音参数)。
+
+**ElevenLabs 协议客户端**
+
+| 配置项 | 值 |
+|---|---|
+| Provider | ElevenLabs |
+| API 域名 | `https://anxforever.shop`（站点根域名，**不要**填 `/v1/audio/speech`） |
+| API Key | 本站 Key（客户端用 `xi-api-key` 头） |
+| 模型 | `eleven_multilingual_v2` 或从「拉取模型」结果里选 |
+| 音色 | 公共音色，或 `my-clone` |
+
+客户端会自己拼 `/v1/text-to-speech/{voice_id}`；域名填错会拼出坏路径。这条路径同样支持 `my-clone`。
+
+---
+
+## 8. 计费与额度
+
+- 余额在**账号**上，Key 本身默认不单独定额（`unlimited_quota: true`）。
+- 额度单位是 quota：本站 **500,000 quota = ¥1**。例：remaining `quota=500000000` ≈ ¥1000。
+- 按 token 计费：实际扣费 = tokens × 模型倍率 × 分组倍率；价格页的 `model_ratio` 已按本站售价换算，直接看价格页最稳。
+- 按次计费：`model_price` 就是每次调用的人民币价格（如 ¥0.01/次、¥0.02/张）。`/api/pricing` 的 `quota_type` 决定走哪条：`0` 按 token/字符，`1` 按次。
+- 语音：按输入字符计费时 `每字符人民币 ≈ model_ratio × group_ratio / 500000`；若该模型 `quota_type=1` 则与输入长短无关。**当前 13 个语音模型全是 `quota_type=0`（60.225 档 ≈ ¥0.12/千字，120.45 档 ≈ ¥0.24/千字）**；改价后仍应以 `/api/pricing` 为准。
+- 注册赠送的额度大约够合成 5000–10000 个字符（半价档约 1 万字），说完就没额度了是正常的。
+- 失败请求通常不扣费；上游超时/网络错误由网关兜底重试。
+- 查余额：`GET /api/user/self` 的 `data.quota`；查明细：`GET /api/log/self`（需要 `usage:read`）。
+
+---
+
+## 9. 给 AI 的硬性安全规则
+
+1. **绝不把完整 Key / PAT 输出到聊天、日志、代码仓库或第三方服务。** 需要展示时只给末 4 位。
+2. **PAT 权限最小化**：只建 Key 就只给 `profile:read` + `api_key:read/write/reveal`，不要给钱包、账号安全、管理类权限。
+3. **不要尝试创建 PAT**，也不要尝试用账号密码登录网页；这两件事必须由人类完成。
+4. **不要把 Key 写进会公开的代码**（前端 JS、公开仓库、截图）。写进本地配置或环境变量。
+5. **用完即弃**：临时 Key 用完让人类删除；PAT 到期或不再需要时提醒人类撤销。
+6. **不要向人类索要别人的 Key**，也不要测试别人的账号。
+7. 遇到需要删除账号、退款、改密码、解封等操作，停止并让人类联系站长。
+
+---
+
+## 10. 附：可直接粘给 AI 的提示词
+
+```text
+请阅读 https://anxforever.shop/llms.txt，按里面的说明把我的角色扮演客户端接到这个 API。
+
+我给你的凭据是：<贴 API Key 或 nap_ 访问令牌>
+
+要求：
+1. 如果给的是 nap_ 访问令牌，按文档第 4 节自己创建「对话」分组的 API Key，并告诉我 Key 的末 4 位。
+2. 如果给的是 48 位 API Key，直接按第 3 节验证并写入配置。
+3. 推荐一个适合 RP 的模型，并给出我客户端要填的 Base URL、Key、模型名。
+4. 不要在任何回复里显示完整 Key。
+```
+
+**只配语音（TTS）时用这段：**
+
+```text
+请阅读 https://anxforever.shop/llms.txt 的第 6.6 节，帮我配好语音合成。
+
+我给你的凭据是：<贴 API Key，没有就先不贴>
+
+要求：
+1. 先告诉我本站有哪些语音模型，哪个最划算，我该选哪个。
+2. 列出 12 个预置音色和它们的别名，让我挑一个。
+3. 如果我想用自己的声音：告诉我网页上怎么克隆（不要先给 curl），克隆完成后怎么拿 Voice ID。
+4. 按我的客户端（说清是 SillyTavern / RisuAI / 其它）给出每一项该填什么，包括模型名、音色、语速范围。
+5. 如果我后面报错，按 6.6.9 的对照表告诉我真正原因，不要让我反复重试。
+6. 不要在任何回复里显示完整 Key。
+```
+
+---
+
+## 11. 机器可读摘要
+
+```json
+{
+  "service": "anxforever.shop",
+  "base_url": "https://anxforever.shop",
+  "openai_base_url": "https://anxforever.shop/v1",
+  "docs_url": "https://anxforever.shop/llms.txt",
+  "credential_types": {
+    "api_key": {
+      "format": "48 random chars, optional sk- prefix is stripped",
+      "header": "Authorization: Bearer <key>",
+      "purpose": "relay /v1 endpoints"
+    },
+    "access_token": {
+      "format": "nap_ + 43 random chars",
+      "header": "Authorization: Bearer <pat>",
+      "purpose": "dashboard /api endpoints",
+      "creation": "browser only, security verification required"
+    }
+  },
+  "management": {
+    "create_key": {"method": "POST", "path": "/api/token/"},
+    "list_keys": {"method": "GET", "path": "/api/token/", "query": {"p": 1, "page_size": 20}},
+    "reveal_key": {"method": "POST", "path": "/api/token/{id}/key"},
+    "delete_key": {"method": "DELETE", "path": "/api/token/{id}"},
+    "groups": {"method": "GET", "path": "/api/user/self/groups"},
+    "public_groups": {"method": "GET", "path": "/api/user/groups", "auth": false},
+    "models": {"method": "GET", "path": "/api/user/models", "query": {"group": "对话", "purpose": "chat"}},
+    "pricing": {"method": "GET", "path": "/api/pricing", "auth": false},
+    "self": {"method": "GET", "path": "/api/user/self"}
+  },
+  "relay_endpoints": [
+    "POST /v1/chat/completions",
+    "POST /v1/messages",
+    "POST /v1beta/models/{model}:generateContent",
+    "POST /v1/responses",
+    "POST /v1/images/generations",
+    "POST /v1/audio/speech",
+    "GET /v1/models"
+  ],
+  "groups": ["对话", "Claude", "生图", "语音", "Gemini按次", "Gemini按量"],
+  "quota": {"per_cny": 500000},
+  "rate_limit_status": 429,
+  "client_setup": {
+    "openai_compatible": {"base_url": "https://anxforever.shop/v1", "auth": "Authorization: Bearer <key>", "stream": true},
+    "tts_endpoint": "https://anxforever.shop/v1/audio/speech",
+    "tts_voice_default": "my-clone",
+    "elevenlabs_client": {"api_domain": "https://anxforever.shop", "auth": "xi-api-key: <key>"}
+  },
+  "tts": {
+    "preset_voices": {"method": "GET", "path": "/v1/voices", "auth": false, "count": 12,
+      "aliases": ["alloy", "girlfriend", "nova", "shimmer", "coral", "fable", "sage", "anime", "echo", "boyfriend", "onyx", "ash", "ballad", "verse", "asmr"]},
+    "voice_library": {"method": "GET", "path": "/api/user/voices/library", "auth": "session",
+      "sources": ["default", "shared", "minimax", "capcut"]},
+    "my_voices": {"method": "GET", "path": "/api/user/voices", "auth": "session"},
+    "clone": {"method": "POST", "path": "/api/user/voices/clone", "auth": "session",
+      "query": {"model": "eleven-v4", "visibility": "private|public"},
+      "form": ["file", "voice_name", "language_tag", "gender", "need_noise_reduction", "preview_text"],
+      "max_upload_bytes": 20971520, "default_visibility": "private"},
+    "set_visibility": {"method": "POST", "path": "/api/user/voices/{id}/visibility"},
+    "delete_voice": {"method": "DELETE", "path": "/api/user/voices/{id}"},
+    "retry_clone": {"method": "POST", "path": "/api/user/voices/{id}/retry"},
+    "synthesis": {"method": "POST", "path": "/v1/audio/speech", "auth": "Bearer <key>",
+      "model_required_only": true,
+      "models": ["eleven-v4", "eleven-v4-turbo", "eleven-v3", "eleven-v3-conversational",
+                 "eleven-multilingual-v2", "eleven-storytel-v2", "eleven-flash-v2.5",
+                 "eleven-turbo-v2.5", "eleven-flash-v2", "eleven-turbo-v2",
+                 "tts-1", "tts-1-hd", "gpt-4o-mini-tts"],
+      "aliases": {"tts-1": "eleven-v4-turbo", "gpt-4o-mini-tts": "eleven-v4-turbo", "tts-1-hd": "eleven-v4"},
+      "voice_sources": {"preset": "elevenlabs", "cloned": "minimax", "minimax_system": "minimax", "capcut": "capcut"},
+      "speed_ranges": {"elevenlabs": [0.7, 1.2], "minimax": [0.5, 2.0], "capcut": [0.5, 2.0]},
+      "tuning_blob": {"separator": "~s~", "encoding": "urlsafe-base64-no-padding", "max_len": 1024,
+                      "keys": ["provider", "language", "settings"]},
+      "billing": "per input character, all 13 models quota_type=0",
+      "max_sync_audio_bytes": 33554432
+    },
+    "web_ui": {"studio": "https://anxforever.shop/voice-studio", "preview_page": "https://anxforever.shop/voices"}
+  },
+  "pitfalls": [
+    "management paths need a trailing slash; /api/token without it returns 301",
+    "stream responses always end with a usage-only chunk unless stream_options.include_usage=false",
+    "mid-stream errors arrive as data: {\"error\":...} with HTTP 200",
+    "GET /v1/models/{model} returns HTTP 200 plus an error body for unknown models",
+    "any ?key= or x-goog-api-key on /v1/models switches the response to the Gemini shape",
+    "use max_tokens or max_completion_tokens to bound output; never pass 0",
+    "Anthropic requests without max_tokens get a default of 8192 injected",
+    "one key belongs to exactly one group; cross-group models are simply unavailable",
+    "TTS: a voice id from another platform (e.g. Volcengine zh_female_*_bigtts) is forwarded as-is and fails upstream with voice not found",
+    "TTS: an unknown voice string that is neither an alias nor a voice-id shape is silently replaced by the site default voice",
+    "TTS: cloned voices are MiniMax; passing a clone UUID with an eleven-* model name is correct and routes automatically",
+    "TTS: sync endpoint reads `language`, not `language_code` (the latter belongs to async jobs and is dropped)",
+    "TTS: no real streaming; the whole MP3 is produced before the response starts"
+  ]
+}
+```
