@@ -1472,25 +1472,27 @@ func TestAssistantKnowledgeConditionalFollowupsKeepUserTopic(t *testing.T) {
 	}
 }
 
-func TestAssistantKnowledgeMinimumEvidenceBeforeText(t *testing.T) {
-	const clarification = "More verified information is needed. Which page or client are you using, and where are you stuck? Account credits and permissions need support to verify them. Do not send API keys or recordings."
+// Knowledge augments the model; it is not a gate. An answer without a reviewed
+// source, or after a failed tool call, is still delivered to the user. Site
+// specificity is enforced by the prompt and the tools, not by replacing the
+// model's answer with a canned clarification.
+func TestAssistantKnowledgeAugmentsModelAnswers(t *testing.T) {
 	const unverified = "未核实的错误步骤：创建 API Key 就会获得角色字符。"
 	const preamble = "未核实的前言：操作已经完成。"
 	for _, test := range []struct {
-		name              string
-		knowledge         bool
-		source            bool
-		tool, args        string
-		wantAnswer        string
-		wantClarification bool
-		confirmation      bool
+		name         string
+		knowledge    bool
+		source       bool
+		tool, args   string
+		wantAnswer   string
+		confirmation bool
 	}{
-		{name: "unsupported_answer", knowledge: true, wantClarification: true},
+		{name: "unsupported_answer", knowledge: true, wantAnswer: unverified},
 		{name: "reviewed_source", knowledge: true, source: true, wantAnswer: "合成帮助已支持的答复。"},
 		{name: "successful_read", knowledge: true, tool: "get_my_balance", args: `{}`, wantAnswer: "实际余额已查到。"},
-		{name: "read_error", knowledge: true, tool: "get_my_balance", args: `{"user_id":999}`, wantClarification: true},
-		{name: "read_not_found", knowledge: true, tool: "get_model_price", args: `{"model":"missing-model"}`, wantClarification: true},
-		{name: "read_result_replaced", knowledge: true, tool: "generate_api_call_example", args: `{"model":"fixture","language":"curl"}`, wantClarification: true},
+		{name: "read_error", knowledge: true, tool: "get_my_balance", args: `{"user_id":999}`, wantAnswer: unverified},
+		{name: "read_not_found", knowledge: true, tool: "get_model_price", args: `{"model":"missing-model"}`, wantAnswer: unverified},
+		{name: "read_result_replaced", knowledge: true, tool: "generate_api_call_example", args: `{"model":"fixture","language":"curl"}`, wantAnswer: unverified},
 		{name: "knowledge_disabled_compatibility", wantAnswer: unverified},
 		{name: "explicit_create_confirmation", knowledge: true, tool: "propose_create_api_key", args: `{"name":"evidence-pending"}`, confirmation: true},
 	} {
@@ -1549,19 +1551,17 @@ func TestAssistantKnowledgeMinimumEvidenceBeforeText(t *testing.T) {
 			}
 			require.NoError(t, runner.Run(context.Background(), []assistant.ChatMessage{{Role: "user", Content: question}}))
 			var text strings.Builder
-			var messageKey, finish string
+			var finish string
 			confirmations := 0
 			for _, event := range events {
 				data, err := common.Marshal(event.Data)
 				require.NoError(t, err)
 				if event.Type == assistant.EventDelta {
 					var delta struct {
-						Text       string `json:"text"`
-						MessageKey string `json:"message_key"`
+						Text string `json:"text"`
 					}
 					require.NoError(t, common.Unmarshal(data, &delta))
 					text.WriteString(delta.Text)
-					messageKey = delta.MessageKey
 				}
 				if event.Type == assistant.EventDone {
 					var done struct {
@@ -1574,11 +1574,7 @@ func TestAssistantKnowledgeMinimumEvidenceBeforeText(t *testing.T) {
 					confirmations++
 				}
 			}
-			if test.wantClarification {
-				assert.Equal(t, clarification, text.String())
-				assert.Equal(t, clarification, messageKey)
-				assert.NotContains(t, text.String(), unverified)
-			} else if test.confirmation {
+			if test.confirmation {
 				assert.Empty(t, text.String())
 				assert.Equal(t, 1, confirmations)
 				assert.Equal(t, "confirmation", finish)

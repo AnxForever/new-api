@@ -11,9 +11,8 @@ import (
 )
 
 const (
-	maxToolCallsPerRound         = 4
-	maxToolResultBytes           = 8 * 1024
-	EvidenceClarificationMessage = "More verified information is needed. Which page or client are you using, and where are you stuck? Account credits and permissions need support to verify them. Do not send API keys or recordings."
+	maxToolCallsPerRound = 4
+	maxToolResultBytes   = 8 * 1024
 )
 
 // Run executes one assistant turn: model call, tool rounds, then the final
@@ -37,7 +36,6 @@ func (r *Runner) Run(ctx context.Context, history []ChatMessage) error {
 		}
 		return r.Emit(Event{Type: EventDone, Data: map[string]any{"finish_reason": "stop"}})
 	}
-	hasEvidence := false
 	speechEndpoint := ""
 	if r.Cfg.KnowledgeEnabled {
 		selection := SelectKnowledge(r.Cfg.KnowledgeEntries, messages)
@@ -47,7 +45,6 @@ func (r *Runner) Run(ctx context.Context, history []ChatMessage) error {
 				selection = KnowledgeSelection{Sources: []KnowledgeSource{}, ContextJSON: common.RawMessage(`{"passages":[]}`), Clarification: ClientSetupUnavailableMessage}
 			}
 		}
-		hasEvidence = len(selection.Sources) > 0
 		messages[0].Content = assistantSystemPrompt(r.Cfg, knowledgeSystemContext(selection))
 		if err := r.Emit(Event{Type: EventSources, Data: struct {
 			Sources []KnowledgeSource `json:"sources"`
@@ -96,14 +93,6 @@ func (r *Runner) Run(ctx context.Context, history []ChatMessage) error {
 		}
 
 		if len(result.ToolCalls) == 0 {
-			if r.Cfg.KnowledgeEnabled && !hasEvidence {
-				if err := r.Emit(Event{Type: EventDelta, Data: map[string]string{
-					"text": EvidenceClarificationMessage, "message_key": EvidenceClarificationMessage,
-				}}); err != nil {
-					return err
-				}
-				return r.Emit(Event{Type: EventDone, Data: map[string]any{"finish_reason": "stop"}})
-			}
 			text := result.Content
 			if buffered.Len() > 0 {
 				text = buffered.String()
@@ -131,7 +120,7 @@ func (r *Runner) Run(ctx context.Context, history []ChatMessage) error {
 			result.ToolCalls = result.ToolCalls[:maxToolCallsPerRound]
 		}
 		assistantMessage := dto.Message{Role: "assistant"}
-		if result.Content != "" && (!r.Cfg.KnowledgeEnabled || hasEvidence) {
+		if result.Content != "" {
 			assistantMessage.Content = Sanitize(result.Content)
 		}
 		assistantMessage.SetToolCalls(result.ToolCalls)
@@ -174,7 +163,6 @@ func (r *Runner) Run(ctx context.Context, history []ChatMessage) error {
 			}
 
 			payload, marshalErr := common.Marshal(outcome.ModelContent)
-			usablePayload := marshalErr == nil && len(payload) <= maxToolResultBytes
 			if marshalErr != nil {
 				payload = []byte(`{"ok":false,"error":"tool_failed"}`)
 			}
@@ -183,16 +171,6 @@ func (r *Runner) Run(ctx context.Context, history []ChatMessage) error {
 			}
 			toolMessage := toolResultMessage(call.ID, json.RawMessage(payload))
 			messages = append(messages, toolMessage)
-			if r.Cfg.KnowledgeEnabled && !spec.Write && usablePayload {
-				var evidence struct {
-					OK bool `json:"ok"`
-				}
-				if common.Unmarshal([]byte(toolMessage.StringContent()), &evidence) == nil && evidence.OK {
-					// This result is part of the next model request. A write proposal
-					// or a failed/replaced read result cannot unlock free text.
-					hasEvidence = true
-				}
-			}
 			if err := r.Emit(Event{Type: EventTool, Data: map[string]any{"name": spec.Name, "status": "completed"}}); err != nil {
 				return err
 			}
