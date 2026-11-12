@@ -20,6 +20,36 @@ import { nanoid } from 'nanoid'
 import { z } from 'zod'
 
 export const MAX_KNOWLEDGE_ENTRIES = 50
+export const KNOWLEDGE_KINDS = [
+  'answer',
+  'procedure',
+  'conditions',
+  'troubleshooting',
+] as const
+export const KNOWLEDGE_SURFACES = [
+  'site',
+  'third_party',
+  'official_account',
+] as const
+export const KNOWLEDGE_TASKS = [
+  'voice_adjust',
+  'voice_clone',
+  'voice_library',
+  'voice_client',
+  'voice_troubleshoot',
+] as const
+export const KNOWLEDGE_PROTOCOLS = ['openai_tts', 'elevenlabs'] as const
+export const KNOWLEDGE_VOICE_ORIGINS = [
+  'own_clone',
+  'site_public_clone',
+  'external_shared',
+  'preset',
+] as const
+export const KNOWLEDGE_REQUIRES = [
+  'customization_goal',
+  'client_protocol',
+  'voice_origin',
+] as const
 const MAX_KNOWLEDGE_BYTES = 256 * 1024
 const controlCharacters = /\p{Cc}/u
 
@@ -59,7 +89,42 @@ export function validKnowledgeSourceURL(value: string): boolean {
   return false
 }
 
+const knowledgeScopeSchema = z
+  .object({
+    surfaces: z
+      .array(z.enum(KNOWLEDGE_SURFACES))
+      .min(1)
+      .refine((values) => new Set(values).size === values.length)
+      .optional(),
+    tasks: z
+      .array(z.enum(KNOWLEDGE_TASKS))
+      .min(1)
+      .refine((values) => new Set(values).size === values.length)
+      .optional(),
+    protocols: z
+      .array(z.enum(KNOWLEDGE_PROTOCOLS))
+      .min(1)
+      .refine((values) => new Set(values).size === values.length)
+      .optional(),
+    voice_origins: z
+      .array(z.enum(KNOWLEDGE_VOICE_ORIGINS))
+      .min(1)
+      .refine((values) => new Set(values).size === values.length)
+      .optional(),
+  })
+  .strict()
+  .refine((scope) =>
+    Object.values(scope).some((values) => values !== undefined)
+  )
+
 export const knowledgeContentSchema = z.object({
+  kind: z.enum(KNOWLEDGE_KINDS).optional(),
+  scope: knowledgeScopeSchema.optional(),
+  requires: z
+    .array(z.enum(KNOWLEDGE_REQUIRES))
+    .min(1)
+    .refine((values) => new Set(values).size === values.length)
+    .optional(),
   title: z
     .string()
     .refine(
@@ -125,6 +190,20 @@ const knowledgeEntrySchema = knowledgeContentSchema
 export type AssistantKnowledgeEntry = z.infer<typeof knowledgeEntrySchema>
 export type KnowledgeContent = z.infer<typeof knowledgeContentSchema>
 
+function knowledgeMetadataFields(entry: KnowledgeContent): string[] {
+  const groups = [
+    entry.scope?.surfaces ?? [],
+    entry.scope?.tasks ?? [],
+    entry.scope?.protocols ?? [],
+    entry.scope?.voice_origins ?? [],
+    entry.requires ?? [],
+  ]
+  return [
+    entry.kind ?? '',
+    ...groups.flatMap((values) => [String(values.length), ...values]),
+  ]
+}
+
 export function parseKnowledgeEntries(raw: string): AssistantKnowledgeEntry[] {
   if (new TextEncoder().encode(raw).byteLength > MAX_KNOWLEDGE_BYTES) {
     throw new Error('Assistant knowledge catalog is too large')
@@ -179,14 +258,19 @@ export async function knowledgeReviewHash(
     )
   }
   const encoder = new TextEncoder()
+  const hasMetadata =
+    entry.kind !== undefined ||
+    entry.scope !== undefined ||
+    entry.requires !== undefined
   const fields = [
-    'assistant-knowledge-v1',
+    hasMetadata ? 'assistant-knowledge-v2' : 'assistant-knowledge-v1',
     entry.id,
     entry.title,
     entry.content,
     entry.source_url ?? '',
     String(entry.revision),
     entry.reviewed_at ?? '',
+    ...(hasMetadata ? knowledgeMetadataFields(entry) : []),
     ...(entry.keywords ?? []),
   ]
   const canonical = fields
@@ -230,12 +314,17 @@ export async function editKnowledgeEntry(
       original.content !== content.content ||
       (original.source_url ?? '') !== (content.source_url ?? '') ||
       JSON.stringify(original.keywords ?? []) !==
-        JSON.stringify(content.keywords ?? []))
+        JSON.stringify(content.keywords ?? []) ||
+      JSON.stringify(knowledgeMetadataFields(original)) !==
+        JSON.stringify(knowledgeMetadataFields(content)))
   const entry: AssistantKnowledgeEntry = {
     title: content.title,
     content: content.content,
     source_url: content.source_url,
     keywords: content.keywords,
+    kind: content.kind,
+    scope: content.scope,
+    requires: content.requires,
     id: original?.id ?? `kb_${nanoid()}`,
     revision: (original?.revision ?? 1) + (changed ? 1 : 0),
   }

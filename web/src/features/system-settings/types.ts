@@ -157,6 +157,8 @@ export type AssistantSettings = {
   'assistant_setting.confirm_ttl_seconds': number
   'assistant_setting.temperature': number
   'assistant_setting.request_timeout_seconds': number
+  'assistant_setting.support_enabled'?: boolean
+  'assistant_setting.support_cooldown_minutes'?: number
   'assistant_setting.system_prompt': string
 }
 

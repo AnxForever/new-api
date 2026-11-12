@@ -27,9 +27,17 @@ import {
   AssistantRequestError,
   parseAssistantError,
   parseAssistantEvent,
+  submitAssistantFeedback,
+  submitAssistantSupportTicket,
+  type AssistantSupportTicketResult,
 } from '../api'
 import { sanitizeAssistantText, selectHistory } from '../lib/history'
-import type { AssistantQuota, AssistantSource, ChatItem } from '../types'
+import type {
+  AssistantFeedbackVerdict,
+  AssistantQuota,
+  AssistantSource,
+  ChatItem,
+} from '../types'
 
 type ActiveRequest = {
   generation: number
@@ -43,6 +51,8 @@ export function useAssistantChat() {
   const [items, setItems] = useState<ChatItem[]>([])
   const [quota, setQuota] = useState<AssistantQuota | null>(null)
   const [isStreaming, setIsStreaming] = useState(false)
+  // Only the answer that is actively streaming is blocked from rating.
+  const [streamingTurnId, setStreamingTurnId] = useState<string | null>(null)
   const itemsRef = useRef<ChatItem[]>([])
   const requestRef = useRef<ActiveRequest | null>(null)
   const generationRef = useRef(0)
@@ -68,6 +78,7 @@ export function useAssistantChat() {
   const stop = useCallback(() => {
     closeRequest()
     setIsStreaming(false)
+    setStreamingTurnId(null)
     updateItems((previous) =>
       previous.map((item) => {
         if (item.kind === 'tool' && item.status === 'running') {
@@ -137,6 +148,7 @@ export function useAssistantChat() {
       ]
       updateItems(() => conversation)
       setIsStreaming(true)
+      setStreamingTurnId(turnId)
 
       const isCurrent = () =>
         requestRef.current === request &&
@@ -146,6 +158,7 @@ export function useAssistantChat() {
         if (!isCurrent()) return
         closeRequest()
         setIsStreaming(false)
+        setStreamingTurnId(null)
       }
 
       const fail = (error: AssistantRequestError) => {
@@ -221,7 +234,7 @@ export function useAssistantChat() {
               case 'delta': {
                 const text = parsed.data.message_key
                   ? i18next.t(parsed.data.message_key)
-                  : parsed.data.text
+                  : (parsed.data.text ?? '')
                 const current = itemsRef.current.find(
                   (item) => item.id === assistantId
                 )
@@ -233,11 +246,20 @@ export function useAssistantChat() {
                   fail(new AssistantRequestError('invalid_response'))
                   return
                 }
+                const keep = current?.kind === 'assistant' ? current : undefined
+                const support = parsed.data.support
+                  ? {
+                      ticketId: parsed.data.support.ticket_id,
+                      cooldownUntil: parsed.data.support.cooldown_until,
+                    }
+                  : keep?.support
                 const next: ChatItem = {
                   id: assistantId,
                   kind: 'assistant',
                   content: sanitizeAssistantText(previousText + text),
                   sources: request.references,
+                  ...(keep?.feedback ? { feedback: keep.feedback } : {}),
+                  ...(support ? { support } : {}),
                 }
                 updateItems((previous) =>
                   current
@@ -343,5 +365,96 @@ export function useAssistantChat() {
     [closeRequest, updateItems]
   )
 
-  return { items, isStreaming, quota, sendMessage, stop, clear }
+  const turnContext = useCallback((assistantId: string) => {
+    const turnId = assistantId.endsWith(':assistant')
+      ? assistantId.slice(0, -':assistant'.length)
+      : assistantId
+    const items = itemsRef.current
+    const questionItem = items.find(
+      (item) => item.kind === 'user' && item.id === `${turnId}:user`
+    )
+    const answerItem = items.find(
+      (item) => item.kind === 'assistant' && item.id === assistantId
+    )
+    return {
+      turnId,
+      question: questionItem?.kind === 'user' ? questionItem.content : '',
+      answer: answerItem?.kind === 'assistant' ? answerItem.content : '',
+      sources:
+        answerItem?.kind === 'assistant' ? answerItem.sources : undefined,
+    }
+  }, [])
+
+  /** Optimistically select a verdict, then persist it. Returns false on failure. */
+  const submitFeedback = useCallback(
+    async (
+      assistantId: string,
+      verdict: AssistantFeedbackVerdict
+    ): Promise<boolean> => {
+      const target = itemsRef.current.find((item) => item.id === assistantId)
+      if (target?.kind !== 'assistant') return false
+      const previous = target.feedback
+      const { turnId, question, answer } = turnContext(assistantId)
+      updateItems((previousItems) =>
+        previousItems.map((item) =>
+          item.id === assistantId && item.kind === 'assistant'
+            ? { ...item, feedback: verdict }
+            : item
+        )
+      )
+      try {
+        await submitAssistantFeedback({ turnId, verdict, question, answer })
+        return true
+      } catch {
+        updateItems((previousItems) =>
+          previousItems.map((item) =>
+            item.id === assistantId &&
+            item.kind === 'assistant' &&
+            item.feedback === verdict
+              ? { ...item, feedback: previous }
+              : item
+          )
+        )
+        return false
+      }
+    },
+    [turnContext, updateItems]
+  )
+
+  /** Open a human-support ticket and mark this answer as transferred. */
+  const submitSupportTicket = useCallback(
+    async (
+      assistantId: string,
+      formData: FormData
+    ): Promise<AssistantSupportTicketResult> => {
+      const result = await submitAssistantSupportTicket(formData)
+      updateItems((previousItems) =>
+        previousItems.map((item) =>
+          item.id === assistantId && item.kind === 'assistant'
+            ? {
+                ...item,
+                support: {
+                  ticketId: result.ticketId,
+                  cooldownUntil: result.cooldownUntil,
+                },
+              }
+            : item
+        )
+      )
+      return result
+    },
+    [updateItems]
+  )
+
+  return {
+    items,
+    isStreaming,
+    streamingTurnId,
+    quota,
+    sendMessage,
+    stop,
+    clear,
+    submitFeedback,
+    submitSupportTicket,
+  }
 }

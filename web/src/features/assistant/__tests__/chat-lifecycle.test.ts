@@ -206,6 +206,80 @@ describe('verified clarification replies', () => {
     )
   })
 
+  it.each([
+    {
+      label: 'customization goal',
+      messageKey:
+        'What would you like to customize: adjust speech settings, clone your own voice, or choose an existing voice?',
+      translation:
+        '你想自定义什么：调整语音设置、克隆自己的音色，还是选择已有音色？',
+    },
+    {
+      label: 'client protocol',
+      messageKey:
+        'Which TTS client and protocol are you using: OpenAI-compatible TTS or an ElevenLabs-compatible interface? The settings differ.',
+      translation:
+        '你使用的是哪个 TTS 客户端和协议：OpenAI 兼容 TTS，还是 ElevenLabs 兼容接口？两者配置不同。',
+    },
+    {
+      label: 'voice origin',
+      messageKey:
+        'Which voice do you mean: your own clone, a public clone on this site, an external community voice, or a preset? Visibility and previews do not verify synthesis access.',
+      translation:
+        '你指的是哪类音色：自己克隆的音色、本站公开克隆音色、站外社区音色，还是预设音色？可见或能试听，并不代表拥有合成权限。',
+    },
+    {
+      label: 'clone verification capability boundary',
+      messageKey:
+        "I can explain the voice rules, but I cannot verify a specific clone's current completion or synthesis permission. Check its status in Voice Studio or ask support; do not send API keys or recordings.",
+      translation:
+        '我可以解释音色使用规则，但目前无法核验某个克隆音色是否已完成，或是否拥有合成权限。请在音色工坊查看状态，或联系客服；请勿发送 API 密钥或录音。',
+    },
+    {
+      label: 'protocol setup capability boundary',
+      messageKey:
+        "I do not have verified setup steps for this client protocol on this site. Tell support the client name and selected protocol. Do not copy another protocol's settings or send API keys.",
+      translation:
+        '我目前没有本站针对该客户端协议的已核实配置步骤。请向客服提供客户端名称和所选协议。请勿照搬其他协议的配置，也不要发送 API 密钥。',
+    },
+    {
+      label: 'voice entry path clarification',
+      messageKey:
+        "On this site, open Voice Studio at /voice-studio. If you mean a third-party client's voice settings, tell me the client name and the page you are on.",
+      translation:
+        '在本站，请打开音色工坊（/voice-studio）。如果你指的是第三方客户端的音色设置，请告诉我客户端名称，以及你当前所在的页面。',
+    },
+  ])(
+    'renders the approved $label template as a localized assistant reply',
+    async ({ messageKey, translation }) => {
+      i18next.addResourceBundle(
+        'zh',
+        'translation',
+        { [messageKey]: translation },
+        true,
+        true
+      )
+      const { result } = renderHook(() => useAssistantChat())
+      await act(async () => {
+        await result.current.sendMessage('Voice help')
+      })
+      await i18next.changeLanguage('zh')
+      act(() => {
+        runtime.sources[0].emit(
+          'delta',
+          JSON.stringify({ text: messageKey, message_key: messageKey })
+        )
+        runtime.sources[0].emit(
+          'done',
+          JSON.stringify({ finish_reason: 'stop' })
+        )
+      })
+      expect(result.current.items).toContainEqual(
+        expect.objectContaining({ kind: 'assistant', content: translation })
+      )
+    }
+  )
+
   it('keeps ordinary model text unchanged when no trusted message key is supplied', async () => {
     await i18next.changeLanguage('zh')
     const { result } = renderHook(() => useAssistantChat())

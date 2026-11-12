@@ -1,4 +1,3 @@
-import { Link } from '@tanstack/react-router'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -17,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQuery } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
 import {
   ArrowUp,
   KeyRound,
@@ -39,14 +40,41 @@ import { Textarea } from '@/components/ui/textarea'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
+import { statusQueryOptions } from '@/lib/status-query'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { useAssistantChat } from '../hooks/use-assistant-chat'
-import type { ChatItem } from '../types'
+import type { AssistantFeedbackVerdict, ChatItem } from '../types'
 import { AssistantConfirmationCard } from './assistant-confirmation-card'
+import { AssistantFeedback } from './assistant-feedback'
 import { AssistantSources } from './assistant-sources'
 
-function AssistantChatItem(props: { item: ChatItem; writeEnabled: boolean }) {
+function turnIdOf(itemId: string): string {
+  return itemId.endsWith(':assistant')
+    ? itemId.slice(0, -':assistant'.length)
+    : ''
+}
+
+function findTurnQuestion(items: ChatItem[], turnId: string): string {
+  if (!turnId) return ''
+  const question = items.find(
+    (item) => item.kind === 'user' && item.id === `${turnId}:user`
+  )
+  return question?.kind === 'user' ? question.content : ''
+}
+
+function AssistantChatItem(props: {
+  item: ChatItem
+  writeEnabled: boolean
+  supportEnabled: boolean
+  streaming: boolean
+  question: string
+  onFeedback: (
+    assistantId: string,
+    verdict: AssistantFeedbackVerdict
+  ) => Promise<boolean>
+  onSubmitSupport: (assistantId: string, formData: FormData) => Promise<unknown>
+}) {
   const { t } = useTranslation()
   const item = props.item
   if (item.kind === 'confirmation') {
@@ -89,7 +117,7 @@ function AssistantChatItem(props: { item: ChatItem; writeEnabled: boolean }) {
       </p>
     )
   }
-  if (!item.content) return null
+  if (!item.content && !(item.kind === 'assistant' && item.support)) return null
   return (
     <Message from={item.kind}>
       <MessageContent
@@ -100,6 +128,18 @@ function AssistantChatItem(props: { item: ChatItem; writeEnabled: boolean }) {
           <>
             <Response final>{item.content}</Response>
             <AssistantSources sources={item.sources} />
+            {props.supportEnabled && !props.streaming && (
+              <AssistantFeedback
+                assistantId={item.id}
+                question={props.question}
+                answer={item.content}
+                sources={item.sources}
+                feedback={item.feedback}
+                support={item.support}
+                onFeedback={props.onFeedback}
+                onSubmitSupport={props.onSubmitSupport}
+              />
+            )}
           </>
         ) : (
           <p className='whitespace-pre-wrap'>{item.content}</p>
@@ -119,6 +159,8 @@ export default function AssistantPanel(props: {
   const user = useAuthStore((state) => state.auth.user)
   const mobile = useIsMobile()
   const chat = useAssistantChat()
+  const { data: status } = useQuery(statusQueryOptions)
+  const supportEnabled = status?.assistant_support_enabled === true
   const [input, setInput] = useState('')
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
@@ -184,13 +226,21 @@ export default function AssistantPanel(props: {
             className='min-h-[180px]'
           />
         )}
-        {chat.items.map((item) => (
-          <AssistantChatItem
-            key={item.id}
-            item={item}
-            writeEnabled={props.writeEnabled}
-          />
-        ))}
+        {chat.items.map((item) => {
+          const turnId = turnIdOf(item.id)
+          return (
+            <AssistantChatItem
+              key={item.id}
+              item={item}
+              writeEnabled={props.writeEnabled}
+              supportEnabled={supportEnabled}
+              streaming={!!turnId && chat.streamingTurnId === turnId}
+              question={findTurnQuestion(chat.items, turnId)}
+              onFeedback={chat.submitFeedback}
+              onSubmitSupport={chat.submitSupportTicket}
+            />
+          )
+        })}
         {chat.isStreaming && (
           <p className='text-muted-foreground text-sm' role='status'>
             {t('Thinking…')}

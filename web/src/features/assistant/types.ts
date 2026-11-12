@@ -35,6 +35,14 @@ export type AssistantSource = {
   reviewed_at: string
 }
 
+export type AssistantFeedbackVerdict = 'solved' | 'unsolved'
+
+/** Set once a turn has been handed to a human; the panel shows a small card. */
+export type AssistantSupportState = {
+  ticketId: string
+  cooldownUntil: number
+}
+
 export type AssistantToolName =
   | 'get_my_balance'
   | 'list_my_api_keys'
@@ -77,6 +85,8 @@ export type ChatItem =
       kind: 'assistant'
       content: string
       sources?: AssistantSource[]
+      feedback?: AssistantFeedbackVerdict
+      support?: AssistantSupportState
     }
   | {
       id: string

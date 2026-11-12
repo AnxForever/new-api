@@ -45,6 +45,12 @@ type AssistantSetting struct {
 	// internal documents are never automatically ingested.
 	KnowledgeEnabled bool   `json:"knowledge_enabled"`
 	KnowledgeEntries string `json:"knowledge_entries"`
+
+	// Support lets a user mark an answer unsolved, leave a question with
+	// screenshots for the operator, and pauses model answers for a short
+	// cooldown afterwards. The operator fills the knowledge catalog manually.
+	SupportEnabled         bool `json:"support_enabled"`
+	SupportCooldownMinutes int  `json:"support_cooldown_minutes"`
 }
 
 var assistantSetting = AssistantSetting{
@@ -67,6 +73,8 @@ var assistantSetting = AssistantSetting{
 	SystemPrompt:             "",
 	KnowledgeEnabled:         false,
 	KnowledgeEntries:         "[]",
+	SupportEnabled:           false,
+	SupportCooldownMinutes:   10,
 }
 
 func init() {
@@ -115,6 +123,7 @@ func (s AssistantSetting) Normalized() AssistantSetting {
 		out.MaxModelRatio = 0.5
 	}
 	out.MaxConcurrent = clampInt(out.MaxConcurrent, 1, 500)
+	out.SupportCooldownMinutes = clampInt(out.SupportCooldownMinutes, 1, 1440)
 
 	if strings.TrimSpace(out.SystemPrompt) == "" {
 		out.SystemPrompt = DefaultSystemPrompt()

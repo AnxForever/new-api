@@ -54,6 +54,8 @@ const defaultSiteSettings: SiteSettings = {
   'assistant_setting.confirm_ttl_seconds': 300,
   'assistant_setting.temperature': 0.3,
   'assistant_setting.request_timeout_seconds': 90,
+  'assistant_setting.support_enabled': false,
+  'assistant_setting.support_cooldown_minutes': 10,
   'assistant_setting.system_prompt': '',
 }
 

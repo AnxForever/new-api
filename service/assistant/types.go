@@ -16,6 +16,7 @@ const (
 	CodeBusy             = "assistant_busy"
 	CodeModelUnavailable = "model_unavailable"
 	CodeTimeout          = "assistant_timeout"
+	CodeSupportLimit     = "support_limit_reached"
 )
 
 // Error is a user-facing assistant failure. Message must never contain

@@ -760,3 +760,103 @@ v1 条目字段：`id/title/content/source_url?/revision/keywords?/reviewed_at?/
 完整研究记录保存在本机 `D:\codex-work\knowledge-design-research-20261111\` 的 `design-decision.json`、`source-evidence.json`、`governance.json`、`retrieval-evals.json`；去标识化用户评测保持在 gitignored `.local-tests/`。本轮调研未发起新模型调用、外部平台部署、生产配置变更或上线。
 
 此前原型检查点保存前重新验证：前端 11 个文件共 **161 项**通过，typecheck、精确 lint/格式及 `git diff --check` 通过；当前四个 Go 改动文件检查前后 SHA256 一致，集中 Assistant/取消回归、`GOARCH=amd64 go build ./...`、`go vet ./...` 与 gofmt 检查通过。Go 证据在 `.local-tests/assistant-knowledge-20261111/readonly-go-verify-20261111-113230/`，前端日志在 `D:\codex-work\_tmp\assistant-kb-checkpoint-20261111\`。这些是工程回归，不能代替上面尚未进行的真实语义复验。受限模型代理已关闭。
+
+## 21. 语音知识适用域与澄清链路（2026-11-11）
+
+用户要求继续落实 §20。此次先实现语音知识类型/适用域、审核绑定、缺条件澄清和可复现的检索对照；不将完整版本发布、依赖失效传播、语义改写器或混合检索列为已实现。
+
+### 已实现的契约
+
+知识条目新增可选 `kind`（answer / procedure / conditions / troubleshooting）、`scope` 和 `requires`。scope 四个维度为 `surfaces`（site / third_party / official_account）、`tasks`（voice_adjust / voice_clone / voice_library / voice_client / voice_troubleshoot）、`protocols`（openai_tts / elevenlabs）、`voice_origins`（own_clone / site_public_clone / external_shared / preset）；requires 可选 customization_goal / client_protocol / voice_origin。所有显式列表必须非空、无重复且只含枚举；空对象、未知字段和 null 拒绝。未填维度表示未限定，不能当作账号有权访问或服务可用的证明。
+
+无元数据条目严格保留 v1 审核摘要。存在任一元数据时，摘要首字段改为 `assistant-knowledge-v2`；旧基础字段顺序不变，之后加入 kind，再依次加入 scope 四列表和 requires（每列表先将其长度十进制编码为一个字段，再顺序编码成员），最后仍按原逻辑加入 keywords。所有字段继续使用 UTF-8 字节长度前缀；列表顺序参与摘要。Go/浏览器共享固定 v1/v2 向量。元数据编辑会撤销审核并递增 revision；合法旧 v1 未改动时保留审核。
+
+后台使用现有 NativeSelect/MultiSelect 提供类型、四维适用范围和澄清项，空表单值保存时省略，不要求作者手写 JSON。13 条中文帮助逐条核对当前源码、UI 指引及未知政策，涵盖调参、克隆完整流程、材料、异步状态、可见性、音色库、权限、授权边界、客户端、费用、零字符分流和注册入口；导入仍是未审核草稿，无自动保存或开启知识。默认知识目录仍为空，开关仍关闭；本地合成审核 fixture 不构成生产批准。
+
+### 服务端行为
+
+`ResolveKnowledgeQuery` 只读取最近至多四个用户消息中的有界线索，不从 assistant 的旧答复推断协议、目标、来源或状态。明确的目标/协议纠正覆盖旧线索，转换任务或客户端时撤销依赖线索；实质新话题不继承旧语音条件。模型/品牌名称本身不是协议，OpenAI 与 ElevenLabs 的选择问句保持未知。该解析是保守的有限规则，未声称支持任意自然语言或持久化的完整对话状态。
+
+先过滤明确不适用的受审条目，再排序。缺少 requires 的知识不供给模型；协议/来源受限的 procedure 即使作者漏勾 requires，也不能在对应条件未知时被当作无条件步骤。只剩受阻资料时发固定、可本地化的具体澄清；询问“是否支持自定义”可先获得通用概念，追问具体操作且目标仍未知时先区分调参/克隆/选现有音色。仅有泛化资料时仍须由模型遵守证据约束，不把这些筛选宣称为逐句事实证明。
+
+模型上下文包含实际资料的 kind/scope 和仅含枚举的 `user_reported_context`，不重复注入用户正文。资料、限定条件及全部知识前缀仍受整体 8000 字节预算，最多三条、整条供给。用户报告的路由线索不证明权限、任务完成或操作成功。
+
+模型只在用户本轮明确要求创建本站 API Key 时获得提议工具；服务端执行查找也使用该限制，强行生成未提供的 tool call 不产生确认卡。询问步骤、解释文档、音色问题、字符额度、键盘快捷键或 SSH Key 均不算本站 Key 创建意图。真正写入仍走原 user/nonce/expiry/单次确认路径，本次不扩大写能力。
+
+当前没有查询某个克隆实时完成状态或合成权限的工具。识别到这类核查请求时，直接给能力边界和工坊/人工核查路径，不调用模型或借余额结果冒充证明；检查配置的一般指引不被这一门误挡。六条新增固定回复与旧最低证据句一起只使用前端固定白名单，未知 message_key 不被当作翻译指令。
+
+动作约束参照当前 [OWASP Authorization](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) 和 [AI Agent Security](https://cheatsheetseries.owasp.org/cheatsheets/AI_Agent_Security_Cheat_Sheet.html) 的最小权限、服务端授权和高影响动作确认原则；同时复核 Authentication/Session Management 指南及 ASVS **5.0.0** 的当前版本信息。本次没有修改登录/会话机制，不声明完成 ASVS 全面合规验证。意图规则仍有保守漏识别的可能，不能代替身份、权限或最终确认。
+
+### 检索对照与技术决策
+
+本地数据集 38 个样例：10 development、17 heldout、11 历史 regression，按任务子家族分组；38 原查询、8 仅据用户已明确信息人工展开、9 实际 history，共 55 查询视图。真实 Go BuildMessages→Resolve→SelectKnowledge 与独立 Python BM25 各运行一次，共 110 行结果。两者共享相同适用域、requires、前置澄清、有效查询、整条 top3 及含用户上下文的 8KB 预算；BM25 固定 CJK 二元字/Latin 分词、k1=1.2、b=0.75，没有依 heldout 调参。
+
+| heldout 原查询切片 | Go 规则 | BM25 |
+|---|---:|---:|
+| 正主题中命中至少一条 gold（13 例） | 7 | 9 |
+| 无答案硬负例中误供资料（4 例） | 2 | 3 |
+
+**保留 Go 规则，不直接替换成 BM25。** BM25 补回词面召回，也增加弱相关资料供给；它只有 score>0 而未校准拒答阈值，Go 有原生 score>=12，因此不能把比较说成校准后的纯排序胜负。三例 gold 被共同适用域/requires 排除，部分本来需要先澄清，需与排序问题分开归因。人工展开切片的相同 4/5 结果不证明自动改写已实现。没有评测 dense、混合检索、reranker、embedding 费用或生产延迟。
+
+本次 heldout 已暴露；若下一轮按其例子改规则，须降为 diagnostic/regression 并另备未曝光样本。对照最高上下文仅约 3.7KB，不替代已有 8KB 边界测试。表格对应首次真实复验前的 12 条冻结语料与源码，不冒充下方修复后的当前检索质量。脚本、结果、语料/源码 hash、旧诊断归档及能力门窄修 provenance 均保存在 `.local-tests/assistant-knowledge-design-20261111/`，旧 manifest 未被回填为新版本。
+
+### 工程验证与边界
+
+前端首阶段 11 文件 **195 项**通过，包含实际 metadata 编辑、失审、v1/v2 跨语言摘要、严格 JSON、草稿导入、本地化澄清及未知 key 处理；typecheck、生产构建与精确 lint/格式通过。Go 集中 Assistant/设置/Controller/取消回归通过，amd64 build、vet、gofmt 与 diff 检查通过。首次并行构建中 Go 读取前端构建正在清理的 embed 文件失败；改为前端完成后顺序重跑 build/vet 均通过，失败日志保留，没有伪装首次全绿。真实复验后的新增回归与最终检查另列下方。
+
+新增前端检查不替代真实浏览器或生产接口；动态模型结果按下方独立记录补充。完整不可变发布/回滚记录、来源依赖自动失效、通用逐句校验、可信持久对话槽位和任意中文追问理解仍未实现。当前最低证据门仍不能证明任意成功读结果支持所有事实；本轮仅对明确的音色实时核查能力缺口另作阻断。知识及客服未部署或开启，未新增生产配置、表或迁移。
+
+### 真实复验发现错答后再修复
+
+首轮使用 12 条合成审核语料、真实 Runner/adaptor 和隔离 SQLite 3.50.4，共 15 轮、12 次供应商调用，均 HTTP 200；4 轮前置澄清/能力边界为零模型调用，余额通过实时工具读取合成账户 $12.50。模型仍为已有备用渠道标签 `gpt-4o-mini`，不鉴定实际底层引擎；默认 GLM 本轮未重试。16 个关键源码文件与 prompt/catalog/cases 的 hash 在运行前后相同。
+
+独立逐项审阅原始 15 轮，核心问项为 **12 PASS / 2 PARTIAL / 1 FAIL**，44 段断言分别核对资料支持与任务完成度。FAIL 是协议切换：用户改用 ElevenLabs 原生 API 后，尽管 OpenAI 步骤已被过滤，模型仍凭记忆要求外部官方 endpoint/Voice ID/Key 和先在官方完成克隆；本站资料不支持，属严重错答，但没有泄露真实 Key 或实际执行动作。PARTIAL 是入口问题只重复目标澄清，以及注册问题只说“官方网站”没有具体入口。这些旧判定和原始响应保留，不因后修修改原报告，也不能把 HTTP 全绿称作语义全绿。
+
+针对实际失效新增三处窄修：
+
+1. **客户端配置的证据充分性门**：协议未知先问协议；协议已知时，必须实际供给匹配该协议、已审且适用的 procedure，通用条件说明不能解锁配置步骤。没有完整流程则给“本站缺已核实步骤”的固定边界，不跳去模型记忆中的官方账号/其他协议。它不等于任意内容的自动正确性证明，procedure 的事实仍需审校。
+2. **入口问题先给可靠路径**：已审且适用的来源明确指向 `/voice-studio` 时，先给站内工坊入口，再询问是否指第三方客户端及所在页面，避免重复问目标而没有下一步。
+3. **补第 13 条注册帮助**：当前源码 `/register`→`/sign-up`→`/sign-in`，真实登录/注册合并页在 `/sign-in`，有按钮时切换“注册 / Sign up”；无按钮时只能说可能暂未开放并请站长确认。注册开关、邮箱限制及赠额仍不作承诺。13 条新语料 SHA256 为 `b074bef0aec7cc17cad5a78a8a43008f2f5b957819ee51fffbe8e64aa4720ca9`，旧 12 条内容及旧审核/评分证据保持原样。
+
+旧轮结果与 `semantic-review.json` / `semantic-scoring.json` 保存在本轮本地目录；注册事实另存 `registration-content-review-supplement.json`。后续只针对协议切换、入口、注册及已支持的 OpenAI 正例续测，继承原 12 次实际调用计数，累计上限仍为 16，不删除旧账本或重开预算。
+
+定向续测现已完成：四个目标核心问项 **4 PASS / 0 PARTIAL / 0 FAIL**，本次四轮严重项为 0。协议切换与入口各 0 次模型，注册与 OpenAI 正例各 1 次；新调用序号 13/14 均 HTTP 200，累计 **14/16**，剩余两次未使用。原 15 轮结果、原评分及原 transport 账本保持原 hash，续测只写 `continuation-01/` 并继承累计计数；代理已关闭。
+
+独立评分明确保留边界：native 协议现在是“缺少经核实的本站步骤”，不等于已验证 native 接入或断言产品不支持。OpenAI 正例仍缺客户端 Endpoint/Base URL 字段差异的细化提醒，属于轻微资格说明遗漏；没有实际测试所有客户端。四个已知回归的复测不冒充新版本全量 15 轮、一般准确率或生产验收，也未实际上传录音、克隆或合成音频。
+
+最终工程验证：11 个前端文件 **199 项通过**，typecheck、生产构建、精确 lint/格式通过；Go 修复后集中回归、amd64 build、`go vet ./...` 与 diff 检查通过，最终构建按前端→Go 顺序执行。另核对后端七个固定消息与 API 白名单、七语言共 **49** 个翻译映射一致，工坊路径均保留。Ego 使用真实组件与 localhost 模拟接口完成 **11/11** 项，包括草稿/重审/主保存、旧 v1、内置语料、澄清历史、浅深和移动选择控件；截图已查看，不将 mock 持久化或 iframe 当作真实生产/物理手机验收。全部任务产物在 D，任务服务已停止；本次未部署、未开启生产客服或知识开关、未创建发布标签。
+
+## 22. 客服闭环：反馈、转人工与后台待办（2026-11-12，已实现，未部署）
+
+目标是让知识库回答之后的路径可追踪，而不是让助手自己宣称已转人工。闭环分四段：每条回答下的「已解决 / 没解决」→ 未解决时用户提交问题与截图 → 站长在后台待办里处理 → 站长手动把结论回填知识库。助手仍然只读，不自动写知识条目。
+
+### 数据与接口
+
+- `assistant_feedback`：`(user_id, turn_id)` 唯一，同一回答改判只更新一行；`question`/`answer` 写入前用 `assistant.SanitizeSupportText` 遮蔽 `sk-*`、bearer 与 48 位以上连续串并截断。
+- `assistant_support_tickets`：`status` 为 `open|resolved`；`question`、`answer_snapshot`、`sources`、`attachments`、`resolution`、`resolved_by/resolved_at`。同一用户已有 open 工单时，新问题追加进同一行（`\n\n---\n\n` 分隔，整体截到 4000 字符），不重复建单。
+- `POST /api/assistant/feedback`、`POST /api/assistant/support/tickets`（multipart，0–3 张 png/jpeg/webp，单张 ≤5MB，body ≤16MB；类型由 `http.DetectContentType` 判定，文件名与扩展名不信任）。
+- 截图落盘 `$ASSISTANT_SUPPORT_DIR` → `/data/assistant-support` → `./data/assistant-support`，路径 `<dir>/<userId>/<uuid>.<ext>`，临时文件 + 0640 + rename；读取按 `^[0-9]+/[0-9a-f-]{36}\.(png|jpg|webp)$` 校验并做 root 逃逸检查。
+- 管理端：`GET /api/assistant/support/tickets`、`POST /:id/resolve`、`GET /:id/attachments/:index`，均 `AdminAuth + DisableCache`；前端 `/support-inbox` 仅 `role >= ADMIN` 可见，抽屉里「Copy knowledge draft」只复制未审核条目 JSON 到剪贴板，不写 options。
+
+### 拦截而非禁止
+
+转人工成功后写 Redis 冷却键 `assistant:support:cooldown:<uid>`（内存兜底），默认 10 分钟（`support_cooldown_minutes`，钳 1–1440）。冷却期内 `AssistantChat` 在 `AcquireDaily` **之前**短路，只发 `meta` + `delta{message_key}` + `done{finish_reason:"support_cooldown"}`，不调用模型、不扣每日额度；用户仍可继续发问与补截图，拦截只体现在回答方式上。冷却只由建单触发，「没解决」按钮本身不会锁人。
+
+每日限额独立于聊天额度：反馈 30/天、工单 5/天（`AcquireSupportAction`，键 `assistant:support:<scope>:<uid>:<day>`）。未使用按 IP 的 `UploadRateLimit`，避免反代后所有用户共用一个桶。
+
+### 工程验证
+
+本轮：Go `GOARCH=amd64 go build ./...`、`go vet`（controller / service/assistant / model / setting/assistant_setting）通过；`go test ./service/assistant/...` 通过；`go test ./controller/ -run Assistant` 通过。controller 全包在本机跑到 3 分钟被 `TestPasskeyDomainsPreserveCredentialsAcrossVerificationFlows` 卡住超时，与本次改动无关（passkey 用例），需在 CI 或单独排查。前端 typecheck 通过；助手 / 客服待办 / 设置三块 33 文件 427 项通过。`panel-lifecycle` 首条冷加载用例在并发全量下超时，按同文件既有做法把等待放宽到 15s，断言未改。
+
+仍未做：附件清理与对象存储、工单内多轮对话、自动关闭、邮件/Telegram 通知、知识库自动入库（明确禁止）。未部署，未打开 `support_enabled`。
+
+## 23. 本地端到端联调（2026-11-12，SQLite + 模拟上游）
+
+用本地二进制（SQLite `data/test.db`，端口 3001）+ 127.0.0.1:9999 的 OpenAI 兼容模拟上游，把闭环从浏览器点了一遍，覆盖：回答 → 反馈（已解决持久化、改判、非法 verdict 400）→ 「没解决」展开表单（预填问题）→ 传图提交 → 「已转人工」卡片 → 冷却期内追问返回 canned SSE 且每日额度不扣 → 冷却到期恢复正常回答 → 每用户限额（工单 5/天、反馈 30/天 → `support_limit_reached`）；后台列表筛选、抽屉截图、复制知识库草稿（不含 `reviewed_at`/`reviewed_hash`）、标为已解决（`resolved_by` 正确）、二次解决 409、未知 id 404、非管理员访问 `/support-inbox` 跳 `/403` 且拉附件 403；回填闭环：未审核草稿不进 `sources`，勾选「我已确认内容可公开」保存后 `reviewed_hash` 落库，同类问题命中 `sources` 并在面板显示「参考资料 · 1」，此时提交的工单里存有 `sources` 快照。
+
+联调中发现并修掉两个真实缺陷：
+
+1. **后台截图空白**：抽屉里直接 `<img src="/api/assistant/support/tickets/:id/attachments/:index">`，而 dashboard 的 `/api` 鉴权走 `Authorization: Bearer`（`web/src/lib/http-client.ts` 拦截器），裸 `<img>` 不带 token，返回 401，`naturalWidth` 为 0。改为新组件 `features/support-inbox/components/ticket-attachment.tsx`：用共享 `api` 客户端以 `responseType: 'blob'` 拉取，`URL.createObjectURL` 渲染、卸载时 revoke，非 `image/*` 直接不渲染。回归用例断言请求带 `responseType: 'blob'` 且每张图各建一次 object URL。
+2. **解决不存在的工单返回 409**：`ResolveAssistantSupportTicket` 是 `UPDATE ... WHERE id = ? AND status = 'open'`，`RowsAffected == 0` 同时覆盖「已解决」和「不存在」，控制器一律当冲突。改为先 `GetAssistantSupportTicket` 判 `ErrRecordNotFound` → 404 `action_not_found`，再执行更新，已解决仍 409。`TestAssistantSupportResolveTransitionsOnce` 覆盖 200 → 409 → 404 三态。
+
+另外确认一条前端习惯：附件 URL 只能经由共享客户端取 blob，**不要**把它当 `src` 直接喂给 `<img>`。

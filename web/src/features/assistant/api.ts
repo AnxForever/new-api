@@ -20,9 +20,10 @@ import { isAxiosError, isCancel } from 'axios'
 import { z } from 'zod'
 
 import { api } from '@/lib/api'
+import { getFreshAuthHeaders } from '@/lib/auth-session'
 
 import { parseAssistantSources } from './lib/sources'
-import type { CreatedAssistantKey } from './types'
+import type { AssistantFeedbackVerdict, CreatedAssistantKey } from './types'
 
 const errorMessageKeys: Record<string, string> = {
   login_required: 'Sign in to chat',
@@ -39,6 +40,7 @@ const errorMessageKeys: Record<string, string> = {
   action_expired: 'This action expired',
   action_forbidden: 'This action could not be verified',
   action_failed: 'The action failed. Please try again.',
+  support_limit_reached: 'Daily support request limit reached',
 }
 
 const errorResponseSchema = z.object({
@@ -47,8 +49,21 @@ const errorResponseSchema = z.object({
   limit: z.number().int().nonnegative().optional(),
 })
 
-const assistantClarificationKey =
-  'More verified information is needed. Which page or client are you using, and where are you stuck? Account credits and permissions need support to verify them. Do not send API keys or recordings.'
+const assistantClarificationKeys = new Set([
+  "On this site, open Voice Studio at /voice-studio. If you mean a third-party client's voice settings, tell me the client name and the page you are on.",
+  "I do not have verified setup steps for this client protocol on this site. Tell support the client name and selected protocol. Do not copy another protocol's settings or send API keys.",
+  "I can explain the voice rules, but I cannot verify a specific clone's current completion or synthesis permission. Check its status in Voice Studio or ask support; do not send API keys or recordings.",
+  'More verified information is needed. Which page or client are you using, and where are you stuck? Account credits and permissions need support to verify them. Do not send API keys or recordings.',
+  'What would you like to customize: adjust speech settings, clone your own voice, or choose an existing voice?',
+  'Which TTS client and protocol are you using: OpenAI-compatible TTS or an ElevenLabs-compatible interface? The settings differ.',
+  'Which voice do you mean: your own clone, a public clone on this site, an external community voice, or a preset? Visibility and previews do not verify synthesis access.',
+  'Transferred to a human. The assistant will resume shortly.',
+])
+
+const supportStateSchema = z.object({
+  ticket_id: z.string().min(1).max(64),
+  cooldown_until: z.number().int().positive(),
+})
 
 export class AssistantRequestError extends Error {
   readonly code: string
@@ -102,17 +117,26 @@ const assistantEventSchema = z.discriminatedUnion('type', [
   }),
   z.object({
     type: z.literal('delta'),
-    data: z.object({
-      text: z.string().max(65536),
-      message_key: z
-        .unknown()
-        .optional()
-        .transform((value) =>
-          value === assistantClarificationKey
-            ? assistantClarificationKey
-            : undefined
-        ),
-    }),
+    data: z
+      .object({
+        text: z.string().max(65536).optional(),
+        message_key: z
+          .unknown()
+          .optional()
+          .transform((value) =>
+            typeof value === 'string' && assistantClarificationKeys.has(value)
+              ? value
+              : undefined
+          ),
+        support: supportStateSchema.optional(),
+      })
+      .refine(
+        (data) =>
+          data.text !== undefined ||
+          data.message_key !== undefined ||
+          data.support !== undefined,
+        { message: 'Empty delta' }
+      ),
   }),
   z.object({
     type: z.literal('tool'),
@@ -148,7 +172,12 @@ const assistantEventSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('done'),
     data: z.object({
-      finish_reason: z.enum(['stop', 'confirmation', 'tool_round_limit']),
+      finish_reason: z.enum([
+        'stop',
+        'confirmation',
+        'tool_round_limit',
+        'support_cooldown',
+      ]),
     }),
   }),
   z.object({
@@ -243,5 +272,119 @@ export async function cancelAssistantAction(
       throw parseAssistantError(error.response?.data, error.response?.status)
     }
     throw new AssistantRequestError('action_failed')
+  }
+}
+
+const feedbackResponseSchema = z.object({ success: z.literal(true) })
+
+const supportTicketResponseSchema = z.object({
+  success: z.literal(true),
+  data: z.object({
+    ticket_id: z.string().min(1).max(64),
+    deduped: z.boolean(),
+    cooldown_until: z.number().int().positive(),
+  }),
+})
+
+export type AssistantSupportTicketResult = {
+  ticketId: string
+  deduped: boolean
+  cooldownUntil: number
+}
+
+async function readResponsePayload(response: Response): Promise<unknown> {
+  try {
+    const text = await response.text()
+    if (!text || text.length > 65536) return undefined
+    return JSON.parse(text) as unknown
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Shared transport for the feedback and human-support endpoints. Both rely on
+ * session cookies (`credentials: include`); multipart bodies must not carry a
+ * caller-set Content-Type or the browser cannot add the boundary.
+ */
+async function postAssistantEndpoint(
+  path: string,
+  body: BodyInit,
+  multipart: boolean,
+  signal?: AbortSignal
+): Promise<{ response: Response; payload: unknown }> {
+  let headers: Record<string, string>
+  try {
+    headers = await getFreshAuthHeaders()
+  } catch {
+    throw new AssistantRequestError('login_required')
+  }
+  if (multipart) delete headers['Content-Type']
+
+  let response: Response
+  try {
+    response = await fetch(path, {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+      body,
+      signal,
+    })
+  } catch (error) {
+    if (
+      signal?.aborted ||
+      (error instanceof DOMException && error.name === 'AbortError')
+    ) {
+      throw new DOMException('Request cancelled', 'AbortError')
+    }
+    throw new AssistantRequestError('model_unavailable')
+  }
+
+  return { response, payload: await readResponsePayload(response) }
+}
+
+export async function submitAssistantFeedback(
+  input: {
+    turnId: string
+    verdict: AssistantFeedbackVerdict
+    question: string
+    answer: string
+  },
+  signal?: AbortSignal
+): Promise<void> {
+  const { response, payload } = await postAssistantEndpoint(
+    '/api/assistant/feedback',
+    JSON.stringify({
+      turn_id: input.turnId,
+      verdict: input.verdict,
+      question: input.question,
+      answer: input.answer,
+    }),
+    false,
+    signal
+  )
+  if (!response.ok || !feedbackResponseSchema.safeParse(payload).success) {
+    throw parseAssistantError(payload, response.status)
+  }
+}
+
+export async function submitAssistantSupportTicket(
+  formData: FormData,
+  signal?: AbortSignal
+): Promise<AssistantSupportTicketResult> {
+  const { response, payload } = await postAssistantEndpoint(
+    '/api/assistant/support/tickets',
+    formData,
+    true,
+    signal
+  )
+  const parsed = supportTicketResponseSchema.safeParse(payload)
+  if (!response.ok || !parsed.success) {
+    throw parseAssistantError(payload, response.status)
+  }
+  return {
+    ticketId: parsed.data.data.ticket_id,
+    deduped: parsed.data.data.deduped,
+    cooldownUntil: parsed.data.data.cooldown_until,
   }
 }

@@ -99,6 +99,8 @@ export function AssistantSettingsSection(props: AssistantSettingsSectionProps) {
         .min(0, temperatureError)
         .max(2, temperatureError),
       request_timeout_seconds: assistantIntegerSchema(10, 300, t),
+      support_enabled: z.boolean(),
+      support_cooldown_minutes: assistantIntegerSchema(1, 1440, t),
       system_prompt: z.string(),
     }),
   })
@@ -144,6 +146,11 @@ export function AssistantSettingsSection(props: AssistantSettingsSectionProps) {
         temperature: props.defaultValues['assistant_setting.temperature'],
         request_timeout_seconds:
           props.defaultValues['assistant_setting.request_timeout_seconds'],
+        support_enabled:
+          props.defaultValues['assistant_setting.support_enabled'] ?? false,
+        support_cooldown_minutes:
+          props.defaultValues['assistant_setting.support_cooldown_minutes'] ??
+          10,
         system_prompt: props.defaultValues['assistant_setting.system_prompt'],
       },
     },
@@ -393,6 +400,65 @@ export function AssistantSettingsSection(props: AssistantSettingsSectionProps) {
                         onChange={field.onChange}
                         disabled={isSubmitting}
                       />
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </SettingsFormGrid>
+            </SettingsCard>
+            <SettingsCard
+              title={t('Human support')}
+              description={t(
+                'Let users leave a question with screenshots for the operator after an unsolved answer.'
+              )}
+            >
+              <SettingsFormGrid>
+                <FormField
+                  control={form.control}
+                  name='assistant_setting.support_enabled'
+                  render={({ field }) => (
+                    <SettingsSwitchItem>
+                      <SettingsSwitchContent>
+                        <FormLabel>{t('Enable human support')}</FormLabel>
+                        <FormDescription>
+                          {t(
+                            'Tickets are queued in the support inbox. The assistant pauses for the cooldown below afterwards.'
+                          )}
+                        </FormDescription>
+                      </SettingsSwitchContent>
+                      <FormControl>
+                        <Switch
+                          checked={field.value}
+                          onCheckedChange={field.onChange}
+                          disabled={isSubmitting}
+                        />
+                      </FormControl>
+                    </SettingsSwitchItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name='assistant_setting.support_cooldown_minutes'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>
+                        {t('Human support cooldown (minutes)')}
+                      </FormLabel>
+                      <FormControl>
+                        <Input
+                          type='number'
+                          min={1}
+                          max={1440}
+                          step={1}
+                          {...safeNumberFieldProps(field)}
+                          disabled={isSubmitting}
+                        />
+                      </FormControl>
+                      <FormDescription>
+                        {t(
+                          'During the cooldown the assistant replies with a fixed message instead of calling the model.'
+                        )}
+                      </FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}

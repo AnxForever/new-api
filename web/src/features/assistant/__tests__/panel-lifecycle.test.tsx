@@ -89,9 +89,15 @@ describe('assistant panel lifecycle', () => {
     const launcher = screen.getByRole('button', { name: 'AI Assistant' })
     expect(launcher).toHaveClass('z-40')
     await userEvent.click(launcher)
-    const panel = await screen.findByRole('complementary', {
-      name: 'AI Assistant',
-    })
+    const panel = await screen.findByRole(
+      'complementary',
+      {
+        name: 'AI Assistant',
+      },
+      // The first open imports the real Markdown stack; allow its cold module
+      // transform under concurrent suites.
+      { timeout: 30000 }
+    )
     expect(panel).toHaveClass('z-[75]')
   })
 

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,15 +23,36 @@ const (
 // KnowledgeEntry is explicitly authored public help. A valid review binds all
 // model-visible text and provenance; editing an entry invalidates that review.
 type KnowledgeEntry struct {
-	ID           string   `json:"id"`
-	Title        string   `json:"title"`
-	Content      string   `json:"content"`
-	SourceURL    string   `json:"source_url,omitempty"`
-	Revision     int      `json:"revision"`
-	Keywords     []string `json:"keywords,omitempty"`
-	ReviewedAt   string   `json:"reviewed_at,omitempty"`
-	ReviewedHash string   `json:"reviewed_hash,omitempty"`
+	ID           string          `json:"id"`
+	Title        string          `json:"title"`
+	Content      string          `json:"content"`
+	SourceURL    string          `json:"source_url,omitempty"`
+	Revision     int             `json:"revision"`
+	Kind         string          `json:"kind,omitempty"`
+	Scope        *KnowledgeScope `json:"scope,omitempty"`
+	Requires     []string        `json:"requires,omitempty"`
+	Keywords     []string        `json:"keywords,omitempty"`
+	ReviewedAt   string          `json:"reviewed_at,omitempty"`
+	ReviewedHash string          `json:"reviewed_hash,omitempty"`
 }
+
+// KnowledgeScope contains public, bounded applicability labels only. Omitted
+// dimensions are unspecified; a supplied scope must contain at least one list.
+type KnowledgeScope struct {
+	Surfaces     []string `json:"surfaces,omitempty"`
+	Tasks        []string `json:"tasks,omitempty"`
+	Protocols    []string `json:"protocols,omitempty"`
+	VoiceOrigins []string `json:"voice_origins,omitempty"`
+}
+
+var knowledgeKinds = []string{"answer", "procedure", "conditions", "troubleshooting"}
+var knowledgeScopeValues = map[string][]string{
+	"surfaces":      {"site", "third_party", "official_account"},
+	"tasks":         {"voice_adjust", "voice_clone", "voice_library", "voice_client", "voice_troubleshoot"},
+	"protocols":     {"openai_tts", "elevenlabs"},
+	"voice_origins": {"own_clone", "site_public_clone", "external_shared", "preset"},
+}
+var knowledgeRequirements = []string{"customization_goal", "client_protocol", "voice_origin"}
 
 var knowledgeIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 var knowledgeAPIKeyPattern = regexp.MustCompile(`sk-[A-Za-z0-9_-]{16,}`)
@@ -39,10 +61,27 @@ var knowledgeLongSecretPattern = regexp.MustCompile(`[A-Za-z0-9]{48,}`)
 var knowledgeEncodedOctetPattern = regexp.MustCompile(`(?i)%[0-9a-f]{2}`)
 
 // KnowledgeReviewHash uses length-prefixed UTF-8 fields, avoiding Go/browser
-// JSON escaping differences. The field order is part of the v1 wire contract.
+// JSON escaping differences. Entries without metadata keep the exact v1 hash.
+// V2 keeps the base order, then binds kind and five count-prefixed metadata
+// lists before the original keyword fields. List order is significant.
 func KnowledgeReviewHash(entry KnowledgeEntry) string {
-	fields := []string{"assistant-knowledge-v1", entry.ID, entry.Title, entry.Content,
+	version := "assistant-knowledge-v1"
+	if entry.Kind != "" || entry.Scope != nil || entry.Requires != nil {
+		version = "assistant-knowledge-v2"
+	}
+	fields := []string{version, entry.ID, entry.Title, entry.Content,
 		entry.SourceURL, strconv.Itoa(entry.Revision), entry.ReviewedAt}
+	if version == "assistant-knowledge-v2" {
+		fields = append(fields, entry.Kind)
+		scope := entry.Scope
+		if scope == nil {
+			scope = &KnowledgeScope{}
+		}
+		for _, values := range [][]string{scope.Surfaces, scope.Tasks, scope.Protocols, scope.VoiceOrigins, entry.Requires} {
+			fields = append(fields, strconv.Itoa(len(values)))
+			fields = append(fields, values...)
+		}
+	}
 	fields = append(fields, entry.Keywords...)
 	var canonical strings.Builder
 	for _, field := range fields {
@@ -83,7 +122,7 @@ func ParseKnowledgeEntries(raw string) ([]KnowledgeEntry, error) {
 				return nil, common.NewMessage("Assistant knowledge must be a valid entry list")
 			}
 			switch name {
-			case "id", "title", "content", "source_url", "revision", "keywords", "reviewed_at", "reviewed_hash":
+			case "id", "title", "content", "source_url", "revision", "keywords", "reviewed_at", "reviewed_hash", "kind", "scope", "requires":
 			default:
 				return nil, common.NewMessage("Assistant knowledge must be a valid entry list")
 			}
@@ -93,6 +132,9 @@ func ParseKnowledgeEntries(raw string) ([]KnowledgeEntry, error) {
 			strings.TrimSpace(entry.Title) == "" || utf8.RuneCountInString(entry.Title) > 160 ||
 			strings.TrimSpace(entry.Content) == "" || utf8.RuneCountInString(entry.Content) > 2000 ||
 			entry.Revision < 1 || entry.Revision > 2147483647 || len(entry.Keywords) > 20 {
+			return nil, common.NewMessage("Assistant knowledge must be a valid entry list")
+		}
+		if !validKnowledgeMetadata(fields, entry) {
 			return nil, common.NewMessage("Assistant knowledge must be a valid entry list")
 		}
 		if ids[entry.ID] {
@@ -129,6 +171,43 @@ func ParseKnowledgeEntries(raw string) ([]KnowledgeEntry, error) {
 		entries = append(entries, entry)
 	}
 	return entries, nil
+}
+
+func validKnowledgeMetadata(fields map[string]common.RawMessage, entry KnowledgeEntry) bool {
+	if _, exists := fields["kind"]; exists && !slices.Contains(knowledgeKinds, entry.Kind) {
+		return false
+	}
+	if raw, exists := fields["requires"]; exists && !validKnowledgeEnumList(raw, knowledgeRequirements) {
+		return false
+	}
+	if raw, exists := fields["scope"]; exists {
+		var scope map[string]common.RawMessage
+		if common.Unmarshal(raw, &scope) != nil || len(scope) == 0 {
+			return false
+		}
+		for field, values := range scope {
+			allowed, known := knowledgeScopeValues[field]
+			if !known || !validKnowledgeEnumList(values, allowed) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func validKnowledgeEnumList(raw common.RawMessage, allowed []string) bool {
+	var values []string
+	if common.Unmarshal(raw, &values) != nil || len(values) == 0 {
+		return false
+	}
+	seen := make(map[string]bool, len(values))
+	for _, value := range values {
+		if !slices.Contains(allowed, value) || seen[value] {
+			return false
+		}
+		seen[value] = true
+	}
+	return true
 }
 
 func knowledgeContainsCredential(text string) bool {

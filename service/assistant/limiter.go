@@ -88,6 +88,35 @@ func AcquireDaily(ctx context.Context, userID, limit int) (DailyUsage, error) {
 	return DailyUsage{Allowed: true, Used: counter.count, Limit: limit, ResetAt: resetAt, day: day, key: key}, nil
 }
 
+// PeekDaily reports the user's used budget without consuming any of it. The
+// cooldown reply must show the same quota shape as a normal turn while staying
+// outside the model budget, so it cannot call AcquireDaily.
+func PeekDaily(ctx context.Context, userID, limit int) DailyUsage {
+	now := time.Now()
+	resetAt := nextLocalMidnight(now)
+	if userID <= 0 || limit <= 0 {
+		return DailyUsage{Allowed: false, Limit: limit, ResetAt: resetAt}
+	}
+	day := now.Format("2006-01-02")
+	used := 0
+	if common.RedisEnabled && common.RDB != nil {
+		// A missing key means no turn has been used today yet.
+		if value, err := common.RDB.Get(ctx, fmt.Sprintf("assistant:user:%d:%s", userID, day)).Int(); err == nil && value > 0 {
+			used = value
+		}
+	} else {
+		memoryCountersMu.Lock()
+		if counter, ok := memoryCounters[userID]; ok && counter.day == day {
+			used = counter.count
+		}
+		memoryCountersMu.Unlock()
+	}
+	if used > limit {
+		used = limit
+	}
+	return DailyUsage{Allowed: used < limit, Used: used, Limit: limit, ResetAt: resetAt, day: day}
+}
+
 // ReleaseDaily returns one message to the budget when the request failed before
 // the user received any model output.
 func ReleaseDaily(ctx context.Context, userID int, usage DailyUsage) {
@@ -171,4 +200,101 @@ func AcquireGlobal(max int) (func(), bool) {
 func nextLocalMidnight(now time.Time) time.Time {
 	year, month, day := now.Date()
 	return time.Date(year, month, day+1, 0, 0, 0, 0, now.Location())
+}
+
+var (
+	supportCounters   = map[string]*memoryCounter{}
+	supportCountersMu sync.Mutex
+	supportCooldowns  = map[int]time.Time{}
+	supportCooldownMu sync.Mutex
+)
+
+// AcquireSupportAction applies a per-user daily budget to support actions
+// (feedback, tickets). It reuses the daily counter script but keeps its own
+// key namespace so it never consumes chat quota.
+func AcquireSupportAction(ctx context.Context, userID int, scope string, limit int) (bool, error) {
+	if userID <= 0 || limit <= 0 {
+		return false, nil
+	}
+	now := time.Now()
+	day := now.Format("2006-01-02")
+	key := fmt.Sprintf("assistant:support:%s:%d:%s", scope, userID, day)
+	resetAt := nextLocalMidnight(now)
+	if common.RedisEnabled && common.RDB != nil {
+		value, err := common.RDB.Eval(ctx, dailyIncrScript, []string{key}, limit, resetAt.Unix()).Int()
+		if err != nil {
+			return false, err
+		}
+		return value >= 0, nil
+	}
+
+	supportCountersMu.Lock()
+	defer supportCountersMu.Unlock()
+	// Keys include the day, so drop yesterday's rows once the map grows.
+	if len(supportCounters) > 4096 {
+		for key, counter := range supportCounters {
+			if counter.day != day {
+				delete(supportCounters, key)
+			}
+		}
+	}
+	counter, ok := supportCounters[key]
+	if !ok || counter.day != day {
+		counter = &memoryCounter{day: day}
+		supportCounters[key] = counter
+	}
+	if counter.count >= limit {
+		return false, nil
+	}
+	counter.count++
+	return true, nil
+}
+
+// SetSupportCooldown starts (or restarts) the period during which the assistant
+// answers with a fixed "transferred to a human" message instead of calling the
+// model. It never blocks the user from submitting more ticket details.
+func SetSupportCooldown(ctx context.Context, userID int, minutes int) time.Time {
+	if userID <= 0 || minutes <= 0 {
+		return time.Time{}
+	}
+	until := time.Now().Add(time.Duration(minutes) * time.Minute)
+	if common.RedisEnabled && common.RDB != nil {
+		common.RDB.Set(ctx, supportCooldownKey(userID), "1", time.Until(until))
+		return until
+	}
+	supportCooldownMu.Lock()
+	supportCooldowns[userID] = until
+	supportCooldownMu.Unlock()
+	return until
+}
+
+// SupportCooldownRemaining reports whether the user is still in cooldown and
+// how long is left.
+func SupportCooldownRemaining(ctx context.Context, userID int) (time.Duration, bool) {
+	if userID <= 0 {
+		return 0, false
+	}
+	if common.RedisEnabled && common.RDB != nil {
+		ttl, err := common.RDB.TTL(ctx, supportCooldownKey(userID)).Result()
+		if err != nil || ttl <= 0 {
+			return 0, false
+		}
+		return ttl, true
+	}
+	now := time.Now()
+	supportCooldownMu.Lock()
+	defer supportCooldownMu.Unlock()
+	until, ok := supportCooldowns[userID]
+	if !ok {
+		return 0, false
+	}
+	if !now.Before(until) {
+		delete(supportCooldowns, userID)
+		return 0, false
+	}
+	return until.Sub(now), true
+}
+
+func supportCooldownKey(userID int) string {
+	return fmt.Sprintf("assistant:support:cooldown:%d", userID)
 }

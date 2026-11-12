@@ -24,6 +24,7 @@ import {
   editKnowledgeEntry,
   importPublicFAQs,
   importVoiceHelpDrafts,
+  knowledgeContentSchema,
   knowledgeReviewHash,
   parseKnowledgeEntries,
   validateKnowledgeReviews,
@@ -49,6 +50,25 @@ const draft = {
   content: 'A public guide.',
   revision: 1,
 }
+const reviewedV2: AssistantKnowledgeEntry = {
+  id: 'voice-setup',
+  title: '音色配置 <指南>',
+  content: '先确认客户端协议。\nKeep < > & 🎨',
+  source_url: '/voices',
+  revision: 3,
+  reviewed_at: '2026-11-11T00:00:00.000Z',
+  kind: 'procedure',
+  scope: {
+    surfaces: ['site', 'third_party'],
+    tasks: ['voice_clone', 'voice_client'],
+    protocols: ['openai_tts'],
+    voice_origins: ['own_clone'],
+  },
+  requires: ['client_protocol', 'voice_origin'],
+  keywords: ['音色', 'voice setup'],
+  reviewed_hash:
+    '78dbe5956d9f87d228b68ae8d1c8e7ff03e181ae23448324f6740b888f4d247c',
+}
 
 beforeEach(() => vi.stubGlobal('crypto', webcrypto))
 afterEach(() => vi.unstubAllGlobals())
@@ -61,6 +81,87 @@ describe('knowledge validation and review contract', () => {
         parseKnowledgeEntries(JSON.stringify([reviewed]))
       )
     ).resolves.toBeUndefined()
+  })
+
+  it('matches the v2 metadata hash vector and keeps the legacy v1 digest unchanged', async () => {
+    expect(await knowledgeReviewHash(reviewedV2)).toBe(reviewedV2.reviewed_hash)
+    expect(await knowledgeReviewHash(reviewed)).toBe(reviewed.reviewed_hash)
+    await expect(
+      validateKnowledgeReviews(
+        parseKnowledgeEntries(JSON.stringify([reviewedV2]))
+      )
+    ).resolves.toBeUndefined()
+  })
+
+  it.each([
+    { kind: null },
+    { kind: '' },
+    { kind: 'unknown' },
+    { scope: null },
+    { scope: {} },
+    { scope: { surfaces: [] } },
+    { scope: { surfaces: ['site', 'site'] } },
+    { scope: { tasks: ['voice_unknown'] } },
+    { scope: { protocols: null } },
+    { scope: { voice_origins: ['external_shared', 'external_shared'] } },
+    { scope: { unknown: ['site'] } },
+    { requires: null },
+    { requires: [] },
+    { requires: ['client_protocol', 'client_protocol'] },
+    { requires: ['unknown'] },
+  ])(
+    'rejects malformed optional metadata rather than treating it as general guidance: %j',
+    (metadata) => {
+      expect(() =>
+        parseKnowledgeEntries(JSON.stringify([{ ...draft, ...metadata }]))
+      ).toThrow()
+    }
+  )
+
+  it('binds every metadata category and its array order to the review', async () => {
+    const changes: Partial<AssistantKnowledgeEntry>[] = [
+      { kind: 'conditions' },
+      { scope: { ...reviewedV2.scope, surfaces: ['third_party', 'site'] } },
+      { scope: { ...reviewedV2.scope, tasks: ['voice_library'] } },
+      { scope: { ...reviewedV2.scope, protocols: ['elevenlabs'] } },
+      { scope: { ...reviewedV2.scope, voice_origins: ['external_shared'] } },
+      { requires: ['voice_origin', 'client_protocol'] },
+    ]
+    for (const change of changes) {
+      await expect(
+        validateKnowledgeReviews([{ ...reviewedV2, ...change }])
+      ).rejects.toThrow('new review')
+    }
+  })
+
+  it('invalidates review and increments the version for metadata-only changes', async () => {
+    const changed = await editKnowledgeEntry(
+      reviewedV2,
+      { ...reviewedV2, kind: 'conditions' },
+      false
+    )
+    expect(changed).toMatchObject({
+      id: reviewedV2.id,
+      title: reviewedV2.title,
+      content: reviewedV2.content,
+      revision: 4,
+      kind: 'conditions',
+    })
+    expect(changed.reviewed_at).toBeUndefined()
+    expect(changed.reviewed_hash).toBeUndefined()
+    const withoutMetadata = await editKnowledgeEntry(
+      reviewedV2,
+      {
+        title: reviewedV2.title,
+        content: reviewedV2.content,
+        source_url: reviewedV2.source_url,
+        keywords: reviewedV2.keywords,
+      },
+      false
+    )
+    expect(withoutMetadata.revision).toBe(4)
+    expect(withoutMetadata.scope).toBeUndefined()
+    expect(withoutMetadata.requires).toBeUndefined()
   })
 
   it.each([
@@ -232,12 +333,16 @@ describe('knowledge validation and review contract', () => {
   it('preserves edited voice entries and stable IDs while skipping identical imported content', () => {
     const existing: AssistantKnowledgeEntry[] = [
       {
-        ...voiceHelpDrafts[0],
+        ...knowledgeContentSchema.parse(voiceHelpDrafts[0]),
         id: 'edited-voice-help',
         revision: 7,
         content: 'My edited public voice instructions.',
       },
-      { ...voiceHelpDrafts[1], id: 'existing-voice-help', revision: 2 },
+      {
+        ...knowledgeContentSchema.parse(voiceHelpDrafts[1]),
+        id: 'existing-voice-help',
+        revision: 2,
+      },
     ]
     const imported = importVoiceHelpDrafts(existing, voiceHelpDrafts)
     expect(imported).toHaveLength(voiceHelpDrafts.length + 1)
@@ -283,5 +388,30 @@ describe('knowledge validation and review contract', () => {
         ]
       )
     ).toThrow()
+  })
+
+  it('retains optional routing metadata on imported drafts without granting review', () => {
+    const metadata = {
+      kind: 'conditions',
+      scope: {
+        surfaces: ['third_party'],
+        protocols: ['elevenlabs'],
+        voice_origins: ['external_shared'],
+      },
+      requires: ['client_protocol', 'voice_origin'],
+    }
+    const imported = importVoiceHelpDrafts(
+      [],
+      [
+        {
+          title: 'Community voice conditions',
+          content: 'Confirm the client protocol and voice source first.',
+          ...metadata,
+        },
+      ]
+    )
+    expect(imported[0]).toMatchObject({ ...metadata, revision: 1 })
+    expect(imported[0].reviewed_at).toBeUndefined()
+    expect(imported[0].reviewed_hash).toBeUndefined()
   })
 })

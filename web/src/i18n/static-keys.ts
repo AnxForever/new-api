@@ -19,7 +19,43 @@ For commercial licensing, please contact support@quantumnous.com
 // Static translation keys that don't get picked up by the t('...') regex.
 // These cover dynamic labels (e.g. constants, configs) that are passed into t at runtime.
 export const STATIC_I18N_KEYS = [
-  // Fixed clarification is the only localized assistant reply template.
+  // Reviewed knowledge metadata describes applicability and required context.
+  'Knowledge type',
+  'General (no type)',
+  'Answer',
+  'Procedure',
+  'Conditions',
+  'Troubleshooting',
+  'Applicable surfaces',
+  'This site',
+  'Third-party client',
+  'Official account',
+  'Applicable voice tasks',
+  'Adjust a voice',
+  'Clone a voice',
+  'Browse the voice library',
+  'Use a voice in a client',
+  'Resolve voice errors',
+  'Applicable protocols',
+  'OpenAI-compatible TTS',
+  'ElevenLabs API',
+  'Applicable voice origins',
+  'Own cloned voice',
+  'Public clone on this site',
+  'External shared voice',
+  'Preset voice',
+  'Clarify before answering',
+  'Customization goal',
+  'Client protocol',
+  'Voice origin',
+  'Unselected conditions are general guidance, not proof of current permissions or availability.',
+  // Server-controlled clarification templates.
+  "On this site, open Voice Studio at /voice-studio. If you mean a third-party client's voice settings, tell me the client name and the page you are on.",
+  "I do not have verified setup steps for this client protocol on this site. Tell support the client name and selected protocol. Do not copy another protocol's settings or send API keys.",
+  "I can explain the voice rules, but I cannot verify a specific clone's current completion or synthesis permission. Check its status in Voice Studio or ask support; do not send API keys or recordings.",
+  'What would you like to customize: adjust speech settings, clone your own voice, or choose an existing voice?',
+  'Which TTS client and protocol are you using: OpenAI-compatible TTS or an ElevenLabs-compatible interface? The settings differ.',
+  'Which voice do you mean: your own clone, a public clone on this site, an external community voice, or a preset? Visibility and previews do not verify synthesis access.',
   'More verified information is needed. Which page or client are you using, and where are you stuck? Account credits and permissions need support to verify them. Do not send API keys or recordings.',
   // Voice studio guidance on availability, access and model compatibility.
   'Using voices? Start with these three tips',
@@ -66,6 +102,12 @@ export const STATIC_I18N_KEYS = [
   'This action has been processed',
   'This action is no longer available',
   'Your account is unavailable',
+  // Assistant support handoff: error codes, canned cooldown replies and filters.
+  'Could not send your question. Please try again.',
+  'Daily support request limit reached',
+  'Transferred to a human. The assistant will resume shortly.',
+  'Open',
+  'Resolved',
   // Assistant HTTP errors and fixed agent fallback messages.
   'AI Assistant is disabled',
   'This account is unavailable',

@@ -41,13 +41,30 @@ import { Textarea } from '@/components/ui/textarea'
 import { SettingsFormGrid } from '../components/settings-form-layout'
 import {
   editKnowledgeEntry,
+  KNOWLEDGE_KINDS,
+  KNOWLEDGE_SURFACES,
+  KNOWLEDGE_TASKS,
+  KNOWLEDGE_PROTOCOLS,
+  KNOWLEDGE_VOICE_ORIGINS,
+  KNOWLEDGE_REQUIRES,
   knowledgeContentSchema,
   knowledgeErrorKey,
   type AssistantKnowledgeEntry,
 } from './assistant-knowledge'
+import { AssistantKnowledgeMetadataFields } from './assistant-knowledge-metadata-fields'
 
-const schema = knowledgeContentSchema.extend({ approve: z.boolean() })
-type FormValues = z.infer<typeof schema>
+const schema = knowledgeContentSchema
+  .omit({ kind: true, scope: true, requires: true })
+  .extend({
+    kind: z.enum(['', ...KNOWLEDGE_KINDS]),
+    surfaces: z.array(z.enum(KNOWLEDGE_SURFACES)),
+    tasks: z.array(z.enum(KNOWLEDGE_TASKS)),
+    protocols: z.array(z.enum(KNOWLEDGE_PROTOCOLS)),
+    voice_origins: z.array(z.enum(KNOWLEDGE_VOICE_ORIGINS)),
+    requires: z.array(z.enum(KNOWLEDGE_REQUIRES)),
+    approve: z.boolean(),
+  })
+export type KnowledgeEntryFormValues = z.infer<typeof schema>
 
 type AssistantKnowledgeEntryDialogProps = {
   entry: AssistantKnowledgeEntry | null
@@ -63,13 +80,19 @@ export function AssistantKnowledgeEntryDialog(
   const formId = useId()
   const [error, setError] = useState('')
   const active = useRef(true)
-  const form = useForm<FormValues>({
+  const form = useForm<KnowledgeEntryFormValues>({
     resolver: zodResolver(schema),
     defaultValues: {
       title: props.entry?.title ?? '',
       content: props.entry?.content ?? '',
       source_url: props.entry?.source_url ?? '',
       keywords: props.entry?.keywords ?? [],
+      kind: props.entry?.kind ?? '',
+      surfaces: props.entry?.scope?.surfaces ?? [],
+      tasks: props.entry?.scope?.tasks ?? [],
+      protocols: props.entry?.scope?.protocols ?? [],
+      voice_origins: props.entry?.scope?.voice_origins ?? [],
+      requires: props.entry?.requires ?? [],
       approve: Boolean(props.entry?.reviewed_hash),
     },
   })
@@ -81,10 +104,18 @@ export function AssistantKnowledgeEntryDialog(
     }
   }, [])
 
-  const handleSubmit = async (values: FormValues) => {
+  const handleSubmit = async (values: KnowledgeEntryFormValues) => {
     if (props.disabled) return
     setError('')
     try {
+      const scope = {
+        ...(values.surfaces.length ? { surfaces: values.surfaces } : {}),
+        ...(values.tasks.length ? { tasks: values.tasks } : {}),
+        ...(values.protocols.length ? { protocols: values.protocols } : {}),
+        ...(values.voice_origins.length
+          ? { voice_origins: values.voice_origins }
+          : {}),
+      }
       const entry = await editKnowledgeEntry(
         props.entry,
         {
@@ -92,6 +123,9 @@ export function AssistantKnowledgeEntryDialog(
           content: values.content,
           source_url: values.source_url,
           keywords: values.keywords,
+          kind: values.kind || undefined,
+          scope: Object.keys(scope).length ? scope : undefined,
+          requires: values.requires.length ? values.requires : undefined,
         },
         values.approve
       )
@@ -241,6 +275,7 @@ export function AssistantKnowledgeEntryDialog(
                 </FormItem>
               )}
             />
+            <AssistantKnowledgeMetadataFields disabled={busy} />
             <FormField
               control={form.control}
               name='approve'

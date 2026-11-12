@@ -365,6 +365,8 @@ func migrateDB() error {
 		&TwoFABackupCode{},
 		&Checkin{},
 		&AssistantPendingAction{},
+		&AssistantFeedback{},
+		&AssistantSupportTicket{},
 		&SubscriptionOrder{},
 		&UserSubscription{},
 		&SubscriptionPreConsumeRecord{},

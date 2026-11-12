@@ -329,8 +329,19 @@ func SetApiRouter(router *gin.Engine) {
 		assistantRoute.Use(middleware.DisableCache(), middleware.UserAuth())
 		{
 			assistantRoute.POST("/chat", middleware.UserCriticalRateLimit("assistant-chat"), controller.AssistantChat)
+			assistantRoute.POST("/feedback", controller.SubmitAssistantFeedback)
+			assistantRoute.POST("/support/tickets", controller.CreateSupportTicket)
 			assistantRoute.POST("/actions/:id/confirm", controller.AssistantConfirmAction)
 			assistantRoute.POST("/actions/:id/cancel", controller.AssistantCancelAction)
+		}
+		// The operator inbox shares the /assistant/support prefix with the user
+		// ticket endpoint, so it lives in its own group with admin auth.
+		assistantSupportRoute := apiRouter.Group("/assistant/support")
+		assistantSupportRoute.Use(middleware.DisableCache(), middleware.AdminAuth())
+		{
+			assistantSupportRoute.GET("/tickets", controller.ListAssistantSupportTickets)
+			assistantSupportRoute.POST("/tickets/:id/resolve", controller.ResolveAssistantSupportTicket)
+			assistantSupportRoute.GET("/tickets/:id/attachments/:index", controller.GetAssistantSupportAttachment)
 		}
 
 		tokenRoute := apiRouter.Group("/token")

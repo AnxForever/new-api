@@ -135,9 +135,10 @@ func GetStatus(c *gin.Context) {
 		"quota_remind_threshold":      common.QuotaRemindThreshold,
 
 		// AI 客服助手：只公开入口所需的非敏感字段
-		"assistant_enabled":       assistantSetting.Enabled,
-		"assistant_write_enabled": assistantSetting.Enabled && assistantSetting.AllowWriteActions,
-		"assistant_daily_limit":   assistantSetting.DailyLimit,
+		"assistant_enabled":         assistantSetting.Enabled,
+		"assistant_write_enabled":   assistantSetting.Enabled && assistantSetting.AllowWriteActions,
+		"assistant_daily_limit":     assistantSetting.DailyLimit,
+		"assistant_support_enabled": assistantSetting.Enabled && assistantSetting.SupportEnabled,
 	}
 
 	// 根据启用状态注入可选内容

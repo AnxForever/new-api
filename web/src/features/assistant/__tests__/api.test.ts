@@ -51,6 +51,80 @@ beforeEach(() => {
   })
 })
 
+describe('assistant clarification message keys', () => {
+  it.each([
+    {
+      label: 'the existing evidence request',
+      messageKey:
+        'More verified information is needed. Which page or client are you using, and where are you stuck? Account credits and permissions need support to verify them. Do not send API keys or recordings.',
+    },
+    {
+      label: 'the customization goal question',
+      messageKey:
+        'What would you like to customize: adjust speech settings, clone your own voice, or choose an existing voice?',
+    },
+    {
+      label: 'the client protocol question',
+      messageKey:
+        'Which TTS client and protocol are you using: OpenAI-compatible TTS or an ElevenLabs-compatible interface? The settings differ.',
+    },
+    {
+      label: 'the voice origin question',
+      messageKey:
+        'Which voice do you mean: your own clone, a public clone on this site, an external community voice, or a preset? Visibility and previews do not verify synthesis access.',
+    },
+    {
+      label: 'the clone verification capability boundary',
+      messageKey:
+        "I can explain the voice rules, but I cannot verify a specific clone's current completion or synthesis permission. Check its status in Voice Studio or ask support; do not send API keys or recordings.",
+    },
+    {
+      label: 'the protocol setup capability boundary',
+      messageKey:
+        "I do not have verified setup steps for this client protocol on this site. Tell support the client name and selected protocol. Do not copy another protocol's settings or send API keys.",
+    },
+    {
+      label: 'the voice entry path clarification',
+      messageKey:
+        "On this site, open Voice Studio at /voice-studio. If you mean a third-party client's voice settings, tell me the client name and the page you are on.",
+    },
+  ])('preserves $label as an approved localization key', ({ messageKey }) => {
+    expect(
+      parseAssistantEvent(
+        'delta',
+        JSON.stringify({ text: messageKey, message_key: messageKey })
+      )
+    ).toEqual({
+      type: 'delta',
+      data: { text: messageKey, message_key: messageKey },
+    })
+  })
+
+  it.each([
+    { label: 'an unrelated existing translation key', messageKey: 'Sign in' },
+    { label: 'an object', messageKey: { key: 'Sign in' } },
+    { label: 'a numeric value', messageKey: 1 },
+  ])(
+    'discards $label while preserving ordinary response text',
+    ({ messageKey }) => {
+      const event = parseAssistantEvent(
+        'delta',
+        JSON.stringify({
+          text: 'Ordinary model response',
+          message_key: messageKey,
+        })
+      )
+      expect(event).toMatchObject({
+        type: 'delta',
+        data: { text: 'Ordinary model response' },
+      })
+      expect(
+        event.type === 'delta' ? event.data.message_key : null
+      ).toBeUndefined()
+    }
+  )
+})
+
 describe('assistant confirmation name length', () => {
   const proposal = {
     action_id: 'pending',

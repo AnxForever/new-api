@@ -32,6 +32,7 @@ import {
   type AssistantKnowledgeEntry,
 } from '../assistant-knowledge'
 import { AssistantKnowledgeEditor } from '../assistant-knowledge-editor'
+import { AssistantKnowledgeEntryDialog } from '../assistant-knowledge-entry-dialog'
 import voiceHelpDrafts from '../assistant-voice-help-drafts.json'
 
 const approvalLabel =
@@ -146,7 +147,115 @@ describe('knowledge authoring', () => {
     )[0] as AssistantKnowledgeEntry
     expect(entry).toMatchObject({ revision: 1, title: 'Public guide' })
     expect(entry.reviewed_hash).toBeUndefined()
+    expect(entry.kind).toBeUndefined()
+    expect(entry.scope).toBeUndefined()
+    expect(entry.requires).toBeUndefined()
     expect(put).not.toHaveBeenCalled()
+  })
+
+  it('authors routing metadata with shared controls and withdraws review after a metadata edit', async () => {
+    const { changed, user } = renderEditor()
+    const dialog = await addPublicDraft(user)
+    await user.selectOptions(
+      dialog.getByRole('combobox', { name: 'Knowledge type' }),
+      'procedure'
+    )
+    for (const [label, option] of [
+      ['Applicable surfaces', 'Third-party client'],
+      ['Applicable voice tasks', 'Use a voice in a client'],
+      ['Applicable protocols', 'OpenAI-compatible TTS'],
+      ['Applicable voice origins', 'Own cloned voice'],
+      ['Clarify before answering', 'Client protocol'],
+    ]) {
+      await user.click(dialog.getByRole('combobox', { name: label }))
+      await user.click(await screen.findByRole('option', { name: option }))
+      await user.keyboard('{Escape}')
+    }
+    await user.click(dialog.getByRole('checkbox', { name: approvalLabel }))
+    await user.click(dialog.getByRole('button', { name: 'Apply entry' }))
+    await screen.findByText('Reviewed')
+    const original = JSON.parse(
+      changed.mock.lastCall?.[0] ?? ''
+    )[0] as AssistantKnowledgeEntry
+    expect(original).toMatchObject({
+      kind: 'procedure',
+      scope: {
+        surfaces: ['third_party'],
+        tasks: ['voice_client'],
+        protocols: ['openai_tts'],
+        voice_origins: ['own_clone'],
+      },
+      requires: ['client_protocol'],
+    })
+    expect(original.reviewed_hash).toBe(await knowledgeReviewHash(original))
+    await user.click(
+      screen.getByRole('button', { name: 'Edit knowledge entry' })
+    )
+    const editDialog = within(screen.getByRole('dialog'))
+    await user.selectOptions(
+      editDialog.getByRole('combobox', { name: 'Knowledge type' }),
+      'conditions'
+    )
+    expect(
+      editDialog.getByRole('checkbox', { name: approvalLabel })
+    ).toHaveAttribute('aria-checked', 'false')
+    await user.click(editDialog.getByRole('button', { name: 'Apply entry' }))
+    await screen.findByText('Draft')
+    const updated = JSON.parse(
+      changed.mock.lastCall?.[0] ?? ''
+    )[0] as AssistantKnowledgeEntry
+    expect(updated).toMatchObject({
+      id: original.id,
+      revision: 2,
+      kind: 'conditions',
+      scope: original.scope,
+      requires: original.requires,
+    })
+    expect(updated.reviewed_hash).toBeUndefined()
+  })
+
+  it('disables every metadata control while the entry is busy', () => {
+    render(
+      <AssistantKnowledgeEntryDialog
+        entry={draft}
+        disabled
+        onSave={vi.fn()}
+        onClose={vi.fn()}
+      />
+    )
+    const dialog = within(screen.getByRole('dialog'))
+    for (const control of dialog.getAllByRole('combobox')) {
+      expect(control).toBeDisabled()
+    }
+  })
+
+  it('returns a typed entry to general guidance by omitting cleared metadata fields', async () => {
+    const accepted: AssistantKnowledgeEntry = {
+      ...draft,
+      kind: 'answer',
+      reviewed_at: '2026-11-11T00:00:00.000Z',
+    }
+    accepted.reviewed_hash = await knowledgeReviewHash(accepted)
+    const { changed, user } = renderEditor(JSON.stringify([accepted]))
+    await screen.findByText('Reviewed')
+    await user.click(
+      screen.getByRole('button', { name: 'Edit knowledge entry' })
+    )
+    const dialog = within(screen.getByRole('dialog'))
+    await user.selectOptions(
+      dialog.getByRole('combobox', { name: 'Knowledge type' }),
+      ''
+    )
+    await user.click(dialog.getByRole('button', { name: 'Apply entry' }))
+    await screen.findByText('Draft')
+    const entry = JSON.parse(
+      changed.mock.lastCall?.[0] ?? ''
+    )[0] as AssistantKnowledgeEntry
+    expect(entry).toMatchObject({ id: accepted.id, revision: 2 })
+    expect(entry.kind).toBeUndefined()
+    expect(entry.scope).toBeUndefined()
+    expect(entry.requires).toBeUndefined()
+    expect(entry.reviewed_hash).toBeUndefined()
   })
 
   it('creates a verified review only after the author explicitly approves the current content', async () => {

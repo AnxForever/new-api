@@ -80,6 +80,7 @@ export const SIDEBAR_MODULES_DEFAULT: SidebarModulesAdminConfig = {
     channel: true,
     models: true,
     user: true,
+    support: true,
     setting: true,
     subscription: true,
   },

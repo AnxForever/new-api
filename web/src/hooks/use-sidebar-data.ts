@@ -33,6 +33,7 @@ import {
   Radio,
   HeartPulse,
   Image as ImageIcon,
+  Inbox,
   ServerCog,
   Settings,
   ShieldCheck,
@@ -168,6 +169,12 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             title: t('Users'),
             url: '/users',
             icon: Users,
+          },
+          {
+            title: t('Support inbox'),
+            url: '/support-inbox',
+            icon: Inbox,
+            requiredRole: ROLE.ADMIN,
           },
           {
             title: '作品墙',

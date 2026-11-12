@@ -53,6 +53,16 @@ func AssistantChat(c *gin.Context) {
 		return
 	}
 
+	// After a human handoff the assistant answers with a fixed message and does
+	// not call the model, so it must not spend the daily budget either. This
+	// branch runs before AcquireDaily and returns without touching usage.
+	if cfg.SupportEnabled {
+		if remaining, active := assistant.SupportCooldownRemaining(c.Request.Context(), userID); active {
+			serveAssistantSupportCooldown(c, userID, cfg, remaining)
+			return
+		}
+	}
+
 	usage, err := assistant.AcquireDaily(c.Request.Context(), userID, cfg.DailyLimit)
 	if err != nil {
 		assistantJSONError(c, http.StatusServiceUnavailable, assistant.CodeModelUnavailable, "Assistant is temporarily unavailable")
