@@ -20,7 +20,11 @@ import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 
 import { QUOTA_TYPE_VALUES, TOKEN_UNIT_DIVISORS } from '../constants'
 import type { PricingModel, TokenUnit, PriceType } from '../types'
-import { getConfiguredGroupRatio, getDisplayGroupRatio } from './model-helpers'
+import {
+  getConfiguredGroupRatio,
+  getDisplayGroupRatio,
+  resolveModelForGroup,
+} from './model-helpers'
 
 // ----------------------------------------------------------------------------
 // Price Calculation Utilities
@@ -151,6 +155,7 @@ export function formatPrice(
   selectedGroup?: string,
   showCurrencySymbol = true
 ): string {
+  model = resolveModelForGroup(model, selectedGroup)
   if (model.quota_type === QUOTA_TYPE_VALUES.REQUEST) {
     return '-'
   }
@@ -187,6 +192,7 @@ export function formatGroupPrice(
   usdExchangeRate = 1,
   groupRatio: Record<string, number>
 ): string {
+  model = resolveModelForGroup(model, group)
   if (model.quota_type === QUOTA_TYPE_VALUES.REQUEST) {
     return '-'
   }
@@ -220,6 +226,7 @@ export function formatFixedPrice(
   usdExchangeRate = 1,
   groupRatio: Record<string, number>
 ): string {
+  model = resolveModelForGroup(model, group)
   if (model.quota_type !== QUOTA_TYPE_VALUES.REQUEST) {
     return '-'
   }
@@ -252,6 +259,7 @@ export function formatRequestPrice(
   selectedGroup?: string,
   showCurrencySymbol = true
 ): string {
+  model = resolveModelForGroup(model, selectedGroup)
   if (model.quota_type !== QUOTA_TYPE_VALUES.REQUEST) {
     return '-'
   }

@@ -55,8 +55,19 @@ export type BillingPluginVariant = {
   billing_usage_examples?: BillingUsageExample[]
 }
 
+export type PricingGroupPrice = {
+  quota_type: number
+  model_ratio: number
+  model_price?: number
+  completion_ratio: number
+  cache_ratio?: number | null
+  create_cache_ratio?: number | null
+  image_ratio?: number | null
+}
+
 export type PricingModel = {
   billing_plugin_variants?: BillingPluginVariant[]
+  group_pricing?: Record<string, PricingGroupPrice>
   id: number
   model_name: string
   description?: string

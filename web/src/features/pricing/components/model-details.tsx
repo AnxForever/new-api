@@ -82,6 +82,7 @@ import {
   getAvailableGroups,
   isCharacterBasedModel,
   isTokenBasedModel,
+  resolveModelForGroup,
 } from '../lib/model-helpers'
 import { withPluginPricing } from '../lib/plugin-pricing'
 import { formatFixedPrice, formatGroupPrice } from '../lib/price'
@@ -1087,6 +1088,53 @@ function ProviderGroupPricingSection(
   const isTokenBased = isTokenBasedModel(props.model)
   const isCharacterBased = isCharacterBasedModel(props.model)
   const tokenUnitLabel = props.tokenUnit === 'K' ? '1K' : '1M'
+  const hasGroupOverrides =
+    Object.keys(props.model.group_pricing ?? {}).length > 0
+
+  const renderMixedGroupPrice = (group: string) => {
+    const groupModel = resolveModelForGroup(props.model, group)
+    if (!isTokenBasedModel(groupModel)) {
+      return formatFixedPrice(
+        props.model,
+        group,
+        showRechargePrice,
+        props.priceRate,
+        props.usdExchangeRate,
+        props.groupRatio
+      )
+    }
+    if (isCharacterBasedModel(groupModel)) {
+      return `${t('Input')} ${formatGroupPrice(
+        props.model,
+        group,
+        'input',
+        'K',
+        showRechargePrice,
+        props.priceRate,
+        props.usdExchangeRate,
+        props.groupRatio
+      )}`
+    }
+    return `${t('Input')} ${formatGroupPrice(
+      props.model,
+      group,
+      'input',
+      props.tokenUnit,
+      showRechargePrice,
+      props.priceRate,
+      props.usdExchangeRate,
+      props.groupRatio
+    )} · ${t('Output')} ${formatGroupPrice(
+      props.model,
+      group,
+      'output',
+      props.tokenUnit,
+      showRechargePrice,
+      props.priceRate,
+      props.usdExchangeRate,
+      props.groupRatio
+    )}`
+  }
 
   const extraPriceTypes = useMemo(() => {
     const types: { label: string; type: PriceType }[] = []
@@ -1421,44 +1469,54 @@ function ProviderGroupPricingSection(
             cellClassName: 'text-muted-foreground py-2.5 font-mono',
             cell: (group) => `${props.groupRatio[group] || 1}x`,
           },
-          ...(isTokenBased
+          ...(hasGroupOverrides
             ? [
-                {
-                  id: 'input',
-                  header: t('Input'),
-                  className: `${thClass} text-right`,
-                  cellClassName: 'py-2.5 text-right font-mono',
-                  cell: (group: string) => renderGroupPrice(group, 'input'),
-                },
-                ...(!isCharacterBased
-                  ? [
-                      {
-                        id: 'output',
-                        header: t('Output'),
-                        className: `${thClass} text-right`,
-                        cellClassName: 'py-2.5 text-right font-mono',
-                        cell: (group: string) =>
-                          renderGroupPrice(group, 'output'),
-                      },
-                    ]
-                  : []),
-                ...(isCharacterBased ? [] : extraPriceTypes).map((ep) => ({
-                  id: ep.type,
-                  header: ep.label,
-                  className: `${thClass} text-right`,
-                  cellClassName: 'py-2.5 text-right font-mono',
-                  cell: (group: string) => renderGroupPrice(group, ep.type),
-                })),
-              ]
-            : [
                 {
                   id: 'price',
                   header: t('Price'),
                   className: `${thClass} text-right`,
                   cellClassName: 'py-2.5 text-right font-mono',
-                  cell: renderFixedGroupPrice,
+                  cell: (group: string) => renderMixedGroupPrice(group),
                 },
-              ]),
+              ]
+            : isTokenBased
+              ? [
+                  {
+                    id: 'input',
+                    header: t('Input'),
+                    className: `${thClass} text-right`,
+                    cellClassName: 'py-2.5 text-right font-mono',
+                    cell: (group: string) => renderGroupPrice(group, 'input'),
+                  },
+                  ...(!isCharacterBased
+                    ? [
+                        {
+                          id: 'output',
+                          header: t('Output'),
+                          className: `${thClass} text-right`,
+                          cellClassName: 'py-2.5 text-right font-mono',
+                          cell: (group: string) =>
+                            renderGroupPrice(group, 'output'),
+                        },
+                      ]
+                    : []),
+                  ...(isCharacterBased ? [] : extraPriceTypes).map((ep) => ({
+                    id: ep.type,
+                    header: ep.label,
+                    className: `${thClass} text-right`,
+                    cellClassName: 'py-2.5 text-right font-mono',
+                    cell: (group: string) => renderGroupPrice(group, ep.type),
+                  })),
+                ]
+              : [
+                  {
+                    id: 'price',
+                    header: t('Price'),
+                    className: `${thClass} text-right`,
+                    cellClassName: 'py-2.5 text-right font-mono',
+                    cell: renderFixedGroupPrice,
+                  },
+                ]),
         ]}
       />
       <div className='-mx-4 sm:mx-0'>

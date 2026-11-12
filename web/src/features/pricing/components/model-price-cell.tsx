@@ -30,7 +30,11 @@ import {
   getDynamicPricingSummary,
   isUnconfiguredTaskUsageModel,
 } from '../lib/dynamic-price'
-import { isCharacterBasedModel, isTokenBasedModel } from '../lib/model-helpers'
+import {
+  isCharacterBasedModel,
+  isTokenBasedModel,
+  resolveModelForGroup,
+} from '../lib/model-helpers'
 import { formatPrice, formatRequestPrice } from '../lib/price'
 import { taskUsageUnitLabel } from '../lib/task-price-display'
 import type { PricingModel, TokenUnit } from '../types'
@@ -53,6 +57,7 @@ export function ModelPriceCell(props: {
   const currencyLabel =
     currency.quotaDisplayType === 'TOKENS' ? 'USD' : getCurrencyLabel()
   const options = props.options ?? {}
+  const displayModel = resolveModelForGroup(props.model, options.selectedGroup)
   const tokenUnit = options.tokenUnit ?? DEFAULT_TOKEN_UNIT
   const tokenUnitLabel = tokenUnit === 'K' ? '1K' : '1M'
   const billingTime = useBillingTime(props.model.billing_expr)
@@ -168,18 +173,18 @@ export function ModelPriceCell(props: {
       caption += ` · ${t('{{count}} tiers', { count: dynamic.tierCount })}`
     }
   } else {
-    if (isUnconfiguredTaskUsageModel(props.model)) {
+    if (isUnconfiguredTaskUsageModel(displayModel)) {
       return (
         <span className='text-muted-foreground text-sm'>
           {t('Not configured')}
         </span>
       )
     }
-    const tokenBased = isTokenBasedModel(props.model)
-    const characterBased = isCharacterBasedModel(props.model)
+    const tokenBased = isTokenBasedModel(displayModel)
+    const characterBased = isCharacterBasedModel(displayModel)
     if (
       !Number.isFinite(
-        tokenBased ? props.model.model_ratio : props.model.model_price
+        tokenBased ? displayModel.model_ratio : displayModel.model_price
       )
     ) {
       return (
@@ -193,7 +198,7 @@ export function ModelPriceCell(props: {
         {
           label: t('Input'),
           value: formatPrice(
-            props.model,
+            displayModel,
             'input',
             'K',
             options.showRechargePrice,
@@ -212,7 +217,7 @@ export function ModelPriceCell(props: {
         {
           label: t('Input'),
           value: formatPrice(
-            props.model,
+            displayModel,
             'input',
             tokenUnit,
             options.showRechargePrice,
@@ -225,7 +230,7 @@ export function ModelPriceCell(props: {
         {
           label: t('Output'),
           value: formatPrice(
-            props.model,
+            displayModel,
             'output',
             tokenUnit,
             options.showRechargePrice,
@@ -241,7 +246,7 @@ export function ModelPriceCell(props: {
         {
           label: t('Per-request'),
           value: formatRequestPrice(
-            props.model,
+            displayModel,
             options.showRechargePrice,
             options.priceRate,
             options.usdExchangeRate,

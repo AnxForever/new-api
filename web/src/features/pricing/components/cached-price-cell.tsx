@@ -28,7 +28,11 @@ import {
   getDynamicPricingSummary,
   isUnconfiguredTaskUsageModel,
 } from '../lib/dynamic-price'
-import { isCharacterBasedModel, isTokenBasedModel } from '../lib/model-helpers'
+import {
+  isCharacterBasedModel,
+  isTokenBasedModel,
+  resolveModelForGroup,
+} from '../lib/model-helpers'
 import { formatPrice, stripTrailingZeros } from '../lib/price'
 import type { PricingModel } from '../types'
 import type { ModelPriceCellOptions } from './model-price-cell'
@@ -49,6 +53,7 @@ export function CachedPriceCell(props: {
   const tokenUnitLabel = tokenUnit === 'K' ? '1K' : '1M'
 
   const model = props.model
+  const displayModel = resolveModelForGroup(model, selectedGroup)
   const currency = useSystemConfigStore((state) => state.config.currency)
   const billingTime = useBillingTime(model.billing_expr)
   const dynamicSummary = useMemo(
@@ -118,23 +123,23 @@ export function CachedPriceCell(props: {
     )
   }
 
-  if (isUnconfiguredTaskUsageModel(model)) {
+  if (isUnconfiguredTaskUsageModel(displayModel)) {
     return <span className='text-muted-foreground/30 text-xs'>—</span>
   }
 
-  const isTokenBased = isTokenBasedModel(model)
+  const isTokenBased = isTokenBasedModel(displayModel)
 
   if (
     !isTokenBased ||
-    isCharacterBasedModel(model) ||
-    model.cache_ratio == null
+    isCharacterBasedModel(displayModel) ||
+    displayModel.cache_ratio == null
   ) {
     return <span className='text-muted-foreground/30 text-xs'>—</span>
   }
 
   const cachedPrice = stripTrailingZeros(
     formatPrice(
-      model,
+      displayModel,
       'cache',
       tokenUnit,
       showRechargePrice,

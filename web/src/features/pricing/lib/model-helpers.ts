@@ -24,6 +24,33 @@ import type { PricingModel } from '../types'
 // ----------------------------------------------------------------------------
 
 /**
+ * Resolve a model's display pricing for one group.
+ *
+ * Some models bill differently per group (for example per-request in one group
+ * and per-token in another). The backend reports those overrides in
+ * `group_pricing`; every price formatter should look at the resolved model so
+ * the card, table and detail dialog agree with the actual bill.
+ */
+export function resolveModelForGroup(
+  model: PricingModel,
+  group?: string
+): PricingModel {
+  if (!group || group === FILTER_ALL) return model
+  const override = model.group_pricing?.[group]
+  if (!override) return model
+  return {
+    ...model,
+    quota_type: override.quota_type,
+    model_ratio: override.model_ratio,
+    model_price: override.model_price ?? 0,
+    completion_ratio: override.completion_ratio,
+    cache_ratio: override.cache_ratio ?? null,
+    create_cache_ratio: override.create_cache_ratio ?? null,
+    image_ratio: override.image_ratio ?? null,
+  }
+}
+
+/**
  * Get available groups for a model
  */
 export function getAvailableGroups(

@@ -37,7 +37,11 @@ import {
   isUnconfiguredTaskUsageModel,
 } from '../lib/dynamic-price'
 import { parseTags } from '../lib/filters'
-import { isCharacterBasedModel, isTokenBasedModel } from '../lib/model-helpers'
+import {
+  isCharacterBasedModel,
+  isTokenBasedModel,
+  resolveModelForGroup,
+} from '../lib/model-helpers'
 import { formatPrice, formatRequestPrice } from '../lib/price'
 import { taskPriceLabel, taskUsageUnitLabel } from '../lib/task-price-display'
 import type { PricingModel, PriceType, TokenUnit } from '../types'
@@ -61,8 +65,9 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   const priceRate = props.priceRate ?? 1
   const usdExchangeRate = props.usdExchangeRate ?? 1
   const showRechargePrice = props.showRechargePrice ?? false
-  const isTokenBased = isTokenBasedModel(props.model)
-  const isCharacterBased = isCharacterBasedModel(props.model)
+  const displayModel = resolveModelForGroup(props.model, props.selectedGroup)
+  const isTokenBased = isTokenBasedModel(displayModel)
+  const isCharacterBased = isCharacterBasedModel(displayModel)
   const tokenUnitLabel = tokenUnit === 'K' ? '1K' : '1M'
   const tags = parseTags(props.model.tags)
   const groups = props.model.enable_groups || []
@@ -70,7 +75,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   const modelIconKey = props.model.icon || props.model.vendor_icon
   const modelIcon = modelIconKey ? getLobeIcon(modelIconKey, 28) : null
   const initial = props.model.model_name?.charAt(0).toUpperCase() || '?'
-  const isUnconfiguredTaskUsage = isUnconfiguredTaskUsageModel(props.model)
+  const isUnconfiguredTaskUsage = isUnconfiguredTaskUsageModel(displayModel)
   const billingTime = useBillingTime(props.model.billing_expr)
   const currency = useSystemConfigStore((state) => state.config.currency)
   const dynamicPriceOptions = useMemo(
@@ -224,7 +229,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
       <span className='text-muted-foreground'>
         <span className='text-foreground font-mono font-semibold'>
           {formatPrice(
-            props.model,
+            displayModel,
             'input',
             tokenUnit,
             showRechargePrice,
@@ -240,7 +245,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
     const prices: { type: PriceType; label: string }[] = [
       { type: 'input', label: t('Input') },
       { type: 'output', label: t('Output') },
-      ...(props.model.cache_ratio != null
+      ...(displayModel.cache_ratio != null
         ? [{ type: 'cache' as const, label: t('Cached') }]
         : []),
     ]
@@ -249,7 +254,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         <span className='text-muted-foreground text-xs'>{price.label}</span>
         <span className='font-mono text-sm font-semibold tabular-nums'>
           {formatPrice(
-            props.model,
+            displayModel,
             price.type,
             tokenUnit,
             showRechargePrice,
@@ -269,7 +274,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
       <div className='col-span-full flex min-w-0 flex-col gap-1'>
         <span className='font-mono text-sm font-semibold tabular-nums'>
           {formatRequestPrice(
-            props.model,
+            displayModel,
             showRechargePrice,
             priceRate,
             usdExchangeRate,
@@ -348,7 +353,10 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           aria-label={t('Pricing')}
           className='mt-auto flex min-w-0 flex-col gap-1.5'
         >
-          <ModelBillingModeBadge model={props.model} appearance='caption' />
+          <ModelBillingModeBadge
+            model={displayModel}
+            appearance='caption'
+          />
           {dynamicSummary?.providerCount && (
             <span className='text-muted-foreground text-xs break-words'>
               {t('{{count}} providers', {

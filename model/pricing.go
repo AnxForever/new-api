@@ -48,6 +48,19 @@ type Pricing struct {
 	BillingUsageSchema     map[string]jsplugin.UsageFieldSchema `json:"billing_usage_schema,omitempty"`
 	BillingUsageExamples   []jsplugin.UsageExample              `json:"billing_usage_examples,omitempty"`
 	PricingVersion         string                               `json:"pricing_version,omitempty"`
+	// GroupPricing overrides the display price for groups that bill this model
+	// through a different internal pricing identity.
+	GroupPricing map[string]PricingGroupPrice `json:"group_pricing,omitempty"`
+}
+
+type PricingGroupPrice struct {
+	QuotaType        int      `json:"quota_type"`
+	ModelRatio       float64  `json:"model_ratio"`
+	ModelPrice       float64  `json:"model_price"`
+	CompletionRatio  float64  `json:"completion_ratio"`
+	CacheRatio       *float64 `json:"cache_ratio,omitempty"`
+	CreateCacheRatio *float64 `json:"create_cache_ratio,omitempty"`
+	ImageRatio       *float64 `json:"image_ratio,omitempty"`
 }
 
 type PricingVendor struct {
@@ -96,6 +109,48 @@ func InvalidatePricingCache() {
 	pricingMap = nil
 	vendorsList = nil
 	lastGetPricingTime = time.Time{}
+}
+
+// ApplyGroupBillingAliases decorates the cached pricing list with per-group
+// price overrides. The cached slice itself is never mutated.
+func ApplyGroupBillingAliases(pricing []Pricing) []Pricing {
+	aliases := ratio_setting.GetGroupBillingAliasCopy()
+	if len(aliases) == 0 || len(pricing) == 0 {
+		return pricing
+	}
+	result := make([]Pricing, len(pricing))
+	copy(result, pricing)
+	for i := range result {
+		for group, models := range aliases {
+			alias, ok := models[result[i].ModelName]
+			if !ok || alias == "" || alias == result[i].ModelName {
+				continue
+			}
+			override := PricingGroupPrice{}
+			if price, found := ratio_setting.GetModelPrice(alias, false); found {
+				override.QuotaType = 1
+				override.ModelPrice = price
+			} else {
+				ratio, _, _ := ratio_setting.GetModelRatio(alias)
+				override.ModelRatio = ratio
+				override.CompletionRatio = ratio_setting.GetCompletionRatio(alias)
+			}
+			if cacheRatio, ok := ratio_setting.GetCacheRatio(alias); ok {
+				override.CacheRatio = &cacheRatio
+			}
+			if createCacheRatio, ok := ratio_setting.GetCreateCacheRatio(alias); ok {
+				override.CreateCacheRatio = &createCacheRatio
+			}
+			if imageRatio, ok := ratio_setting.GetImageRatio(alias); ok {
+				override.ImageRatio = &imageRatio
+			}
+			if result[i].GroupPricing == nil {
+				result[i].GroupPricing = make(map[string]PricingGroupPrice)
+			}
+			result[i].GroupPricing[group] = override
+		}
+	}
+	return result
 }
 
 // GetVendors 返回当前定价接口使用到的供应商信息
