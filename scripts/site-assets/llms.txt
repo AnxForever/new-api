@@ -824,7 +824,7 @@ curl https://anxforever.shop/v1/audio/speech \
 | 403 `无权限` / `无权访问 <组> 分组` | Key 分组不包含该模型 | 换对应分组的 Key |
 | 403 `insufficient_user_quota` | 账号余额不足 | 让人类充值；不要重试 |
 | 404/400 `model_not_found` / `The model ... does not exist` | 模型名不对或分组没这个模型 | 用 `GET /v1/models` 核对 |
-| 503 `model_not_found` / `No available channel for model ...` | 该模型当前没有可用上游 | 换模型或稍后重试 |
+| 404 `model_not_found` / `No available channel for model ...` | 该模型当前没有可用上游 | 不要重试，换模型（可用模型见 `GET /v1/models`） |
 | 429 | 频率限制 | 退避重试（1s、2s、4s…），降低并发 |
 | 400 `content_policy_violation` | 内容策略拒绝 | 不要重试同一内容，改写提示词 |
 | 400 `max_tokens is invalid` | `max_tokens` 超过上界 | 调小 |
