@@ -43,10 +43,14 @@ export function VoiceStudio() {
     useSpeechGroups(groups)
   const [group, setGroup] = useState('')
 
-  // Open on the first group that actually serves speech models. Falling back to
-  // groups[0] would strand the studio on "no speech model in this group" once a
-  // site splits groups by purpose.
-  const defaultGroup = speechGroups[0]?.value ?? groups[0]?.value ?? ''
+  // Open on the first group that actually serves speech models. The
+  // groups[0] fallback must wait for the probe: committing it while the probe
+  // is still running pins the studio to a chat group (e.g. "Claude") that the
+  // effect then never replaces once the speech group arrives.
+  const isResolvingGroup = isLoading || isProbingSpeechGroups
+  const defaultGroup =
+    speechGroups[0]?.value ??
+    (isResolvingGroup ? '' : (groups[0]?.value ?? ''))
 
   useEffect(() => {
     if (group || !defaultGroup) return
@@ -55,7 +59,7 @@ export function VoiceStudio() {
 
   const voice = usePlaygroundVoice({ group, messages: [] })
 
-  if (isLoading || isProbingSpeechGroups || !group) {
+  if (isResolvingGroup || !group) {
     return (
       <div className='text-muted-foreground flex flex-1 items-center justify-center gap-2 py-20 text-sm'>
         {isLoading || isProbingSpeechGroups ? (
