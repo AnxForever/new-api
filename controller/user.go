@@ -660,7 +660,12 @@ func GetUserModels(c *gin.Context) {
 		} else {
 			filtered := make([]string, 0, len(models))
 			for _, modelName := range models {
-				if purpose == "audio" && isVibiVoiceJobModel(modelName) {
+				// Async voice jobs (dialogue/dubbing/stt) are reached through
+				// /api/user/voice-jobs, never through a chat completion or a
+				// synchronous speech request, so neither picker should offer
+				// them. Excluding them by name keeps that true even when their
+				// metadata tags are missing.
+				if isVibiVoiceJobModel(modelName) {
 					continue
 				}
 				_, audioOnly := audioModels[modelName]

@@ -228,11 +228,15 @@ func TestGetUserModelsExcludesAudioModelsForChatPurpose(t *testing.T) {
 		{Group: "default", Model: "zz-chat-model", ChannelId: 1, Enabled: true},
 		{Group: "default", Model: "eleven-v3", ChannelId: 2, Enabled: true},
 		{Group: "default", Model: "tts-1", ChannelId: 2, Enabled: true},
+		{Group: "default", Model: "vibi-dialogue", ChannelId: 3, Enabled: true},
 	}).Error)
 	require.NoError(t, db.Create(&[]model.Model{
 		{ModelName: "zz-chat-model", Tags: "聊天"},
 		{ModelName: "eleven-v3", Tags: "语音,TTS"},
 		{ModelName: "tts-1", Tags: "语音,TTS"},
+		// Async voice jobs carry no pricing row and may have no tags: they are
+		// only reachable through /api/user/voice-jobs, so both pickers skip them.
+		{ModelName: "vibi-dialogue"},
 	}).Error)
 
 	chatRecorder := httptest.NewRecorder()
@@ -266,7 +270,7 @@ func TestGetUserModelsExcludesAudioModelsForChatPurpose(t *testing.T) {
 	GetUserModels(allContext)
 
 	require.ElementsMatch(t,
-		[]string{"zz-chat-model", "eleven-v3", "tts-1"},
+		[]string{"zz-chat-model", "eleven-v3", "tts-1", "vibi-dialogue"},
 		decodeUserModelsResponse(t, allRecorder),
 	)
 }
