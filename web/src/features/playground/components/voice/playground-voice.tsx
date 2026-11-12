@@ -289,7 +289,27 @@ export function PlaygroundVoice({
     voice.voiceProvider ?? selectedProvider
   )
   const voiceProviderMismatch = voice.providerMismatch
-  const canUseMiniMax = voice.providers.includes('minimax')
+  // Cloning is addressed by model+group, and every speech channel here keeps
+  // its own clone list, so the entry point only needs an available model.
+  // Never leave the button silently dead: a stale saved model (or a failed
+  // clone-list refresh) used to disable it, so a click did nothing at all.
+  // The button therefore always stays clickable and self-heals the model.
+  const firstAvailableModel = models[0]?.value
+  const canCloneVoice = modelAvailable || !!firstAvailableModel
+  const openCloneDialog = () => {
+    if (!modelAvailable && firstAvailableModel) {
+      updateConfig('model', firstAvailableModel)
+    }
+    if (!config.model && !firstAvailableModel) {
+      toast.error(
+        t(
+          'No speech model is available for this account yet. Refresh the page and try again.'
+        )
+      )
+      return
+    }
+    setCloneOpen(true)
+  }
   const canGenerate =
     !!config.model &&
     voice.modelAvailable &&
@@ -297,10 +317,9 @@ export function PlaygroundVoice({
     !voiceProviderMismatch &&
     text.trim().length > 0 &&
     !isGenerating
-  // Cloned voices are synthesized by the MiniMax provider: speed, pitch and
-  // volume work, while the ElevenLabs expressiveness knobs do not.
-  const isCloned = currentVoice?.source === 'cloned'
-  const usesMiniMaxSettings = isCloned || selectedVoiceProvider === 'minimax'
+  // Cloned voices are rendered by the channel that serves the selected model,
+  // so the tuning panel follows the model family rather than the clone itself.
+  const usesMiniMaxSettings = selectedVoiceProvider === 'minimax'
   const usesCapCutSettings = selectedVoiceProvider === 'capcut'
   const caps = getVoiceModelCapabilities(config.model)
   const speedRange = getVoiceSpeedRange(selectedProvider)
@@ -761,10 +780,16 @@ export function PlaygroundVoice({
             </Select>
 
             <Button
-              disabled={!modelAvailable}
               size='sm'
               variant='outline'
-              onClick={() => setLibraryOpen(true)}
+              onClick={() => {
+                // Same silent-dead-button trap as the clone entry: heal a
+                // stale saved model before opening the library.
+                if (!modelAvailable && firstAvailableModel) {
+                  updateConfig('model', firstAvailableModel)
+                }
+                setLibraryOpen(true)
+              }}
             >
               <LibraryBig className='size-4' />
               {t('Browse library')}
@@ -1232,17 +1257,14 @@ export function PlaygroundVoice({
             </p>
           </div>
           <div className='flex flex-col items-end gap-1'>
-            <Button
-              size='sm'
-              variant='outline'
-              disabled={!canUseMiniMax}
-              onClick={() => setCloneOpen(true)}
-            >
+            <Button size='sm' variant='outline' onClick={openCloneDialog}>
               <Plus className='size-4' />
-              {t('Clone with MiniMax')}
+              {t('Clone a voice')}
             </Button>
             <span className='text-muted-foreground text-right text-xs'>
-              {t('Cloned voices use MiniMax.')}
+              {canCloneVoice
+                ? t('Upload one clean recording to create it.')
+                : t('No speech model is available for this account yet.')}
             </span>
           </div>
         </div>
@@ -1255,10 +1277,14 @@ export function PlaygroundVoice({
         ) : null}
 
         {cloned.length === 0 ? (
-          <div className='text-muted-foreground rounded-xl border border-dashed p-6 text-center text-sm'>
+          <button
+            type='button'
+            onClick={openCloneDialog}
+            className='text-muted-foreground hover:border-foreground/30 hover:text-foreground w-full rounded-xl border border-dashed p-6 text-center text-sm transition-colors'
+          >
             <Mic className='mx-auto mb-2 size-5' />
             {t('No cloned voice yet. Upload a sample to create one.')}
-          </div>
+          </button>
         ) : (
           <div className='grid gap-2 sm:grid-cols-2 xl:grid-cols-3'>
             {orderedCloned.map((item) => {

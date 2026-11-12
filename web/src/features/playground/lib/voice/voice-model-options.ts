@@ -174,13 +174,22 @@ export function getVoiceProviderForVoice(
   if (VOICE_PROVIDERS.some((provider) => provider === voice.provider)) {
     return voice.provider as VoiceProvider
   }
+  // Clone ids are opaque UUIDs minted by whichever adapter served the clone,
+  // so the id shape says nothing about the provider. The channel that is
+  // serving the selected model owns the clone list and synthesizes it, which
+  // is what the fallback (the selected model's provider) already describes.
+  if (voice.source === 'cloned') {
+    return fallback ?? 'minimax'
+  }
   if (
-    voice.source === 'cloned' ||
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
       voice.voice_id
-    ) ||
-    /^\d{10,20}$/.test(voice.voice_id)
+    )
   ) {
+    return fallback ?? 'minimax'
+  }
+  // Bare numeric ids are MiniMax system voices.
+  if (/^\d{10,20}$/.test(voice.voice_id)) {
     return 'minimax'
   }
   if (voice.source === 'preset' || voice.source === 'shared') {

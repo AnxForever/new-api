@@ -52,7 +52,6 @@ import {
   getVoiceProviderForVoice,
   getVoiceProviders,
   getVoiceSpeedRange,
-  preferredVoiceModel,
   switchVoiceProvider,
   type VoiceProvider,
   VOICE_PROVIDERS,
@@ -556,8 +555,12 @@ export function usePlaygroundVoice({
     currentVoice ?? (config.voiceId ? { voice_id: config.voiceId } : undefined),
     config.voiceProvider ?? modelProvider
   )
+  // Cloned voices are synthesized by the adapter that owns them, whichever
+  // model family the channel exposes, so a clone is never a provider mismatch.
+  const isClonedVoice = currentVoice?.source === 'cloned'
   const providerMismatch =
     Boolean(config.voiceId) &&
+    !isClonedVoice &&
     (!getVoiceProviderForModel(config.model) ||
       Boolean(
         modelProvider &&
@@ -948,15 +951,22 @@ export function usePlaygroundVoice({
         await loadCatalog()
         // 提交成功就直接切到刚克隆的音色：它会以处理中的状态出现在目录里，
         // 处理完成后同一条目自动可用，用户不用再回列表里翻找。
+        // 克隆音色挂在实际选中的模型上：这个站点的语音分组只有 ElevenLabs 系
+        // 模型，强行切到 MiniMax 会让新音色直接不可用。只有在用户还没选模型
+        // 时才回退到站点上第一个可用的语音模型。
         if (created.id) {
-          const model = preferredVoiceModel(models, 'minimax')
           setConfigState((prev) => {
+            const model = prev.model || models[0]?.value
             const next = {
               ...prev,
               model: model ?? prev.model,
-              provider: model ? ('minimax' as const) : prev.provider,
+              provider: model
+                ? (getVoiceProviderForModel(model) ?? prev.provider)
+                : prev.provider,
               voiceId: created.id,
-              voiceProvider: 'minimax' as const,
+              voiceProvider: model
+                ? getVoiceProviderForModel(model)
+                : prev.voiceProvider,
               libraryVoice: undefined,
             }
             saveVoiceConfig(next)
