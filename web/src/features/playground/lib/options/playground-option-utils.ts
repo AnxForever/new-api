@@ -57,7 +57,8 @@ export function shouldClearModelForGroup(
 
 export function getGroupFallback(
   groups: GroupOption[],
-  currentGroup: string
+  currentGroup: string,
+  preferredGroup = ''
 ): string | null {
   const hasCurrentGroup = groups.some((group) => group.value === currentGroup)
 
@@ -65,8 +66,14 @@ export function getGroupFallback(
     return null
   }
 
+  // A site that splits groups by purpose usually has no "default" group. The
+  // signed-in user's own group is the natural chat default; picking groups[0]
+  // instead would land them in whatever group happens to sort first (often a
+  // chat-only or image-only group).
   return (
-    groups.find((group) => group.value === 'default')?.value ?? groups[0].value
+    groups.find((group) => group.value === preferredGroup)?.value ??
+    groups.find((group) => group.value === 'default')?.value ??
+    groups[0].value
   )
 }
 

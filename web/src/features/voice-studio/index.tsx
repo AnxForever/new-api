@@ -21,7 +21,7 @@ import { Loader2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { getUserGroups } from '@/features/playground/api'
+import { getUserGroups, getUserModels } from '@/features/playground/api'
 import { PlaygroundVoice } from '@/features/playground/components/voice/playground-voice'
 import { usePlaygroundVoice } from '@/features/playground/hooks/use-playground-voice'
 
@@ -40,12 +40,38 @@ export function VoiceStudio() {
   })
   const [group, setGroup] = useState('')
 
+  // Open on a group that actually serves speech models. Falling back to
+  // groups[0] is wrong once a site splits groups by purpose: the first group is
+  // often chat/image-only (e.g. "Claude"), and the studio would open on
+  // "no speech model in this group" with the group picker hidden behind the
+  // empty state, leaving the user stuck.
+  const { data: defaultGroup = '' } = useQuery({
+    queryKey: [
+      'voice-studio-default-group',
+      groups.map((item) => item.value).join(','),
+    ],
+    enabled: groups.length > 0 && group === '',
+    staleTime: 5 * 60 * 1000,
+    queryFn: async () => {
+      const results = await Promise.all(
+        groups.map(async (item) => ({
+          value: item.value,
+          models: await getUserModels(item.value, 'audio').catch(() => []),
+        }))
+      )
+      return (
+        results.find((item) => item.models.length > 0)?.value ??
+        groups.find((item) => item.value === 'default')?.value ??
+        groups[0]?.value ??
+        ''
+      )
+    },
+  })
+
   useEffect(() => {
-    if (group || groups.length === 0) return
-    setGroup(
-      groups.find((item) => item.value === 'default')?.value ?? groups[0].value
-    )
-  }, [group, groups])
+    if (group || !defaultGroup) return
+    setGroup(defaultGroup)
+  }, [group, defaultGroup])
 
   const voice = usePlaygroundVoice({ group, messages: [] })
 

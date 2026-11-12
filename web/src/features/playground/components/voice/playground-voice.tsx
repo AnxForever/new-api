@@ -509,8 +509,28 @@ export function PlaygroundVoice({
       </div>
 
       {models.length === 0 ? (
-        <div className='text-muted-foreground rounded-xl border border-dashed p-8 text-center text-sm'>
-          {t('No speech model is available in this group yet.')}
+        <div className='text-muted-foreground flex flex-col items-center gap-3 rounded-xl border border-dashed p-8 text-center text-sm'>
+          <span>{t('No speech model is available in this group yet.')}</span>
+          {/* The toolbar that holds the group picker is hidden while the list
+              is empty, so offer the same switch here instead of a dead end. */}
+          {groups.length > 1 ? (
+            <Select
+              items={groupItems}
+              value={group}
+              onValueChange={(value) => value && onGroupChange(value)}
+            >
+              <SelectTrigger size='sm' className='w-40'>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {groups.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : null}
         </div>
       ) : (
         <div className='bg-background/95 rounded-2xl border p-4 shadow-[0_18px_60px_-32px_rgba(0,0,0,0.45)]'>
