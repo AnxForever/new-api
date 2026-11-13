@@ -228,8 +228,8 @@ func TestDistributeHidesTaskPluginDetailsButLogsDiagnostics(t *testing.T) {
 	const group = "private-plugin-error-test-group"
 	for _, locale := range []struct{ language, message string }{
 		{"en", "No available channel for model task-model under group " + group + ": the model is claimed by a task plugin, which has no enabled channel serving it (distributor)"},
-		{"zh-CN", "分组 " + group + " 下模型 task-model 无可用渠道：该模型由任务插件认领，但当前没有启用的渠道可服务此模型（distributor）"},
-		{"zh-TW", "分組 " + group + " 下模型 task-model 無可用管道：該模型由任務插件認領，但目前沒有啟用的管道可服務此模型（distributor）"},
+		{"zh-CN", "模型 task-model 现在用不了：这个模型由任务功能提供，但目前没有启用的线路。请过一会儿再试，或到「模型广场」换一个模型"},
+		{"zh-TW", "模型 task-model 現在用不了：這個模型由任務功能提供，但目前沒有啟用的線路。請過一會兒再試，或到「模型廣場」換一個模型"},
 	} {
 		for _, providerCount := range []int{1, 2} {
 			t.Run(fmt.Sprintf("%s/%d_providers", locale.language, providerCount), func(t *testing.T) {

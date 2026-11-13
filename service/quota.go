@@ -139,11 +139,11 @@ func PreWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usag
 	noteQuotaClamp(relayInfo, clamp)
 
 	if userQuota < quota {
-		return fmt.Errorf("user quota is not enough, user quota: %s, need quota: %s", logger.FormatQuota(userQuota), logger.FormatQuota(quota))
+		return fmt.Errorf("余额不够这次调用：现在剩 %s，这次大约需要 %s。请打开「钱包」页面充值后再试", logger.FormatQuota(userQuota), logger.FormatQuota(quota))
 	}
 
 	if !token.UnlimitedQuota && token.RemainQuota < quota {
-		return fmt.Errorf("token quota is not enough, token remain quota: %s, need quota: %s", logger.FormatQuota(token.RemainQuota), logger.FormatQuota(quota))
+		return fmt.Errorf("这个 API 密钥的额度不够这次调用：密钥里还剩 %s，这次大约需要 %s。请打开「API 密钥」页面把额度调大或设为无限，或者换一个额度充足的密钥", logger.FormatQuota(token.RemainQuota), logger.FormatQuota(quota))
 	}
 
 	err = PostConsumeQuota(relayInfo, quota, 0, false)
@@ -420,7 +420,7 @@ func PreConsumeTokenQuota(relayInfo *relaycommon.RelayInfo, quota int) error {
 		if token, tokenErr := model.GetTokenByKey(relayInfo.TokenKey, false); tokenErr == nil && token != nil {
 			remainQuota = token.RemainQuota
 		}
-		return fmt.Errorf("token quota is not enough, token remain quota: %s, need quota: %s", logger.FormatQuota(remainQuota), logger.FormatQuota(quota))
+		return fmt.Errorf("这个 API 密钥的额度不够这次调用：密钥里还剩 %s，这次大约需要 %s。请打开「API 密钥」页面把额度调大或设为无限，或者换一个额度充足的密钥", logger.FormatQuota(remainQuota), logger.FormatQuota(quota))
 	}
 	return nil
 }

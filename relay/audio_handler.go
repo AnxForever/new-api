@@ -22,7 +22,7 @@ import (
 // private clone can be used without copying its UUID into the client.
 func resolveOwnVoice(c *gin.Context, voice string) (string, *types.NewAPIError) {
 	if model.DB == nil {
-		return "", types.NewError(errors.New("读取音色失败"), types.ErrorCodeQueryDataError, types.ErrOptionWithSkipRetry())
+		return "", types.NewError(errors.New("读取音色失败，请刷新页面后再试"), types.ErrorCodeQueryDataError, types.ErrOptionWithSkipRetry())
 	}
 	base, tuning, encoded := strings.Cut(voice, "~s~")
 	resolved, err := model.ResolveUserVoiceForSpeech(c.GetInt("id"), base, c.GetInt("role") >= common.RoleAdminUser)
@@ -53,11 +53,11 @@ func ensureVoiceUsable(c *gin.Context, voiceId string) *types.NewAPIError {
 	isAdmin := c.GetInt("role") >= common.RoleAdminUser
 	allowed, err := model.VoiceVisibleTo(c.GetInt("id"), voiceId, isAdmin)
 	if err != nil {
-		return types.NewError(errors.New("读取音色权限失败"), types.ErrorCodeQueryDataError, types.ErrOptionWithSkipRetry())
+		return types.NewError(errors.New("读取音色权限失败，请刷新页面后再试"), types.ErrorCodeQueryDataError, types.ErrOptionWithSkipRetry())
 	}
 	if !allowed {
 		return types.NewError(
-			errors.New("该音色是私有的，只有创建者可以使用"),
+			errors.New("这个音色是别人克隆的，只有本人能用：请换成你自己克隆的音色，或者选一个公开音色"),
 			types.ErrorCodeAccessDenied,
 			types.ErrOptionWithSkipRetry(),
 			types.ErrOptionWithStatusCode(http.StatusForbidden),

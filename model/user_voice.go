@@ -15,9 +15,9 @@ const (
 )
 
 var (
-	ErrNoUsableUserClone  = errors.New("还没有可用的克隆音色，请先在语音工坊克隆一个")
-	ErrUserVoiceForbidden = errors.New("该音色不可由当前账号使用，请选择自己的音色")
-	ErrUserVoiceNotReady  = errors.New("音色尚未完成处理，请等待完成后再使用")
+	ErrNoUsableUserClone  = errors.New("还没有可用的克隆音色：请打开「音色工坊」页面，上传一段录音完成克隆，等列表里显示「已完成」后再用")
+	ErrUserVoiceForbidden = errors.New("这个音色是别人克隆的，只有本人能用：请换成你自己克隆的音色，或者选一个公开音色")
+	ErrUserVoiceNotReady  = errors.New("这个音色还在处理中：请打开「音色工坊」页面，等列表里显示「已完成」后再用")
 )
 
 // UserVoice records who cloned a voice. The upstream voice library is shared by

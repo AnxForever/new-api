@@ -60,7 +60,7 @@ type upstreamVoice struct {
 // so voice management talks to the same adapter that synthesizes the audio.
 func resolveVoiceChannel(c *gin.Context, modelName string) (*model.Channel, error) {
 	if strings.TrimSpace(modelName) == "" {
-		return nil, errors.New("model is required")
+		return nil, errors.New("请先选择一个语音模型")
 	}
 	group := c.GetString("group")
 	if requested := c.Query("group"); requested != "" && requested != "auto" {
@@ -100,16 +100,16 @@ func resolveVoiceChannel(c *gin.Context, modelName string) (*model.Channel, erro
 		}
 	}
 	if channel == nil || channel.Status != common.ChannelStatusEnabled {
-		return nil, errors.New("当前模型没有可用的语音渠道")
+		return nil, errors.New("这个语音模型现在不可用，请换一个语音模型再试")
 	}
 	baseURL := strings.TrimRight(channel.GetBaseURL(), "/")
 	parsed, err := url.Parse(baseURL)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return nil, errors.New("语音渠道地址无效")
+		return nil, errors.New("语音服务暂时不可用，请稍后再试")
 	}
 	keys := channel.GetKeys()
 	if len(keys) == 0 {
-		return nil, errors.New("语音渠道缺少密钥")
+		return nil, errors.New("语音服务暂时不可用，请稍后再试")
 	}
 	return channel, nil
 }
@@ -148,18 +148,69 @@ func upstreamVoiceMessage(status int, payload []byte) string {
 	if err := common.Unmarshal(payload, &wrapped); err == nil {
 		for _, message := range []string{wrapped.Error.Message, wrapped.Message, wrapped.Detail} {
 			if strings.TrimSpace(message) != "" {
-				return message
+				return translateVoiceUpstreamMessage(message, status)
 			}
 		}
 	}
 	text := strings.TrimSpace(string(payload))
-	if len(text) > 300 {
-		text = text[:300] + "…"
-	}
 	if text == "" {
-		text = fmt.Sprintf("上游返回 HTTP %d", status)
+		return fmt.Sprintf("语音服务暂时出错（HTTP %d），请稍后再试", status)
 	}
-	return text
+	return translateVoiceUpstreamMessage(text, status)
+}
+
+// translateVoiceUpstreamMessage rewrites the voice adapter's own error text into
+// the step a site user can take. The adapter speaks to developers ("voice was
+// not found", "invalid api key"), so passing it through unchanged leaves a
+// beginner with nothing to act on. Anything that is not a known case and not
+// already Chinese is replaced by a short generic line rather than surfacing
+// upstream internals.
+func translateVoiceUpstreamMessage(message string, status int) string {
+	trimmed := strings.TrimSpace(message)
+	text := strings.ToLower(trimmed)
+	switch {
+	case strings.Contains(text, "voice was not found"), strings.Contains(text, "voice not found"):
+		return "这个音色在你的账号里找不到，可能已被删除或不属于你。请打开「音色工坊」，在音色列表里重新选一个再点生成；刚克隆的音色要等列表里显示「已完成」才可以用"
+	case strings.Contains(text, "该音色不可由当前账号使用"), strings.Contains(text, "voice is private"), strings.Contains(text, "not allowed to use"):
+		return "这个音色是别人克隆的，只有本人能用。请换成你自己克隆的音色，或者选一个公开音色"
+	case strings.Contains(text, "speed must be between"):
+		return "语速只能填 0.5 到 2.0 之间的数字（1 是正常速度）"
+	case strings.Contains(text, "still processing"), strings.Contains(text, "is processing"), strings.Contains(text, "not ready"):
+		return "这个音色还在处理中，请等音色列表里显示「已完成」后再试"
+	case strings.Contains(text, "duration"):
+		return "录音时长不合适，请换一段 10 秒到 5 分钟的录音再上传"
+	case strings.Contains(text, "format") && strings.Contains(text, "support"), strings.Contains(text, "unsupported audio"):
+		return "录音格式不支持，请换成 MP3、WAV 或 M4A 再上传"
+	case strings.Contains(text, "too large"), strings.Contains(text, "file too big"), strings.Contains(text, "size limit"):
+		return "录音文件超过了大小限制，请换一个 20 MB 以内的录音再上传"
+	case strings.Contains(text, "quota"), strings.Contains(text, "insufficient balance"):
+		return "额度不够用了，请到「钱包」页面充值后再试"
+	case strings.Contains(text, "rate limit"), strings.Contains(text, "too many requests"):
+		return "操作太频繁了，请等几分钟再试"
+	case strings.Contains(text, "timeout"), strings.Contains(text, "timed out"):
+		return "语音服务响应太慢，请稍后再试"
+	}
+	if voiceHasHan(trimmed) {
+		return voiceTruncateText(trimmed, 200)
+	}
+	return fmt.Sprintf("语音服务暂时出错（HTTP %d），请稍后再试", status)
+}
+
+func voiceHasHan(text string) bool {
+	for _, r := range text {
+		if r >= 0x4E00 && r <= 0x9FFF {
+			return true
+		}
+	}
+	return false
+}
+
+func voiceTruncateText(text string, max int) string {
+	runes := []rune(text)
+	if len(runes) <= max {
+		return text
+	}
+	return string(runes[:max]) + "…"
 }
 
 // GetUserVoiceLibrary proxies the upstream voice libraries (ElevenLabs
@@ -169,7 +220,7 @@ func upstreamVoiceMessage(status int, payload []byte) string {
 func GetUserVoiceLibrary(c *gin.Context) {
 	source := strings.TrimSpace(c.Query("source"))
 	if source != "default" && source != "shared" && source != "minimax" && source != "capcut" {
-		common.ApiErrorMsg(c, "不支持的音色库")
+		common.ApiErrorMsg(c, "不支持这种音色库")
 		return
 	}
 	channel, err := resolveVoiceChannel(c, c.Query("model"))
@@ -193,7 +244,7 @@ func GetUserVoiceLibrary(c *gin.Context) {
 		"",
 	)
 	if err != nil {
-		common.ApiErrorMsg(c, "读取音色库失败: "+err.Error())
+		common.ApiErrorMsg(c, "音色库暂时打不开，请稍后再试")
 		return
 	}
 	if status < 200 || status >= 300 {
@@ -202,7 +253,7 @@ func GetUserVoiceLibrary(c *gin.Context) {
 	}
 	var library map[string]any
 	if err := common.Unmarshal(payload, &library); err != nil {
-		common.ApiErrorMsg(c, "音色库返回了无法识别的数据")
+		common.ApiErrorMsg(c, "音色库返回的数据看不懂，请刷新页面再试")
 		return
 	}
 	common.ApiSuccess(c, library)
@@ -212,12 +263,12 @@ func GetUserVoiceLibrary(c *gin.Context) {
 // samples with the account key, so the browser cannot load them directly).
 func GetUserVoicePreview(c *gin.Context) {
 	if strings.TrimSpace(c.Query("source")) != "capcut" {
-		common.ApiErrorMsg(c, "不支持的试听来源")
+		common.ApiErrorMsg(c, "这个音色不能试听")
 		return
 	}
 	voiceID := strings.TrimSpace(c.Query("voice_id"))
 	if voiceID == "" || len(voiceID) > 64 || strings.ContainsAny(voiceID, "/?#") {
-		common.ApiErrorMsg(c, "无效的音色")
+		common.ApiErrorMsg(c, "这个音色不存在或已经不能用了，请刷新音色列表重新选")
 		return
 	}
 	channel, err := resolveVoiceChannel(c, c.Query("model"))
@@ -235,13 +286,13 @@ func streamVoiceAdapterFile(c *gin.Context, channel *model.Channel, path string)
 	baseURL := strings.TrimRight(channel.GetBaseURL(), "/")
 	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodGet, baseURL+path, nil)
 	if err != nil {
-		common.ApiErrorMsg(c, "请求上游失败")
+		common.ApiErrorMsg(c, "语音服务没有响应，请稍后再试")
 		return
 	}
 	req.Header.Set("Authorization", "Bearer "+channel.GetKeys()[0])
 	resp, err := voiceProxyClient.Do(req)
 	if err != nil {
-		common.ApiErrorMsg(c, "读取上游音频失败: "+err.Error())
+		common.ApiErrorMsg(c, "试听音频加载失败，请稍后再试")
 		return
 	}
 	defer service.CloseResponseBodyGracefully(resp)
@@ -268,7 +319,7 @@ func GetUserVoices(c *gin.Context) {
 	}
 	status, payload, err := voiceAdapterRequest(c.Request.Context(), channel, http.MethodGet, "/v1/voices", nil, "")
 	if err != nil {
-		common.ApiErrorMsg(c, "读取音色列表失败: "+err.Error())
+		common.ApiErrorMsg(c, "音色列表暂时加载不出来，请刷新页面再试")
 		return
 	}
 	if status < 200 || status >= 300 {
@@ -277,7 +328,7 @@ func GetUserVoices(c *gin.Context) {
 	}
 	var catalog voiceCatalogPayload
 	if err := common.Unmarshal(payload, &catalog); err != nil {
-		common.ApiErrorMsg(c, "当前语音渠道不支持音色管理")
+		common.ApiErrorMsg(c, "这个语音模型暂不支持音色管理")
 		return
 	}
 	if catalog.Voices == nil {
@@ -386,23 +437,23 @@ func CloneUserVoice(c *gin.Context) {
 	}
 	contentType := c.GetHeader("Content-Type")
 	if !strings.HasPrefix(contentType, "multipart/form-data") {
-		common.ApiErrorMsg(c, "请上传音频文件")
+		common.ApiErrorMsg(c, "请先选择要上传的录音文件")
 		return
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxVoiceUploadBytes)
 	body, err := io.ReadAll(c.Request.Body)
 	if err != nil {
-		common.ApiErrorMsg(c, "音频文件过大或读取失败")
+		common.ApiErrorMsg(c, "录音读取失败，请确认文件小于 20 MB 再重新上传")
 		return
 	}
 	if len(body) == 0 {
-		common.ApiErrorMsg(c, "音频文件为空")
+		common.ApiErrorMsg(c, "录音文件是空的，请重新选择一段录音")
 		return
 	}
 
 	status, payload, err := voiceAdapterRequest(c.Request.Context(), channel, http.MethodPost, "/v1/voices/clone", body, contentType)
 	if err != nil {
-		common.ApiErrorMsg(c, "提交克隆任务失败: "+err.Error())
+		common.ApiErrorMsg(c, "克隆提交没成功，请换一段录音再试")
 		return
 	}
 	if status < 200 || status >= 300 {
@@ -412,7 +463,7 @@ func CloneUserVoice(c *gin.Context) {
 
 	var voice upstreamVoice
 	if err := common.Unmarshal(payload, &voice); err != nil || (voice.Id == "" && voice.VoiceId == "") {
-		common.ApiErrorMsg(c, "上游返回了无法识别的克隆结果")
+		common.ApiErrorMsg(c, "克隆提交后返回异常，请过几分钟到音色列表查看状态")
 		return
 	}
 	voiceId := voice.Id
@@ -439,7 +490,7 @@ func CloneUserVoice(c *gin.Context) {
 func DeleteUserVoice(c *gin.Context) {
 	voiceId := strings.TrimSpace(c.Param("id"))
 	if voiceId == "" {
-		common.ApiErrorMsg(c, "缺少音色 ID")
+		common.ApiErrorMsg(c, "没有找到要操作的音色，请刷新页面后再试")
 		return
 	}
 	if err := authorizeOwnedVoice(c, voiceId); err != nil {
@@ -453,7 +504,7 @@ func DeleteUserVoice(c *gin.Context) {
 	}
 	status, payload, err := voiceAdapterRequest(c.Request.Context(), channel, http.MethodDelete, "/v1/voices/"+url.PathEscape(voiceId), nil, "")
 	if err != nil {
-		common.ApiErrorMsg(c, "删除音色失败: "+err.Error())
+		common.ApiErrorMsg(c, "删除没成功，请刷新页面后再试")
 		return
 	}
 	if status < 200 || status >= 300 {
@@ -472,7 +523,7 @@ func DeleteUserVoice(c *gin.Context) {
 func UpdateUserVoiceVisibility(c *gin.Context) {
 	voiceId := strings.TrimSpace(c.Param("id"))
 	if voiceId == "" {
-		common.ApiErrorMsg(c, "缺少音色 ID")
+		common.ApiErrorMsg(c, "没有找到要操作的音色，请刷新页面后再试")
 		return
 	}
 	if err := authorizeOwnedVoice(c, voiceId); err != nil {
@@ -483,12 +534,12 @@ func UpdateUserVoiceVisibility(c *gin.Context) {
 		Visibility string `json:"visibility"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
-		common.ApiErrorMsg(c, "无效的请求参数")
+		common.ApiErrorMsg(c, "请求信息不完整，请刷新页面后重试")
 		return
 	}
 	visibility := model.NormalizeVoiceVisibility(body.Visibility)
 	if err := model.UpdateUserVoiceVisibility(voiceId, visibility); err != nil {
-		common.ApiErrorMsg(c, "保存音色可见性失败")
+		common.ApiErrorMsg(c, "可见性没保存成功，请重试")
 		return
 	}
 	common.ApiSuccess(c, gin.H{"visibility": visibility})
@@ -497,7 +548,7 @@ func UpdateUserVoiceVisibility(c *gin.Context) {
 func RetryUserVoice(c *gin.Context) {
 	voiceId := strings.TrimSpace(c.Param("id"))
 	if voiceId == "" {
-		common.ApiErrorMsg(c, "缺少音色 ID")
+		common.ApiErrorMsg(c, "没有找到要操作的音色，请刷新页面后再试")
 		return
 	}
 	if err := authorizeOwnedVoice(c, voiceId); err != nil {
@@ -511,7 +562,7 @@ func RetryUserVoice(c *gin.Context) {
 	}
 	status, payload, err := voiceAdapterRequest(c.Request.Context(), channel, http.MethodPost, "/v1/voices/"+url.PathEscape(voiceId)+"/retry", nil, "")
 	if err != nil {
-		common.ApiErrorMsg(c, "重试克隆失败: "+err.Error())
+		common.ApiErrorMsg(c, "重试没成功，请稍后再试")
 		return
 	}
 	if status < 200 || status >= 300 {
@@ -525,7 +576,7 @@ func authorizeOwnedVoice(c *gin.Context, voiceId string) error {
 	isAdmin := c.GetInt("role") >= common.RoleAdminUser
 	record, err := model.GetUserVoiceByVoiceId(voiceId)
 	if err != nil {
-		return errors.New("读取音色记录失败")
+		return errors.New("音色记录读不出来，请刷新页面再试")
 	}
 	if record == nil {
 		// Voices cloned before ownership tracking (or from the upstream
@@ -533,10 +584,10 @@ func authorizeOwnedVoice(c *gin.Context, voiceId string) error {
 		if isAdmin {
 			return nil
 		}
-		return errors.New("没有权限操作该音色")
+		return errors.New("这个音色不是你创建的，不能修改")
 	}
 	if record.UserId != c.GetInt("id") && !isAdmin {
-		return errors.New("没有权限操作该音色")
+		return errors.New("这个音色不是你创建的，不能修改")
 	}
 	return nil
 }

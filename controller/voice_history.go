@@ -65,7 +65,7 @@ func randomVoiceShareToken() (string, error) {
 func ListVoiceGenerations(c *gin.Context) {
 	records, err := model.ListVoiceGenerations(c.GetInt("id"), voiceHistoryListLimit)
 	if err != nil {
-		common.ApiErrorMsg(c, "Failed to load voice history")
+		common.ApiErrorMsg(c, "生成记录没加载出来，刷新页面再试一次")
 		return
 	}
 	items := make([]voiceGenerationItem, 0, len(records))
@@ -85,47 +85,47 @@ func CreateVoiceGeneration(c *gin.Context) {
 		service.MaxVoiceAudioBytes+(1<<20),
 	)
 	if err := c.Request.ParseMultipartForm(1 << 20); err != nil {
-		common.ApiErrorMsg(c, "Audio upload is too large or malformed")
+		common.ApiErrorMsg(c, "音频保存失败：文件太大或格式不对，请重新生成后再试")
 		return
 	}
 	fileHeader, err := c.FormFile("audio")
 	if err != nil {
-		common.ApiErrorMsg(c, "Audio file is required")
+		common.ApiErrorMsg(c, "没有收到音频文件，请重新生成一次")
 		return
 	}
 	file, err := fileHeader.Open()
 	if err != nil {
-		common.ApiErrorMsg(c, "Failed to read audio file")
+		common.ApiErrorMsg(c, "音频读取失败，请重新生成一次")
 		return
 	}
 	defer file.Close()
 	audio, err := io.ReadAll(io.LimitReader(file, service.MaxVoiceAudioBytes+1))
 	if err != nil {
-		common.ApiErrorMsg(c, "Failed to read audio file")
+		common.ApiErrorMsg(c, "音频读取失败，请重新生成一次")
 		return
 	}
 	if len(audio) == 0 {
-		common.ApiErrorMsg(c, "Audio file is empty")
+		common.ApiErrorMsg(c, "音频是空的，请重新生成一次")
 		return
 	}
 	if len(audio) > service.MaxVoiceAudioBytes {
-		common.ApiErrorMsg(c, "Audio is too large to save in history")
+		common.ApiErrorMsg(c, "这段音频太大，存不进生成记录（不影响试听和下载）")
 		return
 	}
 
 	text := strings.TrimSpace(c.PostForm("text"))
 	if text == "" {
-		common.ApiErrorMsg(c, "Text is required")
+		common.ApiErrorMsg(c, "没有找到这次生成的文字，请重新输入后再生成")
 		return
 	}
 	if utf8.RuneCountInString(text) > maxVoiceHistoryTextRunes {
-		common.ApiErrorMsg(c, "Text is too long to save in history")
+		common.ApiErrorMsg(c, "文字太长，存不进生成记录（不影响试听和下载）")
 		return
 	}
 	modelName := strings.TrimSpace(c.PostForm("model"))
 	voiceId := strings.TrimSpace(c.PostForm("voice_id"))
 	if modelName == "" || voiceId == "" {
-		common.ApiErrorMsg(c, "Model and voice are required")
+		common.ApiErrorMsg(c, "缺少模型或音色，请重新选择后再生成")
 		return
 	}
 
@@ -144,12 +144,12 @@ func CreateVoiceGeneration(c *gin.Context) {
 	}
 	if err := service.SaveVoiceAudio(record.UserId, record.Id, audio); err != nil {
 		common.SysError("failed to save voice history audio: " + err.Error())
-		common.ApiErrorMsg(c, "Failed to save audio")
+		common.ApiErrorMsg(c, "音频没保存成功，请稍后再试")
 		return
 	}
 	if err := model.CreateVoiceGeneration(record); err != nil {
 		_ = service.DeleteVoiceAudio(record.UserId, record.Id)
-		common.ApiErrorMsg(c, "Failed to save audio record")
+		common.ApiErrorMsg(c, "音频没保存成功，请稍后再试")
 		return
 	}
 
@@ -186,7 +186,7 @@ func parseVoiceHistoryIndex(raw string) int {
 func GetVoiceGenerationAudio(c *gin.Context) {
 	record, err := model.GetVoiceGeneration(c.GetInt("id"), strings.TrimSpace(c.Param("id")))
 	if err != nil {
-		common.ApiErrorMsg(c, "Failed to load audio")
+		common.ApiErrorMsg(c, "音频加载失败，请刷新页面再试")
 		return
 	}
 	if record == nil {
@@ -207,7 +207,7 @@ func GetSharedVoiceAudio(c *gin.Context) {
 	}
 	record, err := model.GetVoiceGenerationByShareToken(token)
 	if err != nil {
-		common.ApiErrorMsg(c, "Failed to load audio")
+		common.ApiErrorMsg(c, "音频加载失败，请刷新页面再试")
 		return
 	}
 	if record == nil {
@@ -224,7 +224,7 @@ func writeVoiceAudio(c *gin.Context, record *model.VoiceGeneration) {
 			c.Status(http.StatusNotFound)
 			return
 		}
-		common.ApiErrorMsg(c, "Failed to load audio")
+		common.ApiErrorMsg(c, "音频加载失败，请刷新页面再试")
 		return
 	}
 	c.Header("Content-Type", "audio/mpeg")
@@ -237,7 +237,7 @@ func ShareVoiceGeneration(c *gin.Context) {
 	id := strings.TrimSpace(c.Param("id"))
 	record, err := model.GetVoiceGeneration(c.GetInt("id"), id)
 	if err != nil {
-		common.ApiErrorMsg(c, "Failed to load voice generation")
+		common.ApiErrorMsg(c, "没有找到这条生成记录，可能已经被删除了")
 		return
 	}
 	if record == nil {
@@ -248,12 +248,12 @@ func ShareVoiceGeneration(c *gin.Context) {
 	if token == "" {
 		token, err = randomVoiceShareToken()
 		if err != nil {
-			common.ApiErrorMsg(c, "Failed to create share link")
+			common.ApiErrorMsg(c, "分享链接生成失败，请稍后再试")
 			return
 		}
 		found, err := model.UpdateVoiceGenerationShareToken(record.UserId, record.Id, token)
 		if err != nil || !found {
-			common.ApiErrorMsg(c, "Failed to create share link")
+			common.ApiErrorMsg(c, "分享链接生成失败，请稍后再试")
 			return
 		}
 	}
@@ -264,7 +264,7 @@ func UnshareVoiceGeneration(c *gin.Context) {
 	id := strings.TrimSpace(c.Param("id"))
 	found, err := model.UpdateVoiceGenerationShareToken(c.GetInt("id"), id, "")
 	if err != nil || !found {
-		common.ApiErrorMsg(c, "Failed to stop sharing")
+		common.ApiErrorMsg(c, "停止分享没成功，请刷新页面再试")
 		return
 	}
 	common.ApiSuccess(c, nil)
@@ -274,7 +274,7 @@ func DeleteVoiceGeneration(c *gin.Context) {
 	id := strings.TrimSpace(c.Param("id"))
 	record, err := model.GetVoiceGeneration(c.GetInt("id"), id)
 	if err != nil {
-		common.ApiErrorMsg(c, "Failed to load voice generation")
+		common.ApiErrorMsg(c, "没有找到这条生成记录，可能已经被删除了")
 		return
 	}
 	if record == nil {
@@ -286,7 +286,7 @@ func DeleteVoiceGeneration(c *gin.Context) {
 	}
 	deleted, err := model.DeleteVoiceGeneration(record.UserId, record.Id)
 	if err != nil || !deleted {
-		common.ApiErrorMsg(c, "Failed to delete voice generation")
+		common.ApiErrorMsg(c, "删除没成功，请刷新页面再试")
 		return
 	}
 	common.ApiSuccess(c, nil)

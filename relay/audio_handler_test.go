@@ -70,6 +70,7 @@ func TestAnnotateVoiceNotFoundNamesTheRejectedId(t *testing.T) {
 	assert.Contains(t, text, "voice-not-in-catalog")
 	assert.Contains(t, text, "/v1/voices?model=eleven-test")
 	assert.Contains(t, text, "/voice-studio")
+	assert.Contains(t, text, "音色工坊")
 	assert.Contains(t, text, "status_code=400")
 	assert.NotContains(t, text, "请先调用 GET /v1/voices 取")
 	assert.Contains(t, found.ToOpenAIError().Message, "voice-not-in-catalog", "the client-visible body must name the id too")
