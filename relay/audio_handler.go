@@ -88,7 +88,7 @@ func annotateVoiceNotFound(apiErr *types.NewAPIError, voice, modelName string) {
 	}
 	modelName = voiceIdPattern.ReplaceAllString(strings.TrimSpace(modelName), "")
 	message := fmt.Sprintf(
-		"The selected voice was not found. 你填的音色「%s」这个账号用不了。打开「音色工坊」页面（/voice-studio），在音色下拉列表里重新选一个，再点一次生成；刚克隆的音色要等列表里显示「已完成」才可以用。接程序的用户可以用自己的密钥访问 GET /v1/voices?model=%s 查看可用音色。不要反复提交同一个音色。",
+		"你用的音色「%s」在这个账号用不了（The selected voice was not found）。打开「音色工坊」页面（/voice-studio），在音色下拉列表里重新选一个，再点一次生成；刚克隆的音色要等列表里显示「已完成」才可以用。接程序的用户可以用自己的密钥访问 GET /v1/voices?model=%s 查看可用音色。不要反复提交同一个音色。",
 		voiceId, modelName,
 	)
 	apiErr.SetMessage(message)
