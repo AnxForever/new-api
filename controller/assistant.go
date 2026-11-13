@@ -5,9 +5,11 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -35,6 +37,15 @@ func AssistantChat(c *gin.Context) {
 		assistantJSONError(c, http.StatusUnauthorized, "login_required", "Sign in to chat")
 		return
 	}
+	// Refuse a model that is explicitly priced above the configured ceiling
+	// before spending the user's daily budget. Models without an explicit ratio
+	// entry are skipped; the daily, output, tool and concurrency limits still
+	// bound cost.
+	if ratio, priced := assistant.ModelRatioFor(cfg.Model); priced && ratio > cfg.MaxModelRatio {
+		common.SysError("assistant model ratio exceeds max_model_ratio")
+		assistantJSONError(c, http.StatusServiceUnavailable, assistant.CodeModelUnavailable, "Assistant is temporarily unavailable")
+		return
+	}
 	userID := identity.UserID
 	userCache, err := model.GetUserCache(userID)
 	if err != nil || userCache == nil || userCache.Status != common.UserStatusEnabled {
@@ -58,6 +69,7 @@ func AssistantChat(c *gin.Context) {
 	// branch runs before AcquireDaily and returns without touching usage.
 	if cfg.SupportEnabled {
 		if remaining, active := assistant.SupportCooldownRemaining(c.Request.Context(), userID); active {
+			recordAssistantTurn(userID, assistantTurnID(c), lastUserQuestion(request.Messages), nil, time.Now(), "support_cooldown")
 			serveAssistantSupportCooldown(c, userID, cfg, remaining)
 			return
 		}
@@ -105,6 +117,8 @@ func AssistantChat(c *gin.Context) {
 	c.Writer.WriteHeader(http.StatusOK)
 	c.Writer.Flush()
 
+	// SSE writes must stay serialized once the heartbeat goroutine starts.
+	var writeMu sync.Mutex
 	emitted := false
 	defer func() {
 		if !emitted {
@@ -112,6 +126,8 @@ func AssistantChat(c *gin.Context) {
 		}
 	}()
 	emit := func(event assistant.Event) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
 		err := writeAssistantEvent(c, event.Type, event.Data)
 		if err == nil && (event.Type == assistant.EventDelta || event.Type == assistant.EventConfirmation) {
 			emitted = true
@@ -129,6 +145,22 @@ func AssistantChat(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), time.Duration(cfg.RequestTimeoutSeconds)*time.Second)
 	defer cancel()
 
+	// Tool rounds can exceed an idle threshold on the browser, proxy or CDN.
+	// Comment frames keep the stream open without inventing protocol events.
+	// The goroutine is joined before the handler returns so it can never touch
+	// the pooled gin context afterwards.
+	stopHeartbeat := make(chan struct{})
+	heartbeatDone := make(chan struct{})
+	defer func() {
+		close(stopHeartbeat)
+		<-heartbeatDone
+	}()
+	go func() {
+		defer close(heartbeatDone)
+		assistantHeartbeat(ctx, c, &writeMu, stopHeartbeat, cfg.StreamIdleTimeoutSeconds)
+	}()
+
+	trace := &assistant.TurnTrace{}
 	runner := &assistant.Runner{
 		Cfg:     cfg,
 		UserID:  userID,
@@ -138,9 +170,11 @@ func AssistantChat(c *gin.Context) {
 			userID:     userID,
 			cfg:        cfg,
 		},
-		Emit: emit,
+		Emit:  emit,
+		Trace: trace,
 	}
 
+	started := time.Now()
 	runErr := runner.Run(ctx, request.Messages)
 	if runErr != nil {
 		code := assistant.CodeModelUnavailable
@@ -155,6 +189,91 @@ func AssistantChat(c *gin.Context) {
 		_ = emit(assistant.Event{Type: assistant.EventError, Data: map[string]any{
 			"code": code, "message": message, "message_key": message,
 		}})
+	}
+	recordAssistantTurn(userID, assistantTurnID(c), lastUserQuestion(request.Messages), trace, started, "error")
+}
+
+// assistantHeartbeat writes an SSE comment at half the configured idle
+// threshold. Clients ignore comment frames, so this never affects the event
+// protocol; it only prevents idle-connection timeouts during long tool rounds.
+func assistantHeartbeat(ctx context.Context, c *gin.Context, mu *sync.Mutex, stop <-chan struct{}, idleSeconds int) {
+	interval := time.Duration(idleSeconds) * time.Second / 2
+	if interval < 2*time.Second {
+		interval = 2 * time.Second
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-stop:
+			return
+		case <-ticker.C:
+			mu.Lock()
+			_, err := fmt.Fprint(c.Writer, ": keepalive\n\n")
+			if err == nil {
+				c.Writer.Flush()
+			}
+			mu.Unlock()
+			if err != nil {
+				return
+			}
+		}
+	}
+}
+
+// assistantTurnID reuses the request id so a telemetry row can be matched to
+// the gateway log line for the same HTTP request.
+func assistantTurnID(c *gin.Context) string {
+	if id := c.GetString(common.RequestIdKey); id != "" {
+		return id
+	}
+	return common.NewRequestId()
+}
+
+func lastUserQuestion(messages []assistant.ChatMessage) string {
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Role == "user" {
+			return assistant.SanitizeSupportText(messages[i].Content, 500)
+		}
+	}
+	return ""
+}
+
+// recordAssistantTurn writes the per-turn telemetry row. Telemetry must never
+// fail or delay the answer, so errors are only reported server-side and no
+// message content is logged.
+func recordAssistantTurn(userID int, turnID, question string, trace *assistant.TurnTrace, started time.Time, fallbackReason string) {
+	reason := fallbackReason
+	sources, tools := []byte("[]"), []byte("[]")
+	if trace != nil {
+		if trace.FinishReason != "" {
+			reason = trace.FinishReason
+		}
+		if len(trace.Sources) > 0 {
+			if data, err := common.Marshal(trace.Sources); err == nil {
+				sources = data
+			}
+		}
+		if len(trace.Tools) > 0 {
+			if data, err := common.Marshal(trace.Tools); err == nil {
+				tools = data
+			}
+		}
+	}
+	turn := &model.AssistantTurn{
+		UserId:       userID,
+		TurnId:       turnID,
+		Question:     question,
+		Sources:      string(sources),
+		Tools:        string(tools),
+		FinishReason: reason,
+		LatencyMs:    int(time.Since(started).Milliseconds()),
+		CreatedAt:    time.Now().Unix(),
+	}
+	if err := model.RecordAssistantTurn(turn); err != nil {
+		common.SysError("failed to record assistant turn")
 	}
 }
 

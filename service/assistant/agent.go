@@ -34,7 +34,7 @@ func (r *Runner) Run(ctx context.Context, history []ChatMessage) error {
 		if err := r.Emit(Event{Type: EventDelta, Data: map[string]string{"text": VoiceVerificationUnavailableMessage, "message_key": VoiceVerificationUnavailableMessage}}); err != nil {
 			return err
 		}
-		return r.Emit(Event{Type: EventDone, Data: map[string]any{"finish_reason": "stop"}})
+		return r.finish("stop")
 	}
 	speechEndpoint := ""
 	if r.Cfg.KnowledgeEnabled {
@@ -46,6 +46,7 @@ func (r *Runner) Run(ctx context.Context, history []ChatMessage) error {
 			}
 		}
 		messages[0].Content = assistantSystemPrompt(r.Cfg, knowledgeSystemContext(selection))
+		r.traceSources(selection.Sources)
 		if err := r.Emit(Event{Type: EventSources, Data: struct {
 			Sources []KnowledgeSource `json:"sources"`
 		}{selection.Sources}}); err != nil {
@@ -57,7 +58,7 @@ func (r *Runner) Run(ctx context.Context, history []ChatMessage) error {
 			}}); err != nil {
 				return err
 			}
-			return r.Emit(Event{Type: EventDone, Data: map[string]any{"finish_reason": "stop"}})
+			return r.finish("stop")
 		}
 	}
 	env := toolEnv{Cfg: r.Cfg, UserID: r.UserID, BaseURL: r.BaseURL}
@@ -110,7 +111,7 @@ func (r *Runner) Run(ctx context.Context, history []ChatMessage) error {
 					"text": "No usable reply was received. Please rephrase your question.",
 				}})
 			}
-			return r.Emit(Event{Type: EventDone, Data: map[string]any{"finish_reason": "stop"}})
+			return r.finish("stop")
 		}
 		if round == r.Cfg.MaxToolRounds {
 			break
@@ -138,6 +139,7 @@ func (r *Runner) Run(ctx context.Context, history []ChatMessage) error {
 				}))
 				continue
 			}
+			r.traceTool(spec.Name)
 			if spec.Write {
 				writeCalls++
 				if writeCalls > 1 {
@@ -185,7 +187,7 @@ func (r *Runner) Run(ctx context.Context, history []ChatMessage) error {
 				}}); err != nil {
 					return err
 				}
-				return r.Emit(Event{Type: EventDone, Data: map[string]any{"finish_reason": "confirmation"}})
+				return r.finish("confirmation")
 			}
 		}
 	}
@@ -193,7 +195,7 @@ func (r *Runner) Run(ctx context.Context, history []ChatMessage) error {
 	_ = r.Emit(Event{Type: EventDelta, Data: map[string]string{
 		"text": "The assistant reached its tool limit. Please ask a more specific question or open the relevant page.",
 	}})
-	return r.Emit(Event{Type: EventDone, Data: map[string]any{"finish_reason": "tool_round_limit"}})
+	return r.finish("tool_round_limit")
 }
 
 func keyCreationRequested(messages []dto.Message) bool {

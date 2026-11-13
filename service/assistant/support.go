@@ -29,6 +29,7 @@ func SanitizeSupportText(raw string, maxRunes int) string {
 	text = supportAPIKeyPattern.ReplaceAllString(text, "[redacted]")
 	text = supportBearerPattern.ReplaceAllString(text, "Bearer [redacted]")
 	text = supportLongTokenPattern.ReplaceAllString(text, "[redacted]")
+	text = maskContactInfo(text)
 	text = strings.TrimSpace(text)
 	if maxRunes <= 0 || utf8.RuneCountInString(text) <= maxRunes {
 		return text

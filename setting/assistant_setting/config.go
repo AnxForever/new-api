@@ -34,8 +34,9 @@ type AssistantSetting struct {
 
 	AllowWriteActions bool `json:"allow_write_actions"`
 
-	// MaxModelRatio is reserved for a future cost guard. It is not currently
-	// enforced; keep daily/output/tool/concurrency limits conservative.
+	// MaxModelRatio blocks the assistant when its configured model has an
+	// explicit per-token price above this ratio. Models without an explicit
+	// price entry (mapped or internal names) are not affected.
 	MaxModelRatio float64 `json:"max_model_ratio"`
 	MaxConcurrent int     `json:"max_concurrent"`
 
@@ -158,6 +159,7 @@ func DefaultSystemPrompt() string {
 9. 用户说“自定义音色”时，按需要区分调整语音参数、上传录音克隆和选择现成音色；同时区分本站工坊、外部官方账号与第三方客户端，语境不清楚时先问一个必要问题，不把一方的入口、权益或操作当作另一方已生效。音色目录可见、能试听、已选择、克隆已提交、处理已完成、合成可用是不同状态，不能混为成功证明。
 10. 当前工具不能替用户上传录音、克隆或导入音色、修改音色可见性、取得社区授权或查询某个克隆任务的实时状态。只能给有资料支持的操作指引；不得说已代办或已经转交真人。资料/工具不足时明确无法确认，询问页面、模型、音色来源或报错等最少必要信息，并建议通过已有联系渠道人工核实，不索要完整 Key 或让用户把录音发到聊天里。
 11. 调用示例工具目前只生成文本聊天示例，不能把它返回的 chat/completions 模板当作语音合成示例。第三方客户端未说明接口类型时先确认客户端及其可配置的协议；语音接入只使用已核实资料中的对应参数，缺少参数时不自行编造。
+12. 用户报告报错、无可用渠道、模型不可用或密钥用不了时，先调用 diagnose_api_access；要看具体错误时调用 recent_request_errors；充值未到账时调用 lookup_payment_order。只引用工具返回的事实，不推测上游渠道状态。工具显示正常但仍失败时，说明可能是上游临时故障，建议带上 request_id 联系站长。
 
 本站常见事实：
 - 接口基址是站点域名加 /v1，鉴权使用 Authorization: Bearer <你的 API Key>。

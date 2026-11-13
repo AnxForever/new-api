@@ -128,6 +128,16 @@ func SubmitAssistantFeedback(c *gin.Context) {
 		assistantJSONError(c, http.StatusInternalServerError, "action_failed", "Failed to save feedback")
 		return
 	}
+	// The verdict drives which questions get curated into the knowledge catalog,
+	// so it is an auditable operator/user action. The question and answer text
+	// never enter the audit table.
+	model.RecordAuditLog(c, model.AuditLog{
+		UserId: identity.UserID, Category: model.AuditCategoryOperation, Action: "assistant.feedback",
+		Content: "Assistant answer feedback", Success: true, Status: http.StatusOK,
+		Other: model.AuditOther{Op: &model.AuditOperation{Action: "assistant.feedback", Params: model.AuditFields{
+			"turn_id": turnID, "verdict": body.Verdict,
+		}}},
+	})
 	common.ApiSuccess(c, nil)
 }
 
@@ -290,6 +300,14 @@ func ResolveAssistantSupportTicket(c *gin.Context) {
 		assistantJSONError(c, http.StatusConflict, "action_already_used", "This ticket was already resolved")
 		return
 	}
+	model.RecordAuditLog(c, model.AuditLog{
+		UserId: resolvedBy, Username: c.GetString("username"), ActorRole: c.GetInt("role"),
+		Category: model.AuditCategoryOperation, Action: "assistant.resolve_support_ticket",
+		Content: "Support ticket resolved", Success: true, Status: http.StatusOK,
+		Other: model.AuditOther{Op: &model.AuditOperation{Action: "assistant.resolve_support_ticket", Params: model.AuditFields{
+			"ticket_id": ticketID,
+		}}},
+	})
 	common.ApiSuccess(c, nil)
 }
 

@@ -89,6 +89,43 @@ type Runner struct {
 	BaseURL string
 	Client  ModelClient
 	Emit    Emitter
+	// Trace is filled in while the turn runs so the HTTP layer can persist one
+	// telemetry row. It is optional and never sent to the browser.
+	Trace *TurnTrace
+}
+
+// TurnTrace is the per-turn telemetry the controller persists. FinishReason is
+// empty when Run returned an error; the caller then records the error code.
+type TurnTrace struct {
+	Sources      []string
+	Tools        []string
+	FinishReason string
+}
+
+func (r *Runner) traceSources(sources []KnowledgeSource) {
+	if r.Trace == nil {
+		return
+	}
+	ids := make([]string, 0, len(sources))
+	for _, source := range sources {
+		ids = append(ids, source.ID)
+	}
+	r.Trace.Sources = ids
+}
+
+func (r *Runner) traceTool(name string) {
+	if r.Trace == nil || len(r.Trace.Tools) >= 16 {
+		return
+	}
+	r.Trace.Tools = append(r.Trace.Tools, name)
+}
+
+// finish records the reason and emits the terminal event with it.
+func (r *Runner) finish(reason string) error {
+	if r.Trace != nil {
+		r.Trace.FinishReason = reason
+	}
+	return r.Emit(Event{Type: EventDone, Data: map[string]any{"finish_reason": reason}})
 }
 
 const (

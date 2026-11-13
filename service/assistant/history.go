@@ -14,13 +14,14 @@ var (
 	longSecretPattern = regexp.MustCompile(`[A-Za-z0-9]{48,}`)
 )
 
-// Sanitize redacts credential-looking strings so a pasted key never reaches
-// the model, the upstream provider or the logs.
+// Sanitize redacts credential-looking strings and contact details so a pasted
+// key or phone number never reaches the model, the upstream provider or the
+// logs.
 func Sanitize(text string) string {
 	text = apiKeyPattern.ReplaceAllString(text, "[REDACTED]")
 	text = bearerPattern.ReplaceAllString(text, "[REDACTED]")
 	text = longSecretPattern.ReplaceAllString(text, "[REDACTED]")
-	return text
+	return maskContactInfo(text)
 }
 
 // BuildMessages converts client history into model messages. Client input can

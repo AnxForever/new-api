@@ -72,7 +72,7 @@ func setupAssistantTest(t *testing.T) (*gorm.DB, *model.User) {
 	var sqliteVersion string
 	require.NoError(t, db.Raw("SELECT sqlite_version()").Scan(&sqliteVersion).Error)
 	t.Logf("SQLite runtime: %s", sqliteVersion)
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.Token{}, &model.Channel{}, &model.AssistantPendingAction{}, &model.AuditLog{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.Token{}, &model.Channel{}, &model.AssistantPendingAction{}, &model.AuditLog{}, &model.AssistantTurn{}))
 	// A second migration must preserve existing pending actions and indexes.
 	require.NoError(t, db.AutoMigrate(&model.AssistantPendingAction{}))
 	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
@@ -457,6 +457,47 @@ func TestAssistantChatInvalidHistoryAndUpstreamFailuresDoNotConsumeBudget(t *tes
 	require.NoError(t, err)
 	assert.True(t, usage.Allowed, "a failed turn that emitted only metadata must be refunded")
 	assistant.ReleaseDaily(context.Background(), user.Id, usage)
+}
+
+func TestAssistantChatRecordsTurnTelemetry(t *testing.T) {
+	db, user := setupAssistantTest(t)
+	service.InitHttpClient()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"assistant-reply","choices":[{"index":0,"message":{"role":"assistant","content":"safe answer"},"finish_reason":"stop"}]}`)
+	}))
+	defer upstream.Close()
+	base := upstream.URL
+	channel := &model.Channel{Type: constant.ChannelTypeOpenAI, Name: "telemetry-test", Key: "provider-test-key", Status: common.ChannelStatusEnabled, BaseURL: &base}
+	require.NoError(t, db.Create(channel).Error)
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{"assistant_setting.channel_id": fmt.Sprint(channel.Id)}))
+
+	response := assistantRequest(AssistantChat, user.Id, "", `{"messages":[{"role":"user","content":"我的手机号是13812345678，怎么查余额"}]}`)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	require.Contains(t, response.Body.String(), "event: done")
+
+	var turn model.AssistantTurn
+	require.NoError(t, db.Where("user_id = ?", user.Id).Take(&turn).Error)
+	assert.Equal(t, "stop", turn.FinishReason)
+	assert.Equal(t, "[]", turn.Sources)
+	assert.NotContains(t, turn.Question, "13812345678", "telemetry stores the sanitized question only")
+	assert.GreaterOrEqual(t, turn.LatencyMs, 0)
+	assert.NotEmpty(t, turn.TurnId)
+}
+
+func TestAssistantChatRejectsExplicitlyOverpricedModel(t *testing.T) {
+	_, user := setupAssistantTest(t)
+	saved := ratio_setting.ModelRatio2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(saved))
+	})
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"assistant-overpriced":99}`))
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		"assistant_setting.model": "assistant-overpriced", "assistant_setting.max_model_ratio": "0.5",
+	}))
+	response := assistantRequest(AssistantChat, user.Id, "", `{"messages":[{"role":"user","content":"hello"}]}`)
+	assert.Equal(t, http.StatusServiceUnavailable, response.Code)
+	assert.Contains(t, response.Body.String(), assistant.CodeModelUnavailable)
 }
 
 func TestAssistantRedisInflightReleaseDoesNotDeleteSuccessor(t *testing.T) {

@@ -93,6 +93,24 @@ var readOnlySpecs = []ToolSpec{
 		Parameters:  json.RawMessage(`{"type":"object","properties":{"model":{"type":"string","maxLength":128},"language":{"type":"string","enum":["curl","python","node"],"default":"curl"}},"required":["model"],"additionalProperties":false}`),
 		Execute:     executeCallExample,
 	},
+	{
+		Name:        "diagnose_api_access",
+		Description: "排查「无可用渠道」「模型不可用」「密钥用不了」：返回用户分组、可用分组、各密钥的分组与模型限制，并在提供模型名时判断能否调用。",
+		Parameters:  json.RawMessage(`{"type":"object","properties":{"model":{"type":"string","maxLength":128,"description":"要排查的模型名；省略则只返回分组与密钥概况"},"limit":{"type":"integer","minimum":1,"maximum":10,"default":5}},"additionalProperties":false}`),
+		Execute:     executeDiagnoseAccess,
+	},
+	{
+		Name:        "recent_request_errors",
+		Description: "查询当前用户最近 7 天的失败请求（错误日志），用于定位报错原因。上游主机名和 IP 会被隐藏。",
+		Parameters:  json.RawMessage(`{"type":"object","properties":{"model":{"type":"string","maxLength":128,"description":"只看某个模型；省略则看全部"},"limit":{"type":"integer","minimum":1,"maximum":10,"default":5}},"additionalProperties":false}`),
+		Execute:     executeRecentRequestErrors,
+	},
+	{
+		Name:        "lookup_payment_order",
+		Description: "查询当前用户自己的充值订单状态。可按订单号查，也可列出最近订单。",
+		Parameters:  json.RawMessage(`{"type":"object","properties":{"trade_no":{"type":"string","maxLength":128,"description":"充值订单号；省略则列出最近订单"},"limit":{"type":"integer","minimum":1,"maximum":10,"default":5}},"additionalProperties":false}`),
+		Execute:     executeLookupPaymentOrder,
+	},
 }
 
 var writeSpecs = []ToolSpec{

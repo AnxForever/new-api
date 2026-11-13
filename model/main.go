@@ -367,6 +367,7 @@ func migrateDB() error {
 		&AssistantPendingAction{},
 		&AssistantFeedback{},
 		&AssistantSupportTicket{},
+		&AssistantTurn{},
 		&SubscriptionOrder{},
 		&UserSubscription{},
 		&SubscriptionPreConsumeRecord{},
