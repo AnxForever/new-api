@@ -165,6 +165,29 @@ test('collapses to a pill that keeps the title and reopens, and the close contro
   expect(onClose).toHaveBeenCalledTimes(1)
 })
 
+test('a collapsed pill can be dragged flush to the right edge and reopens fully inside the viewport', async () => {
+  const user = userEvent.setup()
+  renderWindow()
+  await user.click(screen.getByRole('button', { name: 'Collapse panel' }))
+
+  const pill = screen.getByTitle('Drag to move')
+  fireEvent.pointerDown(pill, {
+    button: 0,
+    pointerId: 5,
+    clientX: 120,
+    clientY: 40,
+  })
+  fireEvent.pointerMove(pill, { pointerId: 5, clientX: 5000, clientY: 40 })
+  fireEvent.pointerUp(pill, { pointerId: 5, clientX: 5000, clientY: 40 })
+  // Clamped by the pill's width, not the 300px expanded width.
+  expect(pill).toHaveStyle({ left: `${window.innerWidth - 160 - 8}px` })
+
+  await user.click(screen.getByRole('button', { name: 'Expand panel' }))
+  expect(
+    screen.getByRole('complementary', { name: 'Scratch pad' })
+  ).toHaveStyle({ left: `${window.innerWidth - 300 - 8}px` })
+})
+
 test('pressing a header button does not start a drag', () => {
   const onClose = vi.fn()
   renderWindow({ onClose })

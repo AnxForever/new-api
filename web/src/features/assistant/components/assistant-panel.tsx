@@ -46,7 +46,6 @@ import { useAssistantChat } from '../hooks/use-assistant-chat'
 import type { AssistantFeedbackVerdict, ChatItem } from '../types'
 import { AssistantConfirmationCard } from './assistant-confirmation-card'
 import { AssistantFeedback } from './assistant-feedback'
-import { AssistantSources } from './assistant-sources'
 
 /** Starter questions; asking one fills the composer so it can be edited. */
 const ASSISTANT_SUGGESTIONS = [
@@ -134,7 +133,6 @@ function AssistantChatItem(props: {
         {item.kind === 'assistant' ? (
           <>
             <Response final>{item.content}</Response>
-            <AssistantSources sources={item.sources} />
             {props.supportEnabled && !props.streaming && (
               <AssistantFeedback
                 assistantId={item.id}

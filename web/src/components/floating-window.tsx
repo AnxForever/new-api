@@ -103,6 +103,22 @@ const VIEWPORT_MARGIN = 8
 const HEADER_HEIGHT = 48
 const DEFAULT_MIN_WIDTH = 280
 const DEFAULT_MIN_HEIGHT = 200
+/**
+ * Rough pill width used until the collapsed element can be measured (first
+ * frame, jsdom). A pill must reach the viewport edge; clamping it by the
+ * expanded width leaves a dead strip the user cannot cross.
+ */
+const COLLAPSED_WIDTH_FALLBACK = 160
+
+/** Width the window occupies right now, collapsed pill included. */
+function effectiveWidth(
+  collapsed: boolean,
+  expandedWidth: number,
+  pill: HTMLElement | null
+) {
+  if (!collapsed) return expandedWidth
+  return pill?.offsetWidth || COLLAPSED_WIDTH_FALLBACK
+}
 
 function storageKeyFor(key: string) {
   return `floating-window:${key}`
@@ -210,6 +226,7 @@ export function FloatingWindow(props: FloatingWindowProps) {
     }
   })
   const windowRef = useRef<HTMLElement>(null)
+  const collapsedRef = useRef<HTMLDivElement>(null)
   const dragRef = useRef<{
     pointerId: number
     offsetX: number
@@ -227,7 +244,13 @@ export function FloatingWindow(props: FloatingWindowProps) {
   useEffect(() => {
     if (props.expandRequest === undefined) return
     setState((previous) =>
-      previous.collapsed ? { ...previous, collapsed: false } : previous
+      previous.collapsed
+        ? {
+            ...previous,
+            collapsed: false,
+            position: clampPosition(previous.position, previous.size.width),
+          }
+        : previous
     )
   }, [props.expandRequest])
 
@@ -253,10 +276,15 @@ export function FloatingWindow(props: FloatingWindowProps) {
     const keepInViewport = () =>
       setState((previous) => {
         const size = clampSize(previous.size, limits)
+        const width = effectiveWidth(
+          previous.collapsed,
+          size.width,
+          collapsedRef.current
+        )
         return {
           ...previous,
           size,
-          position: clampPosition(previous.position, size.width),
+          position: clampPosition(previous.position, width),
         }
       })
     window.addEventListener('resize', keepInViewport)
@@ -294,7 +322,11 @@ export function FloatingWindow(props: FloatingWindowProps) {
     if (!drag || drag.pointerId !== event.pointerId) return
     const next = clampPosition(
       { x: event.clientX - drag.offsetX, y: event.clientY - drag.offsetY },
-      state.size.width
+      effectiveWidth(
+        state.collapsed,
+        state.size.width,
+        collapsedRef.current
+      )
     )
     setState((previous) => ({ ...previous, position: next }))
   }
@@ -373,6 +405,7 @@ export function FloatingWindow(props: FloatingWindowProps) {
   if (state.collapsed) {
     return (
       <div
+        ref={collapsedRef}
         {...dragHandleProps}
         style={style}
         className={cn(
@@ -392,7 +425,13 @@ export function FloatingWindow(props: FloatingWindowProps) {
           size='icon-xs'
           aria-label={t('Expand panel')}
           onClick={() =>
-            setState((previous) => ({ ...previous, collapsed: false }))
+            setState((previous) => ({
+              ...previous,
+              collapsed: false,
+              // The pill may sit closer to the edge than the expanded window
+              // may; pull it back inside instead of rendering offscreen.
+              position: clampPosition(previous.position, previous.size.width),
+            }))
           }
         >
           <ChevronsUpDown aria-hidden='true' />
