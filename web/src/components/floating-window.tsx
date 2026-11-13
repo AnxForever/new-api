@@ -231,7 +231,10 @@ export function FloatingWindow(props: FloatingWindowProps) {
     pointerId: number
     offsetX: number
     offsetY: number
+    /** Latest clamped position; committed to state once per frame and on drop. */
+    latest?: FloatingWindowPosition
   } | null>(null)
+  const dragFrame = useRef(0)
   const resizeRef = useRef<{
     pointerId: number
     direction: ResizeDirection
@@ -256,6 +259,9 @@ export function FloatingWindow(props: FloatingWindowProps) {
 
   useEffect(() => {
     if (!props.storageKey) return
+    // A write per pointer sample would block the drag on synchronous storage
+    // IO; the dropped position is persisted when the drag ends.
+    if (dragRef.current) return
     try {
       window.localStorage.setItem(
         storageKeyFor(props.storageKey),
@@ -314,13 +320,20 @@ export function FloatingWindow(props: FloatingWindowProps) {
       offsetX: event.clientX - state.position.x,
       offsetY: event.clientY - state.position.y,
     }
+    // A backdrop blur has to be re-rasterised every frame while the window
+    // moves, which is what makes a blurred panel drag feel heavy. Drop it for
+    // the duration of the drag; the solid background left behind still reads as
+    // the same surface.
+    if (!state.collapsed && windowRef.current) {
+      windowRef.current.style.backdropFilter = 'none'
+    }
     capturePointer(event, true)
   }
 
   const handleDragMove = (event: ReactPointerEvent<HTMLElement>) => {
     const drag = dragRef.current
     if (!drag || drag.pointerId !== event.pointerId) return
-    const next = clampPosition(
+    drag.latest = clampPosition(
       { x: event.clientX - drag.offsetX, y: event.clientY - drag.offsetY },
       effectiveWidth(
         state.collapsed,
@@ -328,13 +341,31 @@ export function FloatingWindow(props: FloatingWindowProps) {
         collapsedRef.current
       )
     )
-    setState((previous) => ({ ...previous, position: next }))
+    // Pointer samples can outrun the frame rate; apply at most one state update
+    // per frame so the drag costs one render per frame instead of one per
+    // sample. The persisted state catches up when the drag ends.
+    if (dragFrame.current) return
+    dragFrame.current = requestAnimationFrame(() => {
+      dragFrame.current = 0
+      const active = dragRef.current
+      if (!active?.latest) return
+      const next = active.latest
+      setState((previous) => ({ ...previous, position: next }))
+    })
   }
 
   const handleDragEnd = (event: ReactPointerEvent<HTMLElement>) => {
-    if (dragRef.current?.pointerId !== event.pointerId) return
+    const drag = dragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
     dragRef.current = null
+    cancelAnimationFrame(dragFrame.current)
+    dragFrame.current = 0
+    if (windowRef.current) windowRef.current.style.backdropFilter = ''
     capturePointer(event, false)
+    if (drag.latest) {
+      const dropped = drag.latest
+      setState((previous) => ({ ...previous, position: dropped }))
+    }
   }
 
   const handleResizeStart = (

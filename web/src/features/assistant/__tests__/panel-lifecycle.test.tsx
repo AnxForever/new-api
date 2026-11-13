@@ -257,7 +257,7 @@ describe('assistant panel lifecycle', () => {
     await renderLauncher({ assistant_enabled: true })
     const launcher = screen.getByRole('button', { name: 'AI Assistant' })
     expect(launcher).toHaveStyle({
-      left: `${window.innerWidth - 48 - 24}px`,
+      transform: `translate3d(${window.innerWidth - 48 - 24}px, ${window.innerHeight - 48 - 24}px, 0)`,
     })
 
     fireEvent.pointerDown(launcher, {
@@ -271,7 +271,7 @@ describe('assistant panel lifecycle', () => {
 
     // The pointer grabbed the icon 4px inside its edge, so the drop point is
     // offset by that much.
-    expect(launcher).toHaveStyle({ left: '408px', top: '296px' })
+    expect(launcher).toHaveStyle({ transform: 'translate3d(408px, 296px, 0)' })
     expect(
       JSON.parse(
         window.localStorage.getItem('floating-window:assistant-launcher') ?? '{}'
@@ -301,7 +301,7 @@ describe('assistant panel lifecycle', () => {
     await renderLauncher({ assistant_enabled: true })
     const launcher = screen.getByRole('button', { name: 'AI Assistant' })
     expect(launcher).toHaveStyle({
-      left: `${window.innerWidth - 48 - 8}px`,
+      transform: `translate3d(${window.innerWidth - 48 - 8}px, ${window.innerHeight - 48 - 8}px, 0)`,
     })
   })
 })

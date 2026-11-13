@@ -46,6 +46,11 @@ const DRAG_THRESHOLD = 4
 
 type LauncherPosition = { x: number; y: number }
 
+/** Positions the button on its own compositor layer instead of reflowing. */
+function translate(position: LauncherPosition) {
+  return `translate3d(${position.x}px, ${position.y}px, 0)`
+}
+
 function clampLauncher(position: LauncherPosition): LauncherPosition {
   const maxX = Math.max(
     LAUNCHER_MARGIN,
@@ -120,7 +125,9 @@ export function AssistantLauncher() {
     offsetX: number
     offsetY: number
     moved: boolean
+    latest: LauncherPosition
   } | null>(null)
+  const frameRef = useRef(0)
   /** Set when a drag ended, so the click that follows does not open the panel. */
   const suppressClickRef = useRef(false)
 
@@ -147,6 +154,9 @@ export function AssistantLauncher() {
     return () => window.removeEventListener('resize', keepInViewport)
   }, [])
 
+  // Cancel a queued frame if the launcher unmounts mid-drag.
+  useEffect(() => () => cancelAnimationFrame(frameRef.current), [])
+
   const handlePointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (event.button !== 0) return
     // A fresh press starts a fresh interaction, so any leftover suppression
@@ -157,6 +167,7 @@ export function AssistantLauncher() {
       offsetX: event.clientX - position.x,
       offsetY: event.clientY - position.y,
       moved: false,
+      latest: position,
     }
     if (typeof event.currentTarget.setPointerCapture === 'function') {
       event.currentTarget.setPointerCapture(event.pointerId)
@@ -171,24 +182,41 @@ export function AssistantLauncher() {
       y: event.clientY - drag.offsetY,
     })
     if (
-      Math.abs(next.x - position.x) > DRAG_THRESHOLD ||
-      Math.abs(next.y - position.y) > DRAG_THRESHOLD
+      !drag.moved &&
+      Math.abs(next.x - position.x) <= DRAG_THRESHOLD &&
+      Math.abs(next.y - position.y) <= DRAG_THRESHOLD
     ) {
-      drag.moved = true
+      return
     }
-    if (drag.moved) setPosition(next)
+    drag.moved = true
+    drag.latest = next
+    // Pointer events can outrun the frame rate; coalesce them so the icon moves
+    // once per frame instead of re-rendering React on every sample.
+    if (frameRef.current) return
+    frameRef.current = requestAnimationFrame(() => {
+      frameRef.current = 0
+      const active = dragRef.current
+      if (!active) return
+      if (launcher.current) {
+        launcher.current.style.transform = translate(active.latest)
+      }
+      setPosition(active.latest)
+    })
   }
 
   const handlePointerEnd = (event: ReactPointerEvent<HTMLButtonElement>) => {
     const drag = dragRef.current
     if (!drag || drag.pointerId !== event.pointerId) return
     dragRef.current = null
+    cancelAnimationFrame(frameRef.current)
+    frameRef.current = 0
     if (typeof event.currentTarget.releasePointerCapture === 'function') {
       event.currentTarget.releasePointerCapture(event.pointerId)
     }
     if (!drag.moved) return
     suppressClickRef.current = true
-    persist(position)
+    setPosition(drag.latest)
+    persist(drag.latest)
   }
 
   if (status?.assistant_enabled !== true) return null
@@ -198,8 +226,11 @@ export function AssistantLauncher() {
       <Button
         ref={launcher}
         size='icon'
-        className='fixed z-40 size-12 cursor-grab touch-none rounded-full shadow-lg active:cursor-grabbing print:hidden'
-        style={{ left: position.x, top: position.y }}
+        // `transition-none` cancels the Button base `transition-all`, which
+        // would otherwise ease every position change and leave the icon
+        // trailing the cursor. `will-change` keeps it on its own layer.
+        className='fixed top-0 left-0 z-40 size-12 cursor-grab touch-none rounded-full shadow-lg transition-none will-change-transform active:cursor-grabbing print:hidden'
+        style={{ transform: translate(position) }}
         aria-label={t('AI Assistant')}
         aria-expanded={open}
         onPointerDown={handlePointerDown}
