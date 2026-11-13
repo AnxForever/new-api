@@ -134,8 +134,8 @@ func TestRecentRequestErrorsExplainsVoiceNotFound(t *testing.T) {
 		t.Fatalf("marshal: %v", err)
 	}
 	text := string(payload)
-	if !strings.Contains(text, "/voice-studio") {
-		t.Fatalf("a voice-not-found log should carry the site action: %s", text)
+	if !strings.Contains(text, "音色工坊") {
+		t.Fatalf("a voice-not-found log should carry the site action in plain words: %s", text)
 	}
 	if !strings.Contains(text, `"hints"`) {
 		t.Fatalf("hints field missing: %s", text)

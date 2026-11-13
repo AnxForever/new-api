@@ -129,10 +129,10 @@ func TestRelayErrorHintsCoverRecurringVoiceFailures(t *testing.T) {
 		content string
 		want    string
 	}{
-		{"status_code=400, The selected voice was not found. 该音色不在本站账号的可用列表里", "/voice-studio"},
-		{"status_code=403, 该音色不可由当前账号使用，请选择自己的音色", "私有克隆"},
+		{"status_code=400, The selected voice was not found. 该音色不在本站账号的可用列表里", "音色工坊"},
+		{"status_code=403, 该音色不可由当前账号使用，请选择自己的音色", "别人克隆"},
 		{"status_code=400, speed must be between 0.5 and 2.0", "0.5 到 2.0"},
-		{"status_code=400, insufficient quota, quota exceeded", "/wallet"},
+		{"status_code=400, insufficient quota, quota exceeded", "钱包"},
 		{"status_code=401, Incorrect API key provided", "API 密钥"},
 		{"status_code=500, upstream error: do request failed", ""},
 	}

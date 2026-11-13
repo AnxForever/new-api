@@ -342,15 +342,15 @@ func relayErrorHints(content string) []string {
 	text := strings.ToLower(content)
 	switch {
 	case strings.Contains(text, "voice was not found"):
-		return []string{"音色 id 不在当前账号的可用列表里：API 客户端用 GET /v1/voices?model=<模型> 取可用 id，网页用户到 /voice-studio 的音色列表重新选一个（自己克隆的要等状态显示完成），不要反复提交同一个 id。日志里会带出被拒绝的那个 id，答复时直接指出它。"}
+		return []string{"音色用不了：请用户打开「音色工坊」页面，在音色下拉列表里重新选一个音色再点生成；刚克隆的音色要等显示「已完成」。接程序的用户可以用自己的密钥访问 GET /v1/voices?model=<模型> 查可用音色。日志里会带出出问题的那个音色编号，直接告诉用户是哪一个，别让他继续用它重试。"}
 	case strings.Contains(text, "该音色不可由当前账号使用"):
-		return []string{"这个音色是别人的私有克隆：只能使用自己的克隆或公开音色。"}
+		return []string{"这个音色是别人克隆的、只给本人用：请改用你自己克隆的音色，或者在「音色工坊」里换一个公开音色。"}
 	case strings.Contains(text, "speed must be between"):
-		return []string{"语速参数 speed 只支持 0.5 到 2.0，超出范围会被上游拒绝。"}
+		return []string{"语速只能填 0.5 到 2.0 之间的数字（1 是正常速度），超出范围会被服务端拒绝。"}
 	case strings.Contains(text, "quota") && strings.Contains(text, "exceed"):
-		return []string{"额度不足：先到 /wallet 充值或换用额度充足的密钥。"}
+		return []string{"额度不够用了：到「钱包」页面充值（顶部菜单 → 钱包），或者换一个还有额度的密钥。"}
 	case strings.Contains(text, "invalid api key"), strings.Contains(text, "invalid token"), strings.Contains(text, "incorrect api key"):
-		return []string{"密钥无效：到「API 密钥」页面复制完整 Key，确认没有被删除或停用。"}
+		return []string{"密钥无效：打开「API 密钥」页面，重新完整复制那个 Key（以 sk- 开头的一长串），确认它没有被删除或停用。"}
 	}
 	return nil
 }
