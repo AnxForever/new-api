@@ -96,7 +96,7 @@
   },
   {
     "id": "qa_thanks",
-    "question": "谢谢",
+    "question": "谢谢你，已经解决了",
     "expect_sources": ["kb_greeting"]
   },
   {

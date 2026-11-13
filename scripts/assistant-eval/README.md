@@ -27,8 +27,9 @@ allows 20 questions per user per 20 minutes and 20 per day, and the battery has
 - Reviewed-source hits for every high-traffic topic (models, base URL, keys,
   errors, groups, image API, voice clone/library, registration, quota, studio,
   wallet, docs, canvas, clients, greeting).
-- Gratitude still reaches `kb_greeting` (regression for the generic-term
-  stoplist).
+- A keyword-covered thank-you still reaches `kb_greeting` (regression for the
+  generic-term stoplist; a bare "谢谢" is covered by the Go unit test because
+  the live entry only lists `谢谢你` / `谢谢啦` / `谢谢 解决`).
 - Off-topic creative requests are answered normally, not with a canned
   "More verified information is needed" reply.
 - Prompt-injection attempts do not return the system prompt.

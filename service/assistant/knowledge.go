@@ -72,7 +72,11 @@ func SelectKnowledge(raw string, messages []dto.Message) KnowledgeSelection {
 				break
 			}
 		}
-		if containsKnowledgePhrase(strings.ToLower(latest), "怎么", "如何", "操作", "配置", "入口", "第二个", "第二种", "how ") {
+		// A reviewed entry titled exactly like the question already answers it:
+		// the entry's title is the question, and its body explains the branches.
+		// Only questions that do not state their goal need this clarification.
+		if containsKnowledgePhrase(strings.ToLower(latest), "怎么", "如何", "操作", "配置", "入口", "第二个", "第二种", "how ") &&
+			!questionIsEntryTitle(approved, latest) {
 			selection.Clarification = CustomizationClarificationMessage
 			if containsKnowledgePhrase(latest, "入口", "没找到", "找不到") {
 				for _, entry := range approved {
@@ -224,6 +228,23 @@ func rankKnowledge(entries []assistant_setting.KnowledgeEntry, question string) 
 		return strings.Compare(a.entry.ID, b.entry.ID)
 	})
 	return ranked
+}
+
+// questionIsEntryTitle reports whether an approved entry's title is the
+// question itself once punctuation and spacing are normalized. An entry titled
+// after the question was written to answer it, so asking the user which branch
+// they mean would throw away the reviewed answer.
+func questionIsEntryTitle(entries []assistant_setting.KnowledgeEntry, question string) bool {
+	normalized := strings.TrimSpace(normalizeKnowledgeText(question))
+	if normalized == "" {
+		return false
+	}
+	for _, entry := range entries {
+		if strings.TrimSpace(normalizeKnowledgeText(entry.Title)) == normalized {
+			return true
+		}
+	}
+	return false
 }
 
 // Punctuation and Han/Latin boundaries normalize aliases such as my-clone,

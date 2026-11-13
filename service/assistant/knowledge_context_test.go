@@ -109,6 +109,29 @@ func TestKnowledgeCustomSupportAndProcedureAreDifferentQuestions(t *testing.T) {
 	}
 }
 
+func TestKnowledgeQuestionThatIsTheEntryTitleIsAnsweredNotClarified(t *testing.T) {
+	entry := assistant_setting.KnowledgeEntry{
+		Title:   "怎么自定义音色？一定要上传自己的录音吗？",
+		Content: "调整已有音色不必克隆；想用自己的声音再到音色工坊克隆自己有权使用的录音。",
+		Kind:    "answer", Keywords: []string{"自定义音色", "自己的声音"},
+		Scope: &assistant_setting.KnowledgeScope{Surfaces: []string{"site", "third_party"}},
+	}
+	raw := reviewedScopedKnowledge(t, entry)
+
+	exact := SelectKnowledge(raw, []dto.Message{{Role: "user", Content: "怎么自定义音色？一定要上传自己的录音吗？"}})
+	require.Len(t, exact.Sources, 1, "an entry titled after the question must answer it")
+	assert.Empty(t, exact.Clarification)
+
+	// A follow-up that does not name the goal still gets the clarification.
+	followup := SelectKnowledge(raw, []dto.Message{
+		{Role: "user", Content: "支持自定义音色吗？"},
+		{Role: "assistant", Content: "支持。"},
+		{Role: "user", Content: "如果支持，具体怎么操作？"},
+	})
+	assert.Empty(t, followup.Sources)
+	assert.Equal(t, CustomizationClarificationMessage, followup.Clarification)
+}
+
 func TestClientConfigurationNeedsEvidenceForSelectedProtocol(t *testing.T) {
 	entry := assistant_setting.KnowledgeEntry{Title: "第三方TTS客户端配置", Content: "本站支持选音色和自己的克隆，但参数随客户端协议不同。", Keywords: []string{"客户端配置"}, Kind: "conditions", Requires: []string{"client_protocol"}, Scope: &assistant_setting.KnowledgeScope{Surfaces: []string{"third_party"}, Tasks: []string{"voice_client"}}}
 	raw := reviewedScopedKnowledge(t, entry)
