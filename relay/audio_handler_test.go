@@ -1,7 +1,6 @@
 package relay
 
 import (
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -62,8 +61,7 @@ func TestResolveOwnVoice(t *testing.T) {
 
 func TestAnnotateVoiceNotFoundNamesTheRejectedId(t *testing.T) {
 	rejected := func(message string) *types.NewAPIError {
-		return types.NewError(errors.New(message), types.ErrorCodeBadResponseStatusCode,
-			types.ErrOptionWithStatusCode(http.StatusBadRequest))
+		return types.WithOpenAIError(types.OpenAIError{Message: message, Type: "upstream_error"}, http.StatusBadRequest)
 	}
 
 	found := rejected("The selected voice was not found. 该音色不在本站账号的可用列表里，请先调用 GET /v1/voices 取一个可用音色 id，不要反复重试同一个 id。")
@@ -74,6 +72,7 @@ func TestAnnotateVoiceNotFoundNamesTheRejectedId(t *testing.T) {
 	assert.Contains(t, text, "/voice-studio")
 	assert.Contains(t, text, "status_code=400")
 	assert.NotContains(t, text, "请先调用 GET /v1/voices 取")
+	assert.Contains(t, found.ToOpenAIError().Message, "voice-not-in-catalog", "the client-visible body must name the id too")
 
 	other := rejected("speed must be between 0.5 and 2.0")
 	annotateVoiceNotFound(other, "any", "eleven-test")

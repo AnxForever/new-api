@@ -87,10 +87,21 @@ func annotateVoiceNotFound(apiErr *types.NewAPIError, voice, modelName string) {
 		voiceId = "（未提供）"
 	}
 	modelName = voiceIdPattern.ReplaceAllString(strings.TrimSpace(modelName), "")
-	apiErr.SetMessage(fmt.Sprintf(
+	message := fmt.Sprintf(
 		"The selected voice was not found. 请求的音色 id「%s」不在本站可用音色列表里：API 客户端可用 GET /v1/voices?model=%s 列出可用 id，网页用户可打开 /voice-studio 重新选择（自己克隆的音色要等状态完成），不要反复重试同一个 id。",
 		voiceId, modelName,
-	))
+	)
+	apiErr.SetMessage(message)
+	// ToOpenAIError returns RelayError verbatim for upstream errors, so the
+	// client-visible body needs the same message, not only the log line.
+	switch relayErr := apiErr.RelayError.(type) {
+	case types.OpenAIError:
+		relayErr.Message = message
+		apiErr.RelayError = relayErr
+	case types.ClaudeError:
+		relayErr.Message = message
+		apiErr.RelayError = relayErr
+	}
 }
 
 func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types.NewAPIError) {
