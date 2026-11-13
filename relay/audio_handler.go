@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -65,6 +66,33 @@ func ensureVoiceUsable(c *gin.Context, voiceId string) *types.NewAPIError {
 	return nil
 }
 
+// voiceIdPattern keeps only the characters a provider voice id can contain, so
+// a rejected arbitrary client string cannot reshape the error text.
+var voiceIdPattern = regexp.MustCompile(`[^A-Za-z0-9_-]`)
+
+// annotateVoiceNotFound names the voice id the adapter rejected. The adapter's
+// own wording says the id is not in the account catalog but not which one; a
+// user with several ids, or a script retrying one, cannot tell what to change
+// without it. The message also points at the two ways to get a usable id.
+func annotateVoiceNotFound(apiErr *types.NewAPIError, voice, modelName string) {
+	if apiErr == nil || !strings.Contains(strings.ToLower(apiErr.Error()), "voice was not found") {
+		return
+	}
+	voiceId, _, _ := strings.Cut(strings.TrimSpace(voice), "~s~")
+	voiceId = voiceIdPattern.ReplaceAllString(voiceId, "")
+	if len([]rune(voiceId)) > 64 {
+		voiceId = string([]rune(voiceId)[:64])
+	}
+	if voiceId == "" {
+		voiceId = "（未提供）"
+	}
+	modelName = voiceIdPattern.ReplaceAllString(strings.TrimSpace(modelName), "")
+	apiErr.SetMessage(fmt.Sprintf(
+		"The selected voice was not found. 请求的音色 id「%s」不在本站可用音色列表里：API 客户端可用 GET /v1/voices?model=%s 列出可用 id，网页用户可打开 /voice-studio 重新选择（自己克隆的音色要等状态完成），不要反复重试同一个 id。",
+		voiceId, modelName,
+	))
+}
+
 func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types.NewAPIError) {
 	info.InitChannelMeta(c)
 
@@ -115,6 +143,7 @@ func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 			newAPIError = service.RelayErrorHandler(c.Request.Context(), httpResp, false)
 			// reset status code 重置状态码
 			service.ResetStatusCode(newAPIError, statusCodeMappingStr)
+			annotateVoiceNotFound(newAPIError, audioReq.Voice, audioReq.Model)
 			return newAPIError
 		}
 	}

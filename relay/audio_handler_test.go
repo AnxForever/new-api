@@ -1,11 +1,13 @@
 package relay
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -56,4 +58,29 @@ func TestResolveOwnVoice(t *testing.T) {
 		require.NotNil(t, apiErr)
 		assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
 	})
+}
+
+func TestAnnotateVoiceNotFoundNamesTheRejectedId(t *testing.T) {
+	rejected := func(message string) *types.NewAPIError {
+		return types.NewError(errors.New(message), types.ErrorCodeBadResponseStatusCode,
+			types.ErrOptionWithStatusCode(http.StatusBadRequest))
+	}
+
+	found := rejected("The selected voice was not found. 该音色不在本站账号的可用列表里，请先调用 GET /v1/voices 取一个可用音色 id，不要反复重试同一个 id。")
+	annotateVoiceNotFound(found, "voice-not-in-catalog", "eleven-test")
+	text := found.ErrorWithStatusCode()
+	assert.Contains(t, text, "voice-not-in-catalog")
+	assert.Contains(t, text, "/v1/voices?model=eleven-test")
+	assert.Contains(t, text, "/voice-studio")
+	assert.Contains(t, text, "status_code=400")
+	assert.NotContains(t, text, "请先调用 GET /v1/voices 取")
+
+	other := rejected("speed must be between 0.5 and 2.0")
+	annotateVoiceNotFound(other, "any", "eleven-test")
+	assert.Equal(t, "status_code=400, speed must be between 0.5 and 2.0", other.ErrorWithStatusCode())
+
+	unsafe := rejected("The selected voice was not found.")
+	annotateVoiceNotFound(unsafe, "bad<script>\n~s~tuning", "eleven-test")
+	assert.NotContains(t, unsafe.Error(), "<script>")
+	assert.Contains(t, unsafe.Error(), "badscript")
 }

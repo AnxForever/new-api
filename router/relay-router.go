@@ -84,6 +84,11 @@ func SetRelayRouter(router *gin.Engine) {
 		// Responses WebSocket route. Channel selection happens after the first
 		// response.create event; each event runs the ordinary request limiter.
 		relayV1Router.GET("/responses", controller.ResponsesWebSocket)
+		// Voice catalog for API-key clients. The speech adapter's "voice was not
+		// found" error tells clients to call GET /v1/voices, so it has to exist
+		// here, not only inside the adapter. Other users' private clones are
+		// filtered out before the list leaves the process.
+		relayV1Router.GET("/voices", controller.GetAPIVoiceCatalog)
 	}
 	relayV1Router.Use(middleware.ModelRequestRateLimit())
 	{

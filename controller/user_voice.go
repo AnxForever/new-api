@@ -284,8 +284,15 @@ func GetUserVoices(c *gin.Context) {
 		catalog.Voices = []voiceCatalogItem{}
 	}
 
-	isAdmin := c.GetInt("role") >= common.RoleAdminUser
-	userId := c.GetInt("id")
+	catalog = filterVisibleVoices(catalog, c.GetInt("id"), c.GetInt("role") >= common.RoleAdminUser)
+
+	common.ApiSuccess(c, catalog)
+}
+
+// filterVisibleVoices drops other users' private clones from an adapter
+// catalog. The adapter reaches one shared upstream account, so every site user
+// would otherwise see every clone's id.
+func filterVisibleVoices(catalog voiceCatalogPayload, userId int, isAdmin bool) voiceCatalogPayload {
 	visible := make([]voiceCatalogItem, 0, len(catalog.Voices))
 	for i := range catalog.Voices {
 		item := catalog.Voices[i]
@@ -313,8 +320,62 @@ func GetUserVoices(c *gin.Context) {
 		visible = append(visible, item)
 	}
 	catalog.Voices = visible
+	return catalog
+}
 
-	common.ApiSuccess(c, catalog)
+// GetAPIVoiceCatalog lists the voices an API-key client may synthesize with.
+// The speech error text tells clients to fetch GET /v1/voices; before this
+// route existed that advice named an endpoint only the adapter served, so a
+// client stuck on a bad voice id had no way to discover a working one.
+func GetAPIVoiceCatalog(c *gin.Context) {
+	modelName := strings.TrimSpace(c.Query("model"))
+	if modelName == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{
+			"message": "请通过 ?model= 指定语音模型，例如 ?model=eleven-v4",
+			"type":    "invalid_request_error",
+		}})
+		return
+	}
+	user, err := model.GetUserCache(c.GetInt("id"))
+	if err != nil || user == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"message": "读取用户分组失败", "type": "api_error"}})
+		return
+	}
+	// resolveVoiceChannel reads the group and role from the session context;
+	// a token-authenticated caller has only the token. An explicit token group
+	// wins, matching channel selection for speech requests.
+	group := user.Group
+	if tokenId := c.GetInt("token_id"); tokenId > 0 {
+		if token, err := model.GetTokenById(tokenId); err == nil && token != nil &&
+			token.UserId == c.GetInt("id") && token.Group != "" && token.Group != "auto" {
+			group = token.Group
+		}
+	}
+	c.Set("group", group)
+	c.Set("role", user.Role)
+	channel, err := resolveVoiceChannel(c, modelName)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": err.Error(), "type": "invalid_request_error"}})
+		return
+	}
+	status, payload, err := voiceAdapterRequest(c.Request.Context(), channel, http.MethodGet, "/v1/voices", nil, "")
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": gin.H{"message": "读取音色列表失败", "type": "api_error"}})
+		return
+	}
+	if status < 200 || status >= 300 {
+		c.JSON(http.StatusBadGateway, gin.H{"error": gin.H{"message": upstreamVoiceMessage(status, payload), "type": "api_error"}})
+		return
+	}
+	var catalog voiceCatalogPayload
+	if err := common.Unmarshal(payload, &catalog); err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": gin.H{"message": "当前语音渠道不支持音色列表", "type": "api_error"}})
+		return
+	}
+	if catalog.Voices == nil {
+		catalog.Voices = []voiceCatalogItem{}
+	}
+	c.JSON(http.StatusOK, filterVisibleVoices(catalog, c.GetInt("id"), user.Role >= common.RoleAdminUser))
 }
 
 func CloneUserVoice(c *gin.Context) {

@@ -55,6 +55,20 @@ curl -X POST "$NEW_API_BASE_URL/v1/audio/speech" \
 
 返回体是音频字节流（MP3），不是 JSON。
 
+### 先查可用音色
+
+不知道 `voice` 填什么、或遇到 `The selected voice was not found` 时，用同一个 API Key 列出
+当前账号可用的音色（只包含公共音色和你自己的克隆，别人的私有克隆不会出现）：
+
+```bash
+curl "$NEW_API_BASE_URL/v1/voices?model=eleven-v4" \
+  -H "Authorization: Bearer $NEW_API_KEY"
+```
+
+返回里每条音色的 `voice_id` 就是可以填进 `voice` 的值；`status` 不是完成状态的自有克隆
+还合成不了。报错信息会直接写出被拒绝的那个 id，方便对照。网页用户不需要这一步，直接在
+「音色工坊」的下拉里选即可。
+
 ## 3. 私有音色的权限
 
 - 私有音色只会出现在创建者（和管理员）的音色列表里。

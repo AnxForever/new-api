@@ -342,7 +342,7 @@ func relayErrorHints(content string) []string {
 	text := strings.ToLower(content)
 	switch {
 	case strings.Contains(text, "voice was not found"):
-		return []string{"音色 id 不在当前账号的可用列表里：到 /voice-studio 的音色列表重新选一个可用音色（自己克隆的要等状态显示完成），不要反复提交同一个 id。"}
+		return []string{"音色 id 不在当前账号的可用列表里：API 客户端用 GET /v1/voices?model=<模型> 取可用 id，网页用户到 /voice-studio 的音色列表重新选一个（自己克隆的要等状态显示完成），不要反复提交同一个 id。日志里会带出被拒绝的那个 id，答复时直接指出它。"}
 	case strings.Contains(text, "该音色不可由当前账号使用"):
 		return []string{"这个音色是别人的私有克隆：只能使用自己的克隆或公开音色。"}
 	case strings.Contains(text, "speed must be between"):
