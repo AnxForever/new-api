@@ -289,32 +289,42 @@ export default function AssistantPanel(props: {
           void submit()
         }}
       >
-        <Textarea
-          ref={inputRef}
-          value={input}
-          onChange={(event) => setInput(event.target.value)}
-          rows={2}
-          maxLength={8000}
-          aria-label={t('Ask the assistant')}
-          placeholder={t('Ask the assistant')}
-          className='max-h-32 min-h-[60px] flex-1 resize-none rounded-xl'
-          onKeyDown={(event) => {
-            if (
-              event.key === 'Enter' &&
-              !event.shiftKey &&
-              !event.nativeEvent.isComposing
-            ) {
-              event.preventDefault()
-              void submit()
-            }
-          }}
-        />
+        {/*
+          Liquid-glass composer: a translucent frosted pill with a bright top
+          edge and a soft specular sweep, so it reads as a sheet of glass
+          rather than a bordered input. Focus warms the rim instead of drawing
+          a hard ring.
+        */}
+        <div
+          className='relative flex-1 overflow-hidden rounded-[20px] bg-gradient-to-br from-white/95 via-sky-50/70 to-white/40 backdrop-blur-xl transition-all duration-300 before:pointer-events-none before:absolute before:inset-0 before:bg-[radial-gradient(120%_80%_at_20%_0%,rgba(255,255,255,0.9),rgba(255,255,255,0)_55%)] focus-within:shadow-[0_0_0_1px_rgba(56,189,248,0.55),inset_0_1px_0_rgba(255,255,255,1),inset_0_-1px_0_rgba(186,230,253,0.7),0_12px_30px_-14px_rgba(14,165,233,0.55)] shadow-[inset_0_1px_0_rgba(255,255,255,1),inset_0_-1px_0_rgba(226,232,240,0.9),0_1px_2px_rgba(15,23,42,0.04),0_10px_26px_-16px_rgba(15,23,42,0.25)] dark:from-white/[0.12] dark:via-sky-400/[0.06] dark:to-white/[0.02] dark:before:bg-[radial-gradient(120%_80%_at_20%_0%,rgba(255,255,255,0.12),rgba(255,255,255,0)_55%)] dark:focus-within:shadow-[0_0_0_1px_rgba(125,211,252,0.5),inset_0_1px_0_rgba(255,255,255,0.18),0_12px_30px_-14px_rgba(14,165,233,0.45)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_1px_2px_rgba(0,0,0,0.3),0_10px_26px_-16px_rgba(0,0,0,0.7)]'
+        >
+          <Textarea
+            ref={inputRef}
+            value={input}
+            onChange={(event) => setInput(event.target.value)}
+            rows={2}
+            maxLength={8000}
+            aria-label={t('Ask the assistant')}
+            placeholder={t('Ask the assistant')}
+            className='relative max-h-32 min-h-[64px] resize-none rounded-[20px] border-0 bg-transparent px-4 py-3 shadow-none focus-visible:border-transparent focus-visible:ring-0 dark:bg-transparent'
+            onKeyDown={(event) => {
+              if (
+                event.key === 'Enter' &&
+                !event.shiftKey &&
+                !event.nativeEvent.isComposing
+              ) {
+                event.preventDefault()
+                void submit()
+              }
+            }}
+          />
+        </div>
         {chat.isStreaming ? (
           <Button
             type='button'
             size='icon'
             variant='outline'
-            className='mb-1 size-9 shrink-0 rounded-full'
+            className='bg-card/60 border-border/50 mb-1.5 size-9 shrink-0 rounded-full shadow-[inset_0_1px_0_rgba(255,255,255,0.6)] backdrop-blur-xl'
             aria-label={t('Stop response')}
             onClick={chat.stop}
           >
@@ -324,7 +334,7 @@ export default function AssistantPanel(props: {
           <Button
             type='submit'
             size='icon'
-            className='mb-1 size-9 shrink-0 rounded-full'
+            className='mb-1.5 size-9 shrink-0 rounded-full border-0 bg-gradient-to-b from-sky-400 to-sky-500 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_6px_16px_-8px_rgba(14,165,233,0.9)] transition-all duration-200 hover:from-sky-400 hover:to-sky-600 hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.55),0_8px_20px_-8px_rgba(14,165,233,1)] disabled:from-slate-300 disabled:to-slate-300 disabled:text-white disabled:shadow-none dark:disabled:from-slate-600 dark:disabled:to-slate-600'
             aria-label={t('Send message')}
             disabled={!input.trim()}
           >
@@ -357,9 +367,9 @@ export default function AssistantPanel(props: {
         showCloseButton={false}
         contentHeight='100%'
         contentClassName='bg-background inset-0 z-[75] h-dvh max-h-dvh max-w-none translate-x-0 translate-y-0 rounded-none pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] sm:max-w-none'
-        headerClassName='border-b pb-3'
+        headerClassName='pb-3'
         bodyClassName='space-y-4'
-        footerClassName='mx-0 mb-0 block rounded-none bg-transparent p-0 pt-3 sm:mx-0 sm:mb-0 sm:block sm:p-0 sm:pt-3'
+        footerClassName='mx-0 mb-0 block rounded-none border-t-0 bg-transparent p-0 pt-3 sm:mx-0 sm:mb-0 sm:block sm:border-t-0 sm:p-0 sm:pt-3'
         footer={footer}
         title={
           <span className='flex items-center justify-between gap-2'>

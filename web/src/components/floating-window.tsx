@@ -461,13 +461,13 @@ export function FloatingWindow(props: FloatingWindowProps) {
         maxHeight: `calc(100vh - ${VIEWPORT_MARGIN * 2}px)`,
       }}
       className={cn(
-        'bg-background border-border z-50 flex flex-col overflow-hidden rounded-xl border shadow-xl',
+        'bg-background/90 supports-[backdrop-filter]:bg-background/80 border-border/70 z-50 flex flex-col overflow-hidden rounded-2xl border shadow-[0_24px_60px_-24px_rgba(15,23,42,0.35),0_2px_8px_-2px_rgba(15,23,42,0.08)] backdrop-blur-2xl dark:shadow-[0_24px_60px_-24px_rgba(0,0,0,0.75)]',
         props.className
       )}
     >
       <header
         {...dragHandleProps}
-        className='border-border/70 flex cursor-move touch-none items-center gap-2 border-b px-4 py-3 select-none'
+        className='flex cursor-move touch-none items-center gap-2 px-4 pt-3 pb-2 select-none'
       >
         <GripHorizontal
           className='text-muted-foreground size-3.5 shrink-0'
@@ -505,14 +505,12 @@ export function FloatingWindow(props: FloatingWindowProps) {
         {props.children}
       </div>
       {props.footer && (
-        <footer className='border-border/70 border-t px-4 py-3'>
-          {props.footer}
-        </footer>
+        <footer className='px-4 pt-2 pb-1'>{props.footer}</footer>
       )}
       <div
         data-slot='floating-window-resize-bar'
         title={t('Drag to resize')}
-        className='border-border/50 bg-muted/20 text-muted-foreground flex h-5 shrink-0 items-center justify-center border-t select-none'
+        className='text-muted-foreground flex h-5 shrink-0 items-center justify-center select-none'
       >
         <GripHorizontal className='size-3.5 opacity-60' aria-hidden='true' />
       </div>
