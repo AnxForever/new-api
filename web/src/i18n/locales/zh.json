@@ -8038,7 +8038,6 @@
     "Request timeout (seconds)": "请求超时（秒）",
     "Save it now. Closing this panel hides the key.": "请立即保存。关闭面板后将隐藏密钥。",
     "Send message": "发送消息",
-    "Set to 0 to stop accepting questions.": "设为 0 时停止接受提问。",
     "Sign in to chat": "登录后提问",
     "Stop response": "停止回答",
     "The action failed. Please try again.": "操作失败，请重试。",
@@ -8049,7 +8048,6 @@
     "This action expired": "操作已过期",
     "This action has been processed": "该操作已处理",
     "This action is no longer available": "该操作已不可用",
-    "Today's remaining questions": "今日剩余提问",
     "Unlimited quota": "无限额度",
     "Use 0 to select a channel automatically.": "设为 0 时自动选择渠道。",
     "Users must confirm each proposed API key before it is created.": "每个 API 密钥都需要用户确认后才能创建。",
@@ -8171,6 +8169,13 @@
     "Which voice do you mean: your own clone, a public clone on this site, an external community voice, or a preset? Visibility and previews do not verify synthesis access.": "你指的是哪类音色：自己克隆的音色、本站公开克隆音色、站外社区音色，还是预设音色？可见或能试听，并不代表拥有合成权限。",
     "I can explain the voice rules, but I cannot verify a specific clone's current completion or synthesis permission. Check its status in Voice Studio or ask support; do not send API keys or recordings.": "我可以解释音色使用规则，但目前无法核验某个克隆音色是否已完成，或是否拥有合成权限。请在音色工坊查看状态，或联系客服；请勿发送 API 密钥或录音。",
     "I do not have verified setup steps for this client protocol on this site. Tell support the client name and selected protocol. Do not copy another protocol's settings or send API keys.": "我目前没有本站针对该客户端协议的已核实配置步骤。请向客服提供客户端名称和所选协议。请勿照搬其他协议的配置，也不要发送 API 密钥。",
-    "On this site, open Voice Studio at /voice-studio. If you mean a third-party client's voice settings, tell me the client name and the page you are on.": "在本站，请打开音色工坊（/voice-studio）。如果你指的是第三方客户端的音色设置，请告诉我客户端名称，以及你当前所在的页面。"
+    "On this site, open Voice Studio at /voice-studio. If you mean a third-party client's voice settings, tell me the client name and the page you are on.": "在本站，请打开音色工坊（/voice-studio）。如果你指的是第三方客户端的音色设置，请告诉我客户端名称，以及你当前所在的页面。",
+    "How do I create an API key?": "怎么创建 API 密钥？",
+    "Why do I keep getting 429?": "为什么一直报 429？",
+    "How long does a top-up take?": "充值一般多久到账？",
+    "How do I use a custom voice?": "自定义音色怎么用？",
+    "Try asking": "试着这样问",
+    "Clear conversation": "清空对话",
+    "Set to 0 for no daily limit.": "设为 0 表示不限制每日次数。"
   }
 }

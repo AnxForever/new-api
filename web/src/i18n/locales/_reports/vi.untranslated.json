@@ -13,7 +13,6 @@
   "Turn text into speech with a preset voice, or clone your own voice from a short recording.": "Turn text into speech with a preset voice, or clone your own voice from a short recording.",
   "Enter the text you want to hear...": "Enter the text you want to hear...",
   "Preview unavailable. Try again or choose another voice.": "Preview unavailable. Try again or choose another voice.",
-  "Preview voices from the ElevenLabs library, then use one in the studio.": "Preview voices from the ElevenLabs library, then use one in the studio.",
   "Replace words just before synthesis, for example GPT → G P T. The editor text is not changed.": "Replace words just before synthesis, for example GPT → G P T. The editor text is not changed.",
   "Text to replace": "Text to replace",
   "These settings are saved with your voice choice and also apply to playground read-aloud.": "These settings are saved with your voice choice and also apply to playground read-aloud.",
@@ -26,6 +25,9 @@
   "Most expressive; use audio tags instead of style or speed.": "Most expressive; use audio tags instead of style or speed.",
   "Cheaper v4 tier; audio tags, no style or speed.": "Cheaper v4 tier; audio tags, no style or speed.",
   "Conversational delivery with audio tags.": "Conversational delivery with audio tags.",
+  "A private voice only appears in your own list and cannot be used by others.": "A private voice only appears in your own list and cannot be used by others.",
+  "Public clones are shared with every user of this site; private clones are only visible to you. Both are billed like preset voices.": "Public clones are shared with every user of this site; private clones are only visible to you. Both are billed like preset voices.",
+  "Could not copy the voice ID": "Could not copy the voice ID",
   "Saved clips stay here across devices. Share one with a link.": "Saved clips stay here across devices. Share one with a link.",
   "No saved clips yet. Generate speech to start your history.": "No saved clips yet. Generate speech to start your history.",
   "The audio is removed from your history. Shared links stop working.": "The audio is removed from your history. Shared links stop working.",
@@ -42,5 +44,6 @@
   "Failed to load business data": "Failed to load business data",
   "Revenue and consumption trend": "Revenue and consumption trend",
   "Daily top-up revenue and the value of consumed quota. Revenue only counts successful top-ups.": "Daily top-up revenue and the value of consumed quota. Revenue only counts successful top-ups.",
-  "Among users registered in this period, how many paid or called a model.": "Among users registered in this period, how many paid or called a model."
+  "Among users registered in this period, how many paid or called a model.": "Among users registered in this period, how many paid or called a model.",
+  "① Pick a voice · ② Type your text · ③ Click Generate speech. Then download the MP3 or share a link.": "① Pick a voice · ② Type your text · ③ Click Generate speech. Then download the MP3 or share a link."
 }

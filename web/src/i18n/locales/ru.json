@@ -8038,7 +8038,6 @@
     "Request timeout (seconds)": "Время ожидания запроса (секунды)",
     "Save it now. Closing this panel hides the key.": "Сохраните ключ сейчас. После закрытия панели он будет скрыт.",
     "Send message": "Отправить сообщение",
-    "Set to 0 to stop accepting questions.": "Установите 0, чтобы прекратить приём вопросов.",
     "Sign in to chat": "Войдите, чтобы задать вопрос",
     "Stop response": "Остановить ответ",
     "The action failed. Please try again.": "Операция не выполнена. Повторите попытку.",
@@ -8049,7 +8048,6 @@
     "This action expired": "Срок действия операции истёк",
     "This action has been processed": "Эта операция уже обработана",
     "This action is no longer available": "Эта операция больше недоступна",
-    "Today's remaining questions": "Осталось вопросов на сегодня",
     "Unlimited quota": "Неограниченная квота",
     "Use 0 to select a channel automatically.": "Укажите 0 для автоматического выбора канала.",
     "Users must confirm each proposed API key before it is created.": "Каждый предложенный API-ключ создаётся только после подтверждения пользователя.",
@@ -8171,6 +8169,13 @@
     "Which voice do you mean: your own clone, a public clone on this site, an external community voice, or a preset? Visibility and previews do not verify synthesis access.": "О каком голосе идёт речь: вашем клоне, публичном клоне на этом сайте, голосе внешнего сообщества или предустановленном голосе? Отображение и предпрослушивание не подтверждают доступ к синтезу.",
     "I can explain the voice rules, but I cannot verify a specific clone's current completion or synthesis permission. Check its status in Voice Studio or ask support; do not send API keys or recordings.": "Я могу объяснить правила использования голосов, но не могу проверить, завершено ли сейчас создание конкретного клона и есть ли разрешение на синтез. Проверьте его статус в Voice Studio или обратитесь в поддержку; не отправляйте API-ключи или аудиозаписи.",
     "I do not have verified setup steps for this client protocol on this site. Tell support the client name and selected protocol. Do not copy another protocol's settings or send API keys.": "У меня нет проверенных инструкций по настройке этого протокола клиента на этом сайте. Сообщите поддержке название клиента и выбранный протокол. Не копируйте настройки другого протокола и не отправляйте API-ключи.",
-    "On this site, open Voice Studio at /voice-studio. If you mean a third-party client's voice settings, tell me the client name and the page you are on.": "На этом сайте откройте Voice Studio по адресу /voice-studio. Если вы имеете в виду голосовые настройки стороннего клиента, сообщите название клиента и страницу, на которой вы находитесь."
+    "On this site, open Voice Studio at /voice-studio. If you mean a third-party client's voice settings, tell me the client name and the page you are on.": "На этом сайте откройте Voice Studio по адресу /voice-studio. Если вы имеете в виду голосовые настройки стороннего клиента, сообщите название клиента и страницу, на которой вы находитесь.",
+    "How do I create an API key?": "Как создать API-ключ?",
+    "Why do I keep getting 429?": "Почему постоянно возникает ошибка 429?",
+    "How long does a top-up take?": "Сколько времени занимает пополнение?",
+    "How do I use a custom voice?": "Как использовать свой голос?",
+    "Try asking": "Примеры вопросов",
+    "Clear conversation": "Очистить разговор",
+    "Set to 0 for no daily limit.": "Установите 0, чтобы снять ограничение на день."
   }
 }

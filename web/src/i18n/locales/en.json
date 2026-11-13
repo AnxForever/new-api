@@ -8038,7 +8038,6 @@
     "Request timeout (seconds)": "Request timeout (seconds)",
     "Save it now. Closing this panel hides the key.": "Save it now. Closing this panel hides the key.",
     "Send message": "Send message",
-    "Set to 0 to stop accepting questions.": "Set to 0 to stop accepting questions.",
     "Sign in to chat": "Sign in to chat",
     "Stop response": "Stop response",
     "The action failed. Please try again.": "The action failed. Please try again.",
@@ -8049,7 +8048,6 @@
     "This action expired": "This action expired",
     "This action has been processed": "This action has been processed",
     "This action is no longer available": "This action is no longer available",
-    "Today's remaining questions": "Today's remaining questions",
     "Unlimited quota": "Unlimited quota",
     "Use 0 to select a channel automatically.": "Use 0 to select a channel automatically.",
     "Users must confirm each proposed API key before it is created.": "Users must confirm each proposed API key before it is created.",
@@ -8171,6 +8169,13 @@
     "Which voice do you mean: your own clone, a public clone on this site, an external community voice, or a preset? Visibility and previews do not verify synthesis access.": "Which voice do you mean: your own clone, a public clone on this site, an external community voice, or a preset? Visibility and previews do not verify synthesis access.",
     "I can explain the voice rules, but I cannot verify a specific clone's current completion or synthesis permission. Check its status in Voice Studio or ask support; do not send API keys or recordings.": "I can explain the voice rules, but I cannot verify a specific clone's current completion or synthesis permission. Check its status in Voice Studio or ask support; do not send API keys or recordings.",
     "I do not have verified setup steps for this client protocol on this site. Tell support the client name and selected protocol. Do not copy another protocol's settings or send API keys.": "I do not have verified setup steps for this client protocol on this site. Tell support the client name and selected protocol. Do not copy another protocol's settings or send API keys.",
-    "On this site, open Voice Studio at /voice-studio. If you mean a third-party client's voice settings, tell me the client name and the page you are on.": "On this site, open Voice Studio at /voice-studio. If you mean a third-party client's voice settings, tell me the client name and the page you are on."
+    "On this site, open Voice Studio at /voice-studio. If you mean a third-party client's voice settings, tell me the client name and the page you are on.": "On this site, open Voice Studio at /voice-studio. If you mean a third-party client's voice settings, tell me the client name and the page you are on.",
+    "How do I create an API key?": "How do I create an API key?",
+    "Why do I keep getting 429?": "Why do I keep getting 429?",
+    "How long does a top-up take?": "How long does a top-up take?",
+    "How do I use a custom voice?": "How do I use a custom voice?",
+    "Try asking": "Try asking",
+    "Clear conversation": "Clear conversation",
+    "Set to 0 for no daily limit.": "Set to 0 for no daily limit."
   }
 }

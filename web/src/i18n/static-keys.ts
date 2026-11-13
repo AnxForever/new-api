@@ -1014,4 +1014,9 @@ export const STATIC_I18N_KEYS = [
   'Channel priorities changed. Refresh and try again.',
   'Invalid channel priority move',
   'Channel priority is outside the sortable range',
+  // Starter questions in the assistant panel are translated from constants.
+  'How do I create an API key?',
+  'Why do I keep getting 429?',
+  'How long does a top-up take?',
+  'How do I use a custom voice?',
 ] as const

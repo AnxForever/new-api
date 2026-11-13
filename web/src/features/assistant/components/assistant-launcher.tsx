@@ -69,11 +69,6 @@ export function AssistantLauncher() {
             key={`${userId ?? 'guest'}:${sessionId ?? ''}`}
             onClose={close}
             writeEnabled={status.assistant_write_enabled === true}
-            dailyLimit={
-              typeof status.assistant_daily_limit === 'number'
-                ? status.assistant_daily_limit
-                : undefined
-            }
           />
         </Suspense>
       )}

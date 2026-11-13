@@ -53,12 +53,14 @@ var (
 	globalInflight   int64
 )
 
-// AcquireDaily consumes one message from the user's natural-day budget.
+// AcquireDaily consumes one message from the user's natural-day budget. A
+// non-positive limit means the site does not cap questions, so no counter is
+// created and the turn is always allowed.
 func AcquireDaily(ctx context.Context, userID, limit int) (DailyUsage, error) {
 	now := time.Now()
 	resetAt := nextLocalMidnight(now)
 	if limit <= 0 {
-		return DailyUsage{Allowed: false, Limit: limit, ResetAt: resetAt}, nil
+		return DailyUsage{Allowed: true, Limit: 0, ResetAt: resetAt}, nil
 	}
 	day := now.Format("2006-01-02")
 	key := fmt.Sprintf("assistant:user:%d:%s", userID, day)
@@ -94,8 +96,13 @@ func AcquireDaily(ctx context.Context, userID, limit int) (DailyUsage, error) {
 func PeekDaily(ctx context.Context, userID, limit int) DailyUsage {
 	now := time.Now()
 	resetAt := nextLocalMidnight(now)
-	if userID <= 0 || limit <= 0 {
+	if userID <= 0 {
 		return DailyUsage{Allowed: false, Limit: limit, ResetAt: resetAt}
+	}
+	if limit <= 0 {
+		// Unlimited: there is no counter to peek at, and the caller must not
+		// render a quota.
+		return DailyUsage{Allowed: true, Limit: 0, ResetAt: resetAt}
 	}
 	day := now.Format("2006-01-02")
 	used := 0
@@ -120,7 +127,9 @@ func PeekDaily(ctx context.Context, userID, limit int) DailyUsage {
 // ReleaseDaily returns one message to the budget when the request failed before
 // the user received any model output.
 func ReleaseDaily(ctx context.Context, userID int, usage DailyUsage) {
-	if !usage.Allowed {
+	// An unlimited turn never reserved a counter, so there is nothing to give
+	// back.
+	if !usage.Allowed || usage.key == "" {
 		return
 	}
 	if common.RedisEnabled && common.RDB != nil {

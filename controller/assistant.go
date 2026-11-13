@@ -28,7 +28,7 @@ const assistantMaxBodyBytes = 256 * 1024
 // AssistantChat streams one assistant turn.
 func AssistantChat(c *gin.Context) {
 	cfg := assistant_setting.GetSetting().Normalized()
-	if !cfg.Enabled || cfg.DailyLimit <= 0 {
+	if !cfg.Enabled {
 		assistantJSONError(c, http.StatusForbidden, assistant.CodeDisabled, "AI Assistant is disabled")
 		return
 	}
@@ -134,11 +134,7 @@ func AssistantChat(c *gin.Context) {
 		}
 		return err
 	}
-	if err := emit(assistant.Event{Type: assistant.EventMeta, Data: map[string]any{
-		"remaining": usage.Limit - usage.Used,
-		"limit":     usage.Limit,
-		"reset_at":  usage.ResetAt.Unix(),
-	}}); err != nil {
+	if err := emit(assistant.Event{Type: assistant.EventMeta, Data: assistantQuotaFrame(usage)}); err != nil {
 		return
 	}
 
@@ -191,6 +187,21 @@ func AssistantChat(c *gin.Context) {
 		}})
 	}
 	recordAssistantTurn(userID, assistantTurnID(c), lastUserQuestion(request.Messages), trace, started, "error")
+}
+
+// assistantQuotaFrame renders the quota event. Limit 0 means the site does not
+// cap daily questions; the browser hides the counter for that value instead of
+// showing an empty "—/0".
+func assistantQuotaFrame(usage assistant.DailyUsage) map[string]any {
+	remaining := 0
+	if usage.Limit > 0 && usage.Limit > usage.Used {
+		remaining = usage.Limit - usage.Used
+	}
+	return map[string]any{
+		"remaining": remaining,
+		"limit":     usage.Limit,
+		"reset_at":  usage.ResetAt.Unix(),
+	}
 }
 
 // assistantHeartbeat writes an SSE comment at half the configured idle

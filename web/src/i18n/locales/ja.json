@@ -8038,7 +8038,6 @@
     "Request timeout (seconds)": "リクエストのタイムアウト（秒）",
     "Save it now. Closing this panel hides the key.": "今すぐ保存してください。パネルを閉じるとキーは非表示になります。",
     "Send message": "メッセージを送信",
-    "Set to 0 to stop accepting questions.": "0 にすると質問の受付を停止します。",
     "Sign in to chat": "ログインして質問",
     "Stop response": "回答を停止",
     "The action failed. Please try again.": "操作に失敗しました。もう一度お試しください。",
@@ -8049,7 +8048,6 @@
     "This action expired": "この操作の有効期限が切れました",
     "This action has been processed": "この操作は処理済みです",
     "This action is no longer available": "この操作は利用できなくなりました",
-    "Today's remaining questions": "本日の残り質問数",
     "Unlimited quota": "利用上限なし",
     "Use 0 to select a channel automatically.": "0 にするとチャネルを自動選択します。",
     "Users must confirm each proposed API key before it is created.": "提案された API キーは、ユーザーが確認してから作成されます。",
@@ -8171,6 +8169,13 @@
     "Which voice do you mean: your own clone, a public clone on this site, an external community voice, or a preset? Visibility and previews do not verify synthesis access.": "どの音声を指していますか？自分のクローン、このサイトの公開クローン、外部コミュニティの音声、プリセットのどれですか？表示や試聴だけでは音声合成の利用権限は確認できません。",
     "I can explain the voice rules, but I cannot verify a specific clone's current completion or synthesis permission. Check its status in Voice Studio or ask support; do not send API keys or recordings.": "音声の利用ルールは説明できますが、特定のクローン音声の作成が完了しているか、音声合成の利用権限があるかは現時点では確認できません。Voice Studio で状態を確認するか、サポートにお問い合わせください。API キーや録音は送信しないでください。",
     "I do not have verified setup steps for this client protocol on this site. Tell support the client name and selected protocol. Do not copy another protocol's settings or send API keys.": "このサイトでの該当クライアントプロトコルの設定手順は、まだ確認できていません。クライアント名と選択したプロトコルをサポートに伝えてください。他のプロトコルの設定を流用したり、API キーを送信したりしないでください。",
-    "On this site, open Voice Studio at /voice-studio. If you mean a third-party client's voice settings, tell me the client name and the page you are on.": "このサイトでは /voice-studio の Voice Studio を開いてください。サードパーティー製クライアントの音声設定のことなら、クライアント名と現在のページを教えてください。"
+    "On this site, open Voice Studio at /voice-studio. If you mean a third-party client's voice settings, tell me the client name and the page you are on.": "このサイトでは /voice-studio の Voice Studio を開いてください。サードパーティー製クライアントの音声設定のことなら、クライアント名と現在のページを教えてください。",
+    "How do I create an API key?": "APIキーはどうやって作成しますか？",
+    "Why do I keep getting 429?": "429エラーが続くのはなぜですか？",
+    "How long does a top-up take?": "チャージはどのくらいで反映されますか？",
+    "How do I use a custom voice?": "カスタム音声はどう使いますか？",
+    "Try asking": "質問例",
+    "Clear conversation": "会話をクリア",
+    "Set to 0 for no daily limit.": "0 にすると1日の回数制限なしになります。"
   }
 }

@@ -219,7 +219,7 @@ export function AssistantSettingsSection(props: AssistantSettingsSectionProps) {
           label: t('Daily questions per user'),
           min: 0,
           max: 1000,
-          description: t('Set to 0 to stop accepting questions.'),
+          description: t('Set to 0 for no daily limit.'),
         },
         {
           name: 'max_tool_rounds',

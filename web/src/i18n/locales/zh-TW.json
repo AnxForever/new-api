@@ -8038,7 +8038,6 @@
     "Request timeout (seconds)": "請求逾時（秒）",
     "Save it now. Closing this panel hides the key.": "請立即儲存。關閉面板後將隱藏金鑰。",
     "Send message": "傳送訊息",
-    "Set to 0 to stop accepting questions.": "設為 0 時停止接受提問。",
     "Sign in to chat": "登入後提問",
     "Stop response": "停止回覆",
     "The action failed. Please try again.": "操作失敗，請重試。",
@@ -8049,7 +8048,6 @@
     "This action expired": "操作已過期",
     "This action has been processed": "此操作已處理",
     "This action is no longer available": "此操作已無法使用",
-    "Today's remaining questions": "今日剩餘提問次數",
     "Unlimited quota": "無限額度",
     "Use 0 to select a channel automatically.": "設為 0 時自動選擇渠道。",
     "Users must confirm each proposed API key before it is created.": "每個 API 金鑰都需要使用者確認後才能建立。",
@@ -8171,6 +8169,13 @@
     "Which voice do you mean: your own clone, a public clone on this site, an external community voice, or a preset? Visibility and previews do not verify synthesis access.": "你指的是哪類音色：自己複製的音色、本站公開複製音色、站外社群音色，還是預設音色？可見或能試聽，並不代表擁有合成權限。",
     "I can explain the voice rules, but I cannot verify a specific clone's current completion or synthesis permission. Check its status in Voice Studio or ask support; do not send API keys or recordings.": "我可以解釋音色使用規則，但目前無法核實某個複製音色是否已完成，或是否具有合成權限。請在 Voice Studio 查看狀態，或聯絡客服；請勿傳送 API 金鑰或錄音。",
     "I do not have verified setup steps for this client protocol on this site. Tell support the client name and selected protocol. Do not copy another protocol's settings or send API keys.": "目前沒有本站針對此用戶端協定的已核實設定步驟。請向客服提供用戶端名稱與所選協定。請勿照搬其他協定的設定，也不要傳送 API 金鑰。",
-    "On this site, open Voice Studio at /voice-studio. If you mean a third-party client's voice settings, tell me the client name and the page you are on.": "在本站，請開啟 Voice Studio（/voice-studio）。如果你指的是第三方用戶端的音色設定，請告訴我用戶端名稱，以及你目前所在的頁面。"
+    "On this site, open Voice Studio at /voice-studio. If you mean a third-party client's voice settings, tell me the client name and the page you are on.": "在本站，請開啟 Voice Studio（/voice-studio）。如果你指的是第三方用戶端的音色設定，請告訴我用戶端名稱，以及你目前所在的頁面。",
+    "How do I create an API key?": "怎麼建立 API 金鑰？",
+    "Why do I keep getting 429?": "為什麼一直出現 429？",
+    "How long does a top-up take?": "儲值通常多久到帳？",
+    "How do I use a custom voice?": "自訂音色怎麼用？",
+    "Try asking": "試著這樣問",
+    "Clear conversation": "清除對話",
+    "Set to 0 for no daily limit.": "設為 0 表示不限制每日次數。"
   }
 }

@@ -79,3 +79,32 @@ func TestPeekDailyDoesNotConsumeBudget(t *testing.T) {
 	assert.Equal(t, 1, after.Limit-after.Used)
 	assert.Equal(t, after.ResetAt.Unix(), usage.ResetAt.Unix())
 }
+
+// The site ships without a daily cap: limit 0 must allow every turn, create no
+// counter, and leave ReleaseDaily with nothing to refund.
+func TestAcquireDailyWithoutLimitNeverBlocks(t *testing.T) {
+	previousRedis := common.RedisEnabled
+	common.RedisEnabled = false
+	t.Cleanup(func() { common.RedisEnabled = previousRedis })
+
+	userID := 900004
+	for i := 0; i < 5; i++ {
+		usage, err := AcquireDaily(context.Background(), userID, 0)
+		require.NoError(t, err)
+		assert.True(t, usage.Allowed, "unlimited turn %d must be allowed", i+1)
+		assert.Equal(t, 0, usage.Limit)
+		assert.Empty(t, usage.key, "no counter is created without a limit")
+		ReleaseDaily(context.Background(), userID, usage)
+	}
+
+	peek := PeekDaily(context.Background(), userID, 0)
+	assert.True(t, peek.Allowed)
+	assert.Equal(t, 0, peek.Limit)
+	assert.Equal(t, 0, peek.Used)
+
+	// A later explicit limit starts counting from zero.
+	limited, err := AcquireDaily(context.Background(), userID, 1)
+	require.NoError(t, err)
+	require.True(t, limited.Allowed)
+	assert.Equal(t, 1, limited.Used)
+}

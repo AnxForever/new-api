@@ -23,6 +23,7 @@ import {
   KeyRound,
   LockKeyhole,
   MessageCircle,
+  RotateCcw,
   Square,
   X,
 } from 'lucide-react'
@@ -38,8 +39,6 @@ import { FloatingWindow } from '@/components/floating-window'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { useIsMobile } from '@/hooks/use-mobile'
-import { toIntlLocale } from '@/i18n/languages'
-import { formatNumber } from '@/lib/format'
 import { statusQueryOptions } from '@/lib/status-query'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -48,6 +47,14 @@ import type { AssistantFeedbackVerdict, ChatItem } from '../types'
 import { AssistantConfirmationCard } from './assistant-confirmation-card'
 import { AssistantFeedback } from './assistant-feedback'
 import { AssistantSources } from './assistant-sources'
+
+/** Starter questions; asking one fills the composer so it can be edited. */
+const ASSISTANT_SUGGESTIONS = [
+  'How do I create an API key?',
+  'Why do I keep getting 429?',
+  'How long does a top-up take?',
+  'How do I use a custom voice?',
+]
 
 function turnIdOf(itemId: string): string {
   return itemId.endsWith(':assistant')
@@ -152,10 +159,9 @@ function AssistantChatItem(props: {
 export default function AssistantPanel(props: {
   onClose: () => void
   writeEnabled: boolean
-  dailyLimit?: number
 }) {
   const onClose = props.onClose
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const user = useAuthStore((state) => state.auth.user)
   const mobile = useIsMobile()
   const chat = useAssistantChat()
@@ -164,7 +170,6 @@ export default function AssistantPanel(props: {
   const [input, setInput] = useState('')
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
-  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
 
   useEffect(() => {
     const onEscape = (event: KeyboardEvent) => {
@@ -188,6 +193,13 @@ export default function AssistantPanel(props: {
     if (!(await chat.sendMessage(draft))) {
       setInput((current) => current || draft)
     }
+  }
+
+  // Starter questions only fill the composer: the user can adjust the wording
+  // before anything is sent.
+  const askSuggestion = (question: string) => {
+    setInput(t(question))
+    inputRef.current?.focus()
   }
 
   let content: ReactNode
@@ -219,12 +231,31 @@ export default function AssistantPanel(props: {
     content = (
       <div className='space-y-4'>
         {chat.items.length === 0 && (
-          <EmptyState
-            icon={MessageCircle}
-            title={t('How can I help?')}
-            description={t('Ask about pricing, API keys, or errors')}
-            className='min-h-[180px]'
-          />
+          <div className='space-y-4'>
+            <EmptyState
+              icon={MessageCircle}
+              title={t('How can I help?')}
+              description={t('Ask about pricing, API keys, or errors')}
+              className='min-h-[150px]'
+            />
+            <div className='space-y-2'>
+              <p className='text-muted-foreground text-center text-xs'>
+                {t('Try asking')}
+              </p>
+              <div className='flex flex-wrap justify-center gap-2'>
+                {ASSISTANT_SUGGESTIONS.map((question) => (
+                  <button
+                    key={question}
+                    type='button'
+                    onClick={() => askSuggestion(question)}
+                    className='border-border bg-card text-foreground hover:bg-accent hover:text-accent-foreground rounded-full border px-3 py-1.5 text-left text-xs transition-colors'
+                  >
+                    {t(question)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
         )}
         {chat.items.map((item) => {
           const turnId = turnIdOf(item.id)
@@ -253,21 +284,6 @@ export default function AssistantPanel(props: {
 
   const footer = user && (
     <div className='space-y-2'>
-      <div className='text-muted-foreground flex items-center justify-between gap-2 text-xs'>
-        <span>
-          {t("Today's remaining questions")}:{' '}
-          {chat.quota ? formatNumber(chat.quota.remaining, locale) : '—'}
-          {props.dailyLimit !== undefined &&
-            ` / ${formatNumber(chat.quota?.limit ?? props.dailyLimit, locale)}`}
-        </span>
-        <Link
-          to='/keys'
-          className='hover:text-foreground underline underline-offset-2'
-          onClick={props.onClose}
-        >
-          {t('API keys')}
-        </Link>
-      </div>
       <form
         className='flex items-end gap-2'
         onSubmit={(event) => {
@@ -283,7 +299,7 @@ export default function AssistantPanel(props: {
           maxLength={8000}
           aria-label={t('Ask the assistant')}
           placeholder={t('Ask the assistant')}
-          className='max-h-32 min-h-16 flex-1 resize-none'
+          className='max-h-32 min-h-[60px] flex-1 resize-none rounded-xl'
           onKeyDown={(event) => {
             if (
               event.key === 'Enter' &&
@@ -300,6 +316,7 @@ export default function AssistantPanel(props: {
             type='button'
             size='icon'
             variant='outline'
+            className='mb-1 size-9 shrink-0 rounded-full'
             aria-label={t('Stop response')}
             onClick={chat.stop}
           >
@@ -309,6 +326,7 @@ export default function AssistantPanel(props: {
           <Button
             type='submit'
             size='icon'
+            className='mb-1 size-9 shrink-0 rounded-full'
             aria-label={t('Send message')}
             disabled={!input.trim()}
           >
@@ -316,9 +334,18 @@ export default function AssistantPanel(props: {
           </Button>
         )}
       </form>
-      <p className='text-muted-foreground text-[11px]'>
-        {t('Do not share API keys or passwords in chat.')}
-      </p>
+      <div className='text-muted-foreground flex items-center justify-between gap-3 text-[11px]'>
+        <p className='min-w-0'>
+          {t('Do not share API keys or passwords in chat.')}
+        </p>
+        <Link
+          to='/keys'
+          className='hover:text-foreground shrink-0 underline underline-offset-2'
+          onClick={props.onClose}
+        >
+          {t('API keys')}
+        </Link>
+      </div>
     </div>
   )
 
@@ -339,14 +366,26 @@ export default function AssistantPanel(props: {
         title={
           <span className='flex items-center justify-between gap-2'>
             <span>{t('AI Assistant')}</span>
-            <Button
-              variant='ghost'
-              size='icon'
-              aria-label={t('Close panel')}
-              onClick={props.onClose}
-            >
-              <X aria-hidden='true' />
-            </Button>
+            <span className='flex items-center gap-1'>
+              {chat.items.length > 0 && (
+                <Button
+                  variant='ghost'
+                  size='icon'
+                  aria-label={t('Clear conversation')}
+                  onClick={chat.clear}
+                >
+                  <RotateCcw aria-hidden='true' />
+                </Button>
+              )}
+              <Button
+                variant='ghost'
+                size='icon'
+                aria-label={t('Close panel')}
+                onClick={props.onClose}
+              >
+                <X aria-hidden='true' />
+              </Button>
+            </span>
           </span>
         }
       >
@@ -358,6 +397,26 @@ export default function AssistantPanel(props: {
   return createPortal(
     <FloatingWindow
       title={t('AI Assistant')}
+      badge={
+        <span className='flex items-center gap-1.5 text-[11px] font-normal text-emerald-600 dark:text-emerald-400'>
+          <span className='size-1.5 rounded-full bg-current' aria-hidden='true' />
+          {t('Online')}
+        </span>
+      }
+      headerActions={
+        chat.items.length > 0 ? (
+          <Button
+            type='button'
+            variant='ghost'
+            size='icon-xs'
+            aria-label={t('Clear conversation')}
+            title={t('Clear conversation')}
+            onClick={chat.clear}
+          >
+            <RotateCcw aria-hidden='true' />
+          </Button>
+        ) : undefined
+      }
       defaultWidth={380}
       defaultHeight={560}
       minWidth={320}

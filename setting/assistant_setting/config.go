@@ -20,6 +20,9 @@ type AssistantSetting struct {
 	// channel automatically with the regular group/model routing rules.
 	ChannelID int `json:"channel_id"`
 
+	// DailyLimit is a per-user, per-day question cap. 0 means no cap: the site
+	// asks for an unlimited number of questions, and only the concurrency,
+	// length and timeout bounds below constrain cost.
 	DailyLimit         int `json:"daily_limit"`
 	MaxToolRounds      int `json:"max_tool_rounds"`
 	MaxHistoryMessages int `json:"max_history_messages"`
@@ -59,7 +62,7 @@ var assistantSetting = AssistantSetting{
 	Model:                    "glm-4.5-flash",
 	Group:                    "default",
 	ChannelID:                0,
-	DailyLimit:               20,
+	DailyLimit:               0,
 	MaxToolRounds:            3,
 	MaxHistoryMessages:       12,
 	MaxInputChars:            2000,

@@ -8038,7 +8038,6 @@
     "Request timeout (seconds)": "Thời gian chờ yêu cầu (giây)",
     "Save it now. Closing this panel hides the key.": "Hãy lưu ngay. Đóng bảng này sẽ ẩn khóa.",
     "Send message": "Gửi tin nhắn",
-    "Set to 0 to stop accepting questions.": "Đặt bằng 0 để ngừng nhận câu hỏi.",
     "Sign in to chat": "Đăng nhập để trò chuyện",
     "Stop response": "Dừng trả lời",
     "The action failed. Please try again.": "Thao tác thất bại. Vui lòng thử lại.",
@@ -8049,7 +8048,6 @@
     "This action expired": "Thao tác này đã hết hạn",
     "This action has been processed": "Thao tác này đã được xử lý",
     "This action is no longer available": "Thao tác này không còn khả dụng",
-    "Today's remaining questions": "Số câu hỏi còn lại hôm nay",
     "Unlimited quota": "Hạn mức không giới hạn",
     "Use 0 to select a channel automatically.": "Đặt bằng 0 để tự động chọn kênh.",
     "Users must confirm each proposed API key before it is created.": "Người dùng phải xác nhận từng khóa API được đề xuất trước khi tạo.",
@@ -8171,6 +8169,13 @@
     "Which voice do you mean: your own clone, a public clone on this site, an external community voice, or a preset? Visibility and previews do not verify synthesis access.": "Bạn đang nói đến loại giọng nào: giọng tự nhân bản, giọng nhân bản công khai trên website này, giọng từ cộng đồng bên ngoài hay giọng cài sẵn? Hiển thị và nghe thử không xác nhận quyền tổng hợp giọng nói.",
     "I can explain the voice rules, but I cannot verify a specific clone's current completion or synthesis permission. Check its status in Voice Studio or ask support; do not send API keys or recordings.": "Tôi có thể giải thích quy tắc sử dụng giọng nói, nhưng không thể xác minh một giọng nhân bản cụ thể hiện đã hoàn tất hay có quyền tổng hợp hay chưa. Hãy kiểm tra trạng thái trong Voice Studio hoặc hỏi bộ phận hỗ trợ; đừng gửi khóa API hoặc bản ghi âm.",
     "I do not have verified setup steps for this client protocol on this site. Tell support the client name and selected protocol. Do not copy another protocol's settings or send API keys.": "Tôi chưa có các bước thiết lập đã được xác minh cho giao thức của ứng dụng khách này trên website này. Hãy cho bộ phận hỗ trợ biết tên ứng dụng khách và giao thức đã chọn. Không sao chép cài đặt của giao thức khác hoặc gửi khóa API.",
-    "On this site, open Voice Studio at /voice-studio. If you mean a third-party client's voice settings, tell me the client name and the page you are on.": "Trên website này, hãy mở Voice Studio tại /voice-studio. Nếu bạn đang nói đến cài đặt giọng nói của ứng dụng khách bên thứ ba, hãy cho biết tên ứng dụng khách và trang bạn đang mở."
+    "On this site, open Voice Studio at /voice-studio. If you mean a third-party client's voice settings, tell me the client name and the page you are on.": "Trên website này, hãy mở Voice Studio tại /voice-studio. Nếu bạn đang nói đến cài đặt giọng nói của ứng dụng khách bên thứ ba, hãy cho biết tên ứng dụng khách và trang bạn đang mở.",
+    "How do I create an API key?": "Làm thế nào để tạo API key?",
+    "Why do I keep getting 429?": "Vì sao tôi liên tục gặp lỗi 429?",
+    "How long does a top-up take?": "Nạp tiền mất bao lâu?",
+    "How do I use a custom voice?": "Dùng giọng nói tùy chỉnh thế nào?",
+    "Try asking": "Câu hỏi gợi ý",
+    "Clear conversation": "Xóa cuộc trò chuyện",
+    "Set to 0 for no daily limit.": "Đặt bằng 0 để không giới hạn số câu mỗi ngày."
   }
 }

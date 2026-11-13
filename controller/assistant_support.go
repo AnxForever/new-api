@@ -53,11 +53,7 @@ func serveAssistantSupportCooldown(c *gin.Context, userID int, cfg assistant_set
 	c.Writer.WriteHeader(http.StatusOK)
 	c.Writer.Flush()
 
-	if err := writeAssistantEvent(c, assistant.EventMeta, map[string]any{
-		"remaining": snapshot.Limit - snapshot.Used,
-		"limit":     snapshot.Limit,
-		"reset_at":  snapshot.ResetAt.Unix(),
-	}); err != nil {
+	if err := writeAssistantEvent(c, assistant.EventMeta, assistantQuotaFrame(snapshot)); err != nil {
 		return
 	}
 	delta := map[string]any{"message_key": assistantSupportCooldownMessage}

@@ -42,3 +42,12 @@ func TestNormalizedFallsBackToTheDefaultPrompt(t *testing.T) {
 		t.Fatal("empty SystemPrompt must normalize to DefaultSystemPrompt")
 	}
 }
+
+// The site does not cap questions per user, so an unset daily limit must mean
+// "unlimited" rather than "disabled".
+func TestDefaultDailyLimitIsUnlimited(t *testing.T) {
+	setting := AssistantSetting{}.Normalized()
+	if setting.DailyLimit != 0 {
+		t.Fatalf("default DailyLimit = %d, want 0 (unlimited)", setting.DailyLimit)
+	}
+}

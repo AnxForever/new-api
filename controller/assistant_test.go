@@ -485,6 +485,33 @@ func TestAssistantChatRecordsTurnTelemetry(t *testing.T) {
 	assert.NotEmpty(t, turn.TurnId)
 }
 
+// The live site runs without a per-user daily cap. Limit 0 must mean
+// unlimited, not disabled, and the meta event must tell the browser to hide
+// the counter.
+func TestAssistantChatWithoutDailyLimitServesUnlimitedTurns(t *testing.T) {
+	db, user := setupAssistantTest(t)
+	service.InitHttpClient()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"assistant-reply","choices":[{"index":0,"message":{"role":"assistant","content":"safe answer"},"finish_reason":"stop"}]}`)
+	}))
+	defer upstream.Close()
+	base := upstream.URL
+	channel := &model.Channel{Type: constant.ChannelTypeOpenAI, Name: "unlimited-test", Key: "provider-test-key", Status: common.ChannelStatusEnabled, BaseURL: &base}
+	require.NoError(t, db.Create(channel).Error)
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		"assistant_setting.channel_id":  fmt.Sprint(channel.Id),
+		"assistant_setting.daily_limit": "0",
+	}))
+
+	for turn := 0; turn < 2; turn++ {
+		response := assistantRequest(AssistantChat, user.Id, "", `{"messages":[{"role":"user","content":"hello"}]}`)
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		assert.Contains(t, response.Body.String(), `"limit":0`)
+		assert.Contains(t, response.Body.String(), "event: done")
+	}
+}
+
 func TestAssistantChatRejectsExplicitlyOverpricedModel(t *testing.T) {
 	_, user := setupAssistantTest(t)
 	saved := ratio_setting.ModelRatio2JSONString()

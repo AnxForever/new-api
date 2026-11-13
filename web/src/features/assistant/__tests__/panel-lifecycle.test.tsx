@@ -142,6 +142,26 @@ describe('assistant panel lifecycle', () => {
     expect(openXHR).not.toHaveBeenCalled()
   })
 
+  it('offers starter questions that fill the composer without showing a daily quota', async () => {
+    useAuthStore.getState().auth.setUser({ id: 1, username: 'alice', role: 1 })
+    await renderLauncher({ assistant_enabled: true, assistant_daily_limit: 0 })
+    await userEvent.click(screen.getByRole('button', { name: 'AI Assistant' }))
+
+    const composer = await screen.findByRole('textbox', {
+      name: 'Ask the assistant',
+    })
+    expect(
+      screen.queryByText("Today's remaining questions")
+    ).not.toBeInTheDocument()
+
+    const starter = await screen.findByRole('button', {
+      name: 'Why do I keep getting 429?',
+    })
+    await userEvent.click(starter)
+    expect(composer).toHaveValue('Why do I keep getting 429?')
+    await waitFor(() => expect(composer).toHaveFocus())
+  })
+
   it('focuses the signed-in composer and returns focus to the entry when Escape closes the panel', async () => {
     useAuthStore.getState().auth.setUser({ id: 1, username: 'alice', role: 1 })
     const user = userEvent.setup()

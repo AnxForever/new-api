@@ -64,6 +64,8 @@ type FloatingWindowProps = {
   storageKey?: string
   /** A new request expands the window without resetting its position or size. */
   expandRequest?: number
+  /** Extra controls rendered in the header, before collapse and close. */
+  headerActions?: ReactNode
   className?: string
 }
 
@@ -437,6 +439,7 @@ export function FloatingWindow(props: FloatingWindowProps) {
         </h3>
         {props.badge}
         <div className='ml-auto flex items-center gap-1'>
+          {props.headerActions}
           <Button
             type='button'
             variant='ghost'
@@ -467,8 +470,12 @@ export function FloatingWindow(props: FloatingWindowProps) {
           {props.footer}
         </footer>
       )}
-      <div className='border-border/50 bg-muted/30 text-muted-foreground flex h-8 shrink-0 items-center justify-end border-t pr-9 pl-4 text-xs select-none'>
-        {t('Drag to resize')}
+      <div
+        data-slot='floating-window-resize-bar'
+        title={t('Drag to resize')}
+        className='border-border/50 bg-muted/20 text-muted-foreground flex h-5 shrink-0 items-center justify-center border-t select-none'
+      >
+        <GripHorizontal className='size-3.5 opacity-60' aria-hidden='true' />
       </div>
       {RESIZE_DIRECTIONS.map((direction) => (
         <div

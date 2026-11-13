@@ -8038,7 +8038,6 @@
     "Request timeout (seconds)": "Délai d’expiration de la requête (secondes)",
     "Save it now. Closing this panel hides the key.": "Enregistrez-la maintenant. Fermer ce panneau masque la clé.",
     "Send message": "Envoyer le message",
-    "Set to 0 to stop accepting questions.": "Définissez 0 pour ne plus accepter de questions.",
     "Sign in to chat": "Connectez-vous pour discuter",
     "Stop response": "Arrêter la réponse",
     "The action failed. Please try again.": "L’opération a échoué. Réessayez.",
@@ -8049,7 +8048,6 @@
     "This action expired": "Cette opération a expiré",
     "This action has been processed": "Cette opération a déjà été traitée",
     "This action is no longer available": "Cette opération n’est plus disponible",
-    "Today's remaining questions": "Questions restantes aujourd’hui",
     "Unlimited quota": "Quota illimité",
     "Use 0 to select a channel automatically.": "Utilisez 0 pour choisir automatiquement un canal.",
     "Users must confirm each proposed API key before it is created.": "L’utilisateur doit confirmer chaque clé API proposée avant sa création.",
@@ -8171,6 +8169,13 @@
     "Which voice do you mean: your own clone, a public clone on this site, an external community voice, or a preset? Visibility and previews do not verify synthesis access.": "De quelle voix parlez-vous : votre propre clone, un clone public sur ce site, une voix d’une communauté externe ou une voix prédéfinie ? La visibilité et les aperçus ne confirment pas les droits de synthèse.",
     "I can explain the voice rules, but I cannot verify a specific clone's current completion or synthesis permission. Check its status in Voice Studio or ask support; do not send API keys or recordings.": "Je peux expliquer les règles d’utilisation des voix, mais je ne peux pas vérifier si un clone précis est actuellement terminé ni s’il est autorisé pour la synthèse. Consultez son état dans Voice Studio ou contactez l’assistance ; n’envoyez ni clés API ni enregistrements audio.",
     "I do not have verified setup steps for this client protocol on this site. Tell support the client name and selected protocol. Do not copy another protocol's settings or send API keys.": "Je ne dispose pas d’étapes de configuration vérifiées pour ce protocole client sur ce site. Indiquez au support le nom du client et le protocole choisi. Ne copiez pas les paramètres d’un autre protocole et n’envoyez pas de clés API.",
-    "On this site, open Voice Studio at /voice-studio. If you mean a third-party client's voice settings, tell me the client name and the page you are on.": "Sur ce site, ouvrez Voice Studio à l’adresse /voice-studio. Si vous parlez des paramètres vocaux d’un client tiers, indiquez son nom et la page sur laquelle vous vous trouvez."
+    "On this site, open Voice Studio at /voice-studio. If you mean a third-party client's voice settings, tell me the client name and the page you are on.": "Sur ce site, ouvrez Voice Studio à l’adresse /voice-studio. Si vous parlez des paramètres vocaux d’un client tiers, indiquez son nom et la page sur laquelle vous vous trouvez.",
+    "How do I create an API key?": "Comment créer une clé API ?",
+    "Why do I keep getting 429?": "Pourquoi j’obtiens toujours une erreur 429 ?",
+    "How long does a top-up take?": "Combien de temps prend une recharge ?",
+    "How do I use a custom voice?": "Comment utiliser une voix personnalisée ?",
+    "Try asking": "Exemples de questions",
+    "Clear conversation": "Effacer la conversation",
+    "Set to 0 for no daily limit.": "Définissez 0 pour ne pas limiter le nombre quotidien."
   }
 }
