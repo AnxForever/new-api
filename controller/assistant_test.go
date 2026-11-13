@@ -472,7 +472,7 @@ func TestAssistantChatRecordsTurnTelemetry(t *testing.T) {
 	require.NoError(t, db.Create(channel).Error)
 	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{"assistant_setting.channel_id": fmt.Sprint(channel.Id)}))
 
-	response := assistantRequest(AssistantChat, user.Id, "", `{"messages":[{"role":"user","content":"我的手机号是13812345678，怎么查余额"}]}`)
+	response := assistantRequest(AssistantChat, user.Id, "", `{"conversation_id":"conv-telemetry","turn_id":"turn-telemetry","messages":[{"role":"user","content":"我的手机号是13812345678，怎么查余额"}]}`)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	require.Contains(t, response.Body.String(), "event: done")
 
@@ -480,9 +480,62 @@ func TestAssistantChatRecordsTurnTelemetry(t *testing.T) {
 	require.NoError(t, db.Where("user_id = ?", user.Id).Take(&turn).Error)
 	assert.Equal(t, "stop", turn.FinishReason)
 	assert.Equal(t, "[]", turn.Sources)
-	assert.NotContains(t, turn.Question, "13812345678", "telemetry stores the sanitized question only")
+	assert.Equal(t, "safe answer", turn.Answer)
+	assert.Equal(t, "conv-telemetry", turn.ConversationId)
+	assert.Equal(t, "turn-telemetry", turn.TurnId)
+	assert.NotContains(t, turn.Question, "13812345678", "the transcript stores the sanitized question only")
 	assert.GreaterOrEqual(t, turn.LatencyMs, 0)
+}
+
+// Old clients do not send transcript ids. The server id then groups the turn
+// as its own conversation instead of failing the request.
+func TestAssistantChatFallsBackToServerTranscriptIDs(t *testing.T) {
+	db, user := setupAssistantTest(t)
+	service.InitHttpClient()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"assistant-reply","choices":[{"index":0,"message":{"role":"assistant","content":"legacy answer"},"finish_reason":"stop"}]}`)
+	}))
+	defer upstream.Close()
+	base := upstream.URL
+	channel := &model.Channel{Type: constant.ChannelTypeOpenAI, Name: "legacy-client-test", Key: "provider-test-key", Status: common.ChannelStatusEnabled, BaseURL: &base}
+	require.NoError(t, db.Create(channel).Error)
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{"assistant_setting.channel_id": fmt.Sprint(channel.Id)}))
+
+	response := assistantRequest(AssistantChat, user.Id, "", `{"messages":[{"role":"user","content":"你好"}]}`)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+
+	var turn model.AssistantTurn
+	require.NoError(t, db.Where("user_id = ?", user.Id).Take(&turn).Error)
 	assert.NotEmpty(t, turn.TurnId)
+	assert.Equal(t, turn.TurnId, turn.ConversationId)
+	assert.Equal(t, "legacy answer", turn.Answer)
+}
+
+func TestAssistantChatRejectsMalformedTranscriptIDs(t *testing.T) {
+	db, user := setupAssistantTest(t)
+	for _, body := range []string{
+		`{"turn_id":"../escape","messages":[{"role":"user","content":"hello"}]}`,
+		`{"conversation_id":"想法","messages":[{"role":"user","content":"hello"}]}`,
+		fmt.Sprintf(`{"turn_id":%q,"messages":[{"role":"user","content":"hello"}]}`, strings.Repeat("a", 65)),
+	} {
+		response := assistantRequest(AssistantChat, user.Id, "", body)
+		assert.Equal(t, http.StatusBadRequest, response.Code, body)
+	}
+	var count int64
+	require.NoError(t, db.Model(&model.AssistantTurn{}).Where("user_id = ?", user.Id).Count(&count).Error)
+	assert.Zero(t, count, "a rejected request must not write a transcript row")
+}
+
+func TestRecordAssistantTurnSanitizesAndCapsAnswer(t *testing.T) {
+	db, user := setupAssistantTest(t)
+	answer := "sk-abcdefghijklmnopqrstuvwxyz012345 " + strings.Repeat("答", assistant.MaxTranscriptAnswerRunes+50)
+	recordAssistantTurn(user.Id, "conv-cap", "turn-cap", "question", assistant.SanitizeSupportText(answer, assistant.MaxTranscriptAnswerRunes), nil, time.Now(), "stop")
+
+	var turn model.AssistantTurn
+	require.NoError(t, db.Where("turn_id = ?", "turn-cap").Take(&turn).Error)
+	assert.NotContains(t, turn.Answer, "sk-abcdefghijklmnopqrstuvwxyz012345")
+	assert.LessOrEqual(t, len([]rune(turn.Answer)), assistant.MaxTranscriptAnswerRunes)
 }
 
 // The live site runs without a per-user daily cap. Limit 0 must mean

@@ -1019,4 +1019,11 @@ export const STATIC_I18N_KEYS = [
   'Why do I keep getting 429?',
   'How long does a top-up take?',
   'How do I use a custom voice?',
+  // Assistant transcript finish reasons are mapped from raw values at runtime.
+  'Completed',
+  'Failed',
+  'Human handoff',
+  'Confirmation',
+  'Tool limit',
+  'Unknown',
 ] as const

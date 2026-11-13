@@ -342,6 +342,7 @@ func SetApiRouter(router *gin.Engine) {
 			assistantSupportRoute.GET("/tickets", controller.ListAssistantSupportTickets)
 			assistantSupportRoute.POST("/tickets/:id/resolve", controller.ResolveAssistantSupportTicket)
 			assistantSupportRoute.GET("/tickets/:id/attachments/:index", controller.GetAssistantSupportAttachment)
+			assistantSupportRoute.GET("/transcripts", controller.ListAssistantTranscripts)
 		}
 
 		tokenRoute := apiRouter.Group("/token")

@@ -56,6 +56,9 @@ export function useAssistantChat() {
   const itemsRef = useRef<ChatItem[]>([])
   const requestRef = useRef<ActiveRequest | null>(null)
   const generationRef = useRef(0)
+  // Groups every turn of one panel session for the operator's nightly review.
+  // A new conversation starts when the user clears the chat or switches account.
+  const conversationIdRef = useRef(crypto.randomUUID())
 
   const updateItems = useCallback(
     (update: (previous: ChatItem[]) => ChatItem[]) => {
@@ -91,6 +94,7 @@ export function useAssistantChat() {
 
   const clear = useCallback(() => {
     stop()
+    conversationIdRef.current = crypto.randomUUID()
     updateItems(() => [])
     setQuota(null)
   }, [stop, updateItems])
@@ -203,7 +207,11 @@ export function useAssistantChat() {
           withCredentials: true,
           method: 'POST',
           headers: { ...headers, 'Content-Type': 'application/json' },
-          payload: JSON.stringify({ messages: selectHistory(conversation) }),
+          payload: JSON.stringify({
+            messages: selectHistory(conversation),
+            conversation_id: conversationIdRef.current,
+            turn_id: turnId,
+          }),
         })
         request.source = source
 

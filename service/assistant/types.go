@@ -46,6 +46,11 @@ type ChatMessage struct {
 
 type ChatRequest struct {
 	Messages []ChatMessage `json:"messages"`
+	// ConversationId groups turns for the operator's nightly review. TurnId is
+	// the browser-side id that also keys assistant_feedback, so a transcript
+	// row and the user's rating can be joined.
+	ConversationId string `json:"conversation_id"`
+	TurnId         string `json:"turn_id"`
 }
 
 // ModelDelta is streamed upstream output for one chunk.

@@ -8179,6 +8179,26 @@
     "How do I use a custom voice?": "How do I use a custom voice?",
     "Try asking": "Try asking",
     "Clear conversation": "Clear conversation",
-    "Set to 0 for no daily limit.": "Set to 0 for no daily limit."
+    "Set to 0 for no daily limit.": "Set to 0 for no daily limit.",
+    "Tickets": "Tickets",
+    "Conversation records": "Conversation records",
+    "Conversation record": "Conversation record",
+    "Conversation ID": "Conversation ID",
+    "Turn ID": "Turn ID",
+    "Finish reason": "Finish reason",
+    "Verdict": "Verdict",
+    "Unsolved": "Unsolved",
+    "Unrated": "Unrated",
+    "Human handoff": "Human handoff",
+    "Confirmation": "Confirmation",
+    "Tool limit": "Tool limit",
+    "All verdicts": "All verdicts",
+    "All reasons": "All reasons",
+    "No conversation records found.": "No conversation records found.",
+    "Failed to load conversation records": "Failed to load conversation records",
+    "Search question or answer": "Search question or answer",
+    "Filtered to one conversation": "Filtered to one conversation",
+    "Clear conversation filter": "Clear conversation filter",
+    "View this conversation": "View this conversation"
   }
 }

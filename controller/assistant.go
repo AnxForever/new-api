@@ -63,13 +63,27 @@ func AssistantChat(c *gin.Context) {
 		assistantJSONError(c, http.StatusBadRequest, assistant.CodeInvalidRequest, "Messages must be nonempty and end with a user question")
 		return
 	}
+	// Resolve the transcript ids once: assistantTurnID() mints a fresh value when
+	// no request id is present, and both paths below must record the same ids.
+	serverID := assistantTurnID(c)
+	turnID, ok := assistantClientID(request.TurnId, serverID)
+	if !ok {
+		assistantJSONError(c, http.StatusBadRequest, assistant.CodeInvalidRequest, "Invalid turn id")
+		return
+	}
+	conversationID, ok := assistantClientID(request.ConversationId, serverID)
+	if !ok {
+		assistantJSONError(c, http.StatusBadRequest, assistant.CodeInvalidRequest, "Invalid conversation id")
+		return
+	}
 
 	// After a human handoff the assistant answers with a fixed message and does
 	// not call the model, so it must not spend the daily budget either. This
 	// branch runs before AcquireDaily and returns without touching usage.
 	if cfg.SupportEnabled {
 		if remaining, active := assistant.SupportCooldownRemaining(c.Request.Context(), userID); active {
-			recordAssistantTurn(userID, assistantTurnID(c), lastUserQuestion(request.Messages), nil, time.Now(), "support_cooldown")
+			recordAssistantTurn(userID, conversationID, turnID, lastUserQuestion(request.Messages),
+				assistantSupportCooldownMessage, nil, time.Now(), "support_cooldown")
 			serveAssistantSupportCooldown(c, userID, cfg, remaining)
 			return
 		}
@@ -125,9 +139,29 @@ func AssistantChat(c *gin.Context) {
 			assistant.ReleaseDaily(context.Background(), userID, usage)
 		}
 	}()
+	// The transcript keeps the answer the assistant produced, including the
+	// fixed clarification and fallback lines. Accumulate before writing: a
+	// client disconnect makes writeAssistantEvent fail, but the reply was still
+	// generated and the operator should be able to review it.
+	var answer strings.Builder
+	answerRunes := 0
+	appendAnswer := func(text string) {
+		if text == "" || answerRunes >= assistant.MaxTranscriptAnswerRunes {
+			return
+		}
+		runes := []rune(text)
+		if remaining := assistant.MaxTranscriptAnswerRunes - answerRunes; len(runes) > remaining {
+			runes = runes[:remaining]
+		}
+		answer.WriteString(string(runes))
+		answerRunes += len(runes)
+	}
 	emit := func(event assistant.Event) error {
 		writeMu.Lock()
 		defer writeMu.Unlock()
+		if event.Type == assistant.EventDelta {
+			appendAnswer(assistantDeltaText(event.Data))
+		}
 		err := writeAssistantEvent(c, event.Type, event.Data)
 		if err == nil && (event.Type == assistant.EventDelta || event.Type == assistant.EventConfirmation) {
 			emitted = true
@@ -186,7 +220,8 @@ func AssistantChat(c *gin.Context) {
 			"code": code, "message": message, "message_key": message,
 		}})
 	}
-	recordAssistantTurn(userID, assistantTurnID(c), lastUserQuestion(request.Messages), trace, started, "error")
+	recordAssistantTurn(userID, conversationID, turnID, lastUserQuestion(request.Messages),
+		assistant.SanitizeSupportText(answer.String(), assistant.MaxTranscriptAnswerRunes), trace, started, "error")
 }
 
 // assistantQuotaFrame renders the quota event. Limit 0 means the site does not
@@ -243,19 +278,50 @@ func assistantTurnID(c *gin.Context) string {
 	return common.NewRequestId()
 }
 
-func lastUserQuestion(messages []assistant.ChatMessage) string {
-	for i := len(messages) - 1; i >= 0; i-- {
-		if messages[i].Role == "user" {
-			return assistant.SanitizeSupportText(messages[i].Content, 500)
+// assistantClientID validates a browser-supplied conversation or turn id.
+// An absent value falls back to the server id; a malformed value is rejected so
+// it can never reach the varchar(64) columns or break grouping.
+func assistantClientID(value, fallback string) (string, bool) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		if len(fallback) > assistant.MaxPublicIDRunes {
+			return fallback[:assistant.MaxPublicIDRunes], true
+		}
+		return fallback, true
+	}
+	if !assistant.ValidPublicID(value) {
+		return "", false
+	}
+	return value, true
+}
+
+// assistantDeltaText extracts the user-visible text from a delta. Text deltas
+// use map[string]string; the handoff card uses map[string]any without "text".
+func assistantDeltaText(data any) string {
+	switch value := data.(type) {
+	case map[string]string:
+		return value["text"]
+	case map[string]any:
+		if text, ok := value["text"].(string); ok {
+			return text
 		}
 	}
 	return ""
 }
 
-// recordAssistantTurn writes the per-turn telemetry row. Telemetry must never
-// fail or delay the answer, so errors are only reported server-side and no
-// message content is logged.
-func recordAssistantTurn(userID int, turnID, question string, trace *assistant.TurnTrace, started time.Time, fallbackReason string) {
+func lastUserQuestion(messages []assistant.ChatMessage) string {
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Role == "user" {
+			return assistant.SanitizeSupportText(messages[i].Content, assistant.MaxTicketQuestionRunes)
+		}
+	}
+	return ""
+}
+
+// recordAssistantTurn writes the per-turn transcript row. Review data must
+// never fail or delay the answer, so errors are only reported server-side and
+// no message content is logged.
+func recordAssistantTurn(userID int, conversationID, turnID, question, answer string, trace *assistant.TurnTrace, started time.Time, fallbackReason string) {
 	reason := fallbackReason
 	sources, tools := []byte("[]"), []byte("[]")
 	if trace != nil {
@@ -274,14 +340,16 @@ func recordAssistantTurn(userID int, turnID, question string, trace *assistant.T
 		}
 	}
 	turn := &model.AssistantTurn{
-		UserId:       userID,
-		TurnId:       turnID,
-		Question:     question,
-		Sources:      string(sources),
-		Tools:        string(tools),
-		FinishReason: reason,
-		LatencyMs:    int(time.Since(started).Milliseconds()),
-		CreatedAt:    time.Now().Unix(),
+		UserId:         userID,
+		TurnId:         turnID,
+		ConversationId: conversationID,
+		Question:       question,
+		Answer:         answer,
+		Sources:        string(sources),
+		Tools:          string(tools),
+		FinishReason:   reason,
+		LatencyMs:      int(time.Since(started).Milliseconds()),
+		CreatedAt:      time.Now().Unix(),
 	}
 	if err := model.RecordAssistantTurn(turn); err != nil {
 		common.SysError("failed to record assistant turn")

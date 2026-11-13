@@ -95,3 +95,59 @@ export function parseTicketAttachments(raw: string): string[] {
     return []
   }
 }
+
+export type TranscriptVerdict = '' | 'solved' | 'unsolved' | 'none'
+
+/**
+ * One stored assistant turn. `sources` and `tools` are JSON string arrays, not
+ * the `{id,title}` objects used by support tickets.
+ */
+export type AssistantTranscript = {
+  id: number
+  user_id: number
+  username: string
+  turn_id: string
+  conversation_id: string
+  question: string
+  answer: string
+  sources: string
+  tools: string
+  finish_reason: string
+  latency_ms: number
+  created_at: number
+  feedback_verdict: '' | 'solved' | 'unsolved'
+}
+
+export type AssistantTranscriptPage = {
+  items: AssistantTranscript[]
+  total: number
+  page: number
+  page_size: number
+}
+
+export type AssistantTranscriptListResponse = {
+  success: boolean
+  message?: string
+  data?: Partial<AssistantTranscriptPage>
+}
+
+export type AssistantTranscriptFilters = {
+  keyword?: string
+  userId?: number
+  conversationId?: string
+  finishReason?: string
+  verdict?: TranscriptVerdict
+  startTimestamp?: number
+  endTimestamp?: number
+}
+
+export function parseStringList(raw: string): string[] {
+  if (!raw || !raw.trim().startsWith('[')) return []
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter((item): item is string => typeof item === 'string')
+  } catch {
+    return []
+  }
+}

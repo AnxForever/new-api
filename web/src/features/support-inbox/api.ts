@@ -20,6 +20,9 @@ import { api } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
 import type {
+  AssistantTranscriptFilters,
+  AssistantTranscriptListResponse,
+  AssistantTranscriptPage,
   KnowledgeDraft,
   SupportTicket,
   SupportTicketListResponse,
@@ -104,5 +107,55 @@ export function buildKnowledgeDraft(
     source_url: '',
     revision: 1,
     keywords: [],
+  }
+}
+
+export type ListAssistantTranscriptsParams = {
+  page?: number
+  pageSize?: number
+  filters?: AssistantTranscriptFilters
+}
+
+/**
+ * Admin-only conversation records. Keys are sent as Unix seconds, matching the
+ * usage-log and audit-log filters.
+ */
+export async function listAssistantTranscripts(
+  params: ListAssistantTranscriptsParams = {}
+): Promise<AssistantTranscriptPage> {
+  const page = params.page ?? 1
+  const pageSize = params.pageSize ?? DEFAULT_PAGE_SIZE
+  const filters = params.filters ?? {}
+  const res = await api.get('/api/assistant/support/transcripts', {
+    params: {
+      p: page,
+      page_size: pageSize,
+      ...(filters.userId ? { user_id: filters.userId } : {}),
+      ...(filters.conversationId
+        ? { conversation_id: filters.conversationId }
+        : {}),
+      ...(filters.finishReason
+        ? { finish_reason: filters.finishReason }
+        : {}),
+      ...(filters.verdict ? { verdict: filters.verdict } : {}),
+      ...(filters.keyword ? { keyword: filters.keyword } : {}),
+      ...(filters.startTimestamp
+        ? { start_timestamp: filters.startTimestamp }
+        : {}),
+      ...(filters.endTimestamp
+        ? { end_timestamp: filters.endTimestamp }
+        : {}),
+    },
+  })
+  const body = requireServerSuccess(
+    res.data
+  ) as AssistantTranscriptListResponse
+  const data = body.data ?? {}
+  return {
+    items: Array.isArray(data.items) ? data.items : [],
+    total: typeof data.total === 'number' ? data.total : 0,
+    page: typeof data.page === 'number' ? data.page : page,
+    page_size:
+      typeof data.page_size === 'number' ? data.page_size : pageSize,
   }
 }

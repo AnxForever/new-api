@@ -260,4 +260,80 @@ func TestAssistantChatCooldownDoesNotConsumeQuota(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, usage.Allowed)
 	assert.Equal(t, 1, usage.Used, "the cooldown reply must not spend the daily budget")
+
+	var turn model.AssistantTurn
+	require.NoError(t, model.DB.Where("user_id = ?", user.Id).Take(&turn).Error)
+	assert.Equal(t, "support_cooldown", turn.FinishReason)
+	assert.Equal(t, assistantSupportCooldownMessage, turn.Answer)
+	assert.Equal(t, "any update?", turn.Question)
+	assert.Equal(t, turn.TurnId, turn.ConversationId)
+}
+
+type transcriptPageResponse struct {
+	Success bool `json:"success"`
+	Data    struct {
+		Page     int                      `json:"page"`
+		PageSize int                      `json:"page_size"`
+		Total    int                      `json:"total"`
+		Items    []model.AssistantTurnRow `json:"items"`
+	} `json:"data"`
+}
+
+func listTranscriptPage(t *testing.T, userID int, query string) transcriptPageResponse {
+	t.Helper()
+	c, recorder := supportJSONContext(http.MethodGet, "/api/assistant/support/transcripts?"+query, "", userID)
+	ListAssistantTranscripts(c)
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	var body transcriptPageResponse
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &body))
+	require.True(t, body.Success)
+	return body
+}
+
+func TestListAssistantTranscriptsFilters(t *testing.T) {
+	user, _ := setupAssistantSupportTest(t)
+	now := time.Now().Unix()
+	turns := []model.AssistantTurn{
+		{UserId: user.Id, TurnId: "turn-a", ConversationId: "conv-a", Question: "How do I create a key?", Answer: "Open the Keys page.", Sources: "[]", Tools: "[]", FinishReason: "stop", CreatedAt: now - 300},
+		{UserId: user.Id, TurnId: "turn-b", ConversationId: "conv-a", Question: "Do 100 requests cost balance?", Answer: "Your balance is 10.", Sources: "[]", Tools: "[]", FinishReason: "stop", CreatedAt: now - 200},
+		{UserId: user.Id, TurnId: "turn-c", ConversationId: "conv-b", Question: "Request failed with 100% errors", Answer: "Try again later.", Sources: "[]", Tools: "[]", FinishReason: "error", CreatedAt: now - 100},
+	}
+	require.NoError(t, model.DB.Create(&turns).Error)
+	require.NoError(t, model.DB.Create(&model.AssistantFeedback{
+		Id: uuid.NewString(), UserId: user.Id, TurnId: "turn-a", Verdict: model.AssistantFeedbackVerdictSolved,
+		Question: "How do I create a key?", Answer: "Open the Keys page.", CreatedAt: now, UpdatedAt: now,
+	}).Error)
+
+	page := listTranscriptPage(t, user.Id, "verdict=solved")
+	require.Equal(t, 1, page.Data.Total)
+	require.Len(t, page.Data.Items, 1)
+	assert.Equal(t, "turn-a", page.Data.Items[0].TurnId)
+	assert.Equal(t, model.AssistantFeedbackVerdictSolved, page.Data.Items[0].FeedbackVerdict)
+	assert.Equal(t, user.Username, page.Data.Items[0].Username)
+
+	page = listTranscriptPage(t, user.Id, "conversation_id=conv-a")
+	assert.Equal(t, 2, page.Data.Total)
+	require.Len(t, page.Data.Items, 2)
+	assert.Equal(t, "turn-b", page.Data.Items[0].TurnId, "newest turn first")
+	assert.Equal(t, "turn-a", page.Data.Items[1].TurnId)
+
+	assert.Equal(t, 1, listTranscriptPage(t, user.Id, "finish_reason=error").Data.Total)
+	assert.Equal(t, 2, listTranscriptPage(t, user.Id, "verdict=none").Data.Total)
+	assert.Equal(t, 1, listTranscriptPage(t, user.Id, "keyword=balance").Data.Total)
+	// The percent sign is a literal in the keyword, not a wildcard.
+	assert.Equal(t, 1, listTranscriptPage(t, user.Id, "keyword=100%25").Data.Total)
+	assert.Equal(t, 2, listTranscriptPage(t, user.Id, fmt.Sprintf("start_timestamp=%d", now-250)).Data.Total)
+
+	bad := []string{
+		"verdict=maybe",
+		"finish_reason=unknown",
+		"conversation_id=../escape",
+		fmt.Sprintf("start_timestamp=%d&end_timestamp=%d", now, now-3600),
+		"start_timestamp=not-a-number",
+	}
+	for _, query := range bad {
+		c, recorder := supportJSONContext(http.MethodGet, "/api/assistant/support/transcripts?"+query, "", user.Id)
+		ListAssistantTranscripts(c)
+		assert.Equal(t, http.StatusBadRequest, recorder.Code, query)
+	}
 }

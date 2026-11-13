@@ -13,7 +13,23 @@ const (
 	MaxSupportImages         = 3
 	MaxSupportImageBytes     = 5 << 20
 	MaxSupportBodyBytes      = 16 << 20
+
+	// Transcript review keeps each turn's question and answer. The answer is
+	// capped independently of the model's max_output_tokens so a stored row
+	// cannot grow without bound.
+	MaxTranscriptAnswerRunes  = 8000
+	MaxTranscriptKeywordRunes = 200
+	MaxPublicIDRunes          = 64
 )
+
+var publicIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// ValidPublicID reports whether a client-supplied conversation or turn id is
+// safe to persist and echo back. Rejecting malformed ids keeps the transcript
+// grouping trustworthy and the columns within their declared width.
+func ValidPublicID(value string) bool {
+	return publicIDPattern.MatchString(value)
+}
 
 // Support text is user-authored and may contain a key the user copied by
 // mistake. Redact the same credential shapes the browser helper removes, then

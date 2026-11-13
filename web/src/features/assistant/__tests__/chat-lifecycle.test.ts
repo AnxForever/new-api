@@ -375,13 +375,17 @@ describe('assistant reference lifecycle', () => {
       await result.current.sendMessage('Second question')
     })
     const current = runtime.sources[1]
-    expect(JSON.parse(String(current.options.payload))).toEqual({
+    const payload = JSON.parse(String(current.options.payload))
+    expect(payload).toMatchObject({
       messages: [
         { role: 'user', content: 'First question' },
         { role: 'assistant', content: 'First answer.' },
         { role: 'user', content: 'Second question' },
       ],
     })
+    expect(payload.conversation_id).toMatch(/^[A-Za-z0-9_-]{1,64}$/)
+    expect(payload.turn_id).toMatch(/^[A-Za-z0-9_-]{1,64}$/)
+    expect(payload.turn_id).not.toBe(payload.conversation_id)
     act(() => {
       previous.emit(
         'sources',
@@ -500,9 +504,12 @@ describe('assistant chat lifecycle', () => {
       method: 'POST',
     })
     expect(source.options.headers?.Authorization).toBe('Bearer refreshed-token')
-    expect(JSON.parse(String(source.options.payload))).toEqual({
+    const payload = JSON.parse(String(source.options.payload))
+    expect(payload).toMatchObject({
       messages: [{ role: 'user', content: 'My balance?' }],
     })
+    expect(payload.conversation_id).toMatch(/^[A-Za-z0-9_-]{1,64}$/)
+    expect(payload.turn_id).toMatch(/^[A-Za-z0-9_-]{1,64}$/)
 
     act(() => {
       source.emit(

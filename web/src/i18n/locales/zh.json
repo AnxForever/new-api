@@ -8179,6 +8179,26 @@
     "How do I use a custom voice?": "自定义音色怎么用？",
     "Try asking": "试着这样问",
     "Clear conversation": "清空对话",
-    "Set to 0 for no daily limit.": "设为 0 表示不限制每日次数。"
+    "Set to 0 for no daily limit.": "设为 0 表示不限制每日次数。",
+    "Tickets": "工单",
+    "Conversation records": "对话记录",
+    "Conversation record": "对话记录",
+    "Conversation ID": "会话 ID",
+    "Turn ID": "轮次 ID",
+    "Finish reason": "结束原因",
+    "Verdict": "用户评价",
+    "Unsolved": "未解决",
+    "Unrated": "未评价",
+    "Human handoff": "已转人工",
+    "Confirmation": "待确认",
+    "Tool limit": "工具轮次上限",
+    "All verdicts": "全部评价",
+    "All reasons": "全部结果",
+    "No conversation records found.": "暂无对话记录。",
+    "Failed to load conversation records": "加载对话记录失败",
+    "Search question or answer": "搜索问题或回答",
+    "Filtered to one conversation": "已限定为单个会话",
+    "Clear conversation filter": "清除会话筛选",
+    "View this conversation": "查看这个会话"
   }
 }
