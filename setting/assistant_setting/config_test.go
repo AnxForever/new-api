@@ -19,6 +19,10 @@ func TestDefaultSystemPromptKeepsPersonaAndRules(t *testing.T) {
 		"绝不透露未公开的供应商标识",
 		"绝不向用户索要 API Key",
 		"本站用户大多是零基础",
+		"常见报错怎么接",
+		"先按用户说的那个错误码给步骤",
+		"429",
+		"别每两秒重试一次",
 		"说话示例",
 	} {
 		if !strings.Contains(prompt, want) {
