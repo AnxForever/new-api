@@ -310,6 +310,7 @@ func executeRecentRequestErrors(_ context.Context, env toolEnv, raw json.RawMess
 		return ToolResult{}, toolErrorf("查询错误日志失败，请稍后再试")
 	}
 	items := make([]map[string]any, 0, len(logs))
+	hints := make([]string, 0, 2)
 	for _, entry := range logs {
 		items = append(items, map[string]any{
 			"time":       entry.CreatedAt,
@@ -318,13 +319,40 @@ func executeRecentRequestErrors(_ context.Context, env toolEnv, raw json.RawMess
 			"request_id": entry.RequestId,
 			"message":    SanitizeLogText(entry.Content),
 		})
+		for _, hint := range relayErrorHints(entry.Content) {
+			if !containsGroup(hints, hint) {
+				hints = append(hints, hint)
+			}
+		}
 	}
 	return ToolResult{ModelContent: okData(map[string]any{
 		"window_days": 7,
 		"total":       total,
 		"errors":      items,
-		"note":        "只返回最近 7 天你自己账号的失败请求；上游主机名与 IP 已被隐藏。",
+		"hints":       hints,
+		"note":        "只返回最近 7 天你自己账号的失败请求；上游主机名与 IP 已被隐藏。hints 是按错误类型给出的站内操作建议。",
 	})}, nil
+}
+
+// relayErrorHints turns recurring upstream error strings into the site action a
+// user can actually take. The adapter's own wording names internal endpoints
+// (GET /v1/voices), which a site user cannot call; repeating it sends them in a
+// loop. Matching is substring-based on the already-stored log text.
+func relayErrorHints(content string) []string {
+	text := strings.ToLower(content)
+	switch {
+	case strings.Contains(text, "voice was not found"):
+		return []string{"音色 id 不在当前账号的可用列表里：到 /voice-studio 的音色列表重新选一个可用音色（自己克隆的要等状态显示完成），不要反复提交同一个 id。"}
+	case strings.Contains(text, "该音色不可由当前账号使用"):
+		return []string{"这个音色是别人的私有克隆：只能使用自己的克隆或公开音色。"}
+	case strings.Contains(text, "speed must be between"):
+		return []string{"语速参数 speed 只支持 0.5 到 2.0，超出范围会被上游拒绝。"}
+	case strings.Contains(text, "quota") && strings.Contains(text, "exceed"):
+		return []string{"额度不足：先到 /wallet 充值或换用额度充足的密钥。"}
+	case strings.Contains(text, "invalid api key"), strings.Contains(text, "invalid token"), strings.Contains(text, "incorrect api key"):
+		return []string{"密钥无效：到「API 密钥」页面复制完整 Key，确认没有被删除或停用。"}
+	}
+	return nil
 }
 
 func executeLookupPaymentOrder(_ context.Context, env toolEnv, raw json.RawMessage) (ToolResult, error) {

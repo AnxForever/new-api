@@ -117,6 +117,31 @@ func TestRecentRequestErrorsStaysScopedAndRedacted(t *testing.T) {
 	}
 }
 
+func TestRecentRequestErrorsExplainsVoiceNotFound(t *testing.T) {
+	db := setupDiagnoseDB(t)
+	now := time.Now().Unix()
+	content := "status_code=400, The selected voice was not found. 该音色不在本站账号的可用列表里，请先调用 GET /v1/voices 取一个可用音色 id，不要反复重试同一个 id。"
+	if err := db.Create(&model.Log{UserId: 7, Type: model.LogTypeError, CreatedAt: now, ModelName: "eleven-v4", Content: content}).Error; err != nil {
+		t.Fatalf("seed log: %v", err)
+	}
+
+	result, err := executeRecentRequestErrors(context.Background(), toolEnv{UserID: 7}, json.RawMessage(`{"model":"eleven-v4"}`))
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	payload, err := common.Marshal(result.ModelContent)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	text := string(payload)
+	if !strings.Contains(text, "/voice-studio") {
+		t.Fatalf("a voice-not-found log should carry the site action: %s", text)
+	}
+	if !strings.Contains(text, `"hints"`) {
+		t.Fatalf("hints field missing: %s", text)
+	}
+}
+
 func TestLookupPaymentOrderRequiresOwnership(t *testing.T) {
 	db := setupDiagnoseDB(t)
 	now := time.Now().Unix()

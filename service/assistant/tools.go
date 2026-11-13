@@ -101,7 +101,7 @@ var readOnlySpecs = []ToolSpec{
 	},
 	{
 		Name:        "recent_request_errors",
-		Description: "查询当前用户最近 7 天的失败请求（错误日志），用于定位报错原因。上游主机名和 IP 会被隐藏。",
+		Description: "查询当前用户最近 7 天的失败请求（错误日志），用于定位报错原因。上游主机名和 IP 会被隐藏。返回的 hints 是站内可执行的处理建议，答复时优先采用，不要照搬日志里的内部接口路径。",
 		Parameters:  json.RawMessage(`{"type":"object","properties":{"model":{"type":"string","maxLength":128,"description":"只看某个模型；省略则看全部"},"limit":{"type":"integer","minimum":1,"maximum":10,"default":5}},"additionalProperties":false}`),
 		Execute:     executeRecentRequestErrors,
 	},
