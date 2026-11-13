@@ -328,7 +328,7 @@ func SetApiRouter(router *gin.Engine) {
 		assistantRoute := apiRouter.Group("/assistant")
 		assistantRoute.Use(middleware.DisableCache(), middleware.UserAuth())
 		{
-			assistantRoute.POST("/chat", middleware.UserCriticalRateLimit("assistant-chat"), controller.AssistantChat)
+			assistantRoute.POST("/chat", middleware.AssistantUserRateLimit(), controller.AssistantChat)
 			assistantRoute.POST("/feedback", controller.SubmitAssistantFeedback)
 			assistantRoute.POST("/support/tickets", controller.CreateSupportTicket)
 			assistantRoute.POST("/actions/:id/confirm", controller.AssistantConfirmAction)

@@ -209,6 +209,14 @@ func DownloadRateLimit() func(c *gin.Context) {
 	return rateLimitFactory(common.DownloadRateLimitNum, common.DownloadRateLimitDuration, "DW")
 }
 
+// AssistantUserRateLimit bounds one user's support-chat burst. The site does
+// not cap daily questions, so this is the only spend guard and is deliberately
+// generous: about six questions a minute is far more than a real conversation
+// needs but stops a script from hammering the model.
+func AssistantUserRateLimit() func(c *gin.Context) {
+	return userRateLimitFactory(120, 20*60, "assistant-chat")
+}
+
 func UploadRateLimit() func(c *gin.Context) {
 	return rateLimitFactory(common.UploadRateLimitNum, common.UploadRateLimitDuration, "UP")
 }
