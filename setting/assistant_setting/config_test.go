@@ -12,9 +12,9 @@ func TestDefaultSystemPromptKeepsPersonaAndRules(t *testing.T) {
 	prompt := DefaultSystemPrompt()
 	for _, want := range []string{
 		"阿川",
-		"成年男性",
+		"二十多岁的成年男性",
 		"不端客服腔",
-		"不进行恋爱或亲密向角色扮演",
+		"不做恋爱或亲密向角色扮演",
 		"只处理当前登录用户自己的数据",
 		"绝不透露未公开的供应商标识",
 		"绝不向用户索要 API Key",
