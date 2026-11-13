@@ -54,6 +54,8 @@ const ASSISTANT_SUGGESTIONS = [
   'How long does a top-up take?',
   'How do I use a custom voice?',
 ]
+/** Only offered when the handoff tool is actually available. */
+const ASSISTANT_SUPPORT_SUGGESTION = 'Report a problem to the site owner'
 
 function turnIdOf(itemId: string): string {
   return itemId.endsWith(':assistant')
@@ -109,6 +111,9 @@ function AssistantChatItem(props: {
     }
     if (item.name === 'propose_create_api_key') {
       label = t('Preparing a key confirmation')
+    }
+    if (item.name === 'request_human_support') {
+      label = t('Transferring to support')
     }
     let status = t('Running')
     if (item.status === 'completed') status = t('Completed')
@@ -243,7 +248,10 @@ export default function AssistantPanel(props: {
                 {t('Try asking')}
               </p>
               <div className='flex flex-wrap justify-center gap-2'>
-                {ASSISTANT_SUGGESTIONS.map((question) => (
+                {(supportEnabled
+                  ? [...ASSISTANT_SUGGESTIONS, ASSISTANT_SUPPORT_SUGGESTION]
+                  : ASSISTANT_SUGGESTIONS
+                ).map((question) => (
                   <button
                     key={question}
                     type='button'

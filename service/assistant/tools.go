@@ -51,6 +51,9 @@ type PendingProposal struct {
 type ToolResult struct {
 	ModelContent any
 	Pending      *PendingProposal
+	// Support is set by the handoff tool so the browser can show the transfer
+	// card without waiting for the model to repeat the ticket in prose.
+	Support *SupportTicketResult
 }
 
 type ToolSpec struct {
@@ -123,13 +126,36 @@ var writeSpecs = []ToolSpec{
 	},
 }
 
-// ToolSpecs returns the tool definitions offered to the model. The write tool
-// disappears entirely when writes are disabled.
-func ToolSpecs(cfg assistant_setting.AssistantSetting) []dto.ToolCallRequest {
-	specs := readOnlySpecs
-	if cfg.AllowWriteActions {
-		specs = append(append([]ToolSpec{}, readOnlySpecs...), writeSpecs...)
+// supportSpecs lets the model hand a question to the operator on its own, so a
+// user can simply tell the assistant what is wrong instead of hunting for the
+// rating row. They are not write actions: nothing on the account changes, the
+// ticket only becomes visible to the site owner.
+var supportSpecs = []ToolSpec{
+	{
+		Name:        "request_human_support",
+		Description: "把用户的问题转交给站长人工处理。当用户要求找人工/客服、想反馈建议或问题、充值或订单异常，或你确实无法解决时调用。调用后用户会进入转人工等待状态，此后助手回答会暂时固定为已转人工；告诉用户问题已转交，不要说处理时限。",
+		Parameters:  json.RawMessage(`{"type":"object","properties":{"question":{"type":"string","minLength":1,"maxLength":2000,"description":"转交给站长的问题摘要：用户描述的现象、涉及的单号或模型、已尝试过的操作"}},"required":["question"],"additionalProperties":false}`),
+		Execute:     executeRequestHumanSupport,
+	},
+}
+
+// activeSpecs is the single source of truth for both the advertised tool list
+// and tool execution, so a model can never call a tool it was not offered.
+func activeSpecs(cfg assistant_setting.AssistantSetting) []ToolSpec {
+	specs := append([]ToolSpec{}, readOnlySpecs...)
+	if cfg.SupportEnabled {
+		specs = append(specs, supportSpecs...)
 	}
+	if cfg.AllowWriteActions {
+		specs = append(specs, writeSpecs...)
+	}
+	return specs
+}
+
+// ToolSpecs returns the tool definitions offered to the model. Tools whose
+// gate is closed disappear entirely.
+func ToolSpecs(cfg assistant_setting.AssistantSetting) []dto.ToolCallRequest {
+	specs := activeSpecs(cfg)
 	out := make([]dto.ToolCallRequest, 0, len(specs))
 	for _, spec := range specs {
 		out = append(out, dto.ToolCallRequest{
@@ -145,11 +171,7 @@ func ToolSpecs(cfg assistant_setting.AssistantSetting) []dto.ToolCallRequest {
 }
 
 func LookupTool(cfg assistant_setting.AssistantSetting, name string) (ToolSpec, bool) {
-	candidates := readOnlySpecs
-	if cfg.AllowWriteActions {
-		candidates = append(append([]ToolSpec{}, readOnlySpecs...), writeSpecs...)
-	}
-	for _, spec := range candidates {
+	for _, spec := range activeSpecs(cfg) {
 		if spec.Name == name {
 			return spec, true
 		}
@@ -440,6 +462,45 @@ console.log(resp.choices[0].message.content)`, base+"/v1", args.Model)
 		"code":     code,
 		"note":     "把 sk-YOUR-KEY 换成你自己的 API 密钥；不要在聊天里粘贴真实密钥。",
 	})}, nil
+}
+
+func executeRequestHumanSupport(ctx context.Context, env toolEnv, raw json.RawMessage) (ToolResult, error) {
+	if !env.Cfg.SupportEnabled {
+		return ToolResult{}, toolErrorf("当前未开启人工客服，请引导用户在站内提工单")
+	}
+	var args struct {
+		Question string `json:"question"`
+	}
+	if err := decodeArgs(string(raw), &args); err != nil {
+		return ToolResult{}, err
+	}
+	question := SanitizeSupportText(args.Question, MaxTicketQuestionRunes)
+	if question == "" {
+		return ToolResult{}, toolErrorf("请先总结用户的问题再转交")
+	}
+	allowed, err := AcquireSupportAction(ctx, env.UserID, "ticket", SupportTicketDailyLimit)
+	if err != nil {
+		return ToolResult{}, toolErrorf("转人工暂时不可用，请稍后再试")
+	}
+	if !allowed {
+		return ToolResult{}, toolErrorf("今天的转人工次数已用完，请让用户明天再试或直接在站内留言")
+	}
+	result, err := OpenSupportTicket(ctx, SupportTicketInput{
+		UserID:          env.UserID,
+		Question:        question,
+		CooldownMinutes: env.Cfg.SupportCooldownMinutes,
+	})
+	if err != nil {
+		return ToolResult{}, toolErrorf("转人工暂时不可用，请稍后再试")
+	}
+	return ToolResult{
+		ModelContent: okData(map[string]any{
+			"status":    "transferred",
+			"ticket_id": result.TicketID,
+			"note":      "问题已转给站长。告诉用户已收到、站长会尽快查看；不要承诺处理时限。",
+		}),
+		Support: &result,
+	}, nil
 }
 
 func executeProposeCreateKey(_ context.Context, env toolEnv, raw json.RawMessage) (ToolResult, error) {

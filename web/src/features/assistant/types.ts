@@ -48,7 +48,11 @@ export type AssistantToolName =
   | 'list_my_api_keys'
   | 'get_model_price'
   | 'generate_api_call_example'
+  | 'diagnose_api_access'
+  | 'recent_request_errors'
+  | 'lookup_payment_order'
   | 'propose_create_api_key'
+  | 'request_human_support'
 
 export type AssistantToolStatus = 'running' | 'completed' | 'failed'
 

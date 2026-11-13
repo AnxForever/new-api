@@ -176,6 +176,18 @@ func (r *Runner) Run(ctx context.Context, history []ChatMessage) error {
 			if err := r.Emit(Event{Type: EventTool, Data: map[string]any{"name": spec.Name, "status": "completed"}}); err != nil {
 				return err
 			}
+			// The handoff card appears as soon as the ticket exists; the model's
+			// prose afterwards only confirms it.
+			if outcome.Support != nil {
+				if err := r.Emit(Event{Type: EventDelta, Data: map[string]any{
+					"support": map[string]any{
+						"ticket_id":      outcome.Support.TicketID,
+						"cooldown_until": outcome.Support.CooldownUntil,
+					},
+				}}); err != nil {
+					return err
+				}
+			}
 
 			if outcome.Pending != nil {
 				if err := r.Emit(Event{Type: EventConfirmation, Data: map[string]any{

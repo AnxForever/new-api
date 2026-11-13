@@ -91,6 +91,9 @@ func assistantSystemPrompt(cfg assistant_setting.AssistantSetting, knowledge str
 	if !cfg.AllowWriteActions {
 		systemPrompt += "\n\n本轮写操作已关闭：你不能提议或执行创建 API 密钥，也不能声称可以生成客服确认卡。需要创建密钥时，请明确说明当前客服为只读模式，并引导用户前往控制台的 API 密钥页面手动创建。此权限约束优先于自定义客服提示中的创建能力说明。"
 	}
+	if cfg.SupportEnabled {
+		systemPrompt += "\n\n本轮已开启转人工：当用户要求找人工/客服、要反馈问题或建议、遇到充值和订单异常，或你无法解决时，调用 request_human_support 提交问题摘要；已有信息不足时先追问一句关键信息（如订单号、报错原文），不要反复索要。提交后明确告诉用户已转交站长，不要编造处理进度或时限。"
+	}
 	return systemPrompt
 }
 

@@ -16,7 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useState } from 'react'
+import { Check } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -28,9 +29,13 @@ import type {
 } from '../types'
 import { AssistantSupportForm } from './assistant-support-form'
 
+/** How long the "thanks" line stays before the whole row disappears. */
+const SOLVED_NOTICE_MS = 1600
+
 /**
- * Per-answer rating row. Choosing "Not solved" also reveals the inline
- * handoff form; the first submitted ticket replaces both with a small card.
+ * Per-answer rating row. "Solved" thanks the user briefly and then removes the
+ * row for good; "Not solved" reveals the inline handoff form, and the first
+ * submitted ticket replaces both with a small card.
  */
 export function AssistantFeedback(props: {
   assistantId: string
@@ -49,6 +54,17 @@ export function AssistantFeedback(props: {
   const [formOpen, setFormOpen] = useState(false)
   const [feedbackError, setFeedbackError] = useState<string | null>(null)
   const [pending, setPending] = useState<AssistantFeedbackVerdict | null>(null)
+  // A second visit (or a remount) starts hidden when the answer is solved.
+  const [solvedNotice, setSolvedNotice] = useState(false)
+  const [dismissed, setDismissed] = useState(
+    () => props.feedback === 'solved' && !props.support
+  )
+
+  useEffect(() => {
+    if (!solvedNotice) return
+    const timer = window.setTimeout(() => setDismissed(true), SOLVED_NOTICE_MS)
+    return () => window.clearTimeout(timer)
+  }, [solvedNotice])
 
   if (props.support) {
     return (
@@ -64,6 +80,8 @@ export function AssistantFeedback(props: {
     )
   }
 
+  if (dismissed) return null
+
   const rate = async (verdict: AssistantFeedbackVerdict) => {
     if (verdict === 'unsolved') setFormOpen(true)
     else setFormOpen(false)
@@ -74,35 +92,50 @@ export function AssistantFeedback(props: {
     setPending(null)
     if (!ok) {
       setFeedbackError(t('Could not save your feedback. Please try again.'))
+      return
     }
+    if (verdict === 'solved') setSolvedNotice(true)
   }
 
   const selected = props.feedback
 
   return (
     <div className='mt-2 space-y-2'>
-      <div className='flex flex-wrap items-center gap-1.5'>
-        <Button
-          type='button'
-          size='xs'
-          variant={selected === 'solved' ? 'secondary' : 'ghost'}
-          aria-pressed={selected === 'solved'}
-          disabled={pending !== null}
-          onClick={() => void rate('solved')}
+      {solvedNotice ? (
+        <p
+          role='status'
+          className='text-muted-foreground animate-in fade-in flex items-center gap-1.5 text-xs duration-300'
         >
-          {t('Solved')}
-        </Button>
-        <Button
-          type='button'
-          size='xs'
-          variant={selected === 'unsolved' ? 'secondary' : 'ghost'}
-          aria-pressed={selected === 'unsolved'}
-          disabled={pending !== null}
-          onClick={() => void rate('unsolved')}
-        >
-          {t('Not solved')}
-        </Button>
-      </div>
+          <Check
+            className='size-3.5 text-emerald-600 dark:text-emerald-400'
+            aria-hidden='true'
+          />
+          {t('Thanks — marked as solved')}
+        </p>
+      ) : (
+        <div className='flex flex-wrap items-center gap-1.5'>
+          <Button
+            type='button'
+            size='xs'
+            variant={selected === 'solved' ? 'secondary' : 'ghost'}
+            aria-pressed={selected === 'solved'}
+            disabled={pending !== null}
+            onClick={() => void rate('solved')}
+          >
+            {t('Solved')}
+          </Button>
+          <Button
+            type='button'
+            size='xs'
+            variant={selected === 'unsolved' ? 'secondary' : 'ghost'}
+            aria-pressed={selected === 'unsolved'}
+            disabled={pending !== null}
+            onClick={() => void rate('unsolved')}
+          >
+            {t('Not solved')}
+          </Button>
+        </div>
+      )}
 
       {feedbackError && (
         <p role='alert' className='text-destructive text-xs'>

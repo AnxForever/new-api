@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
@@ -63,7 +63,7 @@ function FeedbackHost() {
 }
 
 describe('assistant answer feedback', () => {
-  it('records the selected verdict for that turn', async () => {
+  it('thanks the user and then removes the rating row after a solved verdict', async () => {
     const user = userEvent.setup()
     render(<FeedbackHost />)
 
@@ -75,13 +75,17 @@ describe('assistant answer feedback', () => {
       question: QUESTION,
       answer: ANSWER,
     })
-    expect(screen.getByRole('button', { name: 'Solved' })).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    )
-    expect(screen.getByRole('button', { name: 'Not solved' })).toHaveAttribute(
-      'aria-pressed',
-      'false'
+    expect(await screen.findByText('Thanks — marked as solved')).toBeVisible()
+    expect(
+      screen.queryByRole('button', { name: 'Not solved' })
+    ).not.toBeInTheDocument()
+    // The confirmation is transient: the row disappears entirely.
+    await waitFor(
+      () =>
+        expect(
+          screen.queryByText('Thanks — marked as solved')
+        ).not.toBeInTheDocument(),
+      { timeout: 4000 }
     )
   })
 

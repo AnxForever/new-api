@@ -16,8 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ArrowExpand02Icon } from '@hugeicons/core-free-icons'
-import { HugeiconsIcon } from '@hugeicons/react'
 import { ChevronsUpDown, GripHorizontal, X } from 'lucide-react'
 import {
   type PointerEvent as ReactPointerEvent,
@@ -94,7 +92,7 @@ const RESIZE_HANDLE_CLASS: Record<ResizeDirection, string> = {
   w: 'top-2 bottom-2 left-0 w-1.5 cursor-ew-resize',
   ne: 'top-0 right-0 size-3 cursor-nesw-resize',
   nw: 'top-0 left-0 size-3 cursor-nwse-resize',
-  se: 'bottom-0 right-0 size-8 cursor-nwse-resize',
+  se: 'bottom-0 right-0 size-6 cursor-nwse-resize',
   sw: 'bottom-0 left-0 size-3 cursor-nesw-resize',
 }
 
@@ -552,25 +550,17 @@ export function FloatingWindow(props: FloatingWindowProps) {
           data-direction={direction}
           title={t('Drag to resize')}
           aria-hidden='true'
+          // Every handle is an invisible hit zone; the corner ones used to show
+          // an arrow badge, which read as a second "enlarge" button.
           className={cn(
             'absolute z-10 touch-none',
-            RESIZE_HANDLE_CLASS[direction],
-            direction === 'se' &&
-              'text-muted-foreground hover:bg-accent hover:text-accent-foreground flex items-center justify-center rounded-tl-md'
+            RESIZE_HANDLE_CLASS[direction]
           )}
           onPointerDown={(event) => handleResizeStart(event, direction)}
           onPointerMove={handleResizeMove}
           onPointerUp={handleResizeEnd}
           onPointerCancel={handleResizeEnd}
-        >
-          {direction === 'se' && (
-            <HugeiconsIcon
-              icon={ArrowExpand02Icon}
-              className='pointer-events-none size-4'
-              aria-hidden='true'
-            />
-          )}
-        </div>
+        />
       ))}
     </aside>
   )

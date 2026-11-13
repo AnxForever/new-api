@@ -22,12 +22,11 @@ import (
 const (
 	// Sanitized question + answer may be 6000 runes; in UTF-8 that can exceed
 	// 16 KiB before truncation, so allow a little headroom for the envelope.
-	assistantSupportJSONBytes  = 64 * 1024
-	assistantFeedbackDailyCap  = 30
-	assistantTicketDailyCap    = 5
-	assistantTicketQuestionCap = 4000
-	assistantTicketSourcesCap  = 2000
-	assistantTicketMaxSources  = 3
+	assistantSupportJSONBytes = 64 * 1024
+	assistantFeedbackDailyCap = assistant.SupportFeedbackDailyLimit
+	assistantTicketDailyCap   = assistant.SupportTicketDailyLimit
+	assistantTicketSourcesCap = 2000
+	assistantTicketMaxSources = 3
 )
 
 // assistantSupportCooldownMessage is the fixed line shown while a user waits
@@ -181,11 +180,6 @@ func CreateSupportTicket(c *gin.Context) {
 		return
 	}
 
-	existing, existingErr := model.GetOpenAssistantSupportTicket(identity.UserID)
-	if existingErr != nil && !errors.Is(existingErr, gorm.ErrRecordNotFound) {
-		assistantJSONError(c, http.StatusInternalServerError, "action_failed", "Failed to save the ticket")
-		return
-	}
 	attachments, saveErr := saveSupportUploads(identity.UserID, uploads)
 	if saveErr != nil {
 		removeSupportUploads(attachments)
@@ -193,51 +187,24 @@ func CreateSupportTicket(c *gin.Context) {
 		return
 	}
 
-	now := time.Now().Unix()
-	deduped := existing != nil
-	ticketID := ""
-	if existing != nil {
-		ticketID = existing.Id
-		mergedQuestion := question
-		if strings.TrimSpace(existing.Question) != "" {
-			mergedQuestion = existing.Question + "\n\n---\n\n" + question
-		}
-		mergedQuestion = assistant.SanitizeSupportText(mergedQuestion, assistantTicketQuestionCap)
-		mergedAttachments := append(decodeSupportAttachments(existing.Attachments), attachments...)
-		if err := model.AppendAssistantSupportTicketFollowUp(ticketID, mergedQuestion,
-			encodeSupportAttachments(mergedAttachments), now); err != nil {
-			removeSupportUploads(attachments)
-			assistantJSONError(c, http.StatusInternalServerError, "action_failed", "Failed to save the ticket")
-			return
-		}
-		if strings.TrimSpace(existing.AnswerSnapshot) == "" && answer != "" {
-			_ = model.UpdateAssistantSupportTicketSnapshot(ticketID, answer, sources, now)
-		}
-	} else {
-		ticketID = uuid.NewString()
-		ticket := &model.AssistantSupportTicket{
-			Id:             ticketID,
-			UserId:         identity.UserID,
-			Status:         model.AssistantTicketStatusOpen,
-			Question:       question,
-			AnswerSnapshot: answer,
-			Sources:        sources,
-			Attachments:    encodeSupportAttachments(attachments),
-			CreatedAt:      now,
-			UpdatedAt:      now,
-		}
-		if err := model.CreateAssistantSupportTicket(ticket); err != nil {
-			removeSupportUploads(attachments)
-			assistantJSONError(c, http.StatusInternalServerError, "action_failed", "Failed to save the ticket")
-			return
-		}
+	result, err := assistant.OpenSupportTicket(c.Request.Context(), assistant.SupportTicketInput{
+		UserID:          identity.UserID,
+		Question:        question,
+		Answer:          answer,
+		Sources:         sources,
+		Attachments:     attachments,
+		CooldownMinutes: cfg.SupportCooldownMinutes,
+	})
+	if err != nil {
+		removeSupportUploads(attachments)
+		assistantJSONError(c, http.StatusInternalServerError, "action_failed", "Failed to save the ticket")
+		return
 	}
 
-	until := assistant.SetSupportCooldown(c.Request.Context(), identity.UserID, cfg.SupportCooldownMinutes)
 	common.ApiSuccess(c, gin.H{
-		"ticket_id":      ticketID,
-		"deduped":        deduped,
-		"cooldown_until": until.Unix(),
+		"ticket_id":      result.TicketID,
+		"deduped":        result.Deduped,
+		"cooldown_until": result.CooldownUntil,
 	})
 }
 
@@ -426,24 +393,9 @@ func normalizeSupportSources(raw string) string {
 }
 
 func encodeSupportAttachments(paths []string) string {
-	if len(paths) == 0 {
-		return ""
-	}
-	encoded, err := common.Marshal(paths)
-	if err != nil {
-		return ""
-	}
-	return string(encoded)
+	return assistant.EncodeSupportAttachments(paths)
 }
 
 func decodeSupportAttachments(raw string) []string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" || !strings.HasPrefix(raw, "[") {
-		return nil
-	}
-	var paths []string
-	if common.Unmarshal([]byte(raw), &paths) != nil {
-		return nil
-	}
-	return paths
+	return assistant.DecodeSupportAttachments(raw)
 }

@@ -544,6 +544,44 @@ describe('assistant chat lifecycle', () => {
     expect(source.closed).toBe(true)
   })
 
+  it('marks the answer as handed off when the support tool reports a ticket', async () => {
+    const { result } = renderHook(() => useAssistantChat())
+    await act(async () => {
+      await result.current.sendMessage('Refund did not arrive')
+    })
+    const source = runtime.sources[0]
+    act(() => {
+      source.emit(
+        'tool',
+        JSON.stringify({ name: 'request_human_support', status: 'running' })
+      )
+      source.emit(
+        'tool',
+        JSON.stringify({ name: 'request_human_support', status: 'completed' })
+      )
+      // The handoff tool sends a support-only delta before the model's prose.
+      source.emit(
+        'delta',
+        JSON.stringify({
+          support: { ticket_id: 'ticket-9', cooldown_until: 2000000000 },
+        })
+      )
+      source.emit('delta', JSON.stringify({ text: '已转交站长。' }))
+      source.emit('done', JSON.stringify({ finish_reason: 'stop' }))
+    })
+    expect(
+      result.current.items.filter((item) => item.kind === 'assistant')
+    ).toEqual([
+      expect.objectContaining({
+        content: '已转交站长。',
+        support: { ticketId: 'ticket-9', cooldownUntil: 2000000000 },
+      }),
+    ])
+    expect(result.current.items.some((item) => item.kind === 'error')).toBe(
+      false
+    )
+  })
+
   it('redacts pasted credentials before keeping user text or sending the payload', async () => {
     const secret = `sk-${'X'.repeat(32)}`
     const { result } = renderHook(() => useAssistantChat())

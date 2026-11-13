@@ -76,15 +76,17 @@ function resizeHandle(direction: string) {
   return handle
 }
 
-test('the visible resize grip grows both dimensions and persists them', () => {
+test('the bottom-right corner resizes both dimensions and persists them', () => {
   renderWindow({ storageKey: 'scratch' })
   const window_ = screen.getByRole('complementary', { name: 'Scratch pad' })
   const handle = resizeHandle('se')
   expect(
     document.querySelector('[data-slot="floating-window-resize-bar"]')
   ).toBeVisible()
-  expect(handle.querySelector('svg')).toBeVisible()
-  expect(handle).toHaveClass('size-8', 'cursor-nwse-resize')
+  // The corner is an invisible hit zone; it must not render a second
+  // "enlarge" affordance.
+  expect(handle.querySelector('svg')).toBeNull()
+  expect(handle).toHaveClass('size-6', 'cursor-nwse-resize')
   fireEvent.pointerDown(handle, {
     button: 0,
     pointerId: 3,
