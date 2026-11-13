@@ -157,6 +157,8 @@ function AssistantChatItem(props: {
 export default function AssistantPanel(props: {
   onClose: () => void
   writeEnabled: boolean
+  /** Where to open until the user moves the window themselves. */
+  defaultPosition?: { x: number; y: number }
 }) {
   const onClose = props.onClose
   const { t } = useTranslation()
@@ -342,18 +344,6 @@ export default function AssistantPanel(props: {
           </Button>
         )}
       </form>
-      <div className='text-muted-foreground flex items-center justify-between gap-3 text-[11px]'>
-        <p className='min-w-0'>
-          {t('Do not share API keys or passwords in chat.')}
-        </p>
-        <Link
-          to='/keys'
-          className='hover:text-foreground shrink-0 underline underline-offset-2'
-          onClick={props.onClose}
-        >
-          {t('API keys')}
-        </Link>
-      </div>
     </div>
   )
 
@@ -429,10 +419,12 @@ export default function AssistantPanel(props: {
       defaultHeight={560}
       minWidth={320}
       minHeight={360}
-      defaultPosition={{
-        x: window.innerWidth - 404,
-        y: Math.max(16, window.innerHeight - 650),
-      }}
+      defaultPosition={
+        props.defaultPosition ?? {
+          x: window.innerWidth - 404,
+          y: Math.max(16, window.innerHeight - 650),
+        }
+      }
       storageKey='assistant-window'
       expandRequest={1}
       className='z-[75]'

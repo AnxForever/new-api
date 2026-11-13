@@ -23,7 +23,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -251,5 +251,57 @@ describe('assistant panel lifecycle', () => {
     expect(
       screen.queryByRole('complementary', { name: 'AI Assistant' })
     ).not.toBeInTheDocument()
+  })
+
+  it('drags the entry out of the way without opening the panel, and remembers where it was dropped', async () => {
+    await renderLauncher({ assistant_enabled: true })
+    const launcher = screen.getByRole('button', { name: 'AI Assistant' })
+    expect(launcher).toHaveStyle({
+      left: `${window.innerWidth - 48 - 24}px`,
+    })
+
+    fireEvent.pointerDown(launcher, {
+      button: 0,
+      pointerId: 1,
+      clientX: 1200,
+      clientY: 700,
+    })
+    fireEvent.pointerMove(launcher, { pointerId: 1, clientX: 400, clientY: 300 })
+    fireEvent.pointerUp(launcher, { pointerId: 1, clientX: 400, clientY: 300 })
+
+    // The pointer grabbed the icon 4px inside its edge, so the drop point is
+    // offset by that much.
+    expect(launcher).toHaveStyle({ left: '408px', top: '296px' })
+    expect(
+      JSON.parse(
+        window.localStorage.getItem('floating-window:assistant-launcher') ?? '{}'
+      )
+    ).toEqual({ x: 408, y: 296 })
+    // Releasing after a drag must not count as clicking the entry.
+    expect(
+      screen.queryByRole('complementary', { name: 'AI Assistant' })
+    ).not.toBeInTheDocument()
+
+    // A plain click still opens the panel.
+    await userEvent.click(launcher)
+    expect(
+      await screen.findByRole(
+        'complementary',
+        { name: 'AI Assistant' },
+        { timeout: 30000 }
+      )
+    ).toBeVisible()
+  })
+
+  it('clamps a stored entry position back inside the viewport when the window shrinks', async () => {
+    window.localStorage.setItem(
+      'floating-window:assistant-launcher',
+      JSON.stringify({ x: 5000, y: 5000 })
+    )
+    await renderLauncher({ assistant_enabled: true })
+    const launcher = screen.getByRole('button', { name: 'AI Assistant' })
+    expect(launcher).toHaveStyle({
+      left: `${window.innerWidth - 48 - 8}px`,
+    })
   })
 })
