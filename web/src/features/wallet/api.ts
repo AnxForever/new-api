@@ -16,7 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { CanceledError, type AxiosResponse } from 'axios'
+
 import { api } from '@/lib/api'
+import { useAuthStore } from '@/stores/auth-store'
 
 import type {
   PaymentRequest,
@@ -42,6 +45,48 @@ import type {
 // ============================================================================
 // Wallet API Functions
 // ============================================================================
+
+/**
+ * Checkout creation is a single write tied to its initiating login session.
+ * Refresh credentials before dispatch, never replay the write after a 401,
+ * and abort when the caller closes or switches account during any await.
+ */
+async function postCheckoutRequest<T>(
+  path: string,
+  request: unknown,
+  signal?: AbortSignal
+): Promise<AxiosResponse<T>> {
+  const auth = useAuthStore.getState().auth
+  const userId = auth.user?.id
+  const sessionId = auth.session?.sid
+  if (!userId || !sessionId) {
+    throw new CanceledError('Checkout session unavailable')
+  }
+  const controller = new AbortController()
+  const abort = () => controller.abort()
+  if (signal?.aborted) abort()
+  signal?.addEventListener('abort', abort, { once: true })
+  const isCurrent = () => {
+    const current = useAuthStore.getState().auth
+    return current.user?.id === userId && current.session?.sid === sessionId
+  }
+  const unsubscribe = useAuthStore.subscribe(() => {
+    if (!isCurrent()) abort()
+  })
+  try {
+    if (controller.signal.aborted) throw new CanceledError()
+    const response = await api.post<T>(path, request, {
+      skipBusinessError: true,
+      singleUseAuthorization: true,
+      signal: controller.signal,
+    })
+    if (!isCurrent() || controller.signal.aborted) throw new CanceledError()
+    return response
+  } finally {
+    unsubscribe()
+    signal?.removeEventListener('abort', abort)
+  }
+}
 
 /**
  * Check if API response is successful
@@ -98,11 +143,14 @@ export async function calculateWaffoAmount(
  * Request regular payment
  */
 export async function requestPayment(
-  request: PaymentRequest
+  request: PaymentRequest,
+  signal?: AbortSignal
 ): Promise<PaymentResponse> {
-  const res = await api.post('/api/user/pay', request, {
-    skipBusinessError: true,
-  } as Record<string, unknown>)
+  const res = await postCheckoutRequest<PaymentResponse>(
+    '/api/user/pay',
+    request,
+    signal
+  )
   return {
     ...res.data,
     url: res.data.url || (res as unknown as { url?: string }).url,
@@ -113,11 +161,14 @@ export async function requestPayment(
  * Request Stripe payment
  */
 export async function requestStripePayment(
-  request: PaymentRequest
+  request: PaymentRequest,
+  signal?: AbortSignal
 ): Promise<StripePaymentResponse> {
-  const res = await api.post('/api/user/stripe/pay', request, {
-    skipBusinessError: true,
-  } as Record<string, unknown>)
+  const res = await postCheckoutRequest<StripePaymentResponse>(
+    '/api/user/stripe/pay',
+    request,
+    signal
+  )
   return res.data
 }
 
@@ -125,11 +176,14 @@ export async function requestStripePayment(
  * Request Creem payment
  */
 export async function requestCreemPayment(
-  request: CreemPaymentRequest
+  request: CreemPaymentRequest,
+  signal?: AbortSignal
 ): Promise<CreemPaymentResponse> {
-  const res = await api.post('/api/user/creem/pay', request, {
-    skipBusinessError: true,
-  } as Record<string, unknown>)
+  const res = await postCheckoutRequest<CreemPaymentResponse>(
+    '/api/user/creem/pay',
+    request,
+    signal
+  )
   return res.data
 }
 
@@ -137,11 +191,14 @@ export async function requestCreemPayment(
  * Request Waffo payment
  */
 export async function requestWaffoPayment(
-  request: WaffoPaymentRequest
+  request: WaffoPaymentRequest,
+  signal?: AbortSignal
 ): Promise<WaffoPaymentResponse> {
-  const res = await api.post('/api/user/waffo/pay', request, {
-    skipBusinessError: true,
-  } as Record<string, unknown>)
+  const res = await postCheckoutRequest<WaffoPaymentResponse>(
+    '/api/user/waffo/pay',
+    request,
+    signal
+  )
   return res.data
 }
 
@@ -161,11 +218,14 @@ export async function calculateWaffoPancakeAmount(
  * Request Waffo Pancake payment
  */
 export async function requestWaffoPancakePayment(
-  request: WaffoPancakePaymentRequest
+  request: WaffoPancakePaymentRequest,
+  signal?: AbortSignal
 ): Promise<WaffoPancakePaymentResponse> {
-  const res = await api.post('/api/user/waffo-pancake/pay', request, {
-    skipBusinessError: true,
-  } as Record<string, unknown>)
+  const res = await postCheckoutRequest<WaffoPancakePaymentResponse>(
+    '/api/user/waffo-pancake/pay',
+    request,
+    signal
+  )
   return res.data
 }
 
@@ -193,7 +253,8 @@ export async function transferAffiliateQuota(
 export async function getUserBillingHistory(
   page: number,
   pageSize: number,
-  keyword?: string
+  keyword?: string,
+  signal?: AbortSignal
 ): Promise<ApiResponse<BillingHistoryResponse>> {
   const params = new URLSearchParams({
     p: page.toString(),
@@ -202,7 +263,10 @@ export async function getUserBillingHistory(
   if (keyword) {
     params.append('keyword', keyword)
   }
-  const res = await api.get(`/api/user/topup/self?${params.toString()}`)
+  const url = `/api/user/topup/self?${params.toString()}`
+  const res = signal
+    ? await api.get(url, { signal, disableDuplicate: true })
+    : await api.get(url)
   return res.data
 }
 
@@ -212,7 +276,8 @@ export async function getUserBillingHistory(
 export async function getAllBillingHistory(
   page: number,
   pageSize: number,
-  keyword?: string
+  keyword?: string,
+  signal?: AbortSignal
 ): Promise<ApiResponse<BillingHistoryResponse>> {
   const params = new URLSearchParams({
     p: page.toString(),
@@ -221,7 +286,10 @@ export async function getAllBillingHistory(
   if (keyword) {
     params.append('keyword', keyword)
   }
-  const res = await api.get(`/api/user/topup?${params.toString()}`)
+  const url = `/api/user/topup?${params.toString()}`
+  const res = signal
+    ? await api.get(url, { signal, disableDuplicate: true })
+    : await api.get(url)
   return res.data
 }
 

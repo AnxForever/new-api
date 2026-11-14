@@ -41,11 +41,20 @@ interface UseBillingHistoryOptions {
   initialPage?: number
   /** Initial page size */
   initialPageSize?: number
+  /** The wallet's receipt flow must never query the administrator-wide list. */
+  userOnly?: boolean
+  enabled?: boolean
 }
 
 export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
-  const { initialPage = 1, initialPageSize = 10 } = options
-  const isAdmin = useIsAdmin()
+  const {
+    initialPage = 1,
+    initialPageSize = 10,
+    userOnly = false,
+    enabled = true,
+  } = options
+  const canAdmin = useIsAdmin()
+  const isAdmin = canAdmin && !userOnly
 
   const [records, setRecords] = useState<TopupRecord[]>([])
   const [total, setTotal] = useState(0)
@@ -54,6 +63,9 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
   const [keyword, setKeyword] = useState('')
   const debouncedKeyword = useDebounce(keyword)
   const requestIdRef = useRef(0)
+  const abortRef = useRef<AbortController | null>(null)
+  const enabledRef = useRef(enabled)
+  enabledRef.current = enabled
   const [loading, setLoading] = useState(false)
   const [completing, setCompleting] = useState(false)
 
@@ -61,14 +73,30 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
    * Fetch billing history
    */
   const fetchBillingHistory = useCallback(async () => {
+    if (!enabled || !enabledRef.current) return
     const requestId = ++requestIdRef.current
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
     setLoading(true)
     try {
       const response = isAdmin
-        ? await getAllBillingHistory(page, pageSize, debouncedKeyword)
-        : await getUserBillingHistory(page, pageSize, debouncedKeyword)
+        ? await getAllBillingHistory(
+            page,
+            pageSize,
+            debouncedKeyword,
+            controller.signal
+          )
+        : await getUserBillingHistory(
+            page,
+            pageSize,
+            debouncedKeyword,
+            controller.signal
+          )
 
-      if (requestId !== requestIdRef.current) return
+      if (requestId !== requestIdRef.current || controller.signal.aborted) {
+        return
+      }
 
       if (isApiSuccess(response) && response.data) {
         setRecords(response.data.items || [])
@@ -79,7 +107,9 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
         setTotal(0)
       }
     } catch (error) {
-      if (requestId !== requestIdRef.current) return
+      if (requestId !== requestIdRef.current || controller.signal.aborted) {
+        return
+      }
       handleServerError(error, i18next.t('Failed to load billing history'))
       setRecords([])
       setTotal(0)
@@ -88,7 +118,7 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
         setLoading(false)
       }
     }
-  }, [debouncedKeyword, isAdmin, page, pageSize])
+  }, [debouncedKeyword, enabled, isAdmin, page, pageSize])
 
   /**
    * Complete a pending order (admin only)
@@ -148,10 +178,14 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
 
   // Fetch data after the search draft has settled.
   useEffect(() => {
-    if (keyword !== debouncedKeyword) return
+    if (!enabled || keyword !== debouncedKeyword) return
 
-    fetchBillingHistory()
-  }, [debouncedKeyword, fetchBillingHistory, keyword])
+    void fetchBillingHistory()
+    return () => {
+      requestIdRef.current++
+      abortRef.current?.abort()
+    }
+  }, [debouncedKeyword, enabled, fetchBillingHistory, keyword])
 
   return {
     records,

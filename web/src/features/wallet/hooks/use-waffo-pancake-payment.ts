@@ -1,3 +1,4 @@
+import { isCancel } from 'axios'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -24,6 +25,8 @@ import { handleServerError } from '@/lib/handle-server-error'
 
 import { requestWaffoPancakePayment, isApiSuccess } from '../api'
 import { getPaymentErrorTranslation } from '../lib'
+import type { BeforeCheckoutOpen } from '../types'
+import { useCheckoutLifecycle } from './use-checkout-lifecycle'
 
 function getCheckoutUrl(data: unknown): string | null {
   if (!data || typeof data !== 'object') {
@@ -71,17 +74,25 @@ function getErrorMessage(message: string | undefined, data: unknown): string {
  * Same-tab redirect (window.location.href) rather than window.open: the
  * user-gesture context is lost across the await, so popups get blocked.
  */
-export function useWaffoPancakePayment() {
+export function useWaffoPancakePayment(beforeOpen?: BeforeCheckoutOpen) {
   const [processing, setProcessing] = useState(false)
+  const beginCheckout = useCheckoutLifecycle(beforeOpen)
 
   const processWaffoPancakePayment = useCallback(
     async (topupAmount: number) => {
+      const operation = beginCheckout()
+      if (!operation) return false
       setProcessing(true)
 
       try {
-        const response = await requestWaffoPancakePayment({
-          amount: Math.floor(topupAmount),
-        })
+        const response = await requestWaffoPancakePayment(
+          {
+            amount: Math.floor(topupAmount),
+          },
+          operation.signal
+        )
+
+        if (!operation.isCurrent()) return false
 
         if (isApiSuccess(response)) {
           const checkoutUrl = getCheckoutUrl(response.data)
@@ -91,6 +102,7 @@ export function useWaffoPancakePayment() {
               toast.error(i18next.t('Invalid payment redirect URL'))
               return false
             }
+            if (!(await operation.approve({ tradeNo: null }))) return false
             toast.success(i18next.t('Redirecting to payment page...'))
             window.location.href = checkoutUrl
             return true
@@ -104,13 +116,16 @@ export function useWaffoPancakePayment() {
         })
         return false
       } catch (_error) {
-        handleServerError(_error, i18next.t('Payment request failed'))
+        if (!isCancel(_error)) {
+          handleServerError(_error, i18next.t('Payment request failed'))
+        }
         return false
       } finally {
+        operation.finish()
         setProcessing(false)
       }
     },
-    []
+    [beginCheckout]
   )
 
   return { processing, processWaffoPancakePayment }

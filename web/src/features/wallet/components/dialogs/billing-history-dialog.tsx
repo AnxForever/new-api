@@ -58,11 +58,13 @@ import {
 interface BillingHistoryDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  userOnly?: boolean
 }
 
 export function BillingHistoryDialog({
   open,
   onOpenChange,
+  userOnly = false,
 }: BillingHistoryDialogProps) {
   const { t } = useTranslation()
   const {
@@ -78,7 +80,7 @@ export function BillingHistoryDialog({
     handlePageSizeChange,
     handleSearch,
     handleCompleteOrder,
-  } = useBillingHistory()
+  } = useBillingHistory({ userOnly, enabled: open })
 
   const [confirmTradeNo, setConfirmTradeNo] = useState<string | null>(null)
   const { copyToClipboard, copiedText } = useCopyToClipboard({ notify: false })
@@ -99,7 +101,7 @@ export function BillingHistoryDialog({
       <Dialog
         open={open}
         onOpenChange={onOpenChange}
-        title={t('Billing History')}
+        title={isAdmin ? t('Manage top-up records') : t('My top-up records')}
         description={t(
           'View your topup transaction records and payment history'
         )}

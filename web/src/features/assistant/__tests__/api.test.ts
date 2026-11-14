@@ -26,6 +26,8 @@ import {
   AssistantRequestError,
   cancelAssistantAction,
   confirmAssistantAction,
+  getMySupportTicket,
+  getMySupportTickets,
   parseAssistantEvent,
 } from '../api'
 
@@ -49,6 +51,67 @@ beforeEach(() => {
       expires_at: 9999999999,
     },
   })
+})
+
+describe('cancellable support history reads', () => {
+  const ticket = {
+    id: 'ticket-1',
+    status: 'resolved',
+    question: 'Own support question',
+    resolution: 'The operator has replied.',
+    created_at: 1,
+    updated_at: 2,
+    resolved_at: 2,
+  }
+
+  it.each([
+    [
+      'list',
+      (signal: AbortSignal) => getMySupportTickets({}, signal),
+      { page: 1, page_size: 10, total: 1, items: [ticket] },
+    ],
+    [
+      'detail',
+      (signal: AbortSignal) => getMySupportTicket('ticket-1', signal),
+      ticket,
+    ],
+  ] as const)(
+    'starts a new %s request while an aborted same-URL request is settling',
+    async (_name, load, data) => {
+      let releaseFirst = () => {}
+      let requests = 0
+      const adapter = vi.fn<AxiosAdapter>((config) => {
+        requests++
+        return new Promise((resolve) => {
+          const response = {
+            data: { success: true, data },
+            status: 200,
+            statusText: 'OK',
+            headers: {},
+            config,
+          }
+          if (requests === 1) releaseFirst = () => resolve(response)
+          else resolve(response)
+        })
+      })
+      api.defaults.adapter = adapter
+      const controller = new AbortController()
+      const first = load(controller.signal).catch((error: unknown) => error)
+      await vi.waitFor(() => expect(adapter).toHaveBeenCalledTimes(1))
+      controller.abort()
+      const reopened = load(new AbortController().signal).catch(
+        (error: unknown) => error
+      )
+      try {
+        await vi.waitFor(() => expect(adapter).toHaveBeenCalledTimes(2))
+        expect(await reopened).toEqual(data)
+      } finally {
+        releaseFirst()
+        expect(await first).toMatchObject({ code: 'ERR_CANCELED' })
+        await reopened
+      }
+    }
+  )
 })
 
 describe('assistant clarification message keys', () => {

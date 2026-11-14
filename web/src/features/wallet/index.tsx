@@ -20,9 +20,11 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
+import { Button } from '@/components/ui/button'
+import { useIsAdmin } from '@/hooks/use-admin'
 import { useStatus } from '@/hooks/use-status'
 import { useSystemConfig } from '@/hooks/use-system-config'
-import { getSelf } from '@/lib/api'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { AffiliateRewardsCard } from './components/affiliate-rewards-card'
 import { BillingHistoryDialog } from './components/dialogs/billing-history-dialog'
@@ -31,6 +33,7 @@ import { PaymentConfirmDialog } from './components/dialogs/payment-confirm-dialo
 import { TransferDialog } from './components/dialogs/transfer-dialog'
 import { RechargeFormCard } from './components/recharge-form-card'
 import { SubscriptionPlansCard } from './components/subscription-plans-card'
+import { TopupConfirmationCard } from './components/topup-confirmation-card'
 import { WalletStatsCard } from './components/wallet-stats-card'
 import { DEFAULT_DISCOUNT_RATE, PAYMENT_TYPES } from './constants'
 import {
@@ -41,13 +44,13 @@ import {
   useWaffoPayment,
   useWaffoPancakePayment,
 } from './hooks'
+import { useWalletReceipt } from './hooks/use-wallet-receipt'
 import {
   getDefaultPaymentType,
   getMinTopupAmount,
   dispatchSelectedPayment,
 } from './lib'
 import type {
-  UserWalletData,
   PaymentMethod,
   PresetAmount,
   CreemProduct,
@@ -58,10 +61,13 @@ interface WalletProps {
   initialShowHistory?: boolean
 }
 
-export function Wallet(props: WalletProps) {
+function WalletContent(props: WalletProps) {
   const { t } = useTranslation()
-  const [user, setUser] = useState<UserWalletData | null>(null)
-  const [userLoading, setUserLoading] = useState(true)
+  const receipt = useWalletReceipt()
+  const refreshReceipt = receipt.refresh
+  const user = receipt.user
+  const userLoading = receipt.loadingBalance
+  const isAdmin = useIsAdmin()
   const [topupAmount, setTopupAmount] = useState(0)
   const [selectedPreset, setSelectedPreset] = useState<number | null>(null)
   const [selectedPaymentMethod, setSelectedPaymentMethod] =
@@ -73,6 +79,7 @@ export function Wallet(props: WalletProps) {
   const [confirmDialogOpen, setConfirmDialogOpen] = useState(false)
   const [transferDialogOpen, setTransferDialogOpen] = useState(false)
   const [billingDialogOpen, setBillingDialogOpen] = useState(false)
+  const [billingScope, setBillingScope] = useState<'self' | 'admin'>('self')
   const [creemDialogOpen, setCreemDialogOpen] = useState(false)
   const [selectedCreemProduct, setSelectedCreemProduct] =
     useState<CreemProduct | null>(null)
@@ -94,40 +101,34 @@ export function Wallet(props: WalletProps) {
     processing,
     calculatePaymentAmount,
     processPayment,
-  } = usePayment()
+  } = usePayment(receipt.beforeCheckoutOpen)
   const {
     affiliateLink,
     loading: affiliateLoading,
     transferQuota,
     transferring,
   } = useAffiliate()
-  const { processing: creemProcessing, processCreemPayment } = useCreemPayment()
-  const { processing: waffoProcessing, processWaffoPayment } = useWaffoPayment()
+  const { processing: creemProcessing, processCreemPayment } = useCreemPayment(
+    receipt.beforeCheckoutOpen
+  )
+  const { processing: waffoProcessing, processWaffoPayment } = useWaffoPayment(
+    receipt.beforeCheckoutOpen
+  )
   const { processing: pancakeProcessing, processWaffoPancakePayment } =
-    useWaffoPancakePayment()
+    useWaffoPancakePayment(receipt.beforeCheckoutOpen)
 
-  // Fetch and refresh user data
   const fetchUser = useCallback(async () => {
-    try {
-      setUserLoading(true)
-      const response = await getSelf()
-      if (response.success && response.data) {
-        setUser(response.data as UserWalletData)
-      }
-    } catch (error) {
-      // eslint-disable-next-line no-console
-      console.error('Failed to fetch user data:', error)
-    } finally {
-      setUserLoading(false)
-    }
-  }, [])
+    await refreshReceipt(true)
+  }, [refreshReceipt])
 
-  useEffect(() => {
-    fetchUser()
-  }, [fetchUser])
+  const openOwnHistory = () => {
+    setBillingScope('self')
+    setBillingDialogOpen(true)
+  }
 
   useEffect(() => {
     if (props.initialShowHistory) {
+      setBillingScope('self')
       setBillingDialogOpen(true)
       window.history.replaceState({}, '', window.location.pathname)
     }
@@ -272,9 +273,28 @@ export function Wallet(props: WalletProps) {
     <>
       <SectionPageLayout>
         <SectionPageLayout.Title>{t('Wallet')}</SectionPageLayout.Title>
+        {isAdmin && (
+          <SectionPageLayout.Actions>
+            <Button
+              type='button'
+              variant='outline'
+              size='sm'
+              onClick={() => {
+                setBillingScope('admin')
+                setBillingDialogOpen(true)
+              }}
+            >
+              {t('Manage all top-up records')}
+            </Button>
+          </SectionPageLayout.Actions>
+        )}
         <SectionPageLayout.Content>
           <div className='mx-auto flex w-full max-w-7xl flex-col gap-4 sm:gap-5'>
             <WalletStatsCard user={user} loading={userLoading} />
+            <TopupConfirmationCard
+              receipt={receipt}
+              onOpenHistory={openOwnHistory}
+            />
 
             <div
               className={
@@ -298,7 +318,7 @@ export function Wallet(props: WalletProps) {
                   loading={topupLoading}
                   priceRatio={(status?.price as number) || 1}
                   usdExchangeRate={effectiveUsdExchangeRate}
-                  onOpenBilling={() => setBillingDialogOpen(true)}
+                  onOpenBilling={openOwnHistory}
                   creemProducts={topupInfo?.creem_products}
                   enableCreemTopup={topupInfo?.enable_creem_topup}
                   onCreemProductSelect={handleCreemProductSelect}
@@ -355,8 +375,10 @@ export function Wallet(props: WalletProps) {
       />
 
       <BillingHistoryDialog
+        key={isAdmin && billingScope === 'admin' ? 'admin' : 'self'}
         open={billingDialogOpen}
         onOpenChange={setBillingDialogOpen}
+        userOnly={!isAdmin || billingScope !== 'admin'}
       />
 
       <CreemConfirmDialog
@@ -367,5 +389,16 @@ export function Wallet(props: WalletProps) {
         processing={creemProcessing}
       />
     </>
+  )
+}
+
+export function Wallet(props: WalletProps) {
+  const userId = useAuthStore((state) => state.auth.user?.id)
+  const sessionId = useAuthStore((state) => state.auth.session?.sid)
+  return (
+    <WalletContent
+      key={`${userId ?? 'guest'}:${sessionId ?? ''}`}
+      initialShowHistory={props.initialShowHistory}
+    />
   )
 }

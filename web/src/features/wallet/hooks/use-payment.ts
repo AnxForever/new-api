@@ -1,3 +1,4 @@
+import { isCancel } from 'axios'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -37,7 +38,13 @@ import {
   isWaffoPancakePayment,
   submitPaymentForm,
 } from '../lib'
-import type { AmountRequest, AmountResponse } from '../types'
+import { normalizeTradeNo } from '../lib/checkout-receipt'
+import type {
+  AmountRequest,
+  AmountResponse,
+  BeforeCheckoutOpen,
+} from '../types'
+import { useCheckoutLifecycle } from './use-checkout-lifecycle'
 
 // ============================================================================
 // Payment Hook
@@ -81,10 +88,11 @@ export async function requestPaymentAmount(
   return Number.parseFloat(response.data)
 }
 
-export function usePayment() {
+export function usePayment(beforeOpen?: BeforeCheckoutOpen) {
   const [amount, setAmount] = useState<number>(0)
   const [calculating, setCalculating] = useState(false)
   const [processing, setProcessing] = useState(false)
+  const beginCheckout = useCheckoutLifecycle(beforeOpen)
 
   // Calculate payment amount
   const calculatePaymentAmount = useCallback(
@@ -110,6 +118,8 @@ export function usePayment() {
   // Process payment
   const processPayment = useCallback(
     async (topupAmount: number, paymentType: string) => {
+      const operation = beginCheckout()
+      if (!operation) return false
       try {
         setProcessing(true)
 
@@ -117,14 +127,22 @@ export function usePayment() {
         const amount = Math.floor(topupAmount)
 
         const response = isStripe
-          ? await requestStripePayment({
-              amount,
-              payment_method: 'stripe',
-            })
-          : await requestPayment({
-              amount,
-              payment_method: paymentType,
-            })
+          ? await requestStripePayment(
+              {
+                amount,
+                payment_method: 'stripe',
+              },
+              operation.signal
+            )
+          : await requestPayment(
+              {
+                amount,
+                payment_method: paymentType,
+              },
+              operation.signal
+            )
+
+        if (!operation.isCurrent()) return false
 
         if (!isApiSuccess(response)) {
           handleServerError(response, i18next.t('Payment request failed'))
@@ -133,6 +151,7 @@ export function usePayment() {
 
         // Handle Stripe payment
         if (isStripe && response.data?.pay_link) {
+          if (!(await operation.approve({ tradeNo: null }))) return false
           window.open(response.data.pay_link as string, '_blank')
           toast.success(i18next.t('Redirecting to payment page...'))
           return true
@@ -142,6 +161,17 @@ export function usePayment() {
         if (!isStripe && response.data) {
           const url = (response as unknown as { url?: string }).url
           if (url) {
+            if (
+              !(await operation.approve({
+                tradeNo: normalizeTradeNo(
+                  'out_trade_no' in response.data
+                    ? response.data.out_trade_no
+                    : null
+                ),
+              }))
+            ) {
+              return false
+            }
             submitPaymentForm(url, response.data)
             toast.success(i18next.t('Redirecting to payment page...'))
             return true
@@ -150,13 +180,16 @@ export function usePayment() {
 
         return false
       } catch (error) {
-        handleServerError(error, i18next.t('Payment request failed'))
+        if (!isCancel(error)) {
+          handleServerError(error, i18next.t('Payment request failed'))
+        }
         return false
       } finally {
+        operation.finish()
         setProcessing(false)
       }
     },
-    []
+    [beginCheckout]
   )
 
   return {

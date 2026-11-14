@@ -247,7 +247,7 @@ export interface UserWalletData {
 /**
  * Topup record status
  */
-export type TopupStatus = 'success' | 'pending' | 'expired'
+export type TopupStatus = 'success' | 'pending' | 'expired' | 'failed'
 
 /**
  * Topup billing record
@@ -287,3 +287,10 @@ export interface BillingHistoryResponse {
 export interface CompleteOrderRequest {
   trade_no: string
 }
+
+/** A reference to the site's order, never the checkout URL or signed form. */
+export type CheckoutOpened = { tradeNo: string | null }
+
+export type BeforeCheckoutOpen = (
+  reference: CheckoutOpened
+) => boolean | void | Promise<boolean | void>

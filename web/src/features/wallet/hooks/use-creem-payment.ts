@@ -1,3 +1,4 @@
+import { isCancel } from 'axios'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -23,36 +24,53 @@ import { toast } from 'sonner'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import { requestCreemPayment, isApiSuccess } from '../api'
+import type { BeforeCheckoutOpen } from '../types'
+import { useCheckoutLifecycle } from './use-checkout-lifecycle'
 
 /**
  * Hook for handling Creem payment processing
  */
-export function useCreemPayment() {
+export function useCreemPayment(beforeOpen?: BeforeCheckoutOpen) {
   const [processing, setProcessing] = useState(false)
+  const beginCheckout = useCheckoutLifecycle(beforeOpen)
 
-  const processCreemPayment = useCallback(async (productId: string) => {
-    setProcessing(true)
-    try {
-      const response = await requestCreemPayment({
-        product_id: productId,
-        payment_method: 'creem',
-      })
+  const processCreemPayment = useCallback(
+    async (productId: string) => {
+      const operation = beginCheckout()
+      if (!operation) return false
+      setProcessing(true)
+      try {
+        const response = await requestCreemPayment(
+          {
+            product_id: productId,
+            payment_method: 'creem',
+          },
+          operation.signal
+        )
 
-      if (isApiSuccess(response) && response.data?.checkout_url) {
-        window.open(response.data.checkout_url, '_blank')
-        toast.success(i18next.t('Redirecting to Creem checkout...'))
-        return true
+        if (!operation.isCurrent()) return false
+
+        if (isApiSuccess(response) && response.data?.checkout_url) {
+          if (!(await operation.approve({ tradeNo: null }))) return false
+          window.open(response.data.checkout_url, '_blank')
+          toast.success(i18next.t('Redirecting to Creem checkout...'))
+          return true
+        }
+
+        handleServerError(response, i18next.t('Payment request failed'))
+        return false
+      } catch (_error) {
+        if (!isCancel(_error)) {
+          handleServerError(_error, i18next.t('Payment request failed'))
+        }
+        return false
+      } finally {
+        operation.finish()
+        setProcessing(false)
       }
-
-      handleServerError(response, i18next.t('Payment request failed'))
-      return false
-    } catch (_error) {
-      handleServerError(_error, i18next.t('Payment request failed'))
-      return false
-    } finally {
-      setProcessing(false)
-    }
-  }, [])
+    },
+    [beginCheckout]
+  )
 
   return { processing, processCreemPayment }
 }

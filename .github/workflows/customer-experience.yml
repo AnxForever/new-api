@@ -6,12 +6,16 @@ on:
       - 'service/assistant/**'
       - 'setting/assistant_setting/**'
       - 'controller/assistant_support*'
+      - 'controller/topup*.go'
+      - 'controller/return_path*'
       - 'model/assistant_support_ticket.go'
       - 'middleware/access_token_routes.go'
       - 'router/api-router.go'
       - 'web/src/features/assistant/**'
       - 'web/src/features/dashboard/**'
       - 'web/src/features/support-inbox/**'
+      - 'web/src/features/wallet/**'
+      - 'web/src/lib/api.ts'
       - 'web/src/i18n/**'
       - 'web/src/routes/_authenticated/support/**'
       - 'web/src/components/profile-dropdown.tsx'
@@ -65,8 +69,10 @@ jobs:
           bun run test -- src/features/assistant/__tests__
           src/features/dashboard/components/overview/__tests__/setup-guide.test.tsx
           src/features/support-inbox/__tests__/ticket-drawer.test.tsx
+          src/features/wallet
+          src/lib/__tests__/server-error-notifications.test.ts
   support-api:
-    name: Support ownership and database matrix
+    name: Support and payment contracts
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -108,5 +114,5 @@ jobs:
       - name: Verify session ownership and persisted reply reads
         run: >-
           go test ./controller
-          -run '^(TestMyAssistantSupportTicketReadDatabaseMatrix|TestMyAssistantSupportTicketsRequireOwnedDashboardSession)$'
+          -run '^(TestMyAssistantSupportTicketReadDatabaseMatrix|TestMyAssistantSupportTicketsRequireOwnedDashboardSession|TestPaymentReturnPathUsesDefaultDashboardRoutes|TestEpayDefaultReturnShowsWalletWithoutCrediting|TestStripeCheckoutReturnDefaultsAndOverrides)$'
           -count=1 -timeout=180s

@@ -30,6 +30,16 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import { saveModelPricing } from '@/features/model-pricing/api'
 import { useUpdateOption } from '@/features/system-settings/hooks/use-update-option'
+import {
+  getAllBillingHistory,
+  getUserBillingHistory,
+  requestCreemPayment,
+  requestPayment,
+  requestStripePayment,
+  requestWaffoPancakePayment,
+  requestWaffoPayment,
+} from '@/features/wallet/api'
+import { applyAuthBundle, getSelf } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
 import { api } from '@/lib/http-client'
 import { createAppQueryClient } from '@/lib/query-client'
@@ -41,6 +51,25 @@ import {
 import { useAuthStore, type AuthBundle } from '@/stores/auth-store'
 
 const originalAdapter = api.defaults.adapter
+
+function checkoutAuthBundle(userId = 1, sid = 'checkout-session'): AuthBundle {
+  return {
+    access_token: 'checkout-access',
+    token_type: 'Bearer',
+    access_expires_at: 9_999_999_999,
+    user: { id: userId, username: `checkout-user-${userId}`, role: 1 },
+    session: {
+      sid,
+      current: true,
+      login_method: 'test',
+      ip: '',
+      user_agent: '',
+      created_at: 1,
+      last_active_at: 1,
+      expires_at: 9_999_999_999,
+    },
+  }
+}
 
 afterEach(() => {
   api.defaults.adapter = originalAdapter
@@ -414,6 +443,185 @@ it('never refreshes or replays a failed single-use authorization request', async
     'Proof rejected',
   ])
 })
+
+it.each([
+  [
+    'Epay',
+    '/api/user/pay',
+    (signal?: AbortSignal) =>
+      requestPayment({ amount: 10, payment_method: 'alipay' }, signal),
+  ],
+  [
+    'Stripe',
+    '/api/user/stripe/pay',
+    (signal?: AbortSignal) =>
+      requestStripePayment({ amount: 10, payment_method: 'stripe' }, signal),
+  ],
+  [
+    'Creem',
+    '/api/user/creem/pay',
+    (signal?: AbortSignal) =>
+      requestCreemPayment(
+        { product_id: 'product-fixture', payment_method: 'creem' },
+        signal
+      ),
+  ],
+  [
+    'Waffo',
+    '/api/user/waffo/pay',
+    (signal?: AbortSignal) => requestWaffoPayment({ amount: 10 }, signal),
+  ],
+  [
+    'Waffo Pancake',
+    '/api/user/waffo-pancake/pay',
+    (signal?: AbortSignal) =>
+      requestWaffoPancakePayment({ amount: 10 }, signal),
+  ],
+] as const)(
+  'does not refresh or replay a rejected %s checkout',
+  async (_name, path, createCheckout) => {
+    useAuthStore.getState().auth.setBundle(checkoutAuthBundle())
+    vi.spyOn(toast, 'error').mockReturnValue('checkout-error')
+    const refreshSend = vi.spyOn(XMLHttpRequest.prototype, 'send')
+    const adapter = vi.fn<AxiosAdapter>(async (config) => {
+      expect(config.url).toBe(path)
+      expect(config.singleUseAuthorization).toBe(true)
+      expect(config.skipBusinessError).toBe(true)
+      expect(config.skipAuthRefresh).toBe(true)
+      throw new AxiosError(
+        'Unauthorized',
+        'ERR_BAD_REQUEST',
+        config,
+        undefined,
+        {
+          data: { message: 'Session expired!' },
+          status: 401,
+          statusText: 'Unauthorized',
+          headers: {},
+          config,
+        }
+      )
+    })
+    api.defaults.adapter = adapter
+    await expect(createCheckout()).rejects.toBeInstanceOf(AxiosError)
+    expect(adapter).toHaveBeenCalledTimes(1)
+    expect(refreshSend).not.toHaveBeenCalled()
+  }
+)
+
+it('does not refresh credentials or dispatch an already abandoned checkout', async () => {
+  useAuthStore
+    .getState()
+    .auth.setBundle({ ...checkoutAuthBundle(), access_expires_at: 1 })
+  const refreshSend = vi
+    .spyOn(XMLHttpRequest.prototype, 'send')
+    .mockImplementation(() => {
+      throw new Error('An abandoned checkout must not refresh credentials')
+    })
+  const adapter = vi.fn<AxiosAdapter>()
+  api.defaults.adapter = adapter
+  const controller = new AbortController()
+  controller.abort()
+  await expect(
+    requestPayment({ amount: 10, payment_method: 'alipay' }, controller.signal)
+  ).rejects.toMatchObject({ code: 'ERR_CANCELED' })
+  expect(refreshSend).not.toHaveBeenCalled()
+  expect(adapter).not.toHaveBeenCalled()
+})
+
+it('does not dispatch an old checkout under a new account while authorization is refreshing', async () => {
+  const original = { ...checkoutAuthBundle(), access_expires_at: 1 }
+  useAuthStore.getState().auth.setBundle(original)
+  const pendingRefresh: { complete?: () => void } = {}
+  vi.spyOn(XMLHttpRequest.prototype, 'send').mockImplementation(function (
+    this: XMLHttpRequest
+  ) {
+    pendingRefresh.complete = () => {
+      Object.defineProperties(this, {
+        status: { value: 200, configurable: true },
+        statusText: { value: 'Refresh response', configurable: true },
+        responseText: {
+          value: JSON.stringify({
+            success: true,
+            data: { ...original, access_expires_at: 9_999_999_999 },
+          }),
+          configurable: true,
+        },
+        readyState: { value: 4, configurable: true },
+      })
+      this.onloadend?.(new ProgressEvent('loadend'))
+    }
+  })
+  const adapter = vi.fn<AxiosAdapter>(async (config) => ({
+    data: { message: 'success' },
+    status: 200,
+    statusText: 'OK',
+    headers: {},
+    config,
+  }))
+  api.defaults.adapter = adapter
+  const checkout = requestPayment({
+    amount: 10,
+    payment_method: 'alipay',
+  }).catch((error: unknown) => error)
+  await vi.waitFor(() => expect(pendingRefresh.complete).toBeDefined())
+  applyAuthBundle(checkoutAuthBundle(2, 'new-account-session'), false)
+  const completeRefresh = pendingRefresh.complete
+  if (!completeRefresh) throw new Error('The refresh request did not start')
+  completeRefresh()
+  expect(await checkout).toMatchObject({ code: 'ERR_CANCELED' })
+  expect(adapter).not.toHaveBeenCalled()
+  expect(useAuthStore.getState().auth.user?.id).toBe(2)
+})
+
+it.each([
+  ['account', (signal: AbortSignal) => getSelf(signal)],
+  [
+    'own billing history',
+    (signal: AbortSignal) => getUserBillingHistory(1, 20, undefined, signal),
+  ],
+  [
+    'operator billing history',
+    (signal: AbortSignal) => getAllBillingHistory(1, 20, undefined, signal),
+  ],
+] as const)(
+  'starts a fresh %s read when a cancelled request with the same URL is still settling',
+  async (_name, read) => {
+    useAuthStore.getState().auth.setBundle(checkoutAuthBundle())
+    let releaseFirst = () => {}
+    let calls = 0
+    const adapter = vi.fn<AxiosAdapter>((config) => {
+      calls++
+      return new Promise((resolve) => {
+        const response = {
+          data: { success: true, data: [] },
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+        }
+        if (calls === 1) releaseFirst = () => resolve(response)
+        else resolve(response)
+      })
+    })
+    api.defaults.adapter = adapter
+    const abandoned = new AbortController()
+    const first = read(abandoned.signal).catch((error: unknown) => error)
+    await vi.waitFor(() => expect(adapter).toHaveBeenCalledTimes(1))
+    abandoned.abort()
+    const second = read(new AbortController().signal).catch(
+      (error: unknown) => error
+    )
+    try {
+      await vi.waitFor(() => expect(adapter).toHaveBeenCalledTimes(2))
+      expect(await second).toEqual({ success: true, data: [] })
+    } finally {
+      releaseFirst()
+      expect(await first).toMatchObject({ code: 'ERR_CANCELED' })
+      await second
+    }
+  }
+)
 
 it('rejects an unsuccessful setting update so callers cannot proceed as if it saved, with one useful notification', async () => {
   const client = createAppQueryClient()

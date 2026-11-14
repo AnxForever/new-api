@@ -435,6 +435,7 @@ export async function getMySupportTickets(
       ...(params.status ? { status: params.status } : {}),
     },
     signal,
+    ...(signal ? { disableDuplicate: true } : {}),
   })
   const result = requireServerSuccess(response.data)
   return mySupportTicketPageSchema.parse(result.data)
@@ -446,7 +447,7 @@ export async function getMySupportTicket(
 ): Promise<MySupportTicket> {
   const response = await api.get(
     `/api/assistant/support/my-tickets/${encodeURIComponent(id)}`,
-    { signal }
+    { signal, ...(signal ? { disableDuplicate: true } : {}) }
   )
   const result = requireServerSuccess(response.data)
   return mySupportTicketSchema.parse(result.data)
