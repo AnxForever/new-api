@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import {
   ArrowUp,
@@ -37,15 +37,18 @@ import { Dialog } from '@/components/dialog'
 import { EmptyState } from '@/components/empty-state'
 import { FloatingWindow } from '@/components/floating-window'
 import { Button } from '@/components/ui/button'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { statusQueryOptions } from '@/lib/status-query'
 import { useAuthStore } from '@/stores/auth-store'
 
+import { mySupportQueryKey } from '../api'
 import { useAssistantChat } from '../hooks/use-assistant-chat'
 import type { AssistantFeedbackVerdict, ChatItem } from '../types'
 import { AssistantConfirmationCard } from './assistant-confirmation-card'
 import { AssistantFeedback } from './assistant-feedback'
+import { MySupportTickets } from './my-support-tickets'
 
 /** Starter questions; asking one fills the composer so it can be edited. */
 const ASSISTANT_SUGGESTIONS = [
@@ -82,6 +85,7 @@ function AssistantChatItem(props: {
     verdict: AssistantFeedbackVerdict
   ) => Promise<boolean>
   onSubmitSupport: (assistantId: string, formData: FormData) => Promise<unknown>
+  onViewSupport: (ticketId: string) => void
 }) {
   const { t } = useTranslation()
   const item = props.item
@@ -148,6 +152,7 @@ function AssistantChatItem(props: {
                 support={item.support}
                 onFeedback={props.onFeedback}
                 onSubmitSupport={props.onSubmitSupport}
+                onViewSupport={props.onViewSupport}
               />
             )}
           </>
@@ -168,11 +173,15 @@ export default function AssistantPanel(props: {
   const onClose = props.onClose
   const { t } = useTranslation()
   const user = useAuthStore((state) => state.auth.user)
+  const sessionId = useAuthStore((state) => state.auth.session?.sid)
+  const queryClient = useQueryClient()
   const mobile = useIsMobile()
   const chat = useAssistantChat()
   const { data: status } = useQuery(statusQueryOptions)
   const supportEnabled = status?.assistant_support_enabled === true
   const [input, setInput] = useState('')
+  const [view, setView] = useState<'chat' | 'tickets'>('chat')
+  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
 
@@ -205,6 +214,24 @@ export default function AssistantPanel(props: {
   const askSuggestion = (question: string) => {
     setInput(t(question))
     inputRef.current?.focus()
+  }
+
+  const openSupportTicket = (ticketId: string) => {
+    setSelectedTicketId(ticketId)
+    setView('tickets')
+  }
+
+  const submitSupportTicket = async (
+    assistantId: string,
+    formData: FormData
+  ) => {
+    const result = await chat.submitSupportTicket(assistantId, formData)
+    if (result && user?.id && sessionId) {
+      void queryClient.invalidateQueries({
+        queryKey: mySupportQueryKey(user.id, sessionId),
+      })
+    }
+    return result
   }
 
   let content: ReactNode
@@ -286,7 +313,8 @@ export default function AssistantPanel(props: {
               streaming={!!turnId && chat.streamingTurnId === turnId}
               question={findTurnQuestion(chat.items, turnId)}
               onFeedback={chat.submitFeedback}
-              onSubmitSupport={chat.submitSupportTicket}
+              onSubmitSupport={submitSupportTicket}
+              onViewSupport={openSupportTicket}
             />
           )
         })}
@@ -300,7 +328,32 @@ export default function AssistantPanel(props: {
     )
   }
 
-  const footer = user && (
+  const panelContent = user ? (
+    <Tabs
+      value={view}
+      onValueChange={(value) => {
+        if (value === 'chat' || value === 'tickets') setView(value)
+      }}
+      className='min-w-0'
+    >
+      <TabsList aria-label={t('Customer support views')} className='w-full'>
+        <TabsTrigger value='chat' className='flex-1'>
+          {t('Chat')}
+        </TabsTrigger>
+        <TabsTrigger value='tickets' className='flex-1'>
+          {t('My support requests')}
+        </TabsTrigger>
+      </TabsList>
+      <TabsContent value='chat'>{content}</TabsContent>
+      <TabsContent value='tickets'>
+        <MySupportTickets initialTicketId={selectedTicketId} />
+      </TabsContent>
+    </Tabs>
+  ) : (
+    content
+  )
+
+  const footer = user && view === 'chat' && (
     <div className='space-y-2'>
       <form
         className='flex items-end gap-2'
@@ -403,7 +456,7 @@ export default function AssistantPanel(props: {
           </span>
         }
       >
-        {content}
+        {panelContent}
       </Dialog>
     )
   }
@@ -450,7 +503,7 @@ export default function AssistantPanel(props: {
       onClose={props.onClose}
       footer={footer}
     >
-      {content}
+      {panelContent}
     </FloatingWindow>,
     document.body
   )

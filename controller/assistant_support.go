@@ -225,6 +225,69 @@ func ListAssistantSupportTickets(c *gin.Context) {
 	common.ApiSuccess(c, pageInfo)
 }
 
+// ListMyAssistantSupportTickets remains readable when support is disabled:
+// turning off new handoffs must not hide replies to already submitted tickets.
+func ListMyAssistantSupportTickets(c *gin.Context) {
+	identity, ok := middleware.GetSessionAuthIdentity(c)
+	if !ok {
+		assistantJSONError(c, http.StatusUnauthorized, "login_required", "Sign in to chat")
+		return
+	}
+	status := strings.TrimSpace(c.Query("status"))
+	if status != "" && status != model.AssistantTicketStatusOpen && status != model.AssistantTicketStatusResolved {
+		assistantJSONError(c, http.StatusBadRequest, assistant.CodeInvalidRequest, "Invalid status")
+		return
+	}
+	pageInfo := common.GetPageQuery(c)
+	pageInfo.Page = max(pageInfo.Page, 1)
+	pageSize, err := strconv.Atoi(c.DefaultQuery("page_size", "20"))
+	if err != nil || pageSize < 1 {
+		pageSize = 20
+	}
+	pageInfo.PageSize = min(pageSize, 100)
+	if pageInfo.Page-1 > int(^uint(0)>>1)/pageInfo.PageSize {
+		assistantJSONError(c, http.StatusBadRequest, assistant.CodeInvalidRequest, "Invalid page")
+		return
+	}
+	tickets, total, err := model.ListUserAssistantSupportTickets(identity.UserID, status, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
+	if err != nil {
+		assistantJSONError(c, http.StatusInternalServerError, "action_failed", "Failed to load the ticket")
+		return
+	}
+	for i := range tickets {
+		tickets[i].Question = assistant.SanitizeSupportText(tickets[i].Question, assistant.MaxTicketQuestionRunes)
+		tickets[i].Resolution = assistant.SanitizeSupportText(tickets[i].Resolution, assistant.MaxTicketResolutionRunes)
+	}
+	pageInfo.SetTotal(int(total))
+	pageInfo.SetItems(tickets)
+	common.ApiSuccess(c, pageInfo)
+}
+
+func GetMyAssistantSupportTicket(c *gin.Context) {
+	identity, ok := middleware.GetSessionAuthIdentity(c)
+	if !ok {
+		assistantJSONError(c, http.StatusUnauthorized, "login_required", "Sign in to chat")
+		return
+	}
+	ticketID := strings.TrimSpace(c.Param("id"))
+	if !assistant.ValidPublicID(ticketID) {
+		assistantJSONError(c, http.StatusNotFound, "action_not_found", "This ticket was not found")
+		return
+	}
+	ticket, err := model.GetUserAssistantSupportTicket(identity.UserID, ticketID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			assistantJSONError(c, http.StatusNotFound, "action_not_found", "This ticket was not found")
+			return
+		}
+		assistantJSONError(c, http.StatusInternalServerError, "action_failed", "Failed to load the ticket")
+		return
+	}
+	ticket.Question = assistant.SanitizeSupportText(ticket.Question, assistant.MaxTicketQuestionRunes)
+	ticket.Resolution = assistant.SanitizeSupportText(ticket.Resolution, assistant.MaxTicketResolutionRunes)
+	common.ApiSuccess(c, ticket)
+}
+
 func ResolveAssistantSupportTicket(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, assistantSupportJSONBytes)
 	var body struct {

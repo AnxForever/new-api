@@ -91,13 +91,28 @@ afterEach(() => {
 })
 
 describe('TicketDrawer', () => {
+  it('labels the resolution as a reply visible to its requester', () => {
+    renderDrawer(makeTicket({ attachments: '[]' }))
+
+    const reply = screen.getByRole('textbox', { name: 'Reply to user' })
+    expect(reply).toHaveAccessibleDescription(
+      'This reply will be shown to the user who submitted this ticket. Do not include internal notes or credentials.'
+    )
+    expect(
+      screen.getByRole('button', { name: 'Send reply and resolve' })
+    ).toBeDisabled()
+    expect(
+      screen.getByRole('button', { name: 'Copy knowledge draft' })
+    ).toBeVisible()
+  })
+
   it('copies a knowledge draft without review fields', async () => {
     const user = userEvent.setup()
     const writeText = installClipboard()
     renderDrawer(makeTicket())
 
     await user.type(
-      screen.getByRole('textbox', { name: 'Resolution' }),
+      screen.getByRole('textbox', { name: 'Reply to user' }),
       'Open Voice Studio, then choose Clone voice.'
     )
     await user.click(
@@ -127,10 +142,12 @@ describe('TicketDrawer', () => {
     const { onResolved } = renderDrawer(makeTicket())
 
     await user.type(
-      screen.getByRole('textbox', { name: 'Resolution' }),
+      screen.getByRole('textbox', { name: 'Reply to user' }),
       'Added a link in the docs.'
     )
-    await user.click(screen.getByRole('button', { name: 'Mark as resolved' }))
+    await user.click(
+      screen.getByRole('button', { name: 'Send reply and resolve' })
+    )
 
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
     expect(post).toHaveBeenCalledWith(
@@ -144,7 +161,7 @@ describe('TicketDrawer', () => {
     renderDrawer(makeTicket())
 
     expect(
-      screen.getByRole('button', { name: 'Mark as resolved' })
+      screen.getByRole('button', { name: 'Send reply and resolve' })
     ).toBeDisabled()
   })
 

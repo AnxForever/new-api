@@ -21,9 +21,15 @@ import { z } from 'zod'
 
 import { api } from '@/lib/api'
 import { getFreshAuthHeaders } from '@/lib/auth-session'
+import { requireServerSuccess } from '@/lib/server-error-message'
 
 import { parseAssistantSources } from './lib/sources'
-import type { AssistantFeedbackVerdict, CreatedAssistantKey } from './types'
+import type {
+  AssistantFeedbackVerdict,
+  CreatedAssistantKey,
+  MySupportTicket,
+  MySupportTicketPage,
+} from './types'
 
 const errorMessageKeys: Record<string, string> = {
   login_required: 'Sign in to chat',
@@ -391,4 +397,57 @@ export async function submitAssistantSupportTicket(
     deduped: parsed.data.data.deduped,
     cooldownUntil: parsed.data.data.cooldown_until,
   }
+}
+
+const mySupportTicketSchema = z.object({
+  id: z.string().min(1).max(64),
+  status: z.enum(['open', 'resolved']),
+  question: z.string(),
+  resolution: z.string(),
+  created_at: z.number().int().nonnegative(),
+  updated_at: z.number().int().nonnegative(),
+  resolved_at: z.number().int().nonnegative(),
+})
+
+const mySupportTicketPageSchema = z.object({
+  items: z.array(mySupportTicketSchema),
+  total: z.number().int().nonnegative(),
+  page: z.number().int().positive(),
+  page_size: z.number().int().positive(),
+})
+
+export function mySupportQueryKey(userId: number, sessionId: string) {
+  return ['assistant', 'my-support', userId, sessionId] as const
+}
+
+export async function getMySupportTickets(
+  params: {
+    page?: number
+    pageSize?: number
+    status?: MySupportTicket['status']
+  } = {},
+  signal?: AbortSignal
+): Promise<MySupportTicketPage> {
+  const response = await api.get('/api/assistant/support/my-tickets', {
+    params: {
+      p: params.page ?? 1,
+      page_size: params.pageSize ?? 10,
+      ...(params.status ? { status: params.status } : {}),
+    },
+    signal,
+  })
+  const result = requireServerSuccess(response.data)
+  return mySupportTicketPageSchema.parse(result.data)
+}
+
+export async function getMySupportTicket(
+  id: string,
+  signal?: AbortSignal
+): Promise<MySupportTicket> {
+  const response = await api.get(
+    `/api/assistant/support/my-tickets/${encodeURIComponent(id)}`,
+    { signal }
+  )
+  const result = requireServerSuccess(response.data)
+  return mySupportTicketSchema.parse(result.data)
 }

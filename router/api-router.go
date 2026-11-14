@@ -331,6 +331,8 @@ func SetApiRouter(router *gin.Engine) {
 			assistantRoute.POST("/chat", middleware.AssistantUserRateLimit(), controller.AssistantChat)
 			assistantRoute.POST("/feedback", controller.SubmitAssistantFeedback)
 			assistantRoute.POST("/support/tickets", controller.CreateSupportTicket)
+			assistantRoute.GET("/support/my-tickets", controller.ListMyAssistantSupportTickets)
+			assistantRoute.GET("/support/my-tickets/:id", controller.GetMyAssistantSupportTicket)
 			assistantRoute.POST("/actions/:id/confirm", controller.AssistantConfirmAction)
 			assistantRoute.POST("/actions/:id/cancel", controller.AssistantCancelAction)
 		}

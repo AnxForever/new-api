@@ -58,6 +58,10 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/verify/methods":             accessTokenAnyRule,
 	"POST /api/verify":                    accessTokenAnyRule,
 
+	// Self-service support history requires a live dashboard session.
+	"GET /api/assistant/support/my-tickets":     accessTokenSessionRule,
+	"GET /api/assistant/support/my-tickets/:id": accessTokenSessionRule,
+
 	// router/api-router.go: /api/user (self)
 	"GET /api/user/sessions":                       accessTokenSessionRule,
 	"DELETE /api/user/sessions/:sid":               accessTokenSessionRule,

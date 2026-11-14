@@ -158,4 +158,24 @@ describe('assistant answer feedback', () => {
       screen.queryByLabelText('Describe your question')
     ).not.toBeInTheDocument()
   })
+
+  it('shows the submitted ticket number and opens its server-backed reply', async () => {
+    const user = userEvent.setup()
+    const onViewSupport = vi.fn()
+    render(
+      <AssistantFeedback
+        assistantId='turn-1:assistant'
+        question={QUESTION}
+        answer={ANSWER}
+        support={{ ticketId: 'ticket-1', cooldownUntil: 2_000_000_000 }}
+        onFeedback={async () => true}
+        onSubmitSupport={async () => undefined}
+        onViewSupport={onViewSupport}
+      />
+    )
+
+    expect(screen.getByText(/ticket-1/)).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'View ticket' }))
+    expect(onViewSupport).toHaveBeenCalledWith('ticket-1')
+  })
 })

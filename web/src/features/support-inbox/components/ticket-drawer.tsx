@@ -44,7 +44,6 @@ import {
   parseTicketSources,
   type SupportTicket,
 } from '../types'
-
 import { TicketAttachment } from './ticket-attachment'
 
 type TicketDrawerProps = {
@@ -181,15 +180,24 @@ export function TicketDrawer({
               className='text-sm font-semibold'
               htmlFor='support-ticket-resolution'
             >
-              {t('Resolution')}
+              {t('Reply to user')}
             </label>
+            <p
+              id='support-ticket-public-reply-note'
+              className='text-muted-foreground text-xs'
+            >
+              {t(
+                'This reply will be shown to the user who submitted this ticket. Do not include internal notes or credentials.'
+              )}
+            </p>
             <Textarea
               id='support-ticket-resolution'
+              aria-describedby='support-ticket-public-reply-note'
               value={resolution}
               onChange={(event) => setResolution(event.target.value)}
               rows={5}
               disabled={resolveMutation.isPending || isResolved}
-              placeholder={t('Write the solution for this ticket.')}
+              placeholder={t('Write a reply the user can read.')}
             />
             {resolveMutation.isError && (
               <p className='text-destructive text-sm' role='alert'>
@@ -207,7 +215,7 @@ export function TicketDrawer({
                 >
                   {resolveMutation.isPending
                     ? t('Resolving...')
-                    : t('Mark as resolved')}
+                    : t('Send reply and resolve')}
                 </Button>
               )}
               <Button

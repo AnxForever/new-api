@@ -51,6 +51,7 @@ export function AssistantFeedback(props: {
     verdict: AssistantFeedbackVerdict
   ) => Promise<boolean>
   onSubmitSupport: (assistantId: string, formData: FormData) => Promise<unknown>
+  onViewSupport?: (ticketId: string) => void
 }) {
   const { t } = useTranslation()
   const [formOpen, setFormOpen] = useState(false)
@@ -72,6 +73,7 @@ export function AssistantFeedback(props: {
   }, [copied])
 
   if (props.support) {
+    const support = props.support
     return (
       <div
         role='status'
@@ -81,6 +83,20 @@ export function AssistantFeedback(props: {
         <p className='text-muted-foreground mt-0.5'>
           {t('The site owner will see your question and screenshots.')}
         </p>
+        <p className='mt-1 break-all'>
+          {t('Ticket number')}: {support.ticketId}
+        </p>
+        {props.onViewSupport && (
+          <Button
+            type='button'
+            variant='outline'
+            size='sm'
+            className='mt-2'
+            onClick={() => props.onViewSupport?.(support.ticketId)}
+          >
+            {t('View ticket')}
+          </Button>
+        )}
       </div>
     )
   }

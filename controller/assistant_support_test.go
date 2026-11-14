@@ -3,15 +3,20 @@ package controller
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service/assistant"
 	"github.com/QuantumNous/new-api/setting/assistant_setting"
@@ -20,9 +25,293 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 var assistantSupportTestUserID atomic.Int64
+
+type mySupportTicketPage struct {
+	Success bool `json:"success"`
+	Data    struct {
+		Page     int                                `json:"page"`
+		PageSize int                                `json:"page_size"`
+		Total    int                                `json:"total"`
+		Items    []model.AssistantSupportTicketView `json:"items"`
+	} `json:"data"`
+}
+
+func setupMySupportReadDatabase(t *testing.T, kind, dsn string) *gorm.DB {
+	t.Helper()
+	db, _ := newAuditTestDatabase(t, kind, dsn)
+	previousDB, previousLogDB := model.DB, model.LOG_DB
+	previousMain, previousLog := common.MainDatabaseType(), common.LogDatabaseType()
+	pool, err := db.DB()
+	require.NoError(t, err)
+	if kind == "sqlite" {
+		pool.SetMaxOpenConns(1)
+	}
+	t.Cleanup(func() {
+		model.DB, model.LOG_DB = previousDB, previousLogDB
+		common.SetDatabaseTypes(previousMain, previousLog)
+		require.NoError(t, pool.Close())
+	})
+	dbType := common.DatabaseTypePostgreSQL
+	versionSQL := "SELECT version()"
+	if kind == "sqlite" {
+		dbType, versionSQL = common.DatabaseTypeSQLite, "SELECT sqlite_version()"
+	} else if kind == "mysql" {
+		dbType = common.DatabaseTypeMySQL
+	}
+	common.SetDatabaseTypes(dbType, dbType)
+	model.DB, model.LOG_DB = db, db
+	var version string
+	require.NoError(t, db.Raw(versionSQL).Scan(&version).Error)
+	t.Logf("support read database runtime: %s", version)
+	require.NoError(t, db.AutoMigrate(&model.AssistantSupportTicket{}))
+	return db
+}
+
+func mySupportRead(t *testing.T, userID int, path, id string) *httptest.ResponseRecorder {
+	t.Helper()
+	c, response := supportJSONContext(http.MethodGet, path, "", userID)
+	if id != "" {
+		c.Params = gin.Params{{Key: "id", Value: id}}
+		GetMyAssistantSupportTicket(c)
+	} else {
+		ListMyAssistantSupportTickets(c)
+	}
+	return response
+}
+
+func TestMyAssistantSupportTicketReadDatabaseMatrix(t *testing.T) {
+	for _, engine := range []struct{ name, env string }{
+		{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"},
+	} {
+		t.Run(engine.name, func(t *testing.T) {
+			dsn := os.Getenv(engine.env)
+			if engine.env != "" && dsn == "" {
+				t.Skip("set " + engine.env + " to a disposable loopback database")
+			}
+			db := setupMySupportReadDatabase(t, engine.name, dsn)
+			const ownerID, otherID = 101, 202
+			credential := "sk-" + strings.Repeat("x", 24)
+			tickets := []model.AssistantSupportTicket{
+				{Id: "own-open", UserId: ownerID, Status: model.AssistantTicketStatusOpen, Question: "Question awaiting reply", Resolution: "unpublished operator draft", ResolvedAt: 900, CreatedAt: 100, UpdatedAt: 100},
+				{Id: "own-reply-z", UserId: ownerID, Status: model.AssistantTicketStatusResolved, Question: "Question with " + credential, Resolution: "The operator reply contains " + credential, CreatedAt: 50, UpdatedAt: 300, ResolvedAt: 300, ResolvedBy: otherID, AnswerSnapshot: "internal answer", Sources: "internal sources", Attachments: "/private/support/screenshot.png"},
+				{Id: "own-reply-a", UserId: ownerID, Status: model.AssistantTicketStatusResolved, Question: "Older reply", Resolution: "Published reply", CreatedAt: 200, UpdatedAt: 300, ResolvedAt: 300},
+				{Id: "foreign-ticket", UserId: otherID, Status: model.AssistantTicketStatusResolved, Question: "private foreign question", Resolution: "private foreign reply", CreatedAt: 400, UpdatedAt: 400},
+				{Id: "orphan-ticket", UserId: 0, Status: model.AssistantTicketStatusResolved, Question: "unscoped row", CreatedAt: 400, UpdatedAt: 400},
+			}
+			require.NoError(t, db.Create(&tickets).Error)
+			// This feature adds no schema: repeated startup migration keeps
+			// existing operator records and all their internal fields unchanged.
+			require.NoError(t, db.AutoMigrate(&model.AssistantSupportTicket{}))
+
+			first := mySupportRead(t, ownerID, "/api/assistant/support/my-tickets?page_size=1&user_id=202", "")
+			require.Equal(t, http.StatusOK, first.Code, first.Body.String())
+			var page mySupportTicketPage
+			require.NoError(t, common.Unmarshal(first.Body.Bytes(), &page))
+			require.True(t, page.Success)
+			assert.Equal(t, 3, page.Data.Total)
+			require.Len(t, page.Data.Items, 1)
+			assert.Equal(t, "own-reply-z", page.Data.Items[0].Id, "new replies come before newer unanswered questions")
+			assert.Contains(t, page.Data.Items[0].Question, "[redacted]")
+			assert.Contains(t, page.Data.Items[0].Resolution, "[redacted]")
+			assert.NotContains(t, first.Body.String(), credential)
+			assert.NotContains(t, first.Body.String(), "private foreign")
+
+			second := mySupportRead(t, ownerID, "/api/assistant/support/my-tickets?p=2&page_size=1", "")
+			require.NoError(t, common.Unmarshal(second.Body.Bytes(), &page))
+			require.Len(t, page.Data.Items, 1)
+			assert.Equal(t, "own-reply-a", page.Data.Items[0].Id, "equal timestamps have a stable id tie-breaker")
+
+			open := mySupportRead(t, ownerID, "/api/assistant/support/my-tickets?status=open", "")
+			require.NoError(t, common.Unmarshal(open.Body.Bytes(), &page))
+			assert.Equal(t, 1, page.Data.Total)
+			require.Len(t, page.Data.Items, 1)
+			assert.Empty(t, page.Data.Items[0].Resolution)
+			assert.Zero(t, page.Data.Items[0].ResolvedAt)
+
+			visible := mySupportRead(t, ownerID, "/api/assistant/support/my-tickets/own-reply-z", "own-reply-z")
+			require.Equal(t, http.StatusOK, visible.Code)
+			var detail struct {
+				Success bool           `json:"success"`
+				Data    map[string]any `json:"data"`
+			}
+			require.NoError(t, common.Unmarshal(visible.Body.Bytes(), &detail))
+			assert.True(t, detail.Success)
+			assert.ElementsMatch(t, []string{"id", "status", "question", "resolution", "created_at", "updated_at", "resolved_at"}, slices.Collect(maps.Keys(detail.Data)))
+			for _, field := range []string{"user_id", "resolved_by", "answer_snapshot", "sources", "attachments"} {
+				assert.NotContains(t, visible.Body.String(), `"`+field+`"`)
+			}
+			assert.NotContains(t, visible.Body.String(), "/private/support")
+
+			foreign := mySupportRead(t, ownerID, "/api/assistant/support/my-tickets/foreign-ticket", "foreign-ticket")
+			missing := mySupportRead(t, ownerID, "/api/assistant/support/my-tickets/missing-ticket", "missing-ticket")
+			require.Equal(t, http.StatusNotFound, foreign.Code)
+			require.Equal(t, http.StatusNotFound, missing.Code)
+			assert.JSONEq(t, missing.Body.String(), foreign.Body.String(), "object existence is not disclosed")
+
+			empty := mySupportRead(t, 999, "/api/assistant/support/my-tickets", "")
+			require.Equal(t, http.StatusOK, empty.Code)
+			require.NoError(t, common.Unmarshal(empty.Body.Bytes(), &page))
+			assert.Zero(t, page.Data.Total)
+			assert.Equal(t, 20, page.Data.PageSize)
+			require.NotNil(t, page.Data.Items, "empty pages use an array, not null")
+			assert.Empty(t, page.Data.Items)
+
+			for _, query := range []string{"status=invalid", "p=" + strconv.Itoa(int(^uint(0)>>1)) + "&page_size=100"} {
+				response := mySupportRead(t, ownerID, "/api/assistant/support/my-tickets?"+query, "")
+				assert.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
+			}
+			negative := mySupportRead(t, ownerID, "/api/assistant/support/my-tickets?p=-5&page_size=-5", "")
+			require.NoError(t, common.Unmarshal(negative.Body.Bytes(), &page))
+			assert.Equal(t, 1, page.Data.Page)
+			assert.Equal(t, 20, page.Data.PageSize)
+			large := mySupportRead(t, ownerID, "/api/assistant/support/my-tickets?page_size=500", "")
+			require.NoError(t, common.Unmarshal(large.Body.Bytes(), &page))
+			assert.Equal(t, 100, page.Data.PageSize)
+
+			_, _, err := model.ListUserAssistantSupportTickets(0, "", 0, 20)
+			assert.Error(t, err, "model reads cannot silently remove the owner condition")
+			_, err = model.GetUserAssistantSupportTicket(0, "orphan-ticket")
+			assert.Error(t, err)
+
+			resolved, err := model.ResolveAssistantSupportTicket("own-open", otherID, "The station operator has replied.", 500)
+			require.NoError(t, err)
+			require.True(t, resolved)
+			published := mySupportRead(t, ownerID, "/api/assistant/support/my-tickets/own-open", "own-open")
+			require.NoError(t, common.Unmarshal(published.Body.Bytes(), &detail))
+			assert.Equal(t, model.AssistantTicketStatusResolved, detail.Data["status"])
+			assert.Equal(t, "The station operator has replied.", detail.Data["resolution"])
+			assert.EqualValues(t, 500, detail.Data["resolved_at"])
+			stored, err := model.GetAssistantSupportTicket("own-reply-z")
+			require.NoError(t, err)
+			assert.Equal(t, "internal answer", stored.AnswerSnapshot, "user reads leave the operator record intact")
+		})
+	}
+}
+
+func TestMyAssistantSupportTicketsRequireOwnedDashboardSession(t *testing.T) {
+	admin, legacy := setupAccessTokenAudit(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.AssistantSupportTicket{}))
+	previousMemory := common.MemoryCacheEnabled
+	common.MemoryCacheEnabled = false
+	t.Cleanup(func() { common.MemoryCacheEnabled = previousMemory })
+	saved := map[string]string{}
+	for key, value := range config.GlobalConfig.ExportAllConfigs() {
+		if strings.HasPrefix(key, "assistant_setting.") {
+			saved[key] = value
+		}
+	}
+	t.Cleanup(func() { require.NoError(t, config.GlobalConfig.LoadFromDB(saved)) })
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		"assistant_setting.enabled": "false", "assistant_setting.support_enabled": "false",
+	}))
+	owner := &model.User{Username: "support-history-owner", Password: "unused", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1, AffCode: "support-history-owner"}
+	other := &model.User{Username: "support-history-other", Password: "unused", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1, AffCode: "support-history-other"}
+	require.NoError(t, model.DB.Create(owner).Error)
+	require.NoError(t, model.DB.Create(other).Error)
+	ownerIdentity, ownerJWT := createAccessTokenTestSession(t, owner.Id, "support-history-owner-session")
+	_, adminJWT := createAccessTokenTestSession(t, admin.Id, "support-history-admin-session")
+	_, otherJWT := createAccessTokenTestSession(t, other.Id, "support-history-other-session")
+	tickets := []model.AssistantSupportTicket{
+		{Id: "owner-ticket", UserId: owner.Id, Status: model.AssistantTicketStatusOpen, Question: "Owner question", CreatedAt: 100, UpdatedAt: 100},
+		{Id: "admin-ticket", UserId: admin.Id, Status: model.AssistantTicketStatusResolved, Question: "Administrator's own question", Resolution: "Administrator's own reply", CreatedAt: 200, UpdatedAt: 200, ResolvedAt: 200},
+		{Id: "other-ticket", UserId: other.Id, Status: model.AssistantTicketStatusOpen, Question: "Other account's private question", CreatedAt: 300, UpdatedAt: 300},
+	}
+	require.NoError(t, model.DB.Create(&tickets).Error)
+	router := gin.New()
+	userRoutes := router.Group("/api/assistant", middleware.DisableCache(), middleware.UserAuth())
+	userRoutes.GET("/support/my-tickets", ListMyAssistantSupportTickets)
+	userRoutes.GET("/support/my-tickets/:id", GetMyAssistantSupportTicket)
+	adminRoutes := router.Group("/api/assistant/support", middleware.AdminAuth())
+	adminRoutes.GET("/tickets", ListAssistantSupportTickets)
+	adminRoutes.POST("/tickets/:id/resolve", ResolveAssistantSupportTicket)
+
+	for _, path := range []string{"/api/assistant/support/my-tickets", "/api/assistant/support/my-tickets/owner-ticket"} {
+		anonymous := accessTokenRequest(router, http.MethodGet, path, "", "", "")
+		assert.Equal(t, http.StatusUnauthorized, anonymous.Code)
+		assert.NotContains(t, anonymous.Body.String(), "Owner question")
+		legacyUser, err := model.ValidateAccessToken(legacy)
+		require.NoError(t, err)
+		require.NotNil(t, legacyUser, "the legacy credential must be valid before the route's session policy rejects it")
+		legacyResponse := accessTokenRequest(router, http.MethodGet, path, legacy, "", "")
+		assert.Equal(t, http.StatusForbidden, legacyResponse.Code)
+		assert.Contains(t, legacyResponse.Body.String(), "AUTH_SESSION_REQUIRED")
+		assert.NotContains(t, legacyResponse.Body.String(), "Owner question")
+	}
+	pat, _ := createScopedAccessToken(t, owner.Id, time.Now().Add(time.Hour).Unix(), "profile:read")
+	patResponse := accessTokenRequest(router, http.MethodGet, "/api/assistant/support/my-tickets", pat, "", "")
+	assert.Equal(t, http.StatusForbidden, patResponse.Code)
+	assert.Contains(t, patResponse.Body.String(), "AUTH_SESSION_REQUIRED")
+
+	list := accessTokenRequest(router, http.MethodGet, "/api/assistant/support/my-tickets?user_id="+strconv.Itoa(other.Id), ownerJWT, "", "")
+	require.Equal(t, http.StatusOK, list.Code, list.Body.String())
+	assert.Contains(t, list.Header().Get("Cache-Control"), "no-store")
+	var page mySupportTicketPage
+	require.NoError(t, common.Unmarshal(list.Body.Bytes(), &page))
+	assert.Equal(t, 1, page.Data.Total)
+	require.Len(t, page.Data.Items, 1)
+	assert.Equal(t, "owner-ticket", page.Data.Items[0].Id, "query parameters cannot change the authenticated owner")
+	assert.NotContains(t, list.Body.String(), "Other account")
+
+	adminOwn := accessTokenRequest(router, http.MethodGet, "/api/assistant/support/my-tickets", adminJWT, "", "")
+	require.Equal(t, http.StatusOK, adminOwn.Code)
+	require.NoError(t, common.Unmarshal(adminOwn.Body.Bytes(), &page))
+	assert.Equal(t, 1, page.Data.Total)
+	require.Len(t, page.Data.Items, 1)
+	assert.Equal(t, "admin-ticket", page.Data.Items[0].Id, "administrator role does not remove the owner scope on the user endpoint")
+
+	for _, id := range []string{"admin-ticket", "other-ticket", "does-not-exist"} {
+		response := accessTokenRequest(router, http.MethodGet, "/api/assistant/support/my-tickets/"+id, ownerJWT, "", "")
+		assert.Equal(t, http.StatusNotFound, response.Code)
+		assert.Contains(t, response.Body.String(), "action_not_found")
+		assert.NotContains(t, response.Body.String(), "Other account")
+	}
+
+	deniedAdminRead := accessTokenRequest(router, http.MethodGet, "/api/assistant/support/tickets", ownerJWT, "", "")
+	assert.Equal(t, http.StatusForbidden, deniedAdminRead.Code)
+	all := accessTokenRequest(router, http.MethodGet, "/api/assistant/support/tickets", adminJWT, "", "")
+	require.Equal(t, http.StatusOK, all.Code)
+	var allPage struct {
+		Data struct {
+			Total int `json:"total"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(all.Body.Bytes(), &allPage))
+	assert.Equal(t, 3, allPage.Data.Total, "the existing administrator inbox keeps its scope")
+	deniedResolve := accessTokenRequest(router, http.MethodPost, "/api/assistant/support/tickets/owner-ticket/resolve", ownerJWT, "", `{"resolution":"not an operator"}`)
+	assert.Equal(t, http.StatusForbidden, deniedResolve.Code)
+	resolved := accessTokenRequest(router, http.MethodPost, "/api/assistant/support/tickets/owner-ticket/resolve", adminJWT, "", `{"resolution":"Your support request has been handled."}`)
+	require.Equal(t, http.StatusOK, resolved.Code, resolved.Body.String())
+	readReply := accessTokenRequest(router, http.MethodGet, "/api/assistant/support/my-tickets/owner-ticket", ownerJWT, "", "")
+	require.Equal(t, http.StatusOK, readReply.Code)
+	assert.Contains(t, readReply.Body.String(), "Your support request has been handled.")
+	assert.Contains(t, readReply.Body.String(), `"status":"resolved"`)
+	assert.NotContains(t, readReply.Body.String(), "resolved_by")
+
+	// Handlers also fail closed if a future registration accidentally omits
+	// middleware: a bare user id cannot substitute for a dashboard session.
+	for _, handler := range []gin.HandlerFunc{ListMyAssistantSupportTickets, GetMyAssistantSupportTicket} {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodGet, "/api/assistant/support/my-tickets/owner-ticket", nil)
+		c.Set("id", owner.Id)
+		handler(c)
+		assert.Equal(t, http.StatusUnauthorized, recorder.Code)
+	}
+	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", other.Id).Update("status", common.UserStatusDisabled).Error)
+	disabled := accessTokenRequest(router, http.MethodGet, "/api/assistant/support/my-tickets/other-ticket", otherJWT, "", "")
+	assert.Equal(t, http.StatusUnauthorized, disabled.Code)
+	assert.NotContains(t, disabled.Body.String(), "Other account")
+	revoked, err := model.RevokeUserSession(owner.Id, ownerIdentity.SessionID, "support-history-test")
+	require.NoError(t, err)
+	require.True(t, revoked)
+	revokedResponse := accessTokenRequest(router, http.MethodGet, "/api/assistant/support/my-tickets/owner-ticket", ownerJWT, "", "")
+	assert.Equal(t, http.StatusUnauthorized, revokedResponse.Code)
+	assert.NotContains(t, revokedResponse.Body.String(), "Owner question")
+}
 
 // The assistant package keeps in-memory quota counters keyed by user id for the
 // whole test process, so every support case gets its own id instead of reusing

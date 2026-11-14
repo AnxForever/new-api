@@ -43,6 +43,24 @@ export type AssistantSupportState = {
   cooldownUntil: number
 }
 
+/** User-visible ticket data. Operator-only fields have no representation here. */
+export type MySupportTicket = {
+  id: string
+  status: 'open' | 'resolved'
+  question: string
+  resolution: string
+  created_at: number
+  updated_at: number
+  resolved_at: number
+}
+
+export type MySupportTicketPage = {
+  items: MySupportTicket[]
+  total: number
+  page: number
+  page_size: number
+}
+
 export type AssistantToolName =
   | 'get_my_balance'
   | 'list_my_api_keys'

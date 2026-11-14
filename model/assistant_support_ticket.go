@@ -1,5 +1,7 @@
 package model
 
+import "errors"
+
 const (
 	AssistantTicketStatusOpen     = "open"
 	AssistantTicketStatusResolved = "resolved"
@@ -52,6 +54,72 @@ func GetAssistantSupportTicket(id string) (*AssistantSupportTicket, error) {
 		return nil, err
 	}
 	return &ticket, nil
+}
+
+// AssistantSupportTicketView is the user's published support history. Keep it
+// separate from the operator record so new internal fields cannot leak through
+// a user endpoint when the underlying table changes.
+type AssistantSupportTicketView struct {
+	Id         string `json:"id"`
+	Status     string `json:"status"`
+	Question   string `json:"question"`
+	Resolution string `json:"resolution"`
+	CreatedAt  int64  `json:"created_at"`
+	UpdatedAt  int64  `json:"updated_at"`
+	ResolvedAt int64  `json:"resolved_at"`
+}
+
+var errAssistantSupportOwnerRequired = errors.New("support ticket owner is required")
+
+// ListUserAssistantSupportTickets never accepts an unscoped query. Recent
+// replies come first, with the id making equal timestamps stable across pages.
+func ListUserAssistantSupportTickets(userID int, status string, offset, limit int) ([]AssistantSupportTicketView, int64, error) {
+	if userID <= 0 {
+		return nil, 0, errAssistantSupportOwnerRequired
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	limit = min(limit, 100)
+	query := DB.Model(&AssistantSupportTicket{}).Where("user_id = ?", userID)
+	if status != "" {
+		query = query.Where("status = ?", status)
+	}
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	tickets := make([]AssistantSupportTicketView, 0)
+	err := query.Select("id", "status", "question", "resolution", "created_at", "updated_at", "resolved_at").
+		Order("updated_at DESC").Order("id DESC").Offset(max(offset, 0)).Limit(limit).Find(&tickets).Error
+	for i := range tickets {
+		tickets[i].restrictUnpublishedReply()
+	}
+	return tickets, total, err
+}
+
+// GetUserAssistantSupportTicket combines identity and object checks in the
+// database query, rather than loading another user's operator record first.
+func GetUserAssistantSupportTicket(userID int, id string) (*AssistantSupportTicketView, error) {
+	if userID <= 0 {
+		return nil, errAssistantSupportOwnerRequired
+	}
+	var ticket AssistantSupportTicketView
+	err := DB.Model(&AssistantSupportTicket{}).
+		Select("id", "status", "question", "resolution", "created_at", "updated_at", "resolved_at").
+		Where("user_id = ? AND id = ?", userID, id).Take(&ticket).Error
+	if err != nil {
+		return nil, err
+	}
+	ticket.restrictUnpublishedReply()
+	return &ticket, nil
+}
+
+func (ticket *AssistantSupportTicketView) restrictUnpublishedReply() {
+	if ticket.Status != AssistantTicketStatusResolved {
+		ticket.Resolution = ""
+		ticket.ResolvedAt = 0
+	}
 }
 
 func AppendAssistantSupportTicketFollowUp(id string, question, attachments string, now int64) error {
