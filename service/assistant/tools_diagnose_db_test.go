@@ -225,11 +225,11 @@ func TestGetModelPriceUsesSelectableGroupsAndUnits(t *testing.T) {
 	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"生图":"","生图免费":"","语音":"","Gemini按次":"","Gemini按量":""}`))
 	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"对话":1,"生图":1,"生图免费":0,"语音":1,"Gemini按次":1,"Gemini按量":0.16,"内部":1}`))
 	require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(`{"对话":{"生图":0.5,"Gemini按量":0.2}}`))
-	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"gpt-image-2":0.02,"price-gemini":0.01,"plain-paid":0.04,"private-only-model":9,"price-dynamic":0.5,"price-alias-dynamic":0.01}`))
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"gpt-image-2":0.02,"gpt-image-2.5":0.03,"gpt-image-20":0.2,"gemini-3.8-flash":0.01,"gemini-3.8-flash-high":0.02,"gemini-3.80-flash":0.03,"gemini-38-flash":0.04,"gemini-2.5-flash":0.05,"price-gemini":0.01,"plain-paid":0.04,"private-only-model":9,"price-dynamic":0.5,"price-alias-dynamic":0.01}`))
 	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"price-gemini-token-internal":0.375,"eleven-v4":120.45,"tts-1":60.225,"other-tts":2,"gpt-4o-mini-tts":60.225,"metadata-char-tts":2}`))
 	require.NoError(t, ratio_setting.UpdateCompletionRatioByJSONString(`{"price-gemini-token-internal":5,"eleven-v4":1,"tts-1":1,"other-tts":3}`))
 	aliases.Aliases.Clear()
-	aliases.Aliases.Set("Gemini按量", map[string]string{"price-gemini": "price-gemini-token-internal", "price-alias-dynamic": "dynamic-billing-internal"})
+	aliases.Aliases.Set("Gemini按量", map[string]string{"price-gemini": "price-gemini-token-internal", "gemini-3.8-flash": "price-gemini-token-internal", "price-alias-dynamic": "dynamic-billing-internal"})
 	*billing = billing_setting.BillingSetting{
 		BillingMode: map[string]string{"price-dynamic": billing_setting.BillingModeTieredExpr, "dynamic-billing-internal": billing_setting.BillingModeTieredExpr},
 		BillingExpr: map[string]string{"price-dynamic": "0.5", "dynamic-billing-internal": `tier("base", p * 2 + c * 8)`},
@@ -244,17 +244,24 @@ func TestGetModelPriceUsesSelectableGroupsAndUnits(t *testing.T) {
 		require.NoError(t, db.Create(&meta).Error)
 	}
 	for modelName, groups := range map[string][]string{
-		"gpt-image-2":         {"生图", "生图免费"},
-		"price-gemini":        {"对话", "Gemini按次", "Gemini按量"},
-		"eleven-v4":           {"语音"},
-		"tts-1":               {"语音"},
-		"other-tts":           {"语音"},
-		"gpt-4o-mini-tts":     {"语音"},
-		"metadata-char-tts":   {"语音"},
-		"plain-paid":          {"对话"},
-		"price-dynamic":       {"对话"},
-		"price-alias-dynamic": {"对话", "Gemini按量"},
-		"private-only-model":  {"内部"},
+		"gpt-image-2":           {"生图", "生图免费"},
+		"gpt-image-2.5":         {"生图"},
+		"gpt-image-20":          {"生图"},
+		"gemini-3.8-flash":      {"对话", "Gemini按次", "Gemini按量"},
+		"gemini-3.8-flash-high": {"Gemini按次"},
+		"gemini-3.80-flash":     {"Gemini按次"},
+		"gemini-38-flash":       {"Gemini按次"},
+		"gemini-2.5-flash":      {"Gemini按次"},
+		"price-gemini":          {"对话", "Gemini按次", "Gemini按量"},
+		"eleven-v4":             {"语音"},
+		"tts-1":                 {"语音"},
+		"other-tts":             {"语音"},
+		"gpt-4o-mini-tts":       {"语音"},
+		"metadata-char-tts":     {"语音"},
+		"plain-paid":            {"对话"},
+		"price-dynamic":         {"对话"},
+		"price-alias-dynamic":   {"对话", "Gemini按量"},
+		"private-only-model":    {"内部"},
 	} {
 		for _, group := range groups {
 			require.NoError(t, db.Create(&model.Ability{Group: group, Model: modelName, ChannelId: 901, Enabled: true}).Error)
@@ -385,5 +392,78 @@ func TestGetModelPriceUsesSelectableGroupsAndUnits(t *testing.T) {
 		_, err := executeGetPrice(context.Background(), toolEnv{UserID: 9999}, json.RawMessage(`{"model":"price-gemini"}`))
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "无法确认")
+	})
+
+	t.Run("natural model labels preserve exact model and group pagination", func(t *testing.T) {
+		for _, query := range []string{" _--\t", "\u3000__ - "} {
+			raw, err := common.Marshal(map[string]string{"model": query})
+			require.NoError(t, err)
+			_, err = executeGetPrice(context.Background(), toolEnv{UserID: 41}, raw)
+			require.Error(t, err, "separator-only labels must not match the entire catalog")
+		}
+		for _, tc := range []struct{ query, model, group string }{
+			{"Gemini 3.8 Flash", "gemini-3.8-flash", "Gemini按量"},
+			{" GEMINI\u30003.8\tFLASH ", "gemini-3.8-flash", "Gemini按量"},
+			{"gemini_3.8_flash", "gemini-3.8-flash", "Gemini按量"},
+			{"GPT Image 2", "gpt-image-2", "生图"},
+			{"gpt_image_2", "gpt-image-2", "生图"},
+			{"Gemini 3.80 Flash", "gemini-3.80-flash", "Gemini按次"},
+			{"Gemini 38 Flash", "gemini-38-flash", "Gemini按次"},
+		} {
+			raw, err := common.Marshal(map[string]string{"model": tc.query, "group": tc.group})
+			require.NoError(t, err)
+			result, err := executeGetPrice(context.Background(), toolEnv{UserID: 41}, raw)
+			require.NoError(t, err)
+			payload := result.ModelContent.(map[string]any)
+			require.Equal(t, true, payload["ok"], tc.query)
+			items := payload["data"].(map[string]any)["items"].([]map[string]any)
+			require.Len(t, items, 1, tc.query)
+			assert.Equal(t, tc.model, items[0]["model"], tc.query)
+			if tc.group == "Gemini按量" {
+				assert.Equal(t, "per_token", items[0]["billing"])
+				assert.Equal(t, "¥0.150000", items[0]["input_per_1m"])
+			}
+		}
+		result, err := executeGetPrice(context.Background(), toolEnv{UserID: 41}, json.RawMessage(`{"model":"Gemini 3.8 Flash","limit":2}`))
+		require.NoError(t, err)
+		payload := result.ModelContent.(map[string]any)
+		require.Equal(t, true, payload["ok"])
+		data := payload["data"].(map[string]any)
+		items := data["items"].([]map[string]any)
+		require.Len(t, items, 2)
+		assert.Equal(t, true, data["has_more"])
+		assert.Equal(t, "对话", items[0]["group"])
+		assert.Equal(t, "Gemini按次", items[1]["group"])
+		for _, item := range items {
+			assert.Equal(t, "gemini-3.8-flash", item["model"])
+		}
+	})
+
+	t.Run("partial labels do not substitute another numeric version", func(t *testing.T) {
+		result, err := executeGetPrice(context.Background(), toolEnv{UserID: 41}, json.RawMessage(`{"model":"Gemini 3.8","group":"Gemini按次"}`))
+		require.NoError(t, err)
+		payload := result.ModelContent.(map[string]any)
+		require.Equal(t, true, payload["ok"])
+		items := payload["data"].(map[string]any)["items"].([]map[string]any)
+		require.Len(t, items, 2)
+		for _, item := range items {
+			assert.Contains(t, []string{"gemini-3.8-flash", "gemini-3.8-flash-high"}, item["model"])
+		}
+		// If this group's version 2 route disappears, 2.5 and 20 are not
+		// replacements for a user explicitly asking about version 2.
+		condition := map[string]any{"model": "gpt-image-2", "group": "生图"}
+		require.NoError(t, db.Model(&model.Ability{}).Where(condition).Update("enabled", false).Error)
+		model.InvalidatePricingCache()
+		t.Cleanup(func() {
+			require.NoError(t, db.Model(&model.Ability{}).Where(condition).Update("enabled", true).Error)
+			model.InvalidatePricingCache()
+		})
+		for _, query := range []string{"GPT Image 2", "GPT Image 2.1", "Gemini 3.9 Flash"} {
+			raw, err := common.Marshal(map[string]string{"model": query, "group": "生图"})
+			require.NoError(t, err)
+			result, err := executeGetPrice(context.Background(), toolEnv{UserID: 41}, raw)
+			require.NoError(t, err)
+			assert.Equal(t, false, result.ModelContent.(map[string]any)["ok"], query)
+		}
 	})
 }

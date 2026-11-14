@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
@@ -89,7 +90,7 @@ var readOnlySpecs = []ToolSpec{
 	},
 	{
 		Name:        "get_model_price",
-		Description: "查询本站某个模型的用户价格（不是上游成本）。可指定用户有权选择的分组；不指定时分别列出可用分组的价格。按返回的字符、图片、token 或请求单位解释，不混用分组或单位。",
+		Description: "查询本站某个模型的用户价格（不是上游成本）。模型名称可使用展示名，空格、下划线与连字符等价，但版本号必须保留。可指定用户有权选择的分组；不指定时分别列出可用分组的价格。按返回的字符、图片、token 或请求单位解释，不混用分组或单位。",
 		Parameters:  json.RawMessage(`{"type":"object","properties":{"model":{"type":"string","maxLength":128},"group":{"type":"string","maxLength":128,"description":"要查询的调用分组；省略则列出用户可选分组内的报价"},"limit":{"type":"integer","minimum":1,"maximum":10,"default":5,"description":"最多返回的分组报价条数；has_more=true时可指定group继续查询"}},"required":["model"],"additionalProperties":false}`),
 		Execute:     executeGetPrice,
 	},
@@ -305,7 +306,7 @@ func executeGetPrice(_ context.Context, env toolEnv, raw json.RawMessage) (ToolR
 		return ToolResult{}, err
 	}
 	args.Model = strings.TrimSpace(args.Model)
-	if args.Model == "" || len([]rune(args.Model)) > 128 {
+	if normalizePricingModelName(args.Model) == "" || len([]rune(args.Model)) > 128 {
 		return ToolResult{}, toolErrorf("请提供模型名")
 	}
 	if args.Limit <= 0 {
@@ -364,27 +365,80 @@ func userGroup(userID int) string {
 	return "default"
 }
 
+// normalizePricingModelName tolerates how a model label is written, without
+// changing version punctuation or digits: 3.8, 3.80, and 38 remain distinct.
+func normalizePricingModelName(name string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '-' || r == '_' || unicode.IsSpace(r) {
+			return -1
+		}
+		return r
+	}, strings.ToLower(name))
+}
+
+// pricingModelFragmentMatches allows family searches, but cannot promote a
+// numeric fragment to another version (for example Image 2 to 2.5 or 20).
+func pricingModelFragmentMatches(name, fragment string) bool {
+	if fragment == "" {
+		return false
+	}
+	for offset := 0; offset < len(name); {
+		index := strings.Index(name[offset:], fragment)
+		if index < 0 {
+			return false
+		}
+		index += offset
+		end := index + len(fragment)
+		valid := true
+		if fragment[0] >= '0' && fragment[0] <= '9' && index > 0 {
+			before := name[index-1]
+			valid = before != '.' && (before < '0' || before > '9')
+		}
+		if last := fragment[len(fragment)-1]; last >= '0' && last <= '9' && end < len(name) {
+			after := name[end]
+			if after >= '0' && after <= '9' || after == '.' && end+1 < len(name) && name[end+1] >= '0' && name[end+1] <= '9' {
+				valid = false
+			}
+		}
+		if valid {
+			return true
+		}
+		offset = index + 1
+	}
+	return false
+}
+
 func matchPricing(query, userGroup string, groups []string, limit int) ([]map[string]any, bool) {
 	// Match the public price page, including its per-group billing identities,
 	// without exposing those internal aliases or mutating the shared cache.
 	all := model.ApplyGroupBillingAliases(model.GetPricing())
-	var matches []model.Pricing
+	canonicalQuery := normalizePricingModelName(query)
+	var literal, canonical, partial []model.Pricing
 	for _, item := range all {
 		if !slices.ContainsFunc(groups, func(group string) bool { return containsGroup(item.EnableGroup, group) }) {
 			continue
 		}
-		if strings.Contains(strings.ToLower(item.ModelName), strings.ToLower(query)) {
-			matches = append(matches, item)
+		if strings.EqualFold(item.ModelName, query) {
+			literal = append(literal, item)
+			continue
+		}
+		name := normalizePricingModelName(item.ModelName)
+		if name == canonicalQuery {
+			canonical = append(canonical, item)
+		} else if pricingModelFragmentMatches(name, canonicalQuery) {
+			partial = append(partial, item)
 		}
 	}
+	// Exact labels take precedence over suggestions: a request for one known
+	// model should show its groups, not a list of other model versions.
+	matches := literal
+	if len(matches) == 0 {
+		matches = canonical
+	}
+	if len(matches) == 0 {
+		matches = partial
+	}
 	slices.SortFunc(matches, func(left, right model.Pricing) int {
-		leftExact, rightExact := strings.EqualFold(left.ModelName, query), strings.EqualFold(right.ModelName, query)
-		if leftExact != rightExact {
-			if leftExact {
-				return -1
-			}
-			return 1
-		}
 		return strings.Compare(left.ModelName, right.ModelName)
 	})
 

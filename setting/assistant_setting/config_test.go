@@ -29,6 +29,7 @@ func TestDefaultSystemPromptKeepsPersonaAndRules(t *testing.T) {
 		"普通价格咨询、余额和充值到账问题先用只读工具核对",
 		"原因未确认时说明还需核实",
 		"不把用户主分组当成密钥的调用分组",
+		"不得擅自改成其他型号、版本",
 		"说话示例",
 	} {
 		require.Contains(t, prompt, want)
