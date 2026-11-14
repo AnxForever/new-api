@@ -239,8 +239,20 @@ func (s *responsesWSSession) runRequest(state *responsesWSCallState, message []b
 }
 
 func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState, create responsesWSCreateRequest) (apiErr *types.NewAPIError) {
-	policy := service.RequestPolicy(c)
 	modelName := create.Request.Model
+	// WebSocket response.create bypasses Distribute, so enforce the same
+	// endpoint contract before selecting a channel, reserving quota, or
+	// recording model health. A text model with image_generation tools is
+	// still a Responses request and remains supported.
+	if common.IsImageOnlyModel(modelName) {
+		return types.NewErrorWithStatusCode(
+			errors.New(i18n.T(c, i18n.MsgDistributorImageEndpointRequired)),
+			types.ErrorCode("model_endpoint_mismatch"),
+			http.StatusBadRequest,
+			types.ErrOptionWithSkipRetry(),
+		)
+	}
+	policy := service.RequestPolicy(c)
 	started := time.Now()
 	var info *relaycommon.RelayInfo
 	billingPrepared := false

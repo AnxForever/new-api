@@ -1081,6 +1081,61 @@ func TestResponsesWebSocketLocalErrorsKeepStreamIdentity(t *testing.T) {
 	assertResponsesWSAccounting(t, fixture, nil)
 }
 
+func TestResponsesWebSocketRejectsImageModelsButPreservesImageTools(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	received := make(chan map[string]any, 1)
+	fixture := newResponsesWSBillingTest(t, `tier("request", fixed(0.002))`, func(ws *websocket.Conn, _ *http.Request) {
+		_, data, err := ws.ReadMessage()
+		if !assert.NoError(t, err) {
+			return
+		}
+		var request map[string]any
+		if !assert.NoError(t, common.Unmarshal(data, &request)) {
+			return
+		}
+		received <- request
+		terminal := `{"type":"response.completed","response":{"id":"resp_image_tool","status":"completed","model":"gpt-4o","output":[],"usage":{"input_tokens":1000,"output_tokens":10,"total_tokens":1010}}}`
+		if !assert.NoError(t, ws.WriteMessage(websocket.TextMessage, []byte(terminal))) {
+			return
+		}
+		_, _, _ = ws.ReadMessage()
+	})
+
+	for _, payload := range []string{
+		`{"type":"response.create","event_id":"wrong-endpoint","stream_id":"image","model":"gpt-image-2","input":"test"}`,
+		`{"type":"response.create","event_id":"wrong-endpoint","stream_id":"image","response":{"model":"provider/GPT-IMAGE-2.6-sunburst","input":"test"}}`,
+	} {
+		require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(payload)))
+		rejected := readResponsesWSTestEvent(t, fixture.client)
+		assert.Equal(t, "error", rejected["type"])
+		assert.Equal(t, float64(http.StatusBadRequest), rejected["status"])
+		assert.Equal(t, "wrong-endpoint", rejected["event_id"])
+		assert.Equal(t, "image", rejected["stream_id"])
+		errorBody, ok := rejected["error"].(map[string]any)
+		require.True(t, ok)
+		assert.Equal(t, "model_endpoint_mismatch", errorBody["code"])
+		assert.Contains(t, errorBody["message"], "/v1/images/generations")
+		assert.Contains(t, errorBody["message"], "/v1/images/edits")
+		assert.Zero(t, fixture.connections.Load(), "reject before opening any upstream connection")
+		assertResponsesWSAccounting(t, fixture, nil)
+	}
+	keys, err := common.RDB.Keys(context.Background(), "perf:*").Result()
+	require.NoError(t, err)
+	assert.Empty(t, keys, "an endpoint mistake must not lower model health")
+
+	// Keep the same connection usable for a corrected, ordinary Responses
+	// model. Its image-generation tool is not an image-only top-level model.
+	require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"ws-billing","input":"test","tools":[{"type":"image_generation"}]}`)))
+	completed := readResponsesWSTestEvent(t, fixture.client)
+	require.Equal(t, "response.completed", completed["type"])
+	observed := <-received
+	assert.Equal(t, "gpt-4o", observed["model"])
+	assert.Equal(t, []any{map[string]any{"type": "image_generation"}}, observed["tools"])
+	assert.Equal(t, int32(1), fixture.connections.Load())
+	fixture.closeAndWait(t)
+	assertResponsesWSAccounting(t, fixture, []int{1000})
+}
+
 func TestResponsesWebSocketAmbiguousControlErrorClosesAndSettlesOnce(t *testing.T) {
 	const terminal = `{"type":"error","status":500,"error":{"type":"server_error","code":"server_error","message":"Internal server error"}}`
 	fixture := newResponsesWSBillingTest(t, `tier("request", fixed(0.002))`, func(ws *websocket.Conn, _ *http.Request) {

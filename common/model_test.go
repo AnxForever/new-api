@@ -1,12 +1,63 @@
 package common_test
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/stretchr/testify/assert"
 )
+
+func TestImageOnlyModelsDoNotAdvertiseChatEndpoints(t *testing.T) {
+	for _, name := range []string{
+		"gpt-image-2", "gpt-image-2-2k", "gpt-image-2-4k", "gpt-image-2.5",
+		"gpt-image-2.5-flare", "gpt-image-2.5-sunburst", "gpt-image-2.6",
+		"gpt-image-2.6-flare", "gpt-image-2.6-sunburst", "openai/GPT-IMAGE-2",
+		"chatgpt-image-latest", "dall-e", "dall-e-3", "imagen-4.0-generate-preview",
+		"qwen-image-edit", "z-image", "FLUX.1-schnell", "wan2.7-image-pro",
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.True(t, common.IsImageOnlyModel(name))
+			for _, channelType := range []int{
+				constant.ChannelTypeOpenAI, constant.ChannelTypeOpenRouter,
+				constant.ChannelTypeSub2API, constant.ChannelTypeNewAPI,
+				constant.ChannelTypeXai, constant.ChannelTypeGemini,
+			} {
+				t.Run(fmt.Sprint(channelType), func(t *testing.T) {
+					assert.Equal(t, []constant.EndpointType{constant.EndpointTypeImageGeneration},
+						common.GetEndpointTypesByChannelType(channelType, name))
+				})
+			}
+		})
+	}
+}
+
+func TestImageModelClassificationPreservesMultimodalChat(t *testing.T) {
+	for _, name := range []string{
+		"gemini-2.5-flash-image", "gemini-3.1-flash-image-preview", "google/gemini-3-pro-image",
+		"nanobanana-pro", "gpt-4o", "custom-gpt-image-chat",
+		"wanx2.1-i2v-plus", "", "custom-image-model",
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.False(t, common.IsImageOnlyModel(name))
+		})
+	}
+	for _, tc := range []struct {
+		channelType int
+		modelName   string
+	}{
+		{constant.ChannelTypeGemini, "gemini-2.5-flash-image"},
+		{constant.ChannelTypeVertexAi, "gemini-3.1-flash-image-preview"},
+		{constant.ChannelTypeOpenAI, "gpt-4o"},
+	} {
+		t.Run(tc.modelName, func(t *testing.T) {
+			endpoints := common.GetEndpointTypesByChannelType(tc.channelType, tc.modelName)
+			assert.Contains(t, endpoints, constant.EndpointTypeOpenAI)
+			assert.Contains(t, endpoints, constant.EndpointTypeGemini)
+		})
+	}
+}
 
 func TestWanEndpointsDistinguishImagesFromVideos(t *testing.T) {
 	for _, name := range []string{
@@ -34,5 +85,7 @@ func TestDeepSeekToolRoutingNamesReportTheirEndpoint(t *testing.T) {
 		assert.Equal(t, []constant.EndpointType{constant.EndpointTypeDeepSeekToolsSearch}, common.GetEndpointTypesByChannelType(channelType, constant.DeepSeekSearchModel))
 		assert.Equal(t, []constant.EndpointType{constant.EndpointTypeDeepSeekToolsFetch}, common.GetEndpointTypesByChannelType(channelType, constant.DeepSeekFetchModel))
 	}
-	assert.Equal(t, []constant.EndpointType{constant.EndpointTypeOpenAI}, common.GetEndpointTypesByChannelType(constant.ChannelTypeDeepSeek, "deepseek-flash"))
+	assert.Equal(t, []constant.EndpointType{
+		constant.EndpointTypeOpenAI, constant.EndpointTypeAnthropic, constant.EndpointTypeGemini,
+	}, common.GetEndpointTypesByChannelType(constant.ChannelTypeDeepSeek, "deepseek-flash"))
 }

@@ -1,12 +1,16 @@
 package common
 
 import (
+	"net/url"
+	"path"
 	"slices"
+	"strings"
 
 	"github.com/QuantumNous/new-api/constant"
 )
 
-// GetEndpointTypesByChannelType 获取渠道最优先端点类型（所有的渠道都支持 OpenAI 端点）
+// GetEndpointTypesByChannelType returns the model's supported endpoints in
+// preference order, accounting for protocol-specific model families.
 func GetEndpointTypesByChannelType(channelType int, modelName string) []constant.EndpointType {
 	// The DeepSeek Search and Fetch routing names serve only their endpoint.
 	switch modelName {
@@ -14,6 +18,9 @@ func GetEndpointTypesByChannelType(channelType int, modelName string) []constant
 		return []constant.EndpointType{constant.EndpointTypeDeepSeekToolsSearch}
 	case constant.DeepSeekFetchModel:
 		return []constant.EndpointType{constant.EndpointTypeDeepSeekToolsFetch}
+	}
+	if IsImageOnlyModel(modelName) {
+		return []constant.EndpointType{constant.EndpointTypeImageGeneration}
 	}
 	var endpointTypes []constant.EndpointType
 	switch channelType {
@@ -84,4 +91,25 @@ func GetEndpointTypesByChannelType(channelType int, modelName string) []constant
 		endpointTypes = append([]constant.EndpointType{constant.EndpointTypeImageGeneration}, endpointTypes...)
 	}
 	return endpointTypes
+}
+
+// IsTextGenerationEndpointPath identifies the text-generation routes that
+// cannot accept image-only models. Metadata may contain an absolute URL or a
+// query string, while relay callers pass URL.Path; both must use the same rule.
+func IsTextGenerationEndpointPath(endpointPath string) bool {
+	endpointURL, err := url.Parse(strings.TrimSpace(endpointPath))
+	if err != nil {
+		return false
+	}
+	requestPath := path.Clean("/" + strings.TrimLeft(endpointURL.Path, "/"))
+	for _, prefix := range []string{
+		"/v1/chat/completions", "/pg/chat/completions", "/v1/completions",
+		"/v1/messages", "/v1/responses",
+	} {
+		if requestPath == prefix || strings.HasPrefix(requestPath, prefix+"/") {
+			return true
+		}
+	}
+	return (strings.HasPrefix(requestPath, "/v1beta/models/") || strings.HasPrefix(requestPath, "/v1/models/")) &&
+		(strings.HasSuffix(requestPath, ":generateContent") || strings.HasSuffix(requestPath, ":streamGenerateContent"))
 }

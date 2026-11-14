@@ -305,6 +305,66 @@ func TestNoAvailableChannelMessageWithoutPlugin(t *testing.T) {
 	assert.Contains(t, generic, "gpt-4o")
 }
 
+func TestDistributeRejectsImageOnlyChatBeforeChannelSelection(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	previousCacheEnabled := common.MemoryCacheEnabled
+	common.MemoryCacheEnabled = true
+	t.Cleanup(func() { common.MemoryCacheEnabled = previousCacheEnabled })
+
+	for _, tc := range []struct {
+		path, model, language string
+		wantStatus            int
+	}{
+		{"/v1/chat/completions", "gpt-image-2", "en", http.StatusBadRequest},
+		{"/pg/chat/completions", "gpt-image-2-2k", "zh-CN", http.StatusBadRequest},
+		{"/v1/chat/completions", "openai/GPT-IMAGE-2.6-sunburst", "zh-TW", http.StatusBadRequest},
+		{"/v1/completions", "dall-e-3", "en", http.StatusBadRequest},
+		{"/v1/messages", "gpt-image-2", "en", http.StatusBadRequest},
+		{"/v1/responses", "gpt-image-2", "en", http.StatusBadRequest},
+		{"/v1/responses/compact", "gpt-image-2", "en", http.StatusBadRequest},
+		{"/v1beta/models/gpt-image-2:generateContent", "gpt-image-2", "en", http.StatusBadRequest},
+		{"/v1beta/models/gpt-image-2:streamGenerateContent", "gpt-image-2", "en", http.StatusBadRequest},
+		// An empty, isolated channel group returns 404 only after passing the
+		// endpoint guard. Images, ordinary chat, and native multimodal routes
+		// must remain eligible for normal channel selection.
+		{"/v1/images/generations", "gpt-image-2", "en", http.StatusNotFound},
+		{"/v1/images/edits", "gpt-image-2", "en", http.StatusNotFound},
+		{"/v1/chat/completions", "gpt-4o", "en", http.StatusNotFound},
+		{"/v1beta/models/gemini-3-pro-image:generateContent", "gemini-3-pro-image", "en", http.StatusNotFound},
+	} {
+		t.Run(tc.path+"/"+tc.model, func(t *testing.T) {
+			router := gin.New()
+			router.POST(tc.path, BodyStorageCleanup(), func(c *gin.Context) {
+				common.SetContextKey(c, constant.ContextKeyUsingGroup, "image-endpoint-contract-empty-group")
+			}, Distribute(), func(c *gin.Context) {
+				t.Error("request must not reach the billing or upstream handler")
+				c.Status(http.StatusNoContent)
+			})
+			// response_format is a string in Images. A wrong chat request must
+			// still get the endpoint correction, not a DTO unmarshalling error.
+			request := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(fmt.Sprintf(
+				`{"model":%q,"prompt":"test","response_format":"b64_json"}`, tc.model)))
+			request.Header.Set("Content-Type", "application/json")
+			request.Header.Set("Accept-Language", tc.language)
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, request)
+			require.Equal(t, tc.wantStatus, recorder.Code, recorder.Body.String())
+			if tc.wantStatus == http.StatusBadRequest {
+				var response struct {
+					Error struct{ Message, Code string }
+				}
+				require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+				assert.Equal(t, "model_endpoint_mismatch", response.Error.Code)
+				assert.Contains(t, response.Error.Message, "/v1/images/generations")
+				assert.Contains(t, response.Error.Message, "/v1/images/edits")
+				assert.NotContains(t, response.Error.Message, "unmarshal")
+			} else {
+				assert.NotContains(t, recorder.Body.String(), "model_endpoint_mismatch")
+			}
+		})
+	}
+}
+
 func TestSharedEndpointRebindsToSelectedType61Plugin(t *testing.T) {
 	registry := jsplugin.NewRegistry()
 	for _, key := range []string{"alpha", "beta"} {

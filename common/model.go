@@ -57,6 +57,37 @@ func IsImageGenerationModel(modelName string) bool {
 	return false
 }
 
+// IsImageOnlyModel identifies known image-model families that do not accept
+// chat requests. Keep this stricter than the display-oriented substring
+// matching in IsImageGenerationModel: Gemini image models and other native
+// multimodal models can still use their chat/generateContent protocols.
+func IsImageOnlyModel(modelName string) bool {
+	modelName = strings.ToLower(strings.TrimSpace(modelName))
+	if separator := strings.LastIndexByte(modelName, '/'); separator >= 0 {
+		modelName = modelName[separator+1:]
+	}
+	if modelName == "dall-e" {
+		return true
+	}
+	for _, prefix := range []string{
+		"gpt-image-", "chatgpt-image-", "dall-e-", "imagen-", "flux-", "flux.1-",
+	} {
+		if strings.HasPrefix(modelName, prefix) {
+			return true
+		}
+	}
+	for _, family := range []string{
+		"qwen-image", "z-image", "wan2.7-image", "wan2.6-image", "wan2.6-t2i",
+		"wan2.5-t2i-preview", "wan2.2-t2i-flash", "wan2.2-t2i-plus",
+		"wanx2.1-t2i-turbo", "wanx2.1-t2i-plus", "wanx2.0-t2i-turbo",
+	} {
+		if modelName == family || strings.HasPrefix(modelName, family+"-") {
+			return true
+		}
+	}
+	return false
+}
+
 // nonLLMModelSubstrings keeps audio, embedding, moderation, video and other
 // non-chat models out of the OpenAI/Anthropic/Gemini chat endpoint matrix.
 var nonLLMModelSubstrings = []string{

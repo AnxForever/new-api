@@ -56,6 +56,13 @@ func Distribute() func(c *gin.Context) {
 			abortWithOpenAiMessage(c, invalidRequestStatus(err), i18n.T(c, i18n.MsgDistributorInvalidRequest, map[string]any{"Error": err.Error()}))
 			return
 		}
+		// Validate the model/endpoint contract before channel selection and
+		// billing, including pinned requests and bodies with image-only fields.
+		// Native multimodal models are deliberately not image-only models.
+		if common.IsImageOnlyModel(modelRequest.Model) && common.IsTextGenerationEndpointPath(c.Request.URL.Path) {
+			abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorImageEndpointRequired), types.ErrorCode("model_endpoint_mismatch"))
+			return
+		}
 		_, pinned, _ := constraints.ResolvedPin()
 		if !pinned {
 			// Select a channel for the user

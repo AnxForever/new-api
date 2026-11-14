@@ -92,7 +92,7 @@ var readOnlySpecs = []ToolSpec{
 	},
 	{
 		Name:        "generate_api_call_example",
-		Description: "生成调用本站 API 的示例代码，Key 使用占位符。",
+		Description: "按模型能力生成调用本站 API 的示例代码，Key 使用占位符。纯生图模型使用 Images 接口，请保留工具返回的 endpoint 和请求格式，不要改成聊天接口。",
 		Parameters:  json.RawMessage(`{"type":"object","properties":{"model":{"type":"string","maxLength":128},"language":{"type":"string","enum":["curl","python","node"],"default":"curl"}},"required":["model"],"additionalProperties":false}`),
 		Execute:     executeCallExample,
 	},
@@ -414,12 +414,47 @@ func executeCallExample(_ context.Context, env toolEnv, raw json.RawMessage) (To
 	if base == "" {
 		base = "https://your-site.example"
 	}
+	imageOnly := common.IsImageOnlyModel(args.Model)
+	imageModel := strings.ToLower(args.Model)
+	if separator := strings.LastIndexByte(imageModel, '/'); separator >= 0 {
+		imageModel = imageModel[separator+1:]
+	}
+	// These models require a reference image in the built-in image protocol.
+	imageEdit := imageModel == "qwen-image-edit" || strings.HasPrefix(imageModel, "qwen-image-edit-") || imageModel == "wan2.6-image"
 	endpoint := base + "/v1/chat/completions"
+	if imageEdit {
+		endpoint = base + "/v1/images/edits"
+	} else if imageOnly {
+		endpoint = base + "/v1/images/generations"
+	}
 
 	var code string
 	switch args.Language {
 	case "python":
-		code = fmt.Sprintf(`from openai import OpenAI
+		if imageEdit {
+			code = fmt.Sprintf(`from openai import OpenAI
+
+client = OpenAI(base_url=%q, api_key="sk-YOUR-KEY")
+with open("input.png", "rb") as image:
+    resp = client.images.edit(
+        model=%q,
+        image=image,
+        prompt="Turn the image into a watercolor painting.",
+        n=1,
+    )
+print(resp.data[0].url or resp.data[0].b64_json)`, base+"/v1", args.Model)
+		} else if imageOnly {
+			code = fmt.Sprintf(`from openai import OpenAI
+
+client = OpenAI(base_url=%q, api_key="sk-YOUR-KEY")
+resp = client.images.generate(
+    model=%q,
+    prompt="A small house beside a lake, watercolor painting.",
+    n=1,
+)
+print(resp.data[0].url or resp.data[0].b64_json)`, base+"/v1", args.Model)
+		} else {
+			code = fmt.Sprintf(`from openai import OpenAI
 
 client = OpenAI(base_url=%q, api_key="sk-YOUR-KEY")
 resp = client.chat.completions.create(
@@ -427,8 +462,32 @@ resp = client.chat.completions.create(
     messages=[{"role": "user", "content": "你好"}],
 )
 print(resp.choices[0].message.content)`, base+"/v1", args.Model)
+		}
 	case "node":
-		code = fmt.Sprintf(`import OpenAI from "openai"
+		if imageEdit {
+			code = fmt.Sprintf(`import OpenAI from "openai"
+import { createReadStream } from "node:fs"
+
+const client = new OpenAI({ baseURL: %q, apiKey: "sk-YOUR-KEY" })
+const resp = await client.images.edit({
+  model: %q,
+  image: createReadStream("input.png"),
+  prompt: "Turn the image into a watercolor painting.",
+  n: 1,
+})
+console.log(resp.data[0].url ?? resp.data[0].b64_json)`, base+"/v1", args.Model)
+		} else if imageOnly {
+			code = fmt.Sprintf(`import OpenAI from "openai"
+
+const client = new OpenAI({ baseURL: %q, apiKey: "sk-YOUR-KEY" })
+const resp = await client.images.generate({
+  model: %q,
+  prompt: "A small house beside a lake, watercolor painting.",
+  n: 1,
+})
+console.log(resp.data[0].url ?? resp.data[0].b64_json)`, base+"/v1", args.Model)
+		} else {
+			code = fmt.Sprintf(`import OpenAI from "openai"
 
 const client = new OpenAI({ baseURL: %q, apiKey: "sk-YOUR-KEY" })
 const resp = await client.chat.completions.create({
@@ -436,14 +495,32 @@ const resp = await client.chat.completions.create({
   messages: [{ role: "user", content: "你好" }],
 })
 console.log(resp.choices[0].message.content)`, base+"/v1", args.Model)
+		}
 	default:
 		if args.Language != "curl" {
 			return ToolResult{}, toolErrorf("unsupported language")
 		}
-		body, err := common.Marshal(map[string]any{
+		if imageEdit {
+			code = fmt.Sprintf(`curl '%s' \
+  -H "Authorization: Bearer sk-YOUR-KEY" \
+  --form-string 'model=%s' \
+  --form-string 'prompt=Turn the image into a watercolor painting.' \
+  --form-string 'n=1' \
+  -F 'image=@input.png'`, strings.ReplaceAll(endpoint, "'", "'\"'\"'"), strings.ReplaceAll(args.Model, "'", "'\"'\"'"))
+			break
+		}
+		payload := map[string]any{
 			"model":    args.Model,
 			"messages": []map[string]string{{"role": "user", "content": "你好"}},
-		})
+		}
+		if imageOnly {
+			payload = map[string]any{
+				"model":  args.Model,
+				"prompt": "A small house beside a lake, watercolor painting.",
+				"n":      1,
+			}
+		}
+		body, err := common.Marshal(payload)
 		if err != nil {
 			return ToolResult{}, toolErrorf("invalid arguments")
 		}
@@ -454,13 +531,19 @@ console.log(resp.choices[0].message.content)`, base+"/v1", args.Model)
   -H "Content-Type: application/json" \
   -d '%s'`, strings.ReplaceAll(endpoint, "'", "'\"'\"'"), strings.ReplaceAll(string(body), "'", "'\"'\"'"))
 	}
+	note := "把 sk-YOUR-KEY 换成你自己的 API 密钥；不要在聊天里粘贴真实密钥。"
+	if imageEdit {
+		note += " 这个模型需要输入图片，请把 input.png 换成你要编辑的图片文件路径；结果可能包含 url 或 b64_json。"
+	} else if imageOnly {
+		note += " 生图结果可能包含 url 或 b64_json；修改已有图片请使用 /v1/images/edits 并按接口要求上传图片。"
+	}
 	return ToolResult{ModelContent: okData(map[string]any{
 		"model":    args.Model,
 		"endpoint": endpoint,
 		"base_url": base,
 		"language": args.Language,
 		"code":     code,
-		"note":     "把 sk-YOUR-KEY 换成你自己的 API 密钥；不要在聊天里粘贴真实密钥。",
+		"note":     note,
 	})}, nil
 }
 

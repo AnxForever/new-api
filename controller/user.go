@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -649,11 +650,13 @@ func GetUserModels(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	// The playground is a chat UI, so audio-only models cannot serve its
-	// /pg/chat/completions requests. Keep them out of the chat model picker;
-	// they stay usable through /v1/audio/speech. The voice picker asks for the
-	// opposite: purpose=audio returns only speech models.
+	// The playground calls /pg/chat/completions. Image-only and audio-only
+	// models remain available through their own APIs, but not its chat picker.
+	// Filter known image families independently of the audio metadata lookup.
 	purpose := c.Query("purpose")
+	if purpose == "chat" {
+		models = slices.DeleteFunc(models, common.IsImageOnlyModel)
+	}
 	if purpose == "chat" || purpose == "audio" {
 		if audioModels, err := model.GetAudioOnlyModelNames(); err != nil {
 			common.SysError("failed to load audio-only models: " + err.Error())

@@ -215,7 +215,7 @@ func TestGetUserModelsFiltersByRequestedGroup(t *testing.T) {
 	require.Empty(t, decodeUserModelsResponse(t, vipRecorder))
 }
 
-func TestGetUserModelsExcludesAudioModelsForChatPurpose(t *testing.T) {
+func TestGetUserModelsExcludesImageAndAudioModelsForChatPurpose(t *testing.T) {
 	db := setupModelListControllerTestDB(t)
 	require.NoError(t, db.Create(&model.User{
 		Id:       1004,
@@ -229,6 +229,9 @@ func TestGetUserModelsExcludesAudioModelsForChatPurpose(t *testing.T) {
 		{Group: "default", Model: "eleven-v3", ChannelId: 2, Enabled: true},
 		{Group: "default", Model: "tts-1", ChannelId: 2, Enabled: true},
 		{Group: "default", Model: "vibi-dialogue", ChannelId: 3, Enabled: true},
+		{Group: "default", Model: "gpt-image-2.6-sunburst", ChannelId: 4, Enabled: true},
+		{Group: "default", Model: "openai/gpt-image-2", ChannelId: 4, Enabled: true},
+		{Group: "default", Model: "gemini-2.5-flash-image", ChannelId: 5, Enabled: true},
 	}).Error)
 	require.NoError(t, db.Create(&[]model.Model{
 		{ModelName: "zz-chat-model", Tags: "聊天"},
@@ -246,7 +249,7 @@ func TestGetUserModelsExcludesAudioModelsForChatPurpose(t *testing.T) {
 
 	GetUserModels(chatContext)
 
-	require.ElementsMatch(t, []string{"zz-chat-model"}, decodeUserModelsResponse(t, chatRecorder))
+	require.ElementsMatch(t, []string{"zz-chat-model", "gemini-2.5-flash-image"}, decodeUserModelsResponse(t, chatRecorder))
 
 	// The voice picker only offers speech models.
 	audioRecorder := httptest.NewRecorder()
@@ -261,7 +264,7 @@ func TestGetUserModelsExcludesAudioModelsForChatPurpose(t *testing.T) {
 		decodeUserModelsResponse(t, audioRecorder),
 	)
 
-	// Without purpose=chat, audio models remain visible for audio API callers.
+	// Without purpose=chat, image and audio models stay visible for API callers.
 	allRecorder := httptest.NewRecorder()
 	allContext, _ := gin.CreateTestContext(allRecorder)
 	allContext.Request = httptest.NewRequest(http.MethodGet, "/api/user/models?group=default", nil)
@@ -270,9 +273,22 @@ func TestGetUserModelsExcludesAudioModelsForChatPurpose(t *testing.T) {
 	GetUserModels(allContext)
 
 	require.ElementsMatch(t,
-		[]string{"zz-chat-model", "eleven-v3", "tts-1", "vibi-dialogue"},
+		[]string{"zz-chat-model", "eleven-v3", "tts-1", "vibi-dialogue",
+			"gpt-image-2.6-sunburst", "openai/gpt-image-2", "gemini-2.5-flash-image"},
 		decodeUserModelsResponse(t, allRecorder),
 	)
+
+	// A failed unrelated metadata lookup must not restore image models to chat.
+	require.NoError(t, db.Migrator().DropTable(&model.Model{}))
+	failedMetadataRecorder := httptest.NewRecorder()
+	failedMetadataContext, _ := gin.CreateTestContext(failedMetadataRecorder)
+	failedMetadataContext.Request = httptest.NewRequest(http.MethodGet, "/api/user/models?group=default&purpose=chat", nil)
+	failedMetadataContext.Set("id", 1004)
+	GetUserModels(failedMetadataContext)
+	failedMetadataModels := decodeUserModelsResponse(t, failedMetadataRecorder)
+	assert.NotContains(t, failedMetadataModels, "gpt-image-2.6-sunburst")
+	assert.NotContains(t, failedMetadataModels, "openai/gpt-image-2")
+	assert.Contains(t, failedMetadataModels, "gemini-2.5-flash-image")
 }
 
 func TestGetUserModelsExpandsAutoGroupsInConfiguredOrder(t *testing.T) {

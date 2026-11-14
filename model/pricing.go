@@ -309,7 +309,9 @@ func updatePricing() {
 		modelSupportEndpointsStr[ability.Model] = endpoints
 	}
 
-	// 再补充模型自定义端点：若配置有效则追加到已有推断，不再裁剪渠道真实能力
+	// Parse custom endpoints once so their advertised keys and effective paths
+	// obey the same model/endpoint contract.
+	customEndpointsByModel := make(map[string]map[string]common.EndpointInfo)
 	for modelName, meta := range metaMap {
 		if strings.TrimSpace(meta.Endpoints) == "" {
 			continue
@@ -317,12 +319,37 @@ func updatePricing() {
 		var raw map[string]any
 		if err := common.Unmarshal([]byte(meta.Endpoints), &raw); err == nil {
 			endpoints := modelSupportEndpointsStr[modelName]
+			customEndpoints := make(map[string]common.EndpointInfo)
+			imageOnly := common.IsImageOnlyModel(modelName)
 			for k, v := range raw {
-				switch v.(type) {
-				case string, map[string]any:
-					endpoints = appendPricingEndpoint(endpoints, k)
+				ep := common.EndpointInfo{Method: "POST"}
+				switch val := v.(type) {
+				case string:
+					ep.Path = val
+				case map[string]any:
+					if p, ok := val["path"].(string); ok {
+						ep.Path = p
+					}
+					if m, ok := val["method"].(string); ok {
+						ep.Method = strings.ToUpper(m)
+					}
+				default:
+					continue
 				}
+				defaultInfo, _ := common.GetDefaultEndpointInfo(constant.EndpointType(k))
+				textPath := common.IsTextGenerationEndpointPath(ep.Path)
+				if imageOnly && (textPath || common.IsTextGenerationEndpointPath(defaultInfo.Path)) {
+					continue
+				}
+				// The endpoint map is global: even a text model's metadata must
+				// not redirect the built-in Images example to a text route.
+				if k == string(constant.EndpointTypeImageGeneration) && textPath {
+					continue
+				}
+				endpoints = appendPricingEndpoint(endpoints, k)
+				customEndpoints[k] = ep
 			}
+			customEndpointsByModel[modelName] = customEndpoints
 			if len(endpoints) > 0 {
 				modelSupportEndpointsStr[modelName] = endpoints
 			}
@@ -332,8 +359,22 @@ func updatePricing() {
 	modelSupportEndpointTypes = make(map[string][]constant.EndpointType)
 	for model, endpoints := range modelSupportEndpointsStr {
 		supportedEndpoints := make([]constant.EndpointType, 0)
+		imageOnly := common.IsImageOnlyModel(model)
 		for _, endpointStr := range endpoints {
 			endpointType := constant.EndpointType(endpointStr)
+			if imageOnly {
+				// Metadata and custom routes must not advertise text endpoints
+				// that the distributor rejects for image-only models.
+				switch endpointType {
+				case constant.EndpointTypeOpenAI, constant.EndpointTypeOpenAIResponse,
+					constant.EndpointTypeOpenAIResponseCompact, constant.EndpointTypeAnthropic,
+					constant.EndpointTypeGemini:
+					continue
+				case constant.EndpointTypeImageGeneration:
+					supportedEndpoints = append([]constant.EndpointType{endpointType}, supportedEndpoints...)
+					continue
+				}
+			}
 			supportedEndpoints = append(supportedEndpoints, endpointType)
 		}
 		modelSupportEndpointTypes[model] = supportedEndpoints
@@ -351,31 +392,26 @@ func updatePricing() {
 			}
 		}
 	}
-	// 2. 自定义端点（models 表）覆盖默认
-	for _, meta := range metaMap {
-		if strings.TrimSpace(meta.Endpoints) == "" {
+	// 2. Valid custom endpoint paths override defaults.
+	for _, endpoints := range customEndpointsByModel {
+		for endpoint, info := range endpoints {
+			supportedEndpointMap[endpoint] = info
+		}
+	}
+	// A shared custom key can be overridden by another model. Validate its
+	// final path as well, so image-only examples never point to a text route.
+	for modelName, endpoints := range modelSupportEndpointTypes {
+		if !common.IsImageOnlyModel(modelName) {
 			continue
 		}
-		var raw map[string]any
-		if err := common.Unmarshal([]byte(meta.Endpoints), &raw); err == nil {
-			for k, v := range raw {
-				switch val := v.(type) {
-				case string:
-					supportedEndpointMap[k] = common.EndpointInfo{Path: val, Method: "POST"}
-				case map[string]any:
-					ep := common.EndpointInfo{Method: "POST"}
-					if p, ok := val["path"].(string); ok {
-						ep.Path = p
-					}
-					if m, ok := val["method"].(string); ok {
-						ep.Method = strings.ToUpper(m)
-					}
-					supportedEndpointMap[k] = ep
-				default:
-					// ignore unsupported types
-				}
+		validEndpoints := endpoints[:0]
+		for _, endpoint := range endpoints {
+			if common.IsTextGenerationEndpointPath(supportedEndpointMap[string(endpoint)].Path) {
+				continue
 			}
+			validEndpoints = append(validEndpoints, endpoint)
 		}
+		modelSupportEndpointTypes[modelName] = validEndpoints
 	}
 
 	pricingMap = make([]Pricing, 0)
