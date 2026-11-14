@@ -30,6 +30,8 @@ func TestDefaultSystemPromptKeepsPersonaAndRules(t *testing.T) {
 		"原因未确认时说明还需核实",
 		"不把用户主分组当成密钥的调用分组",
 		"不得擅自改成其他型号、版本",
+		"当前工具不能读取人工工单的处理进度",
+		"不催用户重复付款",
 		"说话示例",
 	} {
 		require.Contains(t, prompt, want)

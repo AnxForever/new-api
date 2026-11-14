@@ -87,7 +87,10 @@ export function SignIn() {
       {authMode === 'login' ? (
         <UserAuthForm redirectTo={redirect} />
       ) : (
-        <SignUpForm />
+        <SignUpForm
+          redirectTo={redirect}
+          onRegistered={() => setAuthMode('login')}
+        />
       )}
 
       <TermsFooter

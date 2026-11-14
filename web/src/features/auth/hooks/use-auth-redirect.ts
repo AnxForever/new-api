@@ -65,7 +65,15 @@ export function useAuthRedirect() {
 
       const targetPath =
         sanitizeAuthRedirect(redirectTo, window.location.origin) ?? '/dashboard'
-      await navigate({ href: targetPath, replace: true })
+      const pathname = targetPath.split(/[?#]/, 1)[0]
+      const staticDestination = ['/studio', '/docs', '/voices'].some(
+        (path) => pathname === path || pathname.startsWith(`${path}/`)
+      )
+      await navigate({
+        href: targetPath,
+        replace: true,
+        ...(staticDestination ? { reloadDocument: true } : {}),
+      })
     },
     [navigate, sessionID]
   )
@@ -107,9 +115,17 @@ export function useAuthRedirect() {
   /**
    * Redirect to login page
    */
-  const redirectToLogin = useCallback(() => {
-    void navigate({ to: '/sign-in', replace: true })
-  }, [navigate])
+  const redirectToLogin = useCallback(
+    (redirectTo?: string) => {
+      const target = sanitizeAuthRedirect(redirectTo, window.location.origin)
+      void navigate({
+        to: '/sign-in',
+        search: target ? { redirect: target } : {},
+        replace: true,
+      })
+    },
+    [navigate]
+  )
 
   /**
    * Redirect to register page

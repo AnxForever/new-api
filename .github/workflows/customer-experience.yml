@@ -15,10 +15,13 @@ on:
       - 'web/src/features/dashboard/**'
       - 'web/src/features/support-inbox/**'
       - 'web/src/features/wallet/**'
+      - 'web/src/features/home/**'
+      - 'web/src/features/auth/**'
       - 'web/src/lib/api.ts'
       - 'web/src/i18n/**'
       - 'web/src/routes/_authenticated/support/**'
       - 'web/src/components/profile-dropdown.tsx'
+      - 'web/src/components/layout/components/public-header.tsx'
       - 'go.mod'
       - 'go.sum'
       - 'web/package.json'
@@ -71,6 +74,10 @@ jobs:
           src/features/support-inbox/__tests__/ticket-drawer.test.tsx
           src/features/wallet
           src/lib/__tests__/server-error-notifications.test.ts
+          src/features/home/__tests__
+          src/features/auth/sign-in/__tests__/registration-redirect.test.tsx
+          src/features/auth/lib/auth-redirect.test.ts
+          src/features/auth/otp/__tests__/login-verification.test.tsx
   support-api:
     name: Support and payment contracts
     runs-on: ubuntu-latest

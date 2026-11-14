@@ -16,11 +16,23 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { describe, expect, test } from 'vitest'
+import { act, renderHook } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
-import type { AuthUser } from '@/stores/auth-store'
+import {
+  useAuthStore,
+  type AuthBundle,
+  type AuthUser,
+} from '@/stores/auth-store'
 
+import { useAuthRedirect } from '../hooks/use-auth-redirect'
 import { getSavedLanguage, sanitizeAuthRedirect } from './auth-redirect'
+
+const { navigate } = vi.hoisted(() => ({ navigate: vi.fn() }))
+vi.mock('@tanstack/react-router', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@tanstack/react-router')>()),
+  useNavigate: () => navigate,
+}))
 
 const origin = 'https://dashboard.example.com'
 
@@ -87,5 +99,84 @@ describe('saved authentication language', () => {
     expect(getSavedLanguage({ ...user, setting: { language: 123 } })).toBe(
       undefined
     )
+  })
+})
+
+describe('authentication goal navigation', () => {
+  const bundle: AuthBundle = {
+    access_token: 'local-test-access',
+    token_type: 'Bearer',
+    access_expires_at: 9999999999,
+    user: { id: 9, username: 'local-customer', role: 1 },
+    session: {
+      sid: 'local-test-session',
+      current: true,
+      login_method: 'password',
+      ip: '',
+      user_agent: '',
+      created_at: 1,
+      last_active_at: 1,
+      expires_at: 9999999999,
+    },
+  }
+  beforeEach(() => {
+    useAuthStore.getState().auth.reset('complete')
+    navigate.mockReset()
+  })
+  afterEach(() => {
+    useAuthStore.getState().auth.reset('idle')
+  })
+
+  test.each([
+    ['/studio/?from=home#prompt', true],
+    ['/studio?from=home', true],
+    ['/docs/#client', true],
+    ['/voices?source=home', true],
+    ['/voice-studio?from=home#start', false],
+    ['/keys', false],
+    ['/studio-other', false],
+  ])(
+    'chooses full-document navigation only for a known static path: %s',
+    async (target, reloadDocument) => {
+      const { result } = renderHook(() => useAuthRedirect())
+      await act(async () => {
+        await result.current.handleLoginSuccess(bundle, target)
+      })
+      const expected = {
+        href: target,
+        replace: true,
+        ...(reloadDocument ? { reloadDocument: true } : {}),
+      }
+      expect(navigate).toHaveBeenCalledWith(expected)
+    }
+  )
+
+  test.each([
+    'https://attacker.example/collect',
+    '//attacker.example/collect',
+    'javascript:alert(1)',
+    '/\\attacker.example/collect',
+  ])(
+    'rejects an unsafe target before selecting a navigation strategy: %s',
+    async (target) => {
+      const { result } = renderHook(() => useAuthRedirect())
+      await act(async () => {
+        await result.current.handleLoginSuccess(bundle, target)
+      })
+      expect(navigate).toHaveBeenCalledWith({
+        href: '/dashboard',
+        replace: true,
+      })
+    }
+  )
+
+  test('keeps a validated goal when registration sends the user back to sign in', () => {
+    const { result } = renderHook(() => useAuthRedirect())
+    act(() => result.current.redirectToLogin('/voice-studio?from=home#start'))
+    expect(navigate).toHaveBeenCalledWith({
+      to: '/sign-in',
+      search: { redirect: '/voice-studio?from=home#start' },
+      replace: true,
+    })
   })
 })
