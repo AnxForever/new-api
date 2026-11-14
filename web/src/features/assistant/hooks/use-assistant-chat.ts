@@ -31,6 +31,11 @@ import {
   submitAssistantSupportTicket,
   type AssistantSupportTicketResult,
 } from '../api'
+import {
+  clearConversation,
+  loadConversation,
+  saveConversation,
+} from '../lib/conversation-cache'
 import { sanitizeAssistantText, selectHistory } from '../lib/history'
 import type {
   AssistantFeedbackVerdict,
@@ -46,27 +51,72 @@ type ActiveRequest = {
   timer?: ReturnType<typeof setTimeout>
 }
 
-/** Memory-only conversation; the confirmation component owns created keys. */
+/**
+ * Conversation state for the floating panel. The conversation is restored from
+ * a per-account cache so closing the panel, refreshing or reopening the browser
+ * does not discard the answer the user was reading.
+ */
 export function useAssistantChat() {
-  const [items, setItems] = useState<ChatItem[]>([])
+  // Read the cache once, before the first render, so restored messages appear
+  // immediately instead of flashing the empty state.
+  const [initial] = useState(() =>
+    loadConversation(useAuthStore.getState().auth.user?.id ?? null)
+  )
+  const [items, setItems] = useState<ChatItem[]>(initial?.items ?? [])
   const [quota, setQuota] = useState<AssistantQuota | null>(null)
   const [isStreaming, setIsStreaming] = useState(false)
   // Only the answer that is actively streaming is blocked from rating.
   const [streamingTurnId, setStreamingTurnId] = useState<string | null>(null)
-  const itemsRef = useRef<ChatItem[]>([])
+  // True when the restored answer did not reach a successful terminal event.
+  const [restoredIncomplete, setRestoredIncomplete] = useState(
+    Boolean(initial?.pendingTurnId)
+  )
+  const itemsRef = useRef<ChatItem[]>(initial?.items ?? [])
   const requestRef = useRef<ActiveRequest | null>(null)
   const generationRef = useRef(0)
+  // Feedback and support calls outlive individual streaming turns, but must
+  // never update a cleared, switched, or unmounted conversation.
+  const lifecycleRef = useRef(0)
+  const actionControllersRef = useRef(new Set<AbortController>())
   // Groups every turn of one panel session for the operator's nightly review.
   // A new conversation starts when the user clears the chat or switches account.
-  const conversationIdRef = useRef(crypto.randomUUID())
+  const conversationIdRef = useRef(
+    initial?.conversationId ?? crypto.randomUUID()
+  )
+  // The account that owns the messages in `itemsRef`; storage is keyed by it.
+  const ownerIdRef = useRef<number | null>(
+    useAuthStore.getState().auth.user?.id ?? null
+  )
+  // Unlike the active stream state, this survives an interrupted request and
+  // repeated panel remounts until a successful answer or an explicit reset.
+  const pendingTurnIdRef = useRef<string | null>(initial?.pendingTurnId ?? null)
+  const lastPersistRef = useRef(0)
+
+  const persistNow = useCallback(() => {
+    const ownerId = ownerIdRef.current
+    if (!ownerId) return
+    saveConversation(
+      ownerId,
+      conversationIdRef.current,
+      itemsRef.current,
+      pendingTurnIdRef.current
+    )
+  }, [])
 
   const updateItems = useCallback(
     (update: (previous: ChatItem[]) => ChatItem[]) => {
       const next = update(itemsRef.current)
       itemsRef.current = next
       setItems(next)
+      // Streaming deltas arrive many times a second. Throttle the write so a
+      // long answer still survives a close without writing on every token.
+      const now = Date.now()
+      if (now - lastPersistRef.current >= 750) {
+        lastPersistRef.current = now
+        persistNow()
+      }
     },
-    []
+    [persistNow]
   )
 
   const closeRequest = useCallback(() => {
@@ -78,8 +128,31 @@ export function useAssistantChat() {
     request?.source?.close()
   }, [])
 
+  const invalidatePendingActions = useCallback(() => {
+    lifecycleRef.current += 1
+    for (const controller of actionControllersRef.current) controller.abort()
+    actionControllersRef.current.clear()
+  }, [])
+
+  // A closed tab or a hidden page must flush immediately; the throttled write
+  // may still be up to 750ms behind.
+  useEffect(() => {
+    const flush = () => persistNow()
+    const flushWhenHidden = () => {
+      if (document.visibilityState === 'hidden') flush()
+    }
+    window.addEventListener('pagehide', flush)
+    document.addEventListener('visibilitychange', flushWhenHidden)
+    return () => {
+      window.removeEventListener('pagehide', flush)
+      document.removeEventListener('visibilitychange', flushWhenHidden)
+      flush()
+    }
+  }, [persistNow])
+
   const stop = useCallback(() => {
     closeRequest()
+    pendingTurnIdRef.current = null
     setIsStreaming(false)
     setStreamingTurnId(null)
     updateItems((previous) =>
@@ -90,29 +163,59 @@ export function useAssistantChat() {
         return item
       })
     )
-  }, [closeRequest, updateItems])
+    persistNow()
+  }, [closeRequest, persistNow, updateItems])
 
   const clear = useCallback(() => {
+    invalidatePendingActions()
     stop()
+    clearConversation(ownerIdRef.current)
     conversationIdRef.current = crypto.randomUUID()
     updateItems(() => [])
     setQuota(null)
-  }, [stop, updateItems])
+    setRestoredIncomplete(false)
+  }, [invalidatePendingActions, stop, updateItems])
+
+  const adoptUser = useCallback((userId: number | null) => {
+    const stored = userId ? loadConversation(userId) : null
+    itemsRef.current = stored?.items ?? []
+    conversationIdRef.current = stored?.conversationId ?? crypto.randomUUID()
+    ownerIdRef.current = userId
+    pendingTurnIdRef.current = stored?.pendingTurnId ?? null
+    setItems(itemsRef.current)
+    setStreamingTurnId(null)
+    setIsStreaming(false)
+    setRestoredIncomplete(Boolean(stored?.pendingTurnId))
+  }, [])
 
   useEffect(() => {
     const unsubscribe = useAuthStore.subscribe((state, previous) => {
       if (
-        state.auth.user?.id !== previous.auth.user?.id ||
-        state.auth.session?.sid !== previous.auth.session?.sid
+        state.auth.user?.id === previous.auth.user?.id &&
+        state.auth.session?.sid === previous.auth.session?.sid
       ) {
-        clear()
+        return
       }
+      // Save the outgoing account's chat under its own key before switching.
+      if (ownerIdRef.current) {
+        saveConversation(
+          ownerIdRef.current,
+          conversationIdRef.current,
+          itemsRef.current,
+          pendingTurnIdRef.current
+        )
+      }
+      invalidatePendingActions()
+      closeRequest()
+      setQuota(null)
+      adoptUser(state.auth.user?.id ?? null)
     })
     return () => {
       unsubscribe()
+      invalidatePendingActions()
       closeRequest()
     }
-  }, [clear, closeRequest])
+  }, [adoptUser, closeRequest, invalidatePendingActions])
 
   const sendMessage = useCallback(
     async (input: string): Promise<boolean> => {
@@ -151,18 +254,23 @@ export function useAssistantChat() {
         { id: `${turnId}:user`, kind: 'user', content },
       ]
       updateItems(() => conversation)
+      pendingTurnIdRef.current = turnId
       setIsStreaming(true)
       setStreamingTurnId(turnId)
+      setRestoredIncomplete(false)
+      persistNow()
 
       const isCurrent = () =>
         requestRef.current === request &&
         generationRef.current === request.generation
 
-      const finish = () => {
+      const finish = (outcome: 'complete' | 'interrupted') => {
         if (!isCurrent()) return
         closeRequest()
+        if (outcome === 'complete') pendingTurnIdRef.current = null
         setIsStreaming(false)
         setStreamingTurnId(null)
+        persistNow()
       }
 
       const fail = (error: AssistantRequestError) => {
@@ -188,7 +296,7 @@ export function useAssistantChat() {
         ) {
           setQuota({ remaining: 0, limit: error.limit, resetAt: error.resetAt })
         }
-        finish()
+        finish('interrupted')
       }
 
       // The configurable server timeout tops out at 300s. Also stop if a proxy
@@ -307,14 +415,14 @@ export function useAssistantChat() {
                     expiresAt: proposal.expires_at,
                   },
                 ])
-                finish()
+                finish('complete')
                 break
               }
               case 'assistant_error':
                 fail(parseAssistantError(data))
                 break
               case 'done':
-                finish()
+                finish('complete')
                 break
             }
           } catch {
@@ -370,7 +478,7 @@ export function useAssistantChat() {
       }
       return true
     },
-    [closeRequest, updateItems]
+    [closeRequest, persistNow, updateItems]
   )
 
   const turnContext = useCallback((assistantId: string) => {
@@ -403,6 +511,9 @@ export function useAssistantChat() {
       if (target?.kind !== 'assistant') return false
       const previous = target.feedback
       const { turnId, question, answer } = turnContext(assistantId)
+      const lifecycle = lifecycleRef.current
+      const controller = new AbortController()
+      actionControllersRef.current.add(controller)
       updateItems((previousItems) =>
         previousItems.map((item) =>
           item.id === assistantId && item.kind === 'assistant'
@@ -411,9 +522,13 @@ export function useAssistantChat() {
         )
       )
       try {
-        await submitAssistantFeedback({ turnId, verdict, question, answer })
-        return true
+        await submitAssistantFeedback(
+          { turnId, verdict, question, answer },
+          controller.signal
+        )
+        return lifecycleRef.current === lifecycle
       } catch {
+        if (lifecycleRef.current !== lifecycle) return false
         updateItems((previousItems) =>
           previousItems.map((item) =>
             item.id === assistantId &&
@@ -424,6 +539,8 @@ export function useAssistantChat() {
           )
         )
         return false
+      } finally {
+        actionControllersRef.current.delete(controller)
       }
     },
     [turnContext, updateItems]
@@ -435,21 +552,34 @@ export function useAssistantChat() {
       assistantId: string,
       formData: FormData
     ): Promise<AssistantSupportTicketResult> => {
-      const result = await submitAssistantSupportTicket(formData)
-      updateItems((previousItems) =>
-        previousItems.map((item) =>
-          item.id === assistantId && item.kind === 'assistant'
-            ? {
-                ...item,
-                support: {
-                  ticketId: result.ticketId,
-                  cooldownUntil: result.cooldownUntil,
-                },
-              }
-            : item
+      const lifecycle = lifecycleRef.current
+      const controller = new AbortController()
+      actionControllersRef.current.add(controller)
+      try {
+        const result = await submitAssistantSupportTicket(
+          formData,
+          controller.signal
         )
-      )
-      return result
+        // A ticket may have reached the server before cancellation. Preserve
+        // its result, but let only the owning live conversation update its UI.
+        if (lifecycleRef.current !== lifecycle) return result
+        updateItems((previousItems) =>
+          previousItems.map((item) =>
+            item.id === assistantId && item.kind === 'assistant'
+              ? {
+                  ...item,
+                  support: {
+                    ticketId: result.ticketId,
+                    cooldownUntil: result.cooldownUntil,
+                  },
+                }
+              : item
+          )
+        )
+        return result
+      } finally {
+        actionControllersRef.current.delete(controller)
+      }
     },
     [updateItems]
   )
@@ -459,6 +589,7 @@ export function useAssistantChat() {
     isStreaming,
     streamingTurnId,
     quota,
+    restoredIncomplete,
     sendMessage,
     stop,
     clear,

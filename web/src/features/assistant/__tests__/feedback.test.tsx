@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { submitAssistantFeedback } from '../api'
 import { AssistantFeedback } from '../components/assistant-feedback'
@@ -63,7 +63,11 @@ function FeedbackHost() {
 }
 
 describe('assistant answer feedback', () => {
-  it('thanks the user and then removes the rating row after a solved verdict', async () => {
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, 'clipboard')
+  })
+
+  it('marks a solved answer, thanks the user, and keeps the selected verdict', async () => {
     const user = userEvent.setup()
     render(<FeedbackHost />)
 
@@ -76,10 +80,11 @@ describe('assistant answer feedback', () => {
       answer: ANSWER,
     })
     expect(await screen.findByText('Thanks — marked as solved')).toBeVisible()
-    expect(
-      screen.queryByRole('button', { name: 'Not solved' })
-    ).not.toBeInTheDocument()
-    // The confirmation is transient: the row disappears entirely.
+    expect(screen.getByRole('button', { name: 'Solved' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    // The thanks line is transient; the verdict stays visible so it can change.
     await waitFor(
       () =>
         expect(
@@ -87,6 +92,28 @@ describe('assistant answer feedback', () => {
         ).not.toBeInTheDocument(),
       { timeout: 4000 }
     )
+    expect(screen.getByRole('button', { name: 'Solved' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    expect(
+      screen.getByRole('button', { name: 'Not solved' })
+    ).toBeInTheDocument()
+  })
+
+  it('copies the answer and confirms briefly', async () => {
+    const user = userEvent.setup()
+    const writeText = vi.fn(async () => undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+    render(<FeedbackHost />)
+
+    await user.click(screen.getByRole('button', { name: 'Copy' }))
+
+    expect(writeText).toHaveBeenCalledWith(ANSWER)
+    expect(await screen.findByText('Copied')).toBeVisible()
   })
 
   it('opens the support form for an unsolved answer and can be re-judged', async () => {

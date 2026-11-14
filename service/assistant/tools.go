@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,7 +17,9 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/assistant_setting"
+	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/google/uuid"
@@ -86,8 +89,8 @@ var readOnlySpecs = []ToolSpec{
 	},
 	{
 		Name:        "get_model_price",
-		Description: "查询本站某个模型的用户价格（不是上游成本）。按模型名精确或模糊匹配。",
-		Parameters:  json.RawMessage(`{"type":"object","properties":{"model":{"type":"string","maxLength":128},"limit":{"type":"integer","minimum":1,"maximum":10,"default":5}},"required":["model"],"additionalProperties":false}`),
+		Description: "查询本站某个模型的用户价格（不是上游成本）。可指定用户有权选择的分组；不指定时分别列出可用分组的价格。按返回的字符、图片、token 或请求单位解释，不混用分组或单位。",
+		Parameters:  json.RawMessage(`{"type":"object","properties":{"model":{"type":"string","maxLength":128},"group":{"type":"string","maxLength":128,"description":"要查询的调用分组；省略则列出用户可选分组内的报价"},"limit":{"type":"integer","minimum":1,"maximum":10,"default":5,"description":"最多返回的分组报价条数；has_more=true时可指定group继续查询"}},"required":["model"],"additionalProperties":false}`),
 		Execute:     executeGetPrice,
 	},
 	{
@@ -295,6 +298,7 @@ func tokenStatusText(status int) string {
 func executeGetPrice(_ context.Context, env toolEnv, raw json.RawMessage) (ToolResult, error) {
 	var args struct {
 		Model string `json:"model"`
+		Group string `json:"group"`
 		Limit int    `json:"limit"`
 	}
 	if err := decodeArgs(string(raw), &args); err != nil {
@@ -310,19 +314,45 @@ func executeGetPrice(_ context.Context, env toolEnv, raw json.RawMessage) (ToolR
 	if args.Limit > 10 {
 		args.Limit = 10
 	}
-	group := userGroup(env.UserID)
-	prices := matchPricing(args.Model, group, args.Limit)
+	args.Group = strings.TrimSpace(args.Group)
+	if len([]rune(args.Group)) > 128 {
+		return ToolResult{}, toolErrorf("分组名过长")
+	}
+	user, err := model.GetUserCache(env.UserID)
+	if err != nil || user == nil || user.Group == "" {
+		return ToolResult{}, toolErrorf("暂时无法确认你的可用分组，请稍后再查价格")
+	}
+	groups := make([]string, 0)
+	if args.Group != "" {
+		if !service.IsUserSelectableGroup(user.Group, args.Group) {
+			return ToolResult{}, toolErrorf("你当前不能选择这个分组，请使用控制台中可用的分组")
+		}
+		groups = append(groups, args.Group)
+	} else {
+		for group := range service.GetUserUsableGroups(user.Group) {
+			if group != user.Group && service.IsUserSelectableGroup(user.Group, group) {
+				groups = append(groups, group)
+			}
+		}
+		slices.Sort(groups)
+		if service.IsUserSelectableGroup(user.Group, user.Group) {
+			groups = append([]string{user.Group}, groups...)
+		}
+	}
+	prices, hasMore := matchPricing(args.Model, user.Group, groups, args.Limit)
 	if len(prices) == 0 {
 		return ToolResult{ModelContent: map[string]any{
 			"ok":      false,
 			"error":   "model_not_found",
-			"message": "当前分组没有这个模型，或模型名不匹配",
+			"message": "所查询的可用分组中没有这个模型，或模型名不匹配；可到模型广场核对模型名和分组",
 		}}, nil
 	}
 	return ToolResult{ModelContent: okData(map[string]any{
-		"group": group,
-		"items": prices,
-		"note":  "这是本站向用户收取的价格，不是上游成本。以价格页展示为准。",
+		"user_group": user.Group,
+		"group":      args.Group,
+		"items":      prices,
+		"has_more":   hasMore,
+		"note":       "这是本站向用户收取的价格。使用哪个分组的密钥，就按该分组计费；自动分组以实际执行的分组为准。各条报价的计费单位不同，不能混用；has_more=true 时可指定分组继续查询。动态价格以价格页完整规则为准。",
 	})}, nil
 }
 
@@ -334,56 +364,122 @@ func userGroup(userID int) string {
 	return "default"
 }
 
-func matchPricing(query, group string, limit int) []map[string]any {
-	all := model.GetPricing()
-	groupRatio, hasSpecialRatio := ratio_setting.GetGroupGroupRatio(group, group)
-	if !hasSpecialRatio {
-		groupRatio = ratio_setting.GetGroupRatio(group)
-	}
-
-	var exact, partial []model.Pricing
+func matchPricing(query, userGroup string, groups []string, limit int) ([]map[string]any, bool) {
+	// Match the public price page, including its per-group billing identities,
+	// without exposing those internal aliases or mutating the shared cache.
+	all := model.ApplyGroupBillingAliases(model.GetPricing())
+	var matches []model.Pricing
 	for _, item := range all {
-		if !containsGroup(item.EnableGroup, group) {
+		if !slices.ContainsFunc(groups, func(group string) bool { return containsGroup(item.EnableGroup, group) }) {
 			continue
 		}
-		if strings.EqualFold(item.ModelName, query) {
-			exact = append(exact, item)
-		} else if strings.Contains(strings.ToLower(item.ModelName), strings.ToLower(query)) {
-			partial = append(partial, item)
+		if strings.Contains(strings.ToLower(item.ModelName), strings.ToLower(query)) {
+			matches = append(matches, item)
 		}
 	}
-	matches := append(exact, partial...)
-	if len(matches) > limit {
-		matches = matches[:limit]
-	}
+	slices.SortFunc(matches, func(left, right model.Pricing) int {
+		leftExact, rightExact := strings.EqualFold(left.ModelName, query), strings.EqualFold(right.ModelName, query)
+		if leftExact != rightExact {
+			if leftExact {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(left.ModelName, right.ModelName)
+	})
 
-	out := make([]map[string]any, 0, len(matches))
+	out := make([]map[string]any, 0, limit)
 	for _, item := range matches {
-		entry := map[string]any{
-			"model": item.ModelName,
-			"group": group,
-		}
-		if item.BillingMode == "tiered_expr" || len(item.BillingPluginVariants) > 0 {
-			entry["billing"] = "dynamic"
-			entry["note"] = "价格随用量或模型供应方案变化，请到价格页查看完整规则；不要推测固定单价。"
+		for _, group := range groups {
+			if !containsGroup(item.EnableGroup, group) {
+				continue
+			}
+			if len(out) == limit {
+				return out, true
+			}
+			price := item
+			if override, ok := item.GroupPricing[group]; ok {
+				price.QuotaType = override.QuotaType
+				price.ModelPrice = override.ModelPrice
+				price.ModelRatio = override.ModelRatio
+				price.CompletionRatio = override.CompletionRatio
+			}
+			entry := map[string]any{"model": item.ModelName, "group": group}
+			// Resolve the same group-specific billing identity as the relay's
+			// applyGroupBillingAlias before deciding whether a quote is static.
+			// The identity and expression remain internal, never tool output.
+			billingModel := item.ModelName
+			if alias, ok := ratio_setting.GetGroupBillingAlias(group, billingModel); ok {
+				billingModel = alias
+			}
+			expressionBilling := billing_setting.GetBillingMode(billingModel) == billing_setting.BillingModeTieredExpr
+			if expressionBilling || len(price.BillingPluginVariants) > 0 {
+				entry["billing"] = "dynamic"
+				entry["note"] = "价格随用量或模型供应方案变化，请到价格页查看完整规则；不要推测固定单价。"
+				if expressionBilling {
+					if expression, ok := billing_setting.GetBillingExpr(billingModel); !ok || strings.TrimSpace(expression) == "" {
+						entry["billing"] = "unconfigured"
+						entry["note"] = "当前分组的计费规则尚未完整配置，请到价格页核对或联系人工；不能确认固定单价。"
+					}
+				}
+				out = append(out, entry)
+				continue
+			}
+			groupRatio := service.GetUserGroupRatio(userGroup, group)
+			switch price.QuotaType {
+			case 1:
+				quota := price.ModelPrice * float64(common.QuotaPerUnit) * groupRatio
+				if common.IsImageOnlyModel(price.ModelName) {
+					entry["billing"] = "per_image"
+					entry["image_price"] = logger.FormatQuota(common.QuotaFromFloat(quota))
+				} else {
+					entry["billing"] = "per_request"
+					entry["request_price"] = logger.FormatQuota(common.QuotaFromFloat(quota))
+				}
+			case 0:
+				name := strings.ToLower(price.ModelName)
+				// Only the site's ElevenLabs family has a known character-unit
+				// contract by name. Other speech aliases may map to either a
+				// tokenizer or a character counter; do not infer their unit.
+				characterBased := strings.HasPrefix(name, "eleven-") || strings.HasPrefix(name, "eleven_")
+				outputAudioFree := characterBased
+				audioOnly := model.IsAudioOnlyModel(name, price.Tags)
+				if audioOnly {
+					for statement := range strings.FieldsFuncSeq(price.Description, func(r rune) bool { return strings.ContainsRune(".。；;\n", r) }) {
+						statement = strings.TrimSpace(statement)
+						if strings.HasPrefix(statement, "按输入字符计费") || strings.HasPrefix(statement, "按输入文本的 Unicode 码点计费") {
+							characterBased = true
+						}
+						if strings.HasPrefix(statement, "输出音频不另收费") {
+							outputAudioFree = true
+						}
+					}
+				}
+				if characterBased {
+					quota := 1000 * price.ModelRatio * groupRatio
+					entry["billing"] = "per_character"
+					entry["input_per_1k_characters"] = logger.FormatQuota(common.QuotaFromFloat(quota))
+					entry["note"] = "每 1000 个输入 Unicode 字符的价格，空格、换行和标点也计入。"
+					if outputAudioFree {
+						entry["note"] = entry["note"].(string) + "输出音频不另收费。"
+					}
+				} else if audioOnly {
+					entry["billing"] = "unit_uncertain"
+					entry["note"] = "仅凭当前模型名称和价格配置无法确认语音计费单位，请到价格页核对或联系人工；不要猜测是 token 还是字符单价。"
+				} else {
+					inputQuota := 1_000_000 * price.ModelRatio * groupRatio
+					entry["billing"] = "per_token"
+					entry["input_per_1m"] = logger.FormatQuota(common.QuotaFromFloat(inputQuota))
+					entry["output_per_1m"] = logger.FormatQuota(common.QuotaFromFloat(inputQuota * price.CompletionRatio))
+				}
+			default:
+				entry["billing"] = "unconfigured"
+				entry["note"] = "暂时无法确认计费规则，请到价格页核对。"
+			}
 			out = append(out, entry)
-			continue
 		}
-		if item.QuotaType == 1 {
-			// Fixed price per request, expressed in quota units.
-			quota := item.ModelPrice * float64(common.QuotaPerUnit) * groupRatio
-			entry["billing"] = "per_request"
-			entry["request_price"] = logger.FormatQuota(common.QuotaFromFloat(quota))
-		} else {
-			inputQuota := 1_000_000 * item.ModelRatio * groupRatio
-			outputQuota := inputQuota * item.CompletionRatio
-			entry["billing"] = "per_token"
-			entry["input_per_1m"] = logger.FormatQuota(common.QuotaFromFloat(inputQuota))
-			entry["output_per_1m"] = logger.FormatQuota(common.QuotaFromFloat(outputQuota))
-		}
-		out = append(out, entry)
 	}
-	return out
+	return out, false
 }
 
 func containsGroup(groups []string, group string) bool {

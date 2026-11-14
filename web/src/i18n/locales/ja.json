@@ -2866,7 +2866,7 @@
     "footer.columns.related.links.oneApi": "1つのAPI",
     "footer.columns.related.title": "関連プロジェクト",
     "footer.defaultCopyright": "すべての権利を留保します。",
-    "footer.new\u0061pi.projectAttributionSuffix": "すべての権利を留保します。プロジェクトコントリビューターにより設計・開発されています。",
+    "footer.newapi.projectAttributionSuffix": "すべての権利を留保します。プロジェクトコントリビューターにより設計・開発されています。",
     "For advanced custom channels this applies only to /v1/responses routes without protocol conversion.": "高度なカスタムチャネルでは、プロトコル変換を行わない /v1/responses ルートにのみ適用されます。",
     "For channels added after May 10, 2025, no need to remove \".\" from model names during deployment": "2025 年 5 月 10 日以降に追加されたチャネルの場合、デプロイ時にモデル名から「.」を削除する必要はありません",
     "For private deployments, format: https://fastgpt.run/api/openapi": "プライベートデプロイメントの場合、形式: https://fastgpt.run/api/openapi",
@@ -8179,6 +8179,17 @@
     "How do I use a custom voice?": "カスタム音声はどう使いますか？",
     "Try asking": "質問例",
     "Clear conversation": "会話をクリア",
-    "Set to 0 for no daily limit.": "0 にすると1日の回数制限なしになります。"
+    "Set to 0 for no daily limit.": "0 にすると1日の回数制限なしになります。",
+    "Was this helpful?": "この回答は役に立ちましたか？",
+    "The previous answer may be incomplete because the chat was closed.": "前回の回答は、チャットが閉じられたため不完全な可能性があります。",
+    "Checking chat model access…": "チャットモデルの利用権限を確認中…",
+    "No chat model is confirmed for this API key.": "この API キーで利用できるチャットモデルはまだ確認されていません。",
+    "Could not load chat models for this API key.": "この API キーのチャットモデルを読み込めませんでした。",
+    "Create a chat API key": "チャット用 API キーを作成",
+    "Open image studio": "画像生成ワークスペースを開く",
+    "Open voice studio": "音声ワークスペースを開く",
+    "Use this key in its workspace, or create a chat key to copy a chat request.": "このキーを対応するワークスペースで使用するか、チャット用キーを作成してチャットリクエストをコピーしてください。",
+    "A ready-to-run chat request appears after a model is confirmed for this key.": "このキーで利用できるモデルを確認すると、実行可能なチャットリクエストが表示されます。",
+    "No chat model selected": "チャットモデル未選択"
   }
 }

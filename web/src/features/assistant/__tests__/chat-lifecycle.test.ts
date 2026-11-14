@@ -23,6 +23,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useAuthStore } from '@/stores/auth-store'
 
+import * as assistantApi from '../api'
 import { useAssistantChat } from '../hooks/use-assistant-chat'
 import type { AssistantSource } from '../types'
 
@@ -111,11 +112,14 @@ beforeEach(() => {
     Authorization: 'Bearer refreshed-token',
   })
   useAuthStore.setState(useAuthStore.getInitialState(), true)
+  window.localStorage.clear()
+  window.sessionStorage.clear()
   signIn()
 })
 
 afterEach(() => {
   vi.useRealTimers()
+  vi.restoreAllMocks()
 })
 
 const reference: AssistantSource = {
@@ -459,9 +463,7 @@ describe('assistant reference lifecycle', () => {
     )
   })
 
-  it('clears reference metadata when the account changes without writing it to browser storage', async () => {
-    const local = vi.spyOn(window.localStorage, 'setItem')
-    const session = vi.spyOn(window.sessionStorage, 'setItem')
+  it('keeps each account conversation under its own storage key and never leaks it', async () => {
     const { result } = renderHook(() => useAssistantChat())
     await act(async () => {
       await result.current.sendMessage('Question')
@@ -470,12 +472,30 @@ describe('assistant reference lifecycle', () => {
     act(() => {
       source.emit('sources', JSON.stringify({ sources: [reference] }))
       source.emit('delta', JSON.stringify({ text: 'Private answer.' }))
-      signIn(2)
-      source.emit('sources', JSON.stringify({ sources: [reference] }))
+      source.emit('done', JSON.stringify({ finish_reason: 'stop' }))
     })
+    const saved = JSON.parse(
+      window.localStorage.getItem('assistant-conversation:v1:1') ?? 'null'
+    )
+    expect(saved).not.toBeNull()
+    expect(JSON.stringify(saved)).toContain('Private answer.')
+
+    act(() => signIn(2))
     expect(result.current.items).toEqual([])
-    expect(local).not.toHaveBeenCalled()
-    expect(session).not.toHaveBeenCalled()
+    expect(
+      window.localStorage.getItem('assistant-conversation:v1:2')
+    ).toBeNull()
+    expect(JSON.stringify(result.current.items)).not.toContain(
+      'Private answer.'
+    )
+    // The first account's chat remains available to that account.
+    expect(
+      JSON.stringify(
+        JSON.parse(
+          window.localStorage.getItem('assistant-conversation:v1:1') ?? 'null'
+        )
+      )
+    ).toContain('Private answer.')
   })
 })
 
@@ -811,5 +831,259 @@ describe('assistant chat lifecycle', () => {
     )
     expect(result.current.isStreaming).toBe(false)
     expect(runtime.sources[0].closed).toBe(true)
+  })
+})
+
+describe('assistant conversation cache', () => {
+  const storageKey = (userId: number) => `assistant-conversation:v1:${userId}`
+
+  it('restores the previous conversation after the panel remounts', async () => {
+    const first = renderHook(() => useAssistantChat())
+    await act(async () => {
+      await first.result.current.sendMessage('Question')
+    })
+    act(() => {
+      runtime.sources[0].emit(
+        'delta',
+        JSON.stringify({ text: 'Saved answer.' })
+      )
+      runtime.sources[0].emit('done', JSON.stringify({ finish_reason: 'stop' }))
+    })
+    first.unmount()
+
+    const second = renderHook(() => useAssistantChat())
+    expect(second.result.current.items).toContainEqual(
+      expect.objectContaining({ kind: 'user', content: 'Question' })
+    )
+    expect(second.result.current.items).toContainEqual(
+      expect.objectContaining({ kind: 'assistant', content: 'Saved answer.' })
+    )
+    expect(second.result.current.restoredIncomplete).toBe(false)
+    expect(runtime.sources).toHaveLength(1)
+  })
+
+  it('marks a conversation closed mid-answer as incomplete', async () => {
+    const first = renderHook(() => useAssistantChat())
+    await act(async () => {
+      await first.result.current.sendMessage('Question')
+    })
+    act(() => {
+      runtime.sources[0].emit(
+        'delta',
+        JSON.stringify({ text: 'Partial answer' })
+      )
+    })
+    first.unmount()
+
+    const second = renderHook(() => useAssistantChat())
+    expect(second.result.current.restoredIncomplete).toBe(true)
+    expect(second.result.current.items).toContainEqual(
+      expect.objectContaining({ kind: 'assistant', content: 'Partial answer' })
+    )
+    second.unmount()
+
+    const third = renderHook(() => useAssistantChat())
+    expect(third.result.current.restoredIncomplete).toBe(true)
+    expect(third.result.current.items).toContainEqual(
+      expect.objectContaining({ kind: 'assistant', content: 'Partial answer' })
+    )
+    expect(runtime.sources).toHaveLength(1)
+  })
+
+  it.each(['network failure', 'timeout'])(
+    'restores a partial answer as incomplete after %s',
+    async (failure) => {
+      if (failure === 'timeout') vi.useFakeTimers()
+      const first = renderHook(() => useAssistantChat())
+      await act(async () => {
+        await first.result.current.sendMessage('Question')
+      })
+      act(() => {
+        runtime.sources[0].emit(
+          'delta',
+          JSON.stringify({ text: 'Partial answer' })
+        )
+        if (failure === 'timeout') vi.advanceTimersByTime(310_000)
+        else runtime.sources[0].emit('error', undefined, { responseCode: 502 })
+      })
+      expect(first.result.current.isStreaming).toBe(false)
+      expect(
+        first.result.current.items.some((item) => item.kind === 'error')
+      ).toBe(true)
+      first.unmount()
+
+      const second = renderHook(() => useAssistantChat())
+      expect(second.result.current.restoredIncomplete).toBe(true)
+      expect(second.result.current.items).toContainEqual(
+        expect.objectContaining({
+          kind: 'assistant',
+          content: 'Partial answer',
+        })
+      )
+      expect(runtime.sources).toHaveLength(1)
+      await act(async () => {
+        await second.result.current.sendMessage('Please continue')
+      })
+      expect(second.result.current.restoredIncomplete).toBe(false)
+      act(() => {
+        runtime.sources[1].emit(
+          'delta',
+          JSON.stringify({ text: 'Complete answer' })
+        )
+        runtime.sources[1].emit(
+          'done',
+          JSON.stringify({ finish_reason: 'stop' })
+        )
+      })
+      second.unmount()
+
+      const third = renderHook(() => useAssistantChat())
+      expect(third.result.current.restoredIncomplete).toBe(false)
+    }
+  )
+
+  it.each([
+    ['feedback', 'remount'],
+    ['support', 'remount'],
+    ['feedback', 'clear'],
+    ['support', 'clear'],
+    ['feedback', 'account switch'],
+    ['support', 'account switch'],
+  ])('ignores stale %s callbacks after %s', async (operation, boundary) => {
+    vi.useFakeTimers()
+    const first = renderHook(() => useAssistantChat())
+    await act(async () => {
+      await first.result.current.sendMessage('Original question')
+    })
+    act(() => {
+      runtime.sources[0].emit(
+        'delta',
+        JSON.stringify({ text: 'Original answer' })
+      )
+      runtime.sources[0].emit('done', JSON.stringify({ finish_reason: 'stop' }))
+    })
+    const answer = first.result.current.items.find(
+      (item) => item.kind === 'assistant'
+    )
+    expect(answer).toBeDefined()
+    if (!answer) throw new Error('Missing original assistant response')
+    let settle: () => void = () => undefined
+    const feedback = vi.spyOn(assistantApi, 'submitAssistantFeedback')
+    const support = vi.spyOn(assistantApi, 'submitAssistantSupportTicket')
+    if (operation === 'feedback') {
+      feedback.mockReturnValue(
+        new Promise((_, reject) => {
+          settle = () => reject(new Error('late feedback failure'))
+        })
+      )
+    } else {
+      support.mockReturnValue(
+        new Promise((resolve) => {
+          settle = () =>
+            resolve({
+              ticketId: 'saved-ticket',
+              cooldownUntil: 2_000_000_000,
+              deduped: false,
+            })
+        })
+      )
+    }
+    let pending: Promise<unknown> | undefined
+    act(() => {
+      pending =
+        operation === 'feedback'
+          ? first.result.current.submitFeedback(answer.id, 'solved')
+          : first.result.current.submitSupportTicket(answer.id, new FormData())
+    })
+    const signal =
+      operation === 'feedback'
+        ? feedback.mock.calls[0][1]
+        : support.mock.calls[0][1]
+    let current = first
+    if (boundary === 'remount') {
+      first.unmount()
+      current = renderHook(() => useAssistantChat())
+    } else if (boundary === 'clear') {
+      act(() => first.result.current.clear())
+    } else {
+      act(() => signIn(2))
+    }
+    await act(async () => {
+      await current.result.current.sendMessage('New question')
+    })
+    act(() => {
+      runtime.sources[1].emit('delta', JSON.stringify({ text: 'New answer' }))
+      runtime.sources[1].emit('done', JSON.stringify({ finish_reason: 'stop' }))
+    })
+    const ownerId = boundary === 'account switch' ? 2 : 1
+    const cached = window.localStorage.getItem(storageKey(ownerId))
+    const currentItems = current.result.current.items
+    // A late reply arrives beyond the normal cache-write throttle window.
+    vi.advanceTimersByTime(1000)
+    await act(async () => {
+      settle()
+      await pending
+    })
+    expect(window.localStorage.getItem(storageKey(ownerId))).toBe(cached)
+    expect(current.result.current.items).toEqual(currentItems)
+    expect(signal?.aborted).toBe(true)
+  })
+
+  it('deletes the cached conversation when the user clears the chat', async () => {
+    const { result } = renderHook(() => useAssistantChat())
+    await act(async () => {
+      await result.current.sendMessage('Question')
+    })
+    act(() => {
+      runtime.sources[0].emit('delta', JSON.stringify({ text: 'Answer.' }))
+      runtime.sources[0].emit('done', JSON.stringify({ finish_reason: 'stop' }))
+    })
+    expect(window.localStorage.getItem(storageKey(1))).not.toBeNull()
+
+    act(() => result.current.clear())
+    expect(window.localStorage.getItem(storageKey(1))).toBeNull()
+    expect(result.current.items).toEqual([])
+  })
+
+  it('never writes confirmation nonces to the cache', async () => {
+    const { result } = renderHook(() => useAssistantChat())
+    await act(async () => {
+      await result.current.sendMessage('Create a key')
+    })
+    act(() =>
+      runtime.sources[0].emit(
+        'confirmation',
+        JSON.stringify({
+          action_id: 'pending-action',
+          nonce: 'private-nonce',
+          kind: 'create_api_key',
+          expires_at: 2000000000,
+          summary: {
+            kind: 'create_api_key',
+            name: 'test',
+            unlimited_quota: true,
+            expired_days: null,
+          },
+        })
+      )
+    )
+    const raw = window.localStorage.getItem(storageKey(1)) ?? ''
+    expect(raw).not.toContain('private-nonce')
+    expect(raw).not.toContain('pending-action')
+  })
+
+  it('ignores and removes an expired cached conversation', () => {
+    window.localStorage.setItem(
+      storageKey(1),
+      JSON.stringify({
+        version: 1,
+        conversationId: 'expired-conversation',
+        updatedAt: Date.now() - 8 * 24 * 60 * 60 * 1000,
+        items: [{ id: 'turn:user', kind: 'user', content: 'old question' }],
+      })
+    )
+    const { result } = renderHook(() => useAssistantChat())
+    expect(result.current.items).toEqual([])
+    expect(window.localStorage.getItem(storageKey(1))).toBeNull()
   })
 })

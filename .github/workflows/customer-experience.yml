@@ -1,0 +1,59 @@
+name: Customer experience contracts
+
+on:
+  push:
+    paths:
+      - 'service/assistant/**'
+      - 'setting/assistant_setting/**'
+      - 'web/src/features/assistant/**'
+      - 'web/src/features/dashboard/**'
+      - 'web/src/i18n/**'
+      - 'go.mod'
+      - 'go.sum'
+      - 'web/package.json'
+      - 'web/bun.lock'
+      - '.github/workflows/customer-experience.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: customer-experience-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  assistant:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GOWORK: 'off'
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            relaykit/go.sum
+            tokenkit/go.sum
+      - run: go test ./service/assistant ./setting/assistant_setting -count=1
+      - run: go vet ./service/assistant ./setting/assistant_setting
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: '1.4.4'
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - name: Check recovery, feedback, and first-request setup
+        run: >-
+          bun run test -- src/features/assistant/__tests__
+          src/features/dashboard/components/overview/__tests__/setup-guide.test.tsx

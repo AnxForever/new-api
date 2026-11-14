@@ -235,6 +235,16 @@ export default function AssistantPanel(props: {
   } else {
     content = (
       <div className='space-y-4'>
+        {chat.restoredIncomplete && chat.items.length > 0 && (
+          <p
+            role='status'
+            className='bg-muted/40 text-muted-foreground rounded-md border p-2.5 text-xs'
+          >
+            {t(
+              'The previous answer may be incomplete because the chat was closed.'
+            )}
+          </p>
+        )}
         {chat.items.length === 0 && (
           <div className='space-y-4'>
             <EmptyState
@@ -305,9 +315,7 @@ export default function AssistantPanel(props: {
           rather than a bordered input. Focus warms the rim instead of drawing
           a hard ring.
         */}
-        <div
-          className='relative flex-1 overflow-hidden rounded-[20px] bg-gradient-to-br from-white/95 via-sky-50/70 to-white/40 backdrop-blur-xl transition-all duration-300 before:pointer-events-none before:absolute before:inset-0 before:bg-[radial-gradient(120%_80%_at_20%_0%,rgba(255,255,255,0.9),rgba(255,255,255,0)_55%)] focus-within:shadow-[0_0_0_1px_rgba(56,189,248,0.55),inset_0_1px_0_rgba(255,255,255,1),inset_0_-1px_0_rgba(186,230,253,0.7),0_12px_30px_-14px_rgba(14,165,233,0.55)] shadow-[inset_0_1px_0_rgba(255,255,255,1),inset_0_-1px_0_rgba(226,232,240,0.9),0_1px_2px_rgba(15,23,42,0.04),0_10px_26px_-16px_rgba(15,23,42,0.25)] dark:from-white/[0.12] dark:via-sky-400/[0.06] dark:to-white/[0.02] dark:before:bg-[radial-gradient(120%_80%_at_20%_0%,rgba(255,255,255,0.12),rgba(255,255,255,0)_55%)] dark:focus-within:shadow-[0_0_0_1px_rgba(125,211,252,0.5),inset_0_1px_0_rgba(255,255,255,0.18),0_12px_30px_-14px_rgba(14,165,233,0.45)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_1px_2px_rgba(0,0,0,0.3),0_10px_26px_-16px_rgba(0,0,0,0.7)]'
-        >
+        <div className='relative flex-1 overflow-hidden rounded-[20px] bg-gradient-to-br from-white/95 via-sky-50/70 to-white/40 shadow-[inset_0_1px_0_rgba(255,255,255,1),inset_0_-1px_0_rgba(226,232,240,0.9),0_1px_2px_rgba(15,23,42,0.04),0_10px_26px_-16px_rgba(15,23,42,0.25)] backdrop-blur-xl transition-all duration-300 before:pointer-events-none before:absolute before:inset-0 before:bg-[radial-gradient(120%_80%_at_20%_0%,rgba(255,255,255,0.9),rgba(255,255,255,0)_55%)] focus-within:shadow-[0_0_0_1px_rgba(56,189,248,0.55),inset_0_1px_0_rgba(255,255,255,1),inset_0_-1px_0_rgba(186,230,253,0.7),0_12px_30px_-14px_rgba(14,165,233,0.55)] dark:from-white/[0.12] dark:via-sky-400/[0.06] dark:to-white/[0.02] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_1px_2px_rgba(0,0,0,0.3),0_10px_26px_-16px_rgba(0,0,0,0.7)] dark:before:bg-[radial-gradient(120%_80%_at_20%_0%,rgba(255,255,255,0.12),rgba(255,255,255,0)_55%)] dark:focus-within:shadow-[0_0_0_1px_rgba(125,211,252,0.5),inset_0_1px_0_rgba(255,255,255,0.18),0_12px_30px_-14px_rgba(14,165,233,0.45)]'>
           <Textarea
             ref={inputRef}
             value={input}
@@ -405,7 +413,10 @@ export default function AssistantPanel(props: {
       title={t('AI Assistant')}
       badge={
         <span className='flex items-center gap-1.5 text-[11px] font-normal text-emerald-600 dark:text-emerald-400'>
-          <span className='size-1.5 rounded-full bg-current' aria-hidden='true' />
+          <span
+            className='size-1.5 rounded-full bg-current'
+            aria-hidden='true'
+          />
           {t('Online')}
         </span>
       }

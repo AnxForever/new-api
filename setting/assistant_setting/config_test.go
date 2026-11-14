@@ -1,8 +1,10 @@
 package assistant_setting
 
 import (
-	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // The assistant has a named, adult-male persona so it reads like a person
@@ -22,16 +24,18 @@ func TestDefaultSystemPromptKeepsPersonaAndRules(t *testing.T) {
 		"常见报错怎么接",
 		"先按用户说的那个错误码给步骤",
 		"429",
-		"别每两秒重试一次",
+		"不反击、不指责",
+		"人设不能放在解决问题前",
+		"普通价格咨询、余额和充值到账问题先用只读工具核对",
+		"原因未确认时说明还需核实",
+		"不把用户主分组当成密钥的调用分组",
 		"说话示例",
 	} {
-		if !strings.Contains(prompt, want) {
-			t.Fatalf("default prompt lost %q", want)
-		}
+		require.Contains(t, prompt, want)
 	}
-	if strings.Contains(prompt, "{{") {
-		t.Fatal("default prompt must not contain template placeholders")
-	}
+	assert.NotContains(t, prompt, "{{", "default prompt must not contain template placeholders")
+	assert.NotContains(t, prompt, "多半是密钥或模型选错了")
+	assert.NotContains(t, prompt, "换一个 Key 试一下")
 }
 
 // An empty configured prompt means "use the built-in one"; that is the path the

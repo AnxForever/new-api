@@ -2866,7 +2866,7 @@
     "footer.columns.related.links.oneApi": "One API",
     "footer.columns.related.title": "相关项目",
     "footer.defaultCopyright": "版权所有。",
-    "footer.new\u0061pi.projectAttributionSuffix": "版权所有，由项目贡献者设计与开发。",
+    "footer.newapi.projectAttributionSuffix": "版权所有，由项目贡献者设计与开发。",
     "For advanced custom channels this applies only to /v1/responses routes without protocol conversion.": "高级自定义渠道仅对 /v1/responses 且不做协议转换的路由生效。",
     "For channels added after May 10, 2025, no need to remove \".\" from model names during deployment": "对于 2025 年 5 月 10 日之后添加的渠道，在部署时无需从模型名称中移除 \".\"",
     "For private deployments, format: https://fastgpt.run/api/openapi": "对于私有部署，格式为：https://fastgpt.run/api/openapi",
@@ -8199,6 +8199,17 @@
     "Search question or answer": "搜索问题或回答",
     "Filtered to one conversation": "已限定为单个会话",
     "Clear conversation filter": "清除会话筛选",
-    "View this conversation": "查看这个会话"
+    "View this conversation": "查看这个会话",
+    "Was this helpful?": "这个回答有帮助吗？",
+    "The previous answer may be incomplete because the chat was closed.": "上次回答可能不完整（对话在生成过程中被关闭），你可以继续追问。",
+    "Checking chat model access…": "正在核对聊天模型权限…",
+    "No chat model is confirmed for this API key.": "尚未确认此 API 密钥可用的聊天模型。",
+    "Could not load chat models for this API key.": "无法加载此 API 密钥可用的聊天模型。",
+    "Create a chat API key": "创建聊天 API 密钥",
+    "Open image studio": "打开生图工作台",
+    "Open voice studio": "打开语音工作台",
+    "Use this key in its workspace, or create a chat key to copy a chat request.": "请在对应工作台使用此密钥，或创建聊天密钥后复制聊天请求。",
+    "A ready-to-run chat request appears after a model is confirmed for this key.": "确认此密钥可用的聊天模型后，才会显示可直接运行的聊天请求。",
+    "No chat model selected": "未选择聊天模型"
   }
 }

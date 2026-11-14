@@ -2866,7 +2866,7 @@
     "footer.columns.related.links.oneApi": "One API",
     "footer.columns.related.title": "Related Projects",
     "footer.defaultCopyright": "All rights reserved.",
-    "footer.new\u0061pi.projectAttributionSuffix": "All rights reserved. Designed and developed by the project contributors.",
+    "footer.newapi.projectAttributionSuffix": "All rights reserved. Designed and developed by the project contributors.",
     "For advanced custom channels this applies only to /v1/responses routes without protocol conversion.": "For advanced custom channels this applies only to /v1/responses routes without protocol conversion.",
     "For channels added after May 10, 2025, no need to remove \".\" from model names during deployment": "For channels added after May 10, 2025, no need to remove \".\" from model names during deployment",
     "For private deployments, format: https://fastgpt.run/api/openapi": "For private deployments, format: https://fastgpt.run/api/openapi",
@@ -8199,6 +8199,17 @@
     "Search question or answer": "Search question or answer",
     "Filtered to one conversation": "Filtered to one conversation",
     "Clear conversation filter": "Clear conversation filter",
-    "View this conversation": "View this conversation"
+    "View this conversation": "View this conversation",
+    "Was this helpful?": "Was this helpful?",
+    "The previous answer may be incomplete because the chat was closed.": "The previous answer may be incomplete because the chat was closed.",
+    "Checking chat model access…": "Checking chat model access…",
+    "No chat model is confirmed for this API key.": "No chat model is confirmed for this API key.",
+    "Could not load chat models for this API key.": "Could not load chat models for this API key.",
+    "Create a chat API key": "Create a chat API key",
+    "Open image studio": "Open image studio",
+    "Open voice studio": "Open voice studio",
+    "Use this key in its workspace, or create a chat key to copy a chat request.": "Use this key in its workspace, or create a chat key to copy a chat request.",
+    "A ready-to-run chat request appears after a model is confirmed for this key.": "A ready-to-run chat request appears after a model is confirmed for this key.",
+    "No chat model selected": "No chat model selected"
   }
 }

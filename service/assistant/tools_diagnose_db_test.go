@@ -8,8 +8,16 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/billing_setting"
+	"github.com/QuantumNous/new-api/setting/config"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/glebarez/sqlite"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
 
@@ -180,4 +188,202 @@ func TestLookupPaymentOrderRequiresOwnership(t *testing.T) {
 	if !strings.Contains(text, "超过 30 分钟") {
 		t.Fatalf("a stale pending order should produce a hint: %s", text)
 	}
+}
+
+func TestGetModelPriceUsesSelectableGroupsAndUnits(t *testing.T) {
+	db := setupDiagnoseDB(t)
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Channel{}, &model.Ability{}, &model.Model{}, &model.Vendor{}))
+
+	savedGroups := setting.UserUsableGroups2JSONString()
+	savedGroupRatios := ratio_setting.GroupRatio2JSONString()
+	savedUserRatios := ratio_setting.GroupGroupRatio2JSONString()
+	savedPrices := ratio_setting.ModelPrice2JSONString()
+	savedRatios := ratio_setting.ModelRatio2JSONString()
+	savedCompletions := ratio_setting.CompletionRatio2JSONString()
+	aliases := config.GlobalConfig.Get("group_billing_alias").(*ratio_setting.GroupBillingAliasSetting)
+	savedAliases := aliases.Aliases.ReadAll()
+	billing := config.GlobalConfig.Get("billing_setting").(*billing_setting.BillingSetting)
+	savedBilling := *billing
+	general := operation_setting.GetGeneralSetting()
+	savedDisplay, savedExchange, savedUnit := general.QuotaDisplayType, operation_setting.USDExchangeRate, common.QuotaPerUnit
+	t.Cleanup(func() {
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(savedGroups))
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(savedGroupRatios))
+		require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(savedUserRatios))
+		require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(savedPrices))
+		require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(savedRatios))
+		require.NoError(t, ratio_setting.UpdateCompletionRatioByJSONString(savedCompletions))
+		aliases.Aliases.Clear()
+		aliases.Aliases.AddAll(savedAliases)
+		*billing = savedBilling
+		general.QuotaDisplayType, operation_setting.USDExchangeRate, common.QuotaPerUnit = savedDisplay, savedExchange, savedUnit
+		model.InvalidatePricingCache()
+	})
+
+	// The user's own group remains usable even when it is absent from the
+	// site's selectable-group list; the private group must remain invisible.
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"生图":"","生图免费":"","语音":"","Gemini按次":"","Gemini按量":""}`))
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"对话":1,"生图":1,"生图免费":0,"语音":1,"Gemini按次":1,"Gemini按量":0.16,"内部":1}`))
+	require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(`{"对话":{"生图":0.5,"Gemini按量":0.2}}`))
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"gpt-image-2":0.02,"price-gemini":0.01,"plain-paid":0.04,"private-only-model":9,"price-dynamic":0.5,"price-alias-dynamic":0.01}`))
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"price-gemini-token-internal":0.375,"eleven-v4":120.45,"tts-1":60.225,"other-tts":2,"gpt-4o-mini-tts":60.225,"metadata-char-tts":2}`))
+	require.NoError(t, ratio_setting.UpdateCompletionRatioByJSONString(`{"price-gemini-token-internal":5,"eleven-v4":1,"tts-1":1,"other-tts":3}`))
+	aliases.Aliases.Clear()
+	aliases.Aliases.Set("Gemini按量", map[string]string{"price-gemini": "price-gemini-token-internal", "price-alias-dynamic": "dynamic-billing-internal"})
+	*billing = billing_setting.BillingSetting{
+		BillingMode: map[string]string{"price-dynamic": billing_setting.BillingModeTieredExpr, "dynamic-billing-internal": billing_setting.BillingModeTieredExpr},
+		BillingExpr: map[string]string{"price-dynamic": "0.5", "dynamic-billing-internal": `tier("base", p * 2 + c * 8)`},
+	}
+	general.QuotaDisplayType, operation_setting.USDExchangeRate, common.QuotaPerUnit = operation_setting.QuotaDisplayTypeCNY, 1, 500000
+	require.NoError(t, db.Create(&model.User{Id: 41, Username: "price-user", Group: "对话", Status: common.UserStatusEnabled}).Error)
+	require.NoError(t, db.Create(&model.Channel{Id: 901, Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled, Name: "price-test"}).Error)
+	for _, meta := range []model.Model{
+		{ModelName: "tts-1", Status: 1, NameRule: model.NameRuleExact, Description: "本站兼容语音。按输入字符计费，单价见下方；输出音频不另收费。"},
+		{ModelName: "metadata-char-tts", Status: 1, NameRule: model.NameRuleExact, Description: "按输入字符计费。"},
+	} {
+		require.NoError(t, db.Create(&meta).Error)
+	}
+	for modelName, groups := range map[string][]string{
+		"gpt-image-2":         {"生图", "生图免费"},
+		"price-gemini":        {"对话", "Gemini按次", "Gemini按量"},
+		"eleven-v4":           {"语音"},
+		"tts-1":               {"语音"},
+		"other-tts":           {"语音"},
+		"gpt-4o-mini-tts":     {"语音"},
+		"metadata-char-tts":   {"语音"},
+		"plain-paid":          {"对话"},
+		"price-dynamic":       {"对话"},
+		"price-alias-dynamic": {"对话", "Gemini按量"},
+		"private-only-model":  {"内部"},
+	} {
+		for _, group := range groups {
+			require.NoError(t, db.Create(&model.Ability{Group: group, Model: modelName, ChannelId: 901, Enabled: true}).Error)
+		}
+	}
+	model.InvalidatePricingCache()
+
+	for _, tc := range []struct {
+		name, model, group, billing, field, wantPrice string
+	}{
+		{"image in another selectable group", "gpt-image-2", "生图", "per_image", "image_price", "¥0.010000"},
+		{"valid zero group ratio", "gpt-image-2", "生图免费", "per_image", "image_price", "¥0.000000"},
+		{"Gemini per request", "price-gemini", "Gemini按次", "per_request", "request_price", "¥0.010000"},
+		{"Gemini group alias and caller discount", "price-gemini", "Gemini按量", "per_token", "input_per_1m", "¥0.150000"},
+		{"ElevenLabs characters", "eleven-v4", "语音", "per_character", "input_per_1k_characters", "¥0.240900"},
+		{"site speech alias characters", "tts-1", "语音", "per_character", "input_per_1k_characters", "¥0.120450"},
+		{"unmapped OpenAI speech has no proven unit", "gpt-4o-mini-tts", "语音", "unit_uncertain", "billing", "unit_uncertain"},
+		{"other TTS has no proven unit", "other-tts", "语音", "unit_uncertain", "billing", "unit_uncertain"},
+		{"metadata proves characters but not free output", "metadata-char-tts", "语音", "per_character", "input_per_1k_characters", "¥0.004000"},
+		{"ordinary request price", "plain-paid", "对话", "per_request", "request_price", "¥0.040000"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := common.Marshal(map[string]any{"model": tc.model, "group": tc.group})
+			require.NoError(t, err)
+			result, err := executeGetPrice(context.Background(), toolEnv{UserID: 41}, raw)
+			require.NoError(t, err)
+			payload := result.ModelContent.(map[string]any)
+			require.Equal(t, true, payload["ok"])
+			data := payload["data"].(map[string]any)
+			items := data["items"].([]map[string]any)
+			require.Len(t, items, 1)
+			assert.Equal(t, tc.group, items[0]["group"])
+			assert.Equal(t, tc.billing, items[0]["billing"])
+			assert.Equal(t, tc.wantPrice, items[0][tc.field])
+			assert.Equal(t, false, data["has_more"])
+			if tc.billing == "per_character" {
+				assert.NotContains(t, items[0], "output_per_1m")
+				if tc.model == "metadata-char-tts" {
+					assert.NotContains(t, items[0]["note"], "输出音频不另收费")
+				} else {
+					assert.Contains(t, items[0]["note"], "输出音频不另收费")
+				}
+			}
+			if tc.billing == "unit_uncertain" {
+				assert.NotContains(t, items[0], "input_per_1m")
+				assert.NotContains(t, items[0], "input_per_1k_characters")
+				assert.NotContains(t, items[0], "output_per_1m")
+				assert.NotContains(t, items[0]["note"], "输出音频不另收费")
+			}
+			if tc.group == "Gemini按量" {
+				assert.Equal(t, "¥0.750000", items[0]["output_per_1m"])
+			}
+			encoded, err := common.Marshal(result.ModelContent)
+			require.NoError(t, err)
+			assert.NotContains(t, string(encoded), "price-gemini-token-internal")
+		})
+	}
+
+	t.Run("omitted group reports reachable image and multiple Gemini prices", func(t *testing.T) {
+		result, err := executeGetPrice(context.Background(), toolEnv{UserID: 41}, json.RawMessage(`{"model":"gpt-image-2"}`))
+		require.NoError(t, err)
+		payload := result.ModelContent.(map[string]any)
+		require.Equal(t, true, payload["ok"])
+		data := payload["data"].(map[string]any)
+		assert.Len(t, data["items"], 2)
+
+		result, err = executeGetPrice(context.Background(), toolEnv{UserID: 41}, json.RawMessage(`{"model":"price-gemini"}`))
+		require.NoError(t, err)
+		data = result.ModelContent.(map[string]any)["data"].(map[string]any)
+		items := data["items"].([]map[string]any)
+		require.Len(t, items, 3)
+		assert.Equal(t, "对话", items[0]["group"])
+		assert.Equal(t, "per_request", items[0]["billing"])
+		assert.Equal(t, "Gemini按次", items[1]["group"])
+		assert.Equal(t, "Gemini按量", items[2]["group"])
+		assert.Equal(t, "per_token", items[2]["billing"])
+
+		result, err = executeGetPrice(context.Background(), toolEnv{UserID: 41}, json.RawMessage(`{"model":"price-gemini","limit":1}`))
+		require.NoError(t, err)
+		data = result.ModelContent.(map[string]any)["data"].(map[string]any)
+		assert.Len(t, data["items"], 1)
+		assert.Equal(t, true, data["has_more"])
+	})
+
+	t.Run("private and automatic groups cannot be selected", func(t *testing.T) {
+		for _, group := range []string{"内部", "auto"} {
+			raw, err := common.Marshal(map[string]string{"model": "private-only-model", "group": group})
+			require.NoError(t, err)
+			_, err = executeGetPrice(context.Background(), toolEnv{UserID: 41}, raw)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "不能选择")
+		}
+		result, err := executeGetPrice(context.Background(), toolEnv{UserID: 41}, json.RawMessage(`{"model":"private-only-model"}`))
+		require.NoError(t, err)
+		assert.Equal(t, false, result.ModelContent.(map[string]any)["ok"])
+	})
+
+	t.Run("dynamic price never becomes a fixed quote", func(t *testing.T) {
+		result, err := executeGetPrice(context.Background(), toolEnv{UserID: 41}, json.RawMessage(`{"model":"price-dynamic"}`))
+		require.NoError(t, err)
+		items := result.ModelContent.(map[string]any)["data"].(map[string]any)["items"].([]map[string]any)
+		require.Len(t, items, 1)
+		assert.Equal(t, "dynamic", items[0]["billing"])
+		assert.NotContains(t, items[0], "request_price")
+		assert.NotContains(t, items[0], "input_per_1m")
+	})
+
+	t.Run("group expression alias overrides public fixed price without exposing identity", func(t *testing.T) {
+		for _, tc := range []struct{ group, wantBilling string }{{"对话", "per_request"}, {"Gemini按量", "dynamic"}} {
+			raw, err := common.Marshal(map[string]string{"model": "price-alias-dynamic", "group": tc.group})
+			require.NoError(t, err)
+			result, err := executeGetPrice(context.Background(), toolEnv{UserID: 41}, raw)
+			require.NoError(t, err)
+			items := result.ModelContent.(map[string]any)["data"].(map[string]any)["items"].([]map[string]any)
+			require.Len(t, items, 1)
+			assert.Equal(t, tc.wantBilling, items[0]["billing"])
+			if tc.wantBilling == "dynamic" {
+				assert.NotContains(t, items[0], "request_price")
+				assert.NotContains(t, items[0], "input_per_1m")
+			}
+			encoded, err := common.Marshal(result.ModelContent)
+			require.NoError(t, err)
+			assert.NotContains(t, string(encoded), "dynamic-billing-internal")
+		}
+	})
+
+	t.Run("account read failure does not silently use default prices", func(t *testing.T) {
+		_, err := executeGetPrice(context.Background(), toolEnv{UserID: 9999}, json.RawMessage(`{"model":"price-gemini"}`))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "无法确认")
+	})
 }

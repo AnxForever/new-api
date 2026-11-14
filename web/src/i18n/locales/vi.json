@@ -2866,7 +2866,7 @@
     "footer.columns.related.links.oneApi": "One API",
     "footer.columns.related.title": "Các Dự Án Liên Quan",
     "footer.defaultCopyright": "Bản quyền được bảo lưu.",
-    "footer.new\u0061pi.projectAttributionSuffix": "Bản quyền được bảo lưu. Được thiết kế và phát triển bởi các cộng tác viên dự án.",
+    "footer.newapi.projectAttributionSuffix": "Bản quyền được bảo lưu. Được thiết kế và phát triển bởi các cộng tác viên dự án.",
     "For advanced custom channels this applies only to /v1/responses routes without protocol conversion.": "Với kênh tùy chỉnh nâng cao, thiết lập này chỉ áp dụng cho các route /v1/responses không chuyển đổi giao thức.",
     "For channels added after May 10, 2025, no need to remove \".\" from model names during deployment": "Đối với các kênh được thêm sau ngày 10 tháng 5 năm 2025, không cần loại bỏ \".\" khỏi tên mô hình trong quá trình triển khai",
     "For private deployments, format: https://fastgpt.run/api/openapi": "Đối với các triển khai riêng tư, định dạng: https://fastgpt.run/api/openapi",
@@ -8179,6 +8179,17 @@
     "How do I use a custom voice?": "Dùng giọng nói tùy chỉnh thế nào?",
     "Try asking": "Câu hỏi gợi ý",
     "Clear conversation": "Xóa cuộc trò chuyện",
-    "Set to 0 for no daily limit.": "Đặt bằng 0 để không giới hạn số câu mỗi ngày."
+    "Set to 0 for no daily limit.": "Đặt bằng 0 để không giới hạn số câu mỗi ngày.",
+    "Was this helpful?": "Câu trả lời này có hữu ích không?",
+    "The previous answer may be incomplete because the chat was closed.": "Câu trả lời trước có thể chưa đầy đủ vì cuộc trò chuyện đã bị đóng.",
+    "Checking chat model access…": "Đang kiểm tra quyền dùng mô hình trò chuyện…",
+    "No chat model is confirmed for this API key.": "Chưa xác nhận được mô hình trò chuyện cho khóa API này.",
+    "Could not load chat models for this API key.": "Không thể tải mô hình trò chuyện cho khóa API này.",
+    "Create a chat API key": "Tạo khóa API trò chuyện",
+    "Open image studio": "Mở studio hình ảnh",
+    "Open voice studio": "Mở studio giọng nói",
+    "Use this key in its workspace, or create a chat key to copy a chat request.": "Dùng khóa này trong không gian làm việc tương ứng hoặc tạo khóa trò chuyện để sao chép yêu cầu trò chuyện.",
+    "A ready-to-run chat request appears after a model is confirmed for this key.": "Yêu cầu trò chuyện sẵn sàng chạy sẽ xuất hiện sau khi xác nhận mô hình cho khóa này.",
+    "No chat model selected": "Chưa chọn mô hình trò chuyện"
   }
 }

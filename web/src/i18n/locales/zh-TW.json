@@ -2866,7 +2866,7 @@
     "footer.columns.related.links.oneApi": "One API",
     "footer.columns.related.title": "相關項目",
     "footer.defaultCopyright": "版權所有。",
-    "footer.new\u0061pi.projectAttributionSuffix": "版權所有，由項目貢獻者設計與開發。",
+    "footer.newapi.projectAttributionSuffix": "版權所有，由項目貢獻者設計與開發。",
     "For advanced custom channels this applies only to /v1/responses routes without protocol conversion.": "進階自訂渠道僅對 /v1/responses 且不做協定轉換的路由生效。",
     "For channels added after May 10, 2025, no need to remove \".\" from model names during deployment": "對於 2025 年 5 月 10 日之後新增的渠道，在部署時無需從模型名稱中移除 \".\"",
     "For private deployments, format: https://fastgpt.run/api/openapi": "對於私有部署，格式為：https://fastgpt.run/api/openapi",
@@ -8179,6 +8179,17 @@
     "How do I use a custom voice?": "自訂音色怎麼用？",
     "Try asking": "試著這樣問",
     "Clear conversation": "清除對話",
-    "Set to 0 for no daily limit.": "設為 0 表示不限制每日次數。"
+    "Set to 0 for no daily limit.": "設為 0 表示不限制每日次數。",
+    "Was this helpful?": "這個回答有幫助嗎？",
+    "The previous answer may be incomplete because the chat was closed.": "上次回答可能不完整（對話在生成過程中被關閉），你可以繼續追問。",
+    "Checking chat model access…": "正在確認聊天模型權限…",
+    "No chat model is confirmed for this API key.": "尚未確認此 API 金鑰可用的聊天模型。",
+    "Could not load chat models for this API key.": "無法載入此 API 金鑰可用的聊天模型。",
+    "Create a chat API key": "建立聊天 API 金鑰",
+    "Open image studio": "開啟生圖工作台",
+    "Open voice studio": "開啟語音工作台",
+    "Use this key in its workspace, or create a chat key to copy a chat request.": "請在對應工作台使用此金鑰，或建立聊天金鑰後複製聊天請求。",
+    "A ready-to-run chat request appears after a model is confirmed for this key.": "確認此金鑰可用的聊天模型後，才會顯示可直接執行的聊天請求。",
+    "No chat model selected": "未選擇聊天模型"
   }
 }

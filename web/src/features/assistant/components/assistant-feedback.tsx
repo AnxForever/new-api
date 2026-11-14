@@ -16,11 +16,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Check } from 'lucide-react'
+import { Check, Copy, ThumbsDown, ThumbsUp } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 
 import type {
   AssistantFeedbackVerdict,
@@ -29,13 +30,14 @@ import type {
 } from '../types'
 import { AssistantSupportForm } from './assistant-support-form'
 
-/** How long the "thanks" line stays before the whole row disappears. */
-const SOLVED_NOTICE_MS = 1600
+/** How long the transient confirmations stay before fading back. */
+const NOTICE_MS = 2000
 
 /**
- * Per-answer rating row. "Solved" thanks the user briefly and then removes the
- * row for good; "Not solved" reveals the inline handoff form, and the first
- * submitted ticket replaces both with a small card.
+ * Per-answer actions, modelled on the feedback row in mainstream assistants:
+ * a quiet prompt with icon-only verdict buttons, a copy action, and a short
+ * confirmation. The selected verdict stays visible so it can be changed later;
+ * "not solved" also opens the inline handoff form.
  */
 export function AssistantFeedback(props: {
   assistantId: string
@@ -54,17 +56,20 @@ export function AssistantFeedback(props: {
   const [formOpen, setFormOpen] = useState(false)
   const [feedbackError, setFeedbackError] = useState<string | null>(null)
   const [pending, setPending] = useState<AssistantFeedbackVerdict | null>(null)
-  // A second visit (or a remount) starts hidden when the answer is solved.
-  const [solvedNotice, setSolvedNotice] = useState(false)
-  const [dismissed, setDismissed] = useState(
-    () => props.feedback === 'solved' && !props.support
-  )
+  const [justSolved, setJustSolved] = useState(false)
+  const [copied, setCopied] = useState(false)
 
   useEffect(() => {
-    if (!solvedNotice) return
-    const timer = window.setTimeout(() => setDismissed(true), SOLVED_NOTICE_MS)
+    if (!justSolved) return
+    const timer = window.setTimeout(() => setJustSolved(false), NOTICE_MS)
     return () => window.clearTimeout(timer)
-  }, [solvedNotice])
+  }, [justSolved])
+
+  useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(false), NOTICE_MS)
+    return () => window.clearTimeout(timer)
+  }, [copied])
 
   if (props.support) {
     return (
@@ -80,8 +85,6 @@ export function AssistantFeedback(props: {
     )
   }
 
-  if (dismissed) return null
-
   const rate = async (verdict: AssistantFeedbackVerdict) => {
     if (verdict === 'unsolved') setFormOpen(true)
     else setFormOpen(false)
@@ -94,48 +97,102 @@ export function AssistantFeedback(props: {
       setFeedbackError(t('Could not save your feedback. Please try again.'))
       return
     }
-    if (verdict === 'solved') setSolvedNotice(true)
+    if (verdict === 'solved') setJustSolved(true)
+  }
+
+  const copyAnswer = async () => {
+    try {
+      await navigator.clipboard.writeText(props.answer)
+      setCopied(true)
+    } catch {
+      // Clipboard access can be blocked; the answer stays selectable.
+    }
   }
 
   const selected = props.feedback
+  const solved = selected === 'solved'
+  const unsolved = selected === 'unsolved'
 
   return (
     <div className='mt-2 space-y-2'>
-      {solvedNotice ? (
-        <p
-          role='status'
-          className='text-muted-foreground animate-in fade-in flex items-center gap-1.5 text-xs duration-300'
+      <div className='flex flex-wrap items-center gap-0.5'>
+        <span className='text-muted-foreground mr-1 text-xs'>
+          {t('Was this helpful?')}
+        </span>
+        <Button
+          type='button'
+          size='icon-xs'
+          variant='ghost'
+          className={cn(
+            'text-muted-foreground size-7 rounded-full hover:bg-emerald-500/10 hover:text-emerald-600 dark:hover:text-emerald-400',
+            solved &&
+              'bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/15 hover:text-emerald-700 dark:bg-emerald-400/10 dark:text-emerald-400 dark:hover:text-emerald-300'
+          )}
+          aria-label={t('Solved')}
+          aria-pressed={solved}
+          title={t('Solved')}
+          disabled={pending !== null}
+          onClick={() => void rate('solved')}
         >
-          <Check
-            className='size-3.5 text-emerald-600 dark:text-emerald-400'
-            aria-hidden='true'
-          />
-          {t('Thanks — marked as solved')}
-        </p>
-      ) : (
-        <div className='flex flex-wrap items-center gap-1.5'>
-          <Button
-            type='button'
-            size='xs'
-            variant={selected === 'solved' ? 'secondary' : 'ghost'}
-            aria-pressed={selected === 'solved'}
-            disabled={pending !== null}
-            onClick={() => void rate('solved')}
+          <ThumbsUp className='size-3.5' aria-hidden='true' />
+        </Button>
+        <Button
+          type='button'
+          size='icon-xs'
+          variant='ghost'
+          className={cn(
+            'text-muted-foreground size-7 rounded-full hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400',
+            unsolved &&
+              'bg-rose-500/10 text-rose-600 hover:bg-rose-500/15 hover:text-rose-700 dark:bg-rose-400/10 dark:text-rose-400 dark:hover:text-rose-300'
+          )}
+          aria-label={t('Not solved')}
+          aria-pressed={unsolved}
+          title={t('Not solved')}
+          disabled={pending !== null}
+          onClick={() => void rate('unsolved')}
+        >
+          <ThumbsDown className='size-3.5' aria-hidden='true' />
+        </Button>
+        <span className='bg-border mx-1 h-3.5 w-px' aria-hidden='true' />
+        <Button
+          type='button'
+          size='icon-xs'
+          variant='ghost'
+          className='text-muted-foreground hover:text-foreground size-7 rounded-full'
+          aria-label={t('Copy')}
+          title={t('Copy')}
+          onClick={() => void copyAnswer()}
+        >
+          {copied ? (
+            <Check
+              className='size-3.5 text-emerald-600 dark:text-emerald-400'
+              aria-hidden='true'
+            />
+          ) : (
+            <Copy className='size-3.5' aria-hidden='true' />
+          )}
+        </Button>
+        {copied && (
+          <span
+            role='status'
+            className='text-muted-foreground animate-in fade-in text-xs duration-300'
           >
-            {t('Solved')}
-          </Button>
-          <Button
-            type='button'
-            size='xs'
-            variant={selected === 'unsolved' ? 'secondary' : 'ghost'}
-            aria-pressed={selected === 'unsolved'}
-            disabled={pending !== null}
-            onClick={() => void rate('unsolved')}
+            {t('Copied')}
+          </span>
+        )}
+        {justSolved && (
+          <span
+            role='status'
+            className='text-muted-foreground animate-in fade-in ml-1 flex items-center gap-1 text-xs duration-300'
           >
-            {t('Not solved')}
-          </Button>
-        </div>
-      )}
+            <Check
+              className='size-3 text-emerald-600 dark:text-emerald-400'
+              aria-hidden='true'
+            />
+            {t('Thanks — marked as solved')}
+          </span>
+        )}
+      </div>
 
       {feedbackError && (
         <p role='alert' className='text-destructive text-xs'>

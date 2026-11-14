@@ -41,7 +41,10 @@ import { useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { EmptyState } from '@/components/empty-state'
+import { ErrorState } from '@/components/error-state'
 import { SectionPageLayout } from '@/components/layout'
+import { LoadingState } from '@/components/loading-state'
 import {
   CardStaggerContainer,
   CardStaggerItem,
@@ -50,8 +53,8 @@ import { Button } from '@/components/ui/button'
 import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
 import { fetchTokenKey, getApiKeys } from '@/features/keys/api'
 import type { ApiKey } from '@/features/keys/types'
+import { getUserModels as getChatModels } from '@/features/playground/api'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
-import { getUserModels } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
 import { MOTION_TRANSITION } from '@/lib/motion'
 import { ROLE } from '@/lib/roles'
@@ -115,6 +118,8 @@ interface RequestExample {
   keyId?: number
   displayKey: string
   ready: boolean
+  group: string
+  status: 'loading' | 'missing-key' | 'unavailable' | 'error' | 'ready'
 }
 
 interface HeroSignal {
@@ -161,7 +166,27 @@ function normalizeEndpoint(sourceUrl?: string): string {
 }
 
 function getPreferredKey(keys: ApiKey[]): ApiKey | null {
-  return keys.find((item) => item.status === 1) ?? keys[0] ?? null
+  const now = Math.floor(Date.now() / 1000)
+  return (
+    keys.find((item) => {
+      if (item.status !== 1) return false
+      if (
+        typeof item.expired_time === 'number' &&
+        item.expired_time !== -1 &&
+        item.expired_time < now
+      ) {
+        return false
+      }
+      if (
+        item.unlimited_quota === false &&
+        typeof item.remain_quota === 'number' &&
+        item.remain_quota <= 0
+      ) {
+        return false
+      }
+      return true
+    }) ?? null
+  )
 }
 
 function formatDisplayKey(key?: string): string {
@@ -281,6 +306,7 @@ function StartStepItem(props: {
 function RequestPreview(props: {
   example: RequestExample
   signals: HeroSignal[]
+  onRetry: () => void
 }) {
   const { t } = useTranslation()
   const shouldReduceMotion = useReducedMotion()
@@ -348,13 +374,13 @@ function RequestPreview(props: {
               {t('First API request')}
             </div>
             <div className='text-muted-foreground truncate text-xs'>
-              {props.example.ready
+              {props.example.keyId
                 ? props.example.keyName
                 : t('Create an API key to unlock the real request')}
             </div>
           </div>
         </div>
-        {props.example.ready ? (
+        {props.example.ready && (
           <Button
             variant='outline'
             size='sm'
@@ -366,31 +392,83 @@ function RequestPreview(props: {
             <Copy data-icon='inline-start' />
             {isCopying ? t('Loading') : t('Copy')}
           </Button>
-        ) : (
+        )}
+        {props.example.status === 'missing-key' && (
           <Button size='sm' variant='outline' render={<Link to='/keys' />}>
             {t('Create API Key')}
           </Button>
         )}
       </div>
 
-      <div className='bg-foreground/[0.035] my-3 rounded-xl p-3 font-mono text-xs'>
-        <div className='mb-2 flex items-center gap-1.5'>
-          <span className='bg-destructive size-2 rounded-full' />
-          <span className='bg-warning size-2 rounded-full' />
-          <span className='bg-success size-2 rounded-full' />
+      {props.example.status === 'ready' && (
+        <div className='bg-foreground/[0.035] my-3 rounded-xl p-3 font-mono text-xs'>
+          <div className='mb-2 flex items-center gap-1.5'>
+            <span className='bg-destructive size-2 rounded-full' />
+            <span className='bg-warning size-2 rounded-full' />
+            <span className='bg-success size-2 rounded-full' />
+          </div>
+          <div className='flex flex-col gap-1 overflow-hidden'>
+            {previewLines.map((line) => (
+              <code
+                key={line}
+                className='text-muted-foreground truncate'
+                title={line}
+              >
+                {line}
+              </code>
+            ))}
+          </div>
         </div>
-        <div className='flex flex-col gap-1 overflow-hidden'>
-          {previewLines.map((line) => (
-            <code
-              key={line}
-              className='text-muted-foreground truncate'
-              title={line}
-            >
-              {line}
-            </code>
-          ))}
+      )}
+      {props.example.status === 'loading' && (
+        <div className='my-6 text-center' role='status'>
+          <LoadingState
+            inline
+            size='sm'
+            message={t('Checking chat model access…')}
+          />
         </div>
-      </div>
+      )}
+      {props.example.status === 'error' && (
+        <ErrorState
+          className='min-h-0 py-6'
+          title={
+            props.example.keyId
+              ? t('Could not load chat models for this API key.')
+              : t('Failed to load API keys')
+          }
+          description={t(
+            'A ready-to-run chat request appears after a model is confirmed for this key.'
+          )}
+          onRetry={props.onRetry}
+        />
+      )}
+      {props.example.status === 'unavailable' && (
+        <EmptyState
+          className='min-h-0 py-6'
+          title={t('No chat model is confirmed for this API key.')}
+          description={t(
+            'Use this key in its workspace, or create a chat key to copy a chat request.'
+          )}
+          action={
+            <div className='flex flex-wrap justify-center gap-2'>
+              {props.example.group === '生图' && (
+                <Button size='sm' render={<a href='/studio/' />}>
+                  {t('Open image studio')}
+                </Button>
+              )}
+              {props.example.group === '语音' && (
+                <Button size='sm' render={<Link to='/voice-studio' />}>
+                  {t('Open voice studio')}
+                </Button>
+              )}
+              <Button size='sm' variant='outline' render={<Link to='/keys' />}>
+                {t('Create a chat API key')}
+              </Button>
+            </div>
+          }
+        />
+      )}
 
       <div className='grid gap-2'>
         {props.signals.map((signal) => {
@@ -490,19 +568,47 @@ export function OverviewDashboard() {
     staleTime: 60 * 1000,
   })
 
-  const modelsQuery = useQuery({
-    queryKey: ['dashboard', 'overview', 'user-models'],
-    queryFn: async () => {
-      const result = requireServerSuccess(await getUserModels())
-      return result.success ? (result.data ?? []) : []
-    },
-    staleTime: 5 * 60 * 1000,
-  })
-
   const preferredKey = useMemo(
     () => getPreferredKey(apiKeysQuery.data ?? []),
     [apiKeysQuery.data]
   )
+  const keyGroup = preferredKey?.group || user?.group || ''
+  const modelGroups = useMemo(
+    () =>
+      keyGroup === 'auto' && preferredKey?.auto_groups?.length
+        ? [...new Set(preferredKey.auto_groups)]
+        : [keyGroup].filter(Boolean),
+    [keyGroup, preferredKey?.auto_groups]
+  )
+  const modelsQuery = useQuery({
+    queryKey: ['dashboard', 'overview', 'chat-models', user?.id, modelGroups],
+    queryFn: async () => {
+      const groups = await Promise.all(
+        modelGroups.map((group) => getChatModels(group, 'chat'))
+      )
+      return [
+        ...new Set(
+          groups.flatMap((models) => models.map((model) => model.value))
+        ),
+      ]
+    },
+    enabled: Boolean(preferredKey && modelGroups.length),
+    staleTime: 5 * 60 * 1000,
+  })
+  const selectedModel = useMemo(() => {
+    if (!preferredKey) return ''
+    const allowed = new Set(
+      (preferredKey.model_limits ?? '')
+        .split(',')
+        .map((model) => model.trim())
+        .filter(Boolean)
+    )
+    return (
+      modelsQuery.data?.find(
+        (model) => !preferredKey.model_limits_enabled || allowed.has(model)
+      ) ?? ''
+    )
+  }, [modelsQuery.data, preferredKey])
 
   const startSteps = useMemo<StartStep[]>(
     () => [
@@ -583,19 +689,32 @@ export function OverviewDashboard() {
       },
       {
         label: t('Model selected'),
-        value: modelsQuery.data?.[0] ?? t('Loading'),
+        value: selectedModel || t('No chat model selected'),
         icon: Timer,
         tone: 'chart-4',
       },
     ],
-    [apiInfoItems.length, modelsQuery.data, preferredKey, t]
+    [apiInfoItems.length, preferredKey, selectedModel, t]
   )
 
   const requestExample = useMemo<RequestExample>(() => {
     const endpoint = normalizeEndpoint(apiInfoItems[0]?.url)
-    const model = modelsQuery.data?.[0] ?? 'gpt-4o-mini'
+    const model = selectedModel
     const keyName = preferredKey?.name ?? t('No API key yet')
-    const ready = Boolean(preferredKey?.id && model)
+    let status: RequestExample['status'] = 'ready'
+    if (
+      apiKeysQuery.isPending ||
+      (preferredKey && modelGroups.length > 0 && modelsQuery.isPending)
+    ) {
+      status = 'loading'
+    } else if (apiKeysQuery.isError || modelsQuery.isError) {
+      status = 'error'
+    } else if (!preferredKey) {
+      status = 'missing-key'
+    } else if (!model) {
+      status = 'unavailable'
+    }
+    const ready = status === 'ready'
 
     return {
       endpoint,
@@ -606,8 +725,21 @@ export function OverviewDashboard() {
         ? formatDisplayKey(`sk-${preferredKey.key}`)
         : 'sk-...',
       ready,
+      group: keyGroup,
+      status,
     }
-  }, [apiInfoItems, modelsQuery.data, preferredKey, t])
+  }, [
+    apiInfoItems,
+    apiKeysQuery.isError,
+    apiKeysQuery.isPending,
+    keyGroup,
+    modelGroups.length,
+    modelsQuery.isError,
+    modelsQuery.isPending,
+    preferredKey,
+    selectedModel,
+    t,
+  ])
 
   const completedStepCount = startSteps.filter((step) => step.completed).length
   const setupComplete = completedStepCount === startSteps.length
@@ -706,6 +838,10 @@ export function OverviewDashboard() {
                       <RequestPreview
                         example={requestExample}
                         signals={heroSignals}
+                        onRetry={() => {
+                          if (preferredKey) void modelsQuery.refetch()
+                          else void apiKeysQuery.refetch()
+                        }}
                       />
                     </div>
                   </div>

@@ -36,6 +36,22 @@ import { OverviewDashboard } from '../overview-dashboard'
 const storageKey = 'dashboard_overview_setup_guide_expanded'
 let client: QueryClient
 let keyLookupError: Error | null
+let modelLookupError: Error | null
+let pendingModels: Promise<string[]> | null
+let keyItems: {
+  id: number
+  name: string
+  key: string
+  status: number
+  group: string
+  model_limits_enabled?: boolean
+  model_limits?: string
+  auto_groups?: string[] | null
+  expired_time?: number
+  unlimited_quota?: boolean
+  remain_quota?: number
+}[]
+let groupModels: Record<string, string[]>
 
 beforeEach(() => {
   window.localStorage.clear()
@@ -47,12 +63,22 @@ beforeEach(() => {
     quota: 1000000,
     used_quota: 1000,
     request_count: 1,
+    group: '对话',
   })
   client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
   keyLookupError = null
-  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+  modelLookupError = null
+  pendingModels = null
+  keyItems = [
+    { id: 1, name: 'App key', key: 'masked', status: 1, group: '对话' },
+  ]
+  groupModels = { 对话: ['gpt-4o-mini'], 生图: [], 语音: [] }
+  vi.spyOn(api, 'get').mockImplementation(async (url, config) => {
+    const modelParams = config?.params as
+      | { group?: string; purpose?: string }
+      | undefined
     switch (url) {
       case '/api/token/?p=1&size=10':
         if (keyLookupError) throw keyLookupError
@@ -60,7 +86,7 @@ beforeEach(() => {
           data: {
             success: true,
             data: {
-              items: [{ id: 1, name: 'App key', key: 'masked', status: 1 }],
+              items: keyItems,
             },
           },
         }
@@ -76,7 +102,19 @@ beforeEach(() => {
           },
         }
       case '/api/user/models':
-        return { data: { success: true, data: ['gpt-4o-mini'] } }
+        if (modelLookupError) throw modelLookupError
+        if (pendingModels) {
+          return { data: { success: true, data: await pendingModels } }
+        }
+        return {
+          data: {
+            success: true,
+            data:
+              modelParams?.purpose === 'chat'
+                ? (groupModels[String(modelParams.group)] ?? [])
+                : ['gpt-4o-mini'],
+          },
+        }
       case '/api/data/self':
         return { data: { success: true, data: [] } }
       default:
@@ -107,6 +145,189 @@ async function renderOverview() {
 }
 
 describe('overview setup guide', () => {
+  it('uses the selected key group and chat purpose before offering a ready-to-run request', async () => {
+    keyItems[0].group = '文本套餐'
+    groupModels.文本套餐 = ['claude-sonnet-4-6']
+    window.localStorage.setItem(storageKey, 'expanded')
+    await renderOverview()
+
+    expect(
+      await screen.findByRole('button', { name: 'Copy ready-to-run curl' })
+    ).toBeVisible()
+    expect(api.get).toHaveBeenCalledWith('/api/user/models', {
+      params: { group: '文本套餐', purpose: 'chat' },
+    })
+    expect(screen.getByTitle(/"model":"claude-sonnet-4-6"/)).toBeVisible()
+    expect(screen.queryByTitle(/"model":"gpt-4o-mini"/)).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['生图', 'Open image studio', '/studio/'],
+    ['语音', 'Open voice studio', '/voice-studio'],
+  ])(
+    'guides a %s key to its workspace instead of offering an invalid chat request',
+    async (group, label, href) => {
+      keyItems[0].group = group
+      window.localStorage.setItem(storageKey, 'expanded')
+      await renderOverview()
+
+      expect(
+        await screen.findByRole('button', { name: label })
+      ).toHaveAttribute('href', href)
+      expect(
+        screen.queryByRole('button', { name: 'Copy ready-to-run curl' })
+      ).not.toBeInTheDocument()
+      expect(screen.queryByTitle(/\/chat\/completions/)).not.toBeInTheDocument()
+      expect(
+        screen.getByRole('button', { name: 'Create a chat API key' })
+      ).toHaveAttribute('href', '/keys')
+    }
+  )
+
+  it('selects a model from the key allowlist rather than the first model in its group', async () => {
+    keyItems[0].model_limits_enabled = true
+    keyItems[0].model_limits = 'claude-sonnet-4-6'
+    groupModels.对话 = ['gpt-4o-mini', 'claude-sonnet-4-6']
+    window.localStorage.setItem(storageKey, 'expanded')
+    await renderOverview()
+
+    expect(
+      await screen.findByRole('button', { name: 'Copy ready-to-run curl' })
+    ).toBeVisible()
+    expect(screen.getByTitle(/"model":"claude-sonnet-4-6"/)).toBeVisible()
+    expect(screen.queryByTitle(/"model":"gpt-4o-mini"/)).not.toBeInTheDocument()
+  })
+
+  it('does not offer a request when the key allowlist has no confirmed chat model', async () => {
+    keyItems[0].model_limits_enabled = true
+    keyItems[0].model_limits = 'gpt-image-2'
+    window.localStorage.setItem(storageKey, 'expanded')
+    await renderOverview()
+
+    expect(
+      await screen.findByText('No chat model is confirmed for this API key.')
+    ).toBeVisible()
+    expect(
+      screen.queryByRole('button', { name: 'Copy ready-to-run curl' })
+    ).not.toBeInTheDocument()
+  })
+
+  it('does not invent a fallback request when the model lookup fails', async () => {
+    modelLookupError = new Error('Model lookup unavailable')
+    window.localStorage.setItem(storageKey, 'expanded')
+    await renderOverview()
+
+    expect(
+      await screen.findByText('Could not load chat models for this API key.')
+    ).toBeVisible()
+    expect(
+      screen.queryByRole('button', { name: 'Copy ready-to-run curl' })
+    ).not.toBeInTheDocument()
+  })
+
+  it('waits for model access before enabling request copying', async () => {
+    let resolveModels: (models: string[]) => void = () => undefined
+    pendingModels = new Promise((resolve) => {
+      resolveModels = resolve
+    })
+    window.localStorage.setItem(storageKey, 'expanded')
+    await renderOverview()
+
+    expect(await screen.findByText('Checking chat model access…')).toBeVisible()
+    expect(
+      screen.queryByRole('button', { name: 'Copy ready-to-run curl' })
+    ).not.toBeInTheDocument()
+    await act(async () => {
+      resolveModels(['gpt-4o-mini'])
+    })
+    expect(
+      await screen.findByRole('button', { name: 'Copy ready-to-run curl' })
+    ).toBeVisible()
+  })
+
+  it('uses only the explicit groups of an Auto key when preparing its chat request', async () => {
+    keyItems[0].group = 'auto'
+    keyItems[0].auto_groups = ['生图', '对话']
+    groupModels.auto = ['not-in-this-key']
+    window.localStorage.setItem(storageKey, 'expanded')
+    await renderOverview()
+
+    expect(
+      await screen.findByRole('button', { name: 'Copy ready-to-run curl' })
+    ).toBeVisible()
+    expect(api.get).toHaveBeenCalledWith('/api/user/models', {
+      params: { group: '生图', purpose: 'chat' },
+    })
+    expect(api.get).toHaveBeenCalledWith('/api/user/models', {
+      params: { group: '对话', purpose: 'chat' },
+    })
+    expect(api.get).not.toHaveBeenCalledWith('/api/user/models', {
+      params: { group: 'auto', purpose: 'chat' },
+    })
+    expect(screen.getByTitle(/"model":"gpt-4o-mini"/)).toBeVisible()
+  })
+
+  it('uses the account group explicitly when the selected key inherits it', async () => {
+    keyItems[0].group = ''
+    window.localStorage.setItem(storageKey, 'expanded')
+    await renderOverview()
+
+    expect(
+      await screen.findByRole('button', { name: 'Copy ready-to-run curl' })
+    ).toBeVisible()
+    expect(api.get).toHaveBeenCalledWith('/api/user/models', {
+      params: { group: '对话', purpose: 'chat' },
+    })
+  })
+
+  it('does not offer a request using a disabled API key', async () => {
+    keyItems[0].status = 2
+    window.localStorage.setItem(storageKey, 'expanded')
+    await renderOverview()
+
+    expect(await screen.findByText('Needs API key')).toBeVisible()
+    expect(
+      screen.queryByRole('button', { name: 'Copy ready-to-run curl' })
+    ).not.toBeInTheDocument()
+    expect(api.get).not.toHaveBeenCalledWith(
+      '/api/user/models',
+      expect.anything()
+    )
+  })
+
+  it.each([
+    { reason: 'expired', expired_time: 1 },
+    { reason: 'out of quota', unlimited_quota: false, remain_quota: 0 },
+  ])(
+    'skips a key that is known to be $reason before preparing the request',
+    async (unusable) => {
+      keyItems = [
+        { ...keyItems[0], name: 'Unavailable key', ...unusable },
+        {
+          ...keyItems[0],
+          id: 2,
+          name: 'Valid chat key',
+          group: '文本套餐',
+          expired_time: -1,
+          unlimited_quota: true,
+          remain_quota: 0,
+        },
+      ]
+      groupModels.文本套餐 = ['claude-sonnet-4-6']
+      window.localStorage.setItem(storageKey, 'expanded')
+      await renderOverview()
+
+      expect(
+        await screen.findByRole('button', { name: 'Copy ready-to-run curl' })
+      ).toBeVisible()
+      expect(screen.getByText('Valid chat key')).toBeVisible()
+      expect(api.get).toHaveBeenCalledWith('/api/user/models', {
+        params: { group: '文本套餐', purpose: 'chat' },
+      })
+      expect(screen.getByTitle(/"model":"claude-sonnet-4-6"/)).toBeVisible()
+    }
+  )
+
   it('shows usage first and only a header entry when setup is complete', async () => {
     await renderOverview()
 
