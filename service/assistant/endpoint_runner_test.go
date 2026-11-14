@@ -13,6 +13,52 @@ import (
 
 type relativeSpeechEndpointClient struct{ calls int }
 
+type emptyFinalReplyClient struct{ streamedText string }
+
+func (client emptyFinalReplyClient) Complete(_ context.Context, _ *dto.GeneralOpenAIRequest, emit func(ModelDelta) error) (ModelResult, error) {
+	if client.streamedText != "" {
+		if err := emit(ModelDelta{Text: client.streamedText}); err != nil {
+			return ModelResult{}, err
+		}
+	}
+	return ModelResult{}, nil
+}
+
+func TestRunnerDoesNotPresentEmptyReplyAsSuccessfulAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name, text string
+		wantError  bool
+	}{
+		{"empty final", "", true},
+		{"whitespace only", " \n\t", true},
+		{"streamed answer without accumulated content", "The request uses the image workspace.", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := assistant_setting.GetSetting().Normalized()
+			cfg.KnowledgeEnabled = false
+			trace := &TurnTrace{}
+			var events []Event
+			runner := Runner{Cfg: cfg, Client: emptyFinalReplyClient{tc.text}, Trace: trace, Emit: func(e Event) error {
+				events = append(events, e)
+				return nil
+			}}
+			err := runner.Run(context.Background(), []ChatMessage{{Role: "user", Content: "Explain the current pricing units."}})
+			if tc.wantError {
+				var failure *Error
+				require.ErrorAs(t, err, &failure)
+				assert.Equal(t, CodeModelUnavailable, failure.Code)
+				assert.Empty(t, trace.FinishReason, "the HTTP layer must record failure instead of stop")
+				for _, event := range events {
+					assert.NotEqual(t, EventDone, event.Type)
+				}
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, "stop", trace.FinishReason)
+			}
+		})
+	}
+}
+
 func (client *relativeSpeechEndpointClient) Complete(_ context.Context, _ *dto.GeneralOpenAIRequest, emit func(ModelDelta) error) (ModelResult, error) {
 	client.calls++
 	text := "Endpoint: `/v1/audio/speech`; use your own site token."

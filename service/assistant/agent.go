@@ -79,10 +79,12 @@ func (r *Runner) Run(ctx context.Context, history []ChatMessage) error {
 			request.ToolChoice = "none"
 		}
 		var buffered strings.Builder
+		streamedText := false
 		result, err := r.Client.Complete(ctx, request, func(delta ModelDelta) error {
 			if delta.Text == "" {
 				return nil
 			}
+			streamedText = streamedText || strings.TrimSpace(delta.Text) != ""
 			if r.Cfg.KnowledgeEnabled {
 				buffered.WriteString(delta.Text)
 				return nil
@@ -106,10 +108,11 @@ func (r *Runner) Run(ctx context.Context, history []ChatMessage) error {
 					return err
 				}
 			}
-			if strings.TrimSpace(text) == "" {
-				_ = r.Emit(Event{Type: EventDelta, Data: map[string]string{
-					"text": "No usable reply was received. Please rephrase your question.",
-				}})
+			if strings.TrimSpace(text) == "" && !streamedText {
+				// Use the existing localized error frame. Empty output is not an
+				// answer and must not acquire solved-feedback controls or a stop
+				// transcript result. Do not retry an uncertain upstream call here.
+				return NewError(CodeModelUnavailable, "Assistant could not respond. Please try again.")
 			}
 			return r.finish("stop")
 		}
