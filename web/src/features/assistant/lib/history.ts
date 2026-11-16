@@ -26,16 +26,42 @@ export function sanitizeAssistantText(content: string): string {
     .replaceAll(/[A-Za-z0-9]{48,}/g, '[REDACTED]')
 }
 
+/** Placeholder text so a screenshot-only question still reaches the model. */
+export const EMPTY_QUESTION_WITH_IMAGE = 'Please look at the screenshot I attached.'
+
 /** Confirmation nonces, tool results and errors can never become model input. */
 export function selectHistory(
   items: readonly ChatItem[]
 ): AssistantHistoryMessage[] {
-  return items
-    .flatMap((item): AssistantHistoryMessage[] => {
-      if (item.kind !== 'user' && item.kind !== 'assistant') return []
-      const content = sanitizeAssistantText(item.content.trim())
-      if (!content) return []
-      return [{ role: item.kind, content }]
-    })
-    .slice(-10)
+  const history: AssistantHistoryMessage[] = []
+  for (const item of items) {
+    if (item.kind !== 'user' && item.kind !== 'assistant') continue
+    const content = sanitizeAssistantText(item.content.trim())
+    const images =
+      item.kind === 'user' && item.images?.length
+        ? item.images.map((image) => image.dataUrl)
+        : undefined
+    if (!content && !images) continue
+    const message: AssistantHistoryMessage = {
+      role: item.kind,
+      content: content || EMPTY_QUESTION_WITH_IMAGE,
+    }
+    if (images) message.images = images
+    history.push(message)
+  }
+  // Older screenshots are dropped: only the newest question keeps them, which
+  // matches the server-side rule and keeps a long conversation cheap.
+  const windowed = history.slice(-10)
+  let lastUser = -1
+  for (let index = windowed.length - 1; index >= 0; index -= 1) {
+    if (windowed[index].role === 'user') {
+      lastUser = index
+      break
+    }
+  }
+  return windowed.map((message, index) =>
+    index === lastUser
+      ? message
+      : { role: message.role, content: message.content }
+  )
 }

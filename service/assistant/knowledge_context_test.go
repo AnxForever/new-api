@@ -95,6 +95,18 @@ func TestKnowledgeScopePreventsCrossProtocolProcedure(t *testing.T) {
 	assert.Empty(t, known.Clarification)
 }
 
+func TestCrossClientAnswerExplainsSharedStepsWithoutProtocol(t *testing.T) {
+	raw := reviewedScopedKnowledge(t, assistant_setting.KnowledgeEntry{
+		Title: "音色克隆完了怎么用", Content: "网页在音色工坊试听；酒馆这类客户端选 OpenAI 兼容的 TTS 服务商，Voice 填 my-clone 或自己的克隆音色 ID，不要填官方音色 ID。", Kind: "answer", Keywords: []string{"克隆完了怎么用"},
+		Scope: &assistant_setting.KnowledgeScope{Surfaces: []string{"site", "third_party"}, Tasks: []string{"voice_clone", "voice_client"}},
+	})
+	selection := SelectKnowledge(raw, []dto.Message{{Role: "user", Content: "我在酒馆里怎么用自己的克隆音色"}})
+	require.Len(t, selection.Sources, 1)
+	assert.Empty(t, selection.Clarification)
+	assert.Empty(t, selection.SetupProtocol, "an answer that covers several clients is not protocol configuration")
+	assert.Contains(t, string(selection.ContextJSON), "音色工坊")
+}
+
 func TestKnowledgeCustomSupportAndProcedureAreDifferentQuestions(t *testing.T) {
 	raw := reviewedScopedKnowledge(t, assistant_setting.KnowledgeEntry{
 		Title: "怎么自定义音色", Content: "自定义可以调整参数、克隆自己的声音或选择现成音色。", Kind: "answer", Keywords: []string{"自定义音色"},

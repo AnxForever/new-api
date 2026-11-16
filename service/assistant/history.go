@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"encoding/base64"
 	"regexp"
 	"strings"
 
@@ -8,11 +9,65 @@ import (
 	"github.com/QuantumNous/new-api/setting/assistant_setting"
 )
 
+const (
+	// MaxChatImages bounds how many screenshots one turn may carry.
+	MaxChatImages = 2
+	// MaxChatImageBytes is the decoded size of one screenshot.
+	MaxChatImageBytes = 2 << 20
+	// MaxChatImagesTotalBytes bounds the decoded size of all screenshots in
+	// one request.
+	MaxChatImagesTotalBytes = 3 << 20
+	// EmptyQuestionWithImage lets a screenshot be sent without typing text.
+	EmptyQuestionWithImage = "Please look at the screenshot I attached."
+)
+
 var (
 	apiKeyPattern     = regexp.MustCompile(`sk-[A-Za-z0-9_-]{16,}`)
 	bearerPattern     = regexp.MustCompile(`(?i)bearer\s+[A-Za-z0-9._\-]{12,}`)
 	longSecretPattern = regexp.MustCompile(`[A-Za-z0-9]{48,}`)
+	chatImagePattern  = regexp.MustCompile(`^data:image/(?:png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$`)
 )
+
+// sanitizeChatImages validates client-supplied data URLs before they reach the
+// model. Decoding is bounded by the encoded length first so a huge payload is
+// rejected without allocating a matching buffer.
+func sanitizeChatImages(role string, images []string) ([]string, error) {
+	if len(images) == 0 {
+		return nil, nil
+	}
+	if role != "user" {
+		return nil, NewError(CodeInvalidRequest, "images are only allowed on user messages")
+	}
+	if len(images) > MaxChatImages {
+		return nil, NewError(CodeInvalidRequest, "too many images")
+	}
+	out := make([]string, 0, len(images))
+	total := 0
+	for _, raw := range images {
+		match := chatImagePattern.FindStringSubmatch(raw)
+		if match == nil {
+			return nil, NewError(CodeInvalidRequest, "unsupported image format")
+		}
+		// base64 expands by 4/3; reject oversized input before decoding it.
+		if len(match[1]) > (MaxChatImageBytes*4)/3+4 {
+			return nil, NewError(CodeInvalidRequest, "image is too large")
+		}
+		decoded, err := base64.StdEncoding.DecodeString(match[1])
+		if err != nil || len(decoded) == 0 {
+			return nil, NewError(CodeInvalidRequest, "invalid image data")
+		}
+		if len(decoded) > MaxChatImageBytes {
+			return nil, NewError(CodeInvalidRequest, "image is too large")
+		}
+		total += len(decoded)
+		if total > MaxChatImagesTotalBytes {
+			return nil, NewError(CodeInvalidRequest, "images are too large")
+		}
+		out = append(out, raw)
+	}
+	return out, nil
+}
+
 
 // Sanitize redacts credential-looking strings and contact details so a pasted
 // key or phone number never reaches the model, the upstream provider or the
@@ -33,12 +88,19 @@ func BuildMessages(cfg assistant_setting.AssistantSetting, history []ChatMessage
 		if role != "user" && role != "assistant" {
 			return nil, NewError(CodeInvalidRequest, "unsupported message role")
 		}
+		images, err := sanitizeChatImages(role, msg.Images)
+		if err != nil {
+			return nil, err
+		}
 		content := strings.TrimSpace(msg.Content)
 		if content == "" {
-			return nil, NewError(CodeInvalidRequest, "empty message")
+			if len(images) == 0 {
+				return nil, NewError(CodeInvalidRequest, "empty message")
+			}
+			content = EmptyQuestionWithImage
 		}
 		content = truncateRunes(Sanitize(content), cfg.MaxInputChars)
-		clean = append(clean, ChatMessage{Role: role, Content: content})
+		clean = append(clean, ChatMessage{Role: role, Content: content, Images: images})
 	}
 	if len(clean) == 0 {
 		return nil, NewError(CodeInvalidRequest, "empty conversation")
@@ -75,10 +137,37 @@ func BuildMessages(cfg assistant_setting.AssistantSetting, history []ChatMessage
 		clean = clean[1:]
 	}
 
+	// Only the newest question keeps its screenshots. Replaying images from
+	// earlier turns would multiply the upstream cost without adding context.
+	lastUser := -1
+	for i := len(clean) - 1; i >= 0; i-- {
+		if clean[i].Role == "user" {
+			lastUser = i
+			break
+		}
+	}
+	for i := range clean {
+		if i != lastUser {
+			clean[i].Images = nil
+		}
+	}
+
 	messages := make([]dto.Message, 0, len(clean)+1)
 	messages = append(messages, dto.Message{Role: "system", Content: assistantSystemPrompt(cfg, "")})
 	for _, msg := range clean {
-		messages = append(messages, dto.Message{Role: msg.Role, Content: msg.Content})
+		if len(msg.Images) == 0 {
+			messages = append(messages, dto.Message{Role: msg.Role, Content: msg.Content})
+			continue
+		}
+		parts := make([]any, 0, len(msg.Images)+1)
+		parts = append(parts, map[string]any{"type": dto.ContentTypeText, "text": msg.Content})
+		for _, image := range msg.Images {
+			parts = append(parts, map[string]any{
+				"type":      dto.ContentTypeImageURL,
+				"image_url": map[string]any{"url": image},
+			})
+		}
+		messages = append(messages, dto.Message{Role: msg.Role, Content: parts})
 	}
 	return messages, nil
 }

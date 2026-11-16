@@ -18,7 +18,11 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { describe, expect, it } from 'vitest'
 
-import { sanitizeAssistantText, selectHistory } from '../lib/history'
+import {
+  EMPTY_QUESTION_WITH_IMAGE,
+  sanitizeAssistantText,
+  selectHistory,
+} from '../lib/history'
 import type { ChatItem } from '../types'
 
 describe('assistant history privacy', () => {
@@ -61,8 +65,49 @@ describe('assistant history privacy', () => {
     ])
   })
 
-  it('keeps the newest ten messages after removing non-history entries', () => {
-    const items: ChatItem[] = Array.from({ length: 14 }, (_, index) => ({
+  it('forwards screenshots only with the newest question', () => {
+    const history = selectHistory([
+      {
+        id: '1',
+        kind: 'user',
+        content: 'first',
+        images: [{ id: 'one', dataUrl: 'data:image/png;base64,one' }],
+      },
+      { id: '2', kind: 'assistant', content: 'ok' },
+      {
+        id: '3',
+        kind: 'user',
+        content: 'second',
+        images: [{ id: 'two', dataUrl: 'data:image/png;base64,two' }],
+      },
+    ])
+    expect(history[0]).toEqual({ role: 'user', content: 'first' })
+    expect(history[2]).toEqual({
+      role: 'user',
+      content: 'second',
+      images: ['data:image/png;base64,two'],
+    })
+  })
+
+  it('keeps a screenshot-only question with placeholder text', () => {
+    const history = selectHistory([
+      {
+        id: '1',
+        kind: 'user',
+        content: '',
+        images: [{ id: 'shot', dataUrl: 'data:image/webp;base64,abc' }],
+      },
+    ])
+    expect(history).toEqual([
+      {
+        role: 'user',
+        content: EMPTY_QUESTION_WITH_IMAGE,
+        images: ['data:image/webp;base64,abc'],
+      },
+    ])
+  })
+
+  it('keeps the newest ten messages after removing non-history entries', () => {    const items: ChatItem[] = Array.from({ length: 14 }, (_, index) => ({
       id: String(index),
       kind: 'user',
       content: `Question ${index}`,

@@ -51,6 +51,8 @@ const itemSchema = z.discriminatedUnion('kind', [
     id: z.string().min(1).max(128),
     kind: z.literal('user'),
     content: textSchema,
+    // Screenshot data URLs are never persisted; only how many were sent.
+    imageCount: z.number().int().min(0).max(2).optional(),
   }),
   z.object({
     id: z.string().min(1).max(128),
@@ -119,6 +121,9 @@ export function loadConversation(
           id: parsed.data.id,
           kind: 'user',
           content: parsed.data.content,
+          ...(parsed.data.imageCount
+            ? { imageCount: parsed.data.imageCount }
+            : {}),
         })
         continue
       }
@@ -170,12 +175,24 @@ export function saveConversation(
       clearConversation(userId)
       return
     }
+    // Screenshot data URLs would blow the quota and are not needed to resume
+    // the conversation; keep a count so the restored turn still shows one.
+    const persisted = kept.map((item) =>
+      item.kind === 'user' && item.images?.length
+        ? {
+            id: item.id,
+            kind: 'user' as const,
+            content: item.content,
+            imageCount: item.images.length,
+          }
+        : item
+    )
     const raw = JSON.stringify({
       version: STORAGE_VERSION,
       conversationId,
       updatedAt: Date.now(),
       ...(pendingTurnId ? { pendingTurnId } : {}),
-      items: kept,
+      items: persisted,
     })
     if (raw.length > MAX_SERIALIZED_CHARS * 1.5) return
     window.localStorage.setItem(conversationStorageKey(userId), raw)

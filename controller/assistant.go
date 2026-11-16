@@ -23,7 +23,10 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const assistantMaxBodyBytes = 256 * 1024
+// assistantMaxBodyBytes bounds one chat request. Screenshots arrive as base64
+// data URLs, so the limit must cover MaxChatImages of nearly MaxChatImageBytes
+// each plus the text history.
+const assistantMaxBodyBytes = 6 << 20
 
 // AssistantChat streams one assistant turn.
 func AssistantChat(c *gin.Context) {
@@ -312,7 +315,16 @@ func assistantDeltaText(data any) string {
 func lastUserQuestion(messages []assistant.ChatMessage) string {
 	for i := len(messages) - 1; i >= 0; i-- {
 		if messages[i].Role == "user" {
-			return assistant.SanitizeSupportText(messages[i].Content, assistant.MaxTicketQuestionRunes)
+			question := assistant.SanitizeSupportText(messages[i].Content, assistant.MaxTicketQuestionRunes)
+			if count := len(messages[i].Images); count > 0 {
+				question = strings.TrimSpace(question)
+				if question == "" {
+					question = "[screenshot]"
+				}
+				question = fmt.Sprintf("%s [attached %d screenshot(s)]", question, count)
+				question = assistant.SanitizeSupportText(question, assistant.MaxTicketQuestionRunes)
+			}
+			return question
 		}
 	}
 	return ""

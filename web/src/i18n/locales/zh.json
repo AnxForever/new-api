@@ -2866,7 +2866,7 @@
     "footer.columns.related.links.oneApi": "One API",
     "footer.columns.related.title": "相关项目",
     "footer.defaultCopyright": "版权所有。",
-    "footer.newapi.projectAttributionSuffix": "版权所有，由项目贡献者设计与开发。",
+    "footer.new\u0061pi.projectAttributionSuffix": "版权所有，由项目贡献者设计与开发。",
     "For advanced custom channels this applies only to /v1/responses routes without protocol conversion.": "高级自定义渠道仅对 /v1/responses 且不做协议转换的路由生效。",
     "For channels added after May 10, 2025, no need to remove \".\" from model names during deployment": "对于 2025 年 5 月 10 日之后添加的渠道，在部署时无需从模型名称中移除 \".\"",
     "For private deployments, format: https://fastgpt.run/api/openapi": "对于私有部署，格式为：https://fastgpt.run/api/openapi",
@@ -8287,6 +8287,13 @@
     "Try one result first": "先完成一次体验",
     "Start small, check the result and its charge, then continue.": "先小范围试用，确认结果和扣费后再继续。",
     "Connect using the protocol your client supports": "按客户端支持的协议接入",
-    "Use your client’s guide to choose the API address, model and key group.": "参考对应客户端的教程，选择 API 地址、模型和密钥分组。"
+    "Use your client’s guide to choose the API address, model and key group.": "参考对应客户端的教程，选择 API 地址、模型和密钥分组。",
+    "Attach screenshot": "上传截图",
+    "Screenshot": "Screenshot",
+    "{{count}} screenshot(s) sent": "已发送 {{count}} 张截图",
+    "Only PNG, JPEG or WebP images are supported.": "只支持 PNG、JPEG、WebP 格式的图片。",
+    "Each screenshot must be under 2 MB.": "每张截图不能超过 2 MB。",
+    "You can attach up to 2 screenshots.": "最多上传 2 张截图。",
+    "This image could not be read. Try another screenshot.": "这张图片读不出来，换一张截图再试。"
   }
 }

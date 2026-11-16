@@ -138,13 +138,23 @@ func SelectKnowledge(raw string, messages []dto.Message) KnowledgeSelection {
 			}
 		}
 		if clientSetupQuestion(latest) || clientSetupQuestion(strings.ToLower(query.Text)) {
+			// A reviewed answer that deliberately covers several clients and
+			// therefore claims no single protocol may explain the shared steps, so
+			// a user who has not named a protocol still gets an answer. It must not
+			// be reused as protocol configuration: SetupProtocol stays empty and no
+			// endpoint is injected.
 			procedure := false
+			crossClientAnswer := false
 			for _, passage := range passages {
 				if passage.Kind == "procedure" && passage.Scope != nil && slices.Contains(passage.Scope.Protocols, query.Protocol) {
 					procedure = true
 				}
+				if passage.Kind == "answer" && passage.Scope != nil && len(passage.Scope.Protocols) == 0 &&
+					slices.Contains(passage.Scope.Tasks, "voice_client") {
+					crossClientAnswer = true
+				}
 			}
-			if !procedure {
+			if !procedure && !crossClientAnswer {
 				selection = KnowledgeSelection{Sources: []KnowledgeSource{}, ContextJSON: common.RawMessage(`{"passages":[]}`), Clarification: ClientSetupUnavailableMessage}
 				if missing != "" {
 					selection.Clarification = missing

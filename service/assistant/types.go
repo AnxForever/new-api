@@ -38,10 +38,14 @@ func NewError(code, message string) *Error {
 	return &Error{Code: code, Message: message}
 }
 
-// ChatMessage is the only client-supplied conversation shape.
+// ChatMessage is the only client-supplied conversation shape. Images are
+// data: URLs (PNG, JPEG or WebP) and are accepted only on user messages; the
+// builder forwards the latest user message's images to the model and drops
+// older ones so replaying a long conversation stays bounded.
 type ChatMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role    string   `json:"role"`
+	Content string   `json:"content"`
+	Images  []string `json:"images,omitempty"`
 }
 
 type ChatRequest struct {

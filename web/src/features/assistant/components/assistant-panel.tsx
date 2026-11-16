@@ -20,6 +20,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import {
   ArrowUp,
+  ImagePlus,
   KeyRound,
   LockKeyhole,
   MessageCircle,
@@ -45,6 +46,11 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { mySupportQueryKey } from '../api'
 import { useAssistantChat } from '../hooks/use-assistant-chat'
+import {
+  AssistantImageError,
+  MAX_ASSISTANT_IMAGES,
+  type AssistantImageErrorCode,
+} from '../lib/images'
 import type { AssistantFeedbackVerdict, ChatItem } from '../types'
 import { AssistantConfirmationCard } from './assistant-confirmation-card'
 import { AssistantFeedback } from './assistant-feedback'
@@ -59,6 +65,14 @@ const ASSISTANT_SUGGESTIONS = [
 ]
 /** Only offered when the handoff tool is actually available. */
 const ASSISTANT_SUPPORT_SUGGESTION = 'Report a problem to the site owner'
+
+/** Localized explanations for rejected screenshots. */
+const IMAGE_ERROR_KEYS: Record<AssistantImageErrorCode, string> = {
+  unsupported_type: 'Only PNG, JPEG or WebP images are supported.',
+  too_large: 'Each screenshot must be under 2 MB.',
+  too_many: 'You can attach up to 2 screenshots.',
+  read_failed: 'This image could not be read. Try another screenshot.',
+}
 
 function turnIdOf(itemId: string): string {
   return itemId.endsWith(':assistant')
@@ -132,7 +146,13 @@ function AssistantChatItem(props: {
       </p>
     )
   }
-  if (!item.content && !(item.kind === 'assistant' && item.support)) return null
+  if (
+    !item.content &&
+    !(item.kind === 'assistant' && item.support) &&
+    !(item.kind === 'user' && (item.images?.length || item.imageCount))
+  ) {
+    return null
+  }
   return (
     <Message from={item.kind}>
       <MessageContent
@@ -157,7 +177,28 @@ function AssistantChatItem(props: {
             )}
           </>
         ) : (
-          <p className='whitespace-pre-wrap'>{item.content}</p>
+          <>
+            {item.images && item.images.length > 0 && (
+              <div className='mb-2 flex flex-wrap gap-2'>
+                {item.images.map((image) => (
+                  <img
+                    key={image.id}
+                    src={image.dataUrl}
+                    alt={t('Screenshot')}
+                    className='border-border h-20 w-20 rounded-lg border object-cover'
+                  />
+                ))}
+              </div>
+            )}
+            {item.imageCount && !item.images?.length ? (
+              <p className='text-muted-foreground text-xs'>
+                {t('{{count}} screenshot(s) sent', { count: item.imageCount })}
+              </p>
+            ) : null}
+            {item.content && (
+              <p className='whitespace-pre-wrap'>{item.content}</p>
+            )}
+          </>
         )}
       </MessageContent>
     </Message>
@@ -184,6 +225,10 @@ export default function AssistantPanel(props: {
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const [imageError, setImageError] = useState<AssistantImageErrorCode | null>(
+    null
+  )
 
   useEffect(() => {
     const onEscape = (event: KeyboardEvent) => {
@@ -201,11 +246,31 @@ export default function AssistantPanel(props: {
   }, [chat.items, chat.isStreaming])
 
   const submit = async () => {
-    if (!user || !input.trim() || chat.isStreaming) return
+    if (
+      !user ||
+      (!input.trim() && chat.attachments.length === 0) ||
+      chat.isStreaming
+    ) {
+      return
+    }
     const draft = input
     setInput('')
+    setImageError(null)
     if (!(await chat.sendMessage(draft))) {
       setInput((current) => current || draft)
+    }
+  }
+
+  const attachImages = async (files: FileList | null) => {
+    if (!files?.length) return
+    setImageError(null)
+    try {
+      const blocked = await chat.addImages(Array.from(files))
+      if (blocked) setImageError(blocked)
+    } catch (error) {
+      setImageError(
+        error instanceof AssistantImageError ? error.code : 'read_failed'
+      )
     }
   }
 
@@ -355,6 +420,32 @@ export default function AssistantPanel(props: {
 
   const footer = user && view === 'chat' && (
     <div className='space-y-2'>
+      {chat.attachments.length > 0 && (
+        <div className='flex flex-wrap gap-2'>
+          {chat.attachments.map((image) => (
+            <div key={image.id} className='relative'>
+              <img
+                src={image.dataUrl}
+                alt={t('Screenshot')}
+                className='border-border h-14 w-14 rounded-lg border object-cover'
+              />
+              <button
+                type='button'
+                aria-label={t('Remove screenshot')}
+                onClick={() => chat.removeImage(image.id)}
+                className='bg-background/90 border-border text-muted-foreground hover:text-foreground absolute -top-1.5 -right-1.5 rounded-full border p-0.5 shadow-sm'
+              >
+                <X className='size-3' aria-hidden='true' />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      {imageError && (
+        <p role='alert' className='text-destructive text-xs'>
+          {t(IMAGE_ERROR_KEYS[imageError])}
+        </p>
+      )}
       <form
         className='flex items-end gap-2'
         onSubmit={(event) => {
@@ -362,6 +453,30 @@ export default function AssistantPanel(props: {
           void submit()
         }}
       >
+        <input
+          ref={fileInputRef}
+          type='file'
+          accept='image/png,image/jpeg,image/webp'
+          multiple
+          className='hidden'
+          onChange={(event) => {
+            void attachImages(event.target.files)
+            event.target.value = ''
+          }}
+        />
+        <Button
+          type='button'
+          size='icon'
+          variant='outline'
+          className='bg-card/60 border-border/50 mb-1.5 size-9 shrink-0 rounded-full shadow-[inset_0_1px_0_rgba(255,255,255,0.6)] backdrop-blur-xl'
+          aria-label={t('Attach screenshot')}
+          onClick={() => fileInputRef.current?.click()}
+          disabled={
+            chat.attachments.length >= MAX_ASSISTANT_IMAGES || chat.isStreaming
+          }
+        >
+          <ImagePlus className='size-4' aria-hidden='true' />
+        </Button>
         {/*
           Liquid-glass composer: a translucent frosted pill with a bright top
           edge and a soft specular sweep, so it reads as a sheet of glass
@@ -407,7 +522,7 @@ export default function AssistantPanel(props: {
             size='icon'
             className='mb-1.5 size-9 shrink-0 rounded-full border-0 bg-gradient-to-b from-sky-400 to-sky-500 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_6px_16px_-8px_rgba(14,165,233,0.9)] transition-all duration-200 hover:from-sky-400 hover:to-sky-600 hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.55),0_8px_20px_-8px_rgba(14,165,233,1)] disabled:from-slate-300 disabled:to-slate-300 disabled:text-white disabled:shadow-none dark:disabled:from-slate-600 dark:disabled:to-slate-600'
             aria-label={t('Send message')}
-            disabled={!input.trim()}
+            disabled={!input.trim() && chat.attachments.length === 0}
           >
             <ArrowUp className='size-4' aria-hidden='true' />
           </Button>

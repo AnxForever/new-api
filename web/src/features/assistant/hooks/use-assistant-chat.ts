@@ -37,8 +37,14 @@ import {
   saveConversation,
 } from '../lib/conversation-cache'
 import { sanitizeAssistantText, selectHistory } from '../lib/history'
+import {
+  MAX_ASSISTANT_IMAGES,
+  prepareAssistantImage,
+  type AssistantImageErrorCode,
+} from '../lib/images'
 import type {
   AssistantFeedbackVerdict,
+  AssistantImageAttachment,
   AssistantQuota,
   AssistantSource,
   ChatItem,
@@ -91,6 +97,20 @@ export function useAssistantChat() {
   // repeated panel remounts until a successful answer or an explicit reset.
   const pendingTurnIdRef = useRef<string | null>(initial?.pendingTurnId ?? null)
   const lastPersistRef = useRef(0)
+  // Screenshots waiting to be sent with the next question. They live in
+  // memory only; the conversation cache stores a count instead of data URLs.
+  const attachmentsRef = useRef<AssistantImageAttachment[]>([])
+  const [attachments, setAttachments] = useState<AssistantImageAttachment[]>(
+    []
+  )
+
+  const replaceAttachments = useCallback(
+    (next: AssistantImageAttachment[]) => {
+      attachmentsRef.current = next
+      setAttachments(next)
+    },
+    []
+  )
 
   const persistNow = useCallback(() => {
     const ownerId = ownerIdRef.current
@@ -171,22 +191,27 @@ export function useAssistantChat() {
     stop()
     clearConversation(ownerIdRef.current)
     conversationIdRef.current = crypto.randomUUID()
+    replaceAttachments([])
     updateItems(() => [])
     setQuota(null)
     setRestoredIncomplete(false)
-  }, [invalidatePendingActions, stop, updateItems])
+  }, [invalidatePendingActions, replaceAttachments, stop, updateItems])
 
-  const adoptUser = useCallback((userId: number | null) => {
-    const stored = userId ? loadConversation(userId) : null
-    itemsRef.current = stored?.items ?? []
-    conversationIdRef.current = stored?.conversationId ?? crypto.randomUUID()
-    ownerIdRef.current = userId
-    pendingTurnIdRef.current = stored?.pendingTurnId ?? null
-    setItems(itemsRef.current)
-    setStreamingTurnId(null)
-    setIsStreaming(false)
-    setRestoredIncomplete(Boolean(stored?.pendingTurnId))
-  }, [])
+  const adoptUser = useCallback(
+    (userId: number | null) => {
+      const stored = userId ? loadConversation(userId) : null
+      itemsRef.current = stored?.items ?? []
+      conversationIdRef.current = stored?.conversationId ?? crypto.randomUUID()
+      ownerIdRef.current = userId
+      pendingTurnIdRef.current = stored?.pendingTurnId ?? null
+      replaceAttachments([])
+      setItems(itemsRef.current)
+      setStreamingTurnId(null)
+      setIsStreaming(false)
+      setRestoredIncomplete(Boolean(stored?.pendingTurnId))
+    },
+    [replaceAttachments]
+  )
 
   useEffect(() => {
     const unsubscribe = useAuthStore.subscribe((state, previous) => {
@@ -217,11 +242,35 @@ export function useAssistantChat() {
     }
   }, [adoptUser, closeRequest, invalidatePendingActions])
 
+  const addImages = useCallback(
+    async (files: File[]): Promise<AssistantImageErrorCode | null> => {
+      const room = MAX_ASSISTANT_IMAGES - attachmentsRef.current.length
+      if (room <= 0) return 'too_many'
+      const prepared: AssistantImageAttachment[] = []
+      for (const file of files.slice(0, room)) {
+        prepared.push(await prepareAssistantImage(file))
+      }
+      replaceAttachments([...attachmentsRef.current, ...prepared])
+      return files.length > room ? 'too_many' : null
+    },
+    [replaceAttachments]
+  )
+
+  const removeImage = useCallback(
+    (id: string) => {
+      replaceAttachments(
+        attachmentsRef.current.filter((image) => image.id !== id)
+      )
+    },
+    [replaceAttachments]
+  )
+
   const sendMessage = useCallback(
     async (input: string): Promise<boolean> => {
+      const images = attachmentsRef.current
       const content = sanitizeAssistantText(input.trim())
       if (
-        !content ||
+        (!content && images.length === 0) ||
         requestRef.current ||
         !useAuthStore.getState().auth.user
       ) {
@@ -251,9 +300,15 @@ export function useAssistantChat() {
       const assistantId = `${turnId}:assistant`
       const conversation: ChatItem[] = [
         ...itemsRef.current,
-        { id: `${turnId}:user`, kind: 'user', content },
+        {
+          id: `${turnId}:user`,
+          kind: 'user',
+          content,
+          ...(images.length ? { images } : {}),
+        },
       ]
       updateItems(() => conversation)
+      replaceAttachments([])
       pendingTurnIdRef.current = turnId
       setIsStreaming(true)
       setStreamingTurnId(turnId)
@@ -595,5 +650,8 @@ export function useAssistantChat() {
     clear,
     submitFeedback,
     submitSupportTicket,
+    attachments,
+    addImages,
+    removeImage,
   }
 }

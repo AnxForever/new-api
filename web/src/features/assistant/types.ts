@@ -19,6 +19,14 @@ For commercial licensing, please contact support@quantumnous.com
 export type AssistantHistoryMessage = {
   role: 'user' | 'assistant'
   content: string
+  /** Data URLs; only the newest user message forwards them to the server. */
+  images?: string[]
+}
+
+/** A screenshot the user attached to the question being composed. */
+export type AssistantImageAttachment = {
+  id: string
+  dataUrl: string
 }
 
 export type AssistantQuota = {
@@ -101,7 +109,15 @@ export type CreatedAssistantKey = {
 }
 
 export type ChatItem =
-  | { id: string; kind: 'user'; content: string }
+  | {
+      id: string
+      kind: 'user'
+      content: string
+      /** Present on the turn that is still in memory; never persisted. */
+      images?: AssistantImageAttachment[]
+      /** Restored turns keep only how many screenshots were sent. */
+      imageCount?: number
+    }
   | {
       id: string
       kind: 'assistant'
