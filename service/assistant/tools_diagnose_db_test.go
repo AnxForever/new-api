@@ -226,8 +226,8 @@ func TestGetModelPriceUsesSelectableGroupsAndUnits(t *testing.T) {
 	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"对话":1,"生图":1,"生图免费":0,"语音":1,"Gemini按次":1,"Gemini按量":0.16,"内部":1}`))
 	require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(`{"对话":{"生图":0.5,"Gemini按量":0.2}}`))
 	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"gpt-image-2":0.02,"gpt-image-2.5":0.03,"gpt-image-20":0.2,"gemini-3.8-flash":0.01,"gemini-3.8-flash-high":0.02,"gemini-3.80-flash":0.03,"gemini-38-flash":0.04,"gemini-2.5-flash":0.05,"price-gemini":0.01,"plain-paid":0.04,"private-only-model":9,"price-dynamic":0.5,"price-alias-dynamic":0.01}`))
-	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"price-gemini-token-internal":0.375,"eleven-v4":120.45,"tts-1":60.225,"other-tts":2,"gpt-4o-mini-tts":60.225,"metadata-char-tts":2}`))
-	require.NoError(t, ratio_setting.UpdateCompletionRatioByJSONString(`{"price-gemini-token-internal":5,"eleven-v4":1,"tts-1":1,"other-tts":3}`))
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"price-gemini-token-internal":0.375,"eleven-v4":120.45,"eleven-flash-v2.5":60.225,"tts-1":60.225,"other-tts":2,"gpt-4o-mini-tts":60.225,"metadata-char-tts":2}`))
+	require.NoError(t, ratio_setting.UpdateCompletionRatioByJSONString(`{"price-gemini-token-internal":5,"eleven-v4":1,"eleven-flash-v2.5":1,"tts-1":1,"other-tts":3}`))
 	aliases.Aliases.Clear()
 	aliases.Aliases.Set("Gemini按量", map[string]string{"price-gemini": "price-gemini-token-internal", "gemini-3.8-flash": "price-gemini-token-internal", "price-alias-dynamic": "dynamic-billing-internal"})
 	*billing = billing_setting.BillingSetting{
@@ -254,6 +254,7 @@ func TestGetModelPriceUsesSelectableGroupsAndUnits(t *testing.T) {
 		"gemini-2.5-flash":      {"Gemini按次"},
 		"price-gemini":          {"对话", "Gemini按次", "Gemini按量"},
 		"eleven-v4":             {"语音"},
+		"eleven-flash-v2.5":     {"语音"},
 		"tts-1":                 {"语音"},
 		"other-tts":             {"语音"},
 		"gpt-4o-mini-tts":       {"语音"},
@@ -280,6 +281,7 @@ func TestGetModelPriceUsesSelectableGroupsAndUnits(t *testing.T) {
 		{"site speech alias characters", "tts-1", "语音", "per_character", "input_per_1k_characters", "¥0.120450"},
 		{"unmapped OpenAI speech has no proven unit", "gpt-4o-mini-tts", "语音", "unit_uncertain", "billing", "unit_uncertain"},
 		{"other TTS has no proven unit", "other-tts", "语音", "unit_uncertain", "billing", "unit_uncertain"},
+		{"misspelled eleven name matches the same version", "elevenflash2.5", "语音", "per_character", "input_per_1k_characters", "¥0.120450"},
 		{"metadata proves characters but not free output", "metadata-char-tts", "语音", "per_character", "input_per_1k_characters", "¥0.004000"},
 		{"ordinary request price", "plain-paid", "对话", "per_request", "request_price", "¥0.040000"},
 	} {
@@ -319,6 +321,27 @@ func TestGetModelPriceUsesSelectableGroupsAndUnits(t *testing.T) {
 			assert.NotContains(t, string(encoded), "price-gemini-token-internal")
 		})
 	}
+
+	t.Run("a misspelled name quotes the real version and says so", func(t *testing.T) {
+		result, err := executeGetPrice(context.Background(), toolEnv{UserID: 41}, json.RawMessage(`{"model":"elevenflash2.5","group":"语音"}`))
+		require.NoError(t, err)
+		data := result.ModelContent.(map[string]any)["data"].(map[string]any)
+		items := data["items"].([]map[string]any)
+		require.Len(t, items, 1)
+		assert.Equal(t, "eleven-flash-v2.5", items[0]["model"])
+		assert.Equal(t, "spelling", data["name_match"])
+		assert.Equal(t, "elevenflash2.5", data["requested_model"])
+	})
+
+	t.Run("unknown name lists close real names instead of dead-ending", func(t *testing.T) {
+		result, err := executeGetPrice(context.Background(), toolEnv{UserID: 41}, json.RawMessage(`{"model":"elevenflash9"}`))
+		require.NoError(t, err)
+		payload := result.ModelContent.(map[string]any)
+		require.Equal(t, false, payload["ok"])
+		assert.Equal(t, "model_not_found", payload["error"])
+		assert.Contains(t, payload["candidates"], "eleven-flash-v2.5")
+		assert.NotContains(t, payload["candidates"], "plain-paid")
+	})
 
 	t.Run("omitted group reports reachable image and multiple Gemini prices", func(t *testing.T) {
 		result, err := executeGetPrice(context.Background(), toolEnv{UserID: 41}, json.RawMessage(`{"model":"gpt-image-2"}`))

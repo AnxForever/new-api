@@ -44,7 +44,7 @@ func ResolveKnowledgeQuery(messages []dto.Message) KnowledgeQuery {
 		previousTask := query.Task
 		explicitSurface := false
 		voice := containsKnowledgePhrase(text, "音色", "声音", "语音", "克隆", "tts", "voice", "speech", "clone")
-		followup := knowledgeFollowup(question) || strings.Trim(text, " 。？！?!") == "第二个" || strings.Trim(text, " 。？！?!") == "第二种"
+		followup := knowledgeFollowup(question) || vagueFollowup(question) || strings.Trim(text, " 。？！?!") == "第二个" || strings.Trim(text, " 。？！?!") == "第二种"
 		protocolContinuation := query.Task != "" && containsKnowledgePhrase(text, "协议", "接口", "openai", "elevenlabs")
 		hintReply := previousTask == "voice_client" && len([]rune(text)) <= 80 &&
 			!containsKnowledgePhrase(text, "?", "？", "吗", "怎么", "如何", "什么", "how ", "why ", "退款", "价格", "费用", "注册", "商用", "授权", "我要克隆", "想克隆", "上传录音", "克隆自己的", "create a clone", "clone my") &&
@@ -63,7 +63,7 @@ func ResolveKnowledgeQuery(messages []dto.Message) KnowledgeQuery {
 		if positiveKnowledgePhrase(text, "官方账号", "官方账户", "official account") {
 			query.Surface = "official_account"
 			explicitSurface = true
-		} else if positiveKnowledgePhrase(text, "第三方", "客户端", "酒馆", "sillytavern", "third-party", "client") {
+		} else if positiveKnowledgePhrase(text, "第三方", "客户端", "酒馆", "sillytavern", "third-party", "client", "chatbox", "open webui", "openwebui", "cherry studio", "cherrystudio", "lobechat", "lobe chat", "nextchat", "librechat") {
 			query.Surface = "third_party"
 			explicitSurface = true
 		} else if positiveKnowledgePhrase(text, "本站", "站内", "工坊", "站点里", "on this site") {
@@ -116,7 +116,7 @@ func ResolveKnowledgeQuery(messages []dto.Message) KnowledgeQuery {
 			query.CustomizationGoal = "select"
 			query.Task = "voice_library"
 		}
-		if positiveKnowledgePhrase(text, "客户端", "第三方", "接入", "酒馆", "sillytavern", "client", "integrat") {
+		if positiveKnowledgePhrase(text, "客户端", "第三方", "接入", "酒馆", "sillytavern", "client", "integrat", "chatbox", "open webui", "openwebui", "cherry studio", "cherrystudio", "lobechat", "lobe chat", "nextchat", "librechat") {
 			query.Task = "voice_client"
 		} else if query.Task == "" && positiveKnowledgePhrase(text, "找不到", "没找到", "入口", "失败", "处理中", "not found", "processing", "failed") {
 			query.Task = "voice_troubleshoot"

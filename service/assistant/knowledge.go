@@ -311,6 +311,27 @@ func knowledgeTerms(text string) map[string]bool {
 	return terms
 }
 
+// vagueFollowup recognizes short questions that only make sense against the
+// previous topic ("哪个更便宜", "查一下对应模型", "这个多少钱"). They name no
+// subject of their own, so keeping the earlier question is the only reading that
+// can find the right passage; alone (no prior topic) they change nothing.
+func vagueFollowup(question string) bool {
+	text := strings.ToLower(strings.TrimSpace(question))
+	text = strings.Trim(text, " 。？！?!.~")
+	if text == "" || len([]rune(text)) > 14 {
+		return false
+	}
+	for _, phrase := range []string{
+		"哪个更便宜", "哪个便宜", "哪个好", "哪个好用", "哪个划算", "多少钱", "价格呢", "贵不贵", "怎么收费",
+		"对应模型", "对应的模型", "这个模型", "那个模型", "刚才那个", "上面的", "还是刚才",
+	} {
+		if strings.Contains(text, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
 func knowledgeFollowup(question string) bool {
 	query := normalizeKnowledgeText(question)
 	followup := false

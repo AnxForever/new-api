@@ -90,7 +90,7 @@ var readOnlySpecs = []ToolSpec{
 	},
 	{
 		Name:        "get_model_price",
-		Description: "查询本站某个模型的用户价格（不是上游成本）。模型名称可使用展示名，空格、下划线与连字符等价，但版本号必须保留。可指定用户有权选择的分组；不指定时分别列出可用分组的价格。按返回的字符、图片、token 或请求单位解释，不混用分组或单位。",
+		Description: "查询本站某个模型的用户价格（不是上游成本）。模型名称可使用展示名，空格、下划线与连字符等价，但版本号必须保留。用户漏写 v 时（如 elevenflash2.5）会按同一版本的写法返回 name_match=spelling；查询不到时返回 candidates，需向用户确认后再查，不要把它当作同一型号。可指定用户有权选择的分组；不指定时分别列出可用分组的价格。按返回的字符、图片、token 或请求单位解释，不混用分组或单位。",
 		Parameters:  json.RawMessage(`{"type":"object","properties":{"model":{"type":"string","maxLength":128},"group":{"type":"string","maxLength":128,"description":"要查询的调用分组；省略则列出用户可选分组内的报价"},"limit":{"type":"integer","minimum":1,"maximum":10,"default":5,"description":"最多返回的分组报价条数；has_more=true时可指定group继续查询"}},"required":["model"],"additionalProperties":false}`),
 		Execute:     executeGetPrice,
 	},
@@ -340,21 +340,36 @@ func executeGetPrice(_ context.Context, env toolEnv, raw json.RawMessage) (ToolR
 			groups = append([]string{user.Group}, groups...)
 		}
 	}
-	prices, hasMore := matchPricing(args.Model, user.Group, groups, args.Limit)
+	prices, hasMore, closeMatch := matchPricing(args.Model, user.Group, groups, args.Limit)
 	if len(prices) == 0 {
-		return ToolResult{ModelContent: map[string]any{
+		content := map[string]any{
 			"ok":      false,
 			"error":   "model_not_found",
 			"message": "所查询的可用分组中没有这个模型，或模型名不匹配；可到模型广场核对模型名和分组",
-		}}, nil
+		}
+		// Buttons are limited, so a typo should still lead somewhere: offer the
+		// closest real names instead of leaving the user to guess.
+		if candidates := similarPricingModelNames(args.Model, groups, 5); len(candidates) > 0 {
+			content["candidates"] = candidates
+			content["message"] = "所查询的可用分组中没有这个模型；candidates 是名称接近的可用模型，确认后再查价格，不要直接当成同一个型号"
+		}
+		return ToolResult{ModelContent: content}, nil
 	}
-	return ToolResult{ModelContent: okData(map[string]any{
+	data := map[string]any{
 		"user_group": user.Group,
 		"group":      args.Group,
 		"items":      prices,
 		"has_more":   hasMore,
 		"note":       "这是本站向用户收取的价格。使用哪个分组的密钥，就按该分组计费；自动分组以实际执行的分组为准。各条报价的计费单位不同，不能混用；has_more=true 时可指定分组继续查询。动态价格以价格页完整规则为准。",
-	})}, nil
+	}
+	if closeMatch {
+		// The name differed only by the "v" spelling marker, so the quote is for
+		// the same version. Say the real name instead of silently swapping it.
+		data["name_match"] = "spelling"
+		data["requested_model"] = args.Model
+		data["note"] = "用户写的模型名与本站名称只差写法（例如 elevenflash2.5 对应 eleven-flash-v2.5），已按本站实际名称查询；回答时请写出实际名称和价格。"
+	}
+	return ToolResult{ModelContent: okData(data)}, nil
 }
 
 func userGroup(userID int) string {
@@ -408,12 +423,55 @@ func pricingModelFragmentMatches(name, fragment string) bool {
 	return false
 }
 
-func matchPricing(query, userGroup string, groups []string, limit int) ([]map[string]any, bool) {
+// normalizePricingModelNameLoose also drops the "v" marker in labels such as
+// eleven-flash-v2.5, because users routinely type elevenflash2.5. It is only
+// used to offer the same version back, never to substitute another version.
+func normalizePricingModelNameLoose(name string) string {
+	canonical := []rune(normalizePricingModelName(name))
+	var builder strings.Builder
+	for index, char := range canonical {
+		if char == 'v' && index+1 < len(canonical) && canonical[index+1] >= '0' && canonical[index+1] <= '9' {
+			continue
+		}
+		builder.WriteRune(char)
+	}
+	return builder.String()
+}
+
+// similarPricingModelNames lists real model names that share a short prefix with
+// what the user typed, so a typo can be corrected instead of dead-ending.
+func similarPricingModelNames(query string, groups []string, limit int) []string {
+	loose := normalizePricingModelNameLoose(query)
+	if len(loose) < 3 {
+		return nil
+	}
+	prefix := loose[:3]
+	seen := map[string]bool{}
+	out := make([]string, 0, limit)
+	for _, item := range model.ApplyGroupBillingAliases(model.GetPricing()) {
+		if !slices.ContainsFunc(groups, func(group string) bool { return containsGroup(item.EnableGroup, group) }) {
+			continue
+		}
+		if seen[item.ModelName] || !strings.HasPrefix(normalizePricingModelNameLoose(item.ModelName), prefix) {
+			continue
+		}
+		seen[item.ModelName] = true
+		out = append(out, item.ModelName)
+		if len(out) == limit {
+			break
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func matchPricing(query, userGroup string, groups []string, limit int) ([]map[string]any, bool, bool) {
 	// Match the public price page, including its per-group billing identities,
 	// without exposing those internal aliases or mutating the shared cache.
 	all := model.ApplyGroupBillingAliases(model.GetPricing())
 	canonicalQuery := normalizePricingModelName(query)
-	var literal, canonical, partial []model.Pricing
+	looseQuery := normalizePricingModelNameLoose(query)
+	var literal, canonical, partial, spelling []model.Pricing
 	for _, item := range all {
 		if !slices.ContainsFunc(groups, func(group string) bool { return containsGroup(item.EnableGroup, group) }) {
 			continue
@@ -427,6 +485,8 @@ func matchPricing(query, userGroup string, groups []string, limit int) ([]map[st
 			canonical = append(canonical, item)
 		} else if pricingModelFragmentMatches(name, canonicalQuery) {
 			partial = append(partial, item)
+		} else if looseQuery != "" && normalizePricingModelNameLoose(item.ModelName) == looseQuery {
+			spelling = append(spelling, item)
 		}
 	}
 	// Exact labels take precedence over suggestions: a request for one known
@@ -437,6 +497,10 @@ func matchPricing(query, userGroup string, groups []string, limit int) ([]map[st
 	}
 	if len(matches) == 0 {
 		matches = partial
+	}
+	closeMatch := false
+	if len(matches) == 0 && len(spelling) > 0 {
+		matches, closeMatch = spelling, true
 	}
 	slices.SortFunc(matches, func(left, right model.Pricing) int {
 		return strings.Compare(left.ModelName, right.ModelName)
@@ -449,7 +513,7 @@ func matchPricing(query, userGroup string, groups []string, limit int) ([]map[st
 				continue
 			}
 			if len(out) == limit {
-				return out, true
+				return out, true, closeMatch
 			}
 			price := item
 			if override, ok := item.GroupPricing[group]; ok {
@@ -533,7 +597,7 @@ func matchPricing(query, userGroup string, groups []string, limit int) ([]map[st
 			out = append(out, entry)
 		}
 	}
-	return out, false
+	return out, false, closeMatch
 }
 
 func containsGroup(groups []string, group string) bool {

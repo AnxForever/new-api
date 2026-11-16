@@ -68,7 +68,6 @@ func sanitizeChatImages(role string, images []string) ([]string, error) {
 	return out, nil
 }
 
-
 // Sanitize redacts credential-looking strings and contact details so a pasted
 // key or phone number never reaches the model, the upstream provider or the
 // logs.
