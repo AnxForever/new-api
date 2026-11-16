@@ -45,6 +45,16 @@
     "expect_sources": ["kb_VneaL17fzAln_g"]
   },
   {
+    "id": "qa_clone_usage",
+    "question": "音色克隆完成了怎么使用？",
+    "expect_sources": ["kb_voice_clone_usage"]
+  },
+  {
+    "id": "qa_clone_tavern",
+    "question": "我在酒馆里怎么用自己的克隆音色？",
+    "expect_sources": ["kb_voice_clone_usage"]
+  },
+  {
     "id": "qa_register_qq",
     "question": "注册要用什么邮箱？收不到验证码怎么办？",
     "expect_sources": ["kb_registration_qq"]
