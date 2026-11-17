@@ -65,6 +65,7 @@ import {
 import { isSpeechFilter } from '../../lib/voice/speech-text'
 import {
   getVoiceModelCapabilities,
+  modelSupportsOfficialTags,
   type VoiceModelCapabilities,
 } from '../../lib/voice/voice-model-capabilities'
 import {
@@ -336,9 +337,9 @@ export function PlaygroundVoice({
     [t]
   )
   const tuningNote = voiceTuningNote(caps, tuningProvider, t)
-  const officialVoiceNames = presets
-    .filter((item) => item.official)
-    .map((item) => item.name)
+  const officialVoiceNames = modelSupportsOfficialTags(config.model)
+    ? presets.filter((item) => item.official).map((item) => item.name)
+    : []
   const selectedLibraryVoice =
     config.libraryVoice?.voice_id === config.voiceId
       ? config.libraryVoice

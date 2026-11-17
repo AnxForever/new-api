@@ -34,6 +34,19 @@ export interface VoiceModelCapabilities {
   latencyFirst: boolean
 }
 
+/** Official tag support is model-level: v3, v4 and v4 Turbo only. */
+export function modelSupportsOfficialTags(model: string): boolean {
+  const name = model.trim().toLowerCase()
+  if (name === 'tts-1' || name === 'tts-1-hd' || name === 'gpt-4o-mini-tts') {
+    return true
+  }
+  return (
+    name === 'eleven-v3' ||
+    name === 'eleven-v4' ||
+    name === 'eleven-v4-turbo'
+  )
+}
+
 export function getVoiceModelCapabilities(
   model: string
 ): VoiceModelCapabilities {

@@ -18,7 +18,10 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { describe, expect, test } from 'vitest'
 
-import { getVoiceModelCapabilities } from './voice-model-capabilities'
+import {
+  getVoiceModelCapabilities,
+  modelSupportsOfficialTags,
+} from './voice-model-capabilities'
 
 describe('getVoiceModelCapabilities', () => {
   test('v4 models only keep stability and similarity', () => {
@@ -61,5 +64,34 @@ describe('getVoiceModelCapabilities', () => {
       speed: false,
       latencyFirst: false,
     })
+  })
+})
+
+describe('modelSupportsOfficialTags', () => {
+  test('accepts v3, v4, v4 Turbo and their OpenAI aliases', () => {
+    for (const model of [
+      'eleven-v3',
+      'eleven-v4',
+      'eleven-v4-turbo',
+      'tts-1',
+      'tts-1-hd',
+      'gpt-4o-mini-tts',
+    ]) {
+      expect(modelSupportsOfficialTags(model)).toBe(true)
+    }
+  })
+
+  test('rejects models that ignore tags or read them aloud', () => {
+    for (const model of [
+      'eleven-v3-conversational',
+      'eleven-flash-v2.5',
+      'eleven-turbo-v2.5',
+      'eleven-multilingual-v2',
+      'eleven-storytel-v2',
+      'speech-2.8-hd',
+      'capcut',
+    ]) {
+      expect(modelSupportsOfficialTags(model)).toBe(false)
+    }
   })
 })
