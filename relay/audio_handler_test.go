@@ -83,6 +83,29 @@ func TestMapOfficialVoiceAlias(t *testing.T) {
 	}
 }
 
+func TestAnnotateOfficialVoiceMismatchNamesTheRejectedId(t *testing.T) {
+	rejected := func(message string) *types.NewAPIError {
+		return types.WithOpenAIError(types.OpenAIError{Message: message, Type: "upstream_error"}, http.StatusBadRequest)
+	}
+
+	mismatch := rejected("Official route requires an official voice")
+	annotateOfficialVoiceMismatch(mismatch, "El018FmI047NtSsCfyrY", "eleven-v4")
+	text := mismatch.ErrorWithStatusCode()
+	assert.Contains(t, text, "El018FmI047NtSsCfyrY")
+	assert.Contains(t, text, "/v1/voices?model=eleven-v4")
+	assert.Contains(t, text, "刷新音色列表")
+	assert.NotContains(t, text, "Official route requires an official voice")
+	assert.Contains(t, mismatch.ToOpenAIError().Message, "El018FmI047NtSsCfyrY")
+
+	third := rejected("第三方通道不能使用官方音色，请改用 语音-智能 或 语音-官方")
+	annotateOfficialVoiceMismatch(third, "Sarah", "eleven-v4")
+	assert.Contains(t, third.Error(), "Sarah")
+
+	other := rejected("speed must be between 0.5 and 2.0")
+	annotateOfficialVoiceMismatch(other, "any", "eleven-v4")
+	assert.Equal(t, "status_code=400, speed must be between 0.5 and 2.0", other.ErrorWithStatusCode())
+}
+
 func TestAnnotateVoiceNotFoundNamesTheRejectedId(t *testing.T) {
 	rejected := func(message string) *types.NewAPIError {
 		return types.WithOpenAIError(types.OpenAIError{Message: message, Type: "upstream_error"}, http.StatusBadRequest)

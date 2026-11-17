@@ -137,6 +137,44 @@ func annotateVoiceNotFound(apiErr *types.NewAPIError, voice, modelName string) {
 	}
 }
 
+// annotateOfficialVoiceMismatch explains a group/voice mismatch. API clients
+// cache the voice list per provider; after the user switches the token to the
+// official group the client keeps sending the old Chinese voice id and sees
+// only a generic 400. Name the rejected id and the refresh step so the user
+// does not retry the same request.
+func annotateOfficialVoiceMismatch(apiErr *types.NewAPIError, voice, modelName string) {
+	if apiErr == nil {
+		return
+	}
+	text := strings.ToLower(apiErr.Error())
+	if !strings.Contains(text, "official route requires an official voice") &&
+		!strings.Contains(text, "第三方通道不能使用官方音色") {
+		return
+	}
+	voiceId, _, _ := strings.Cut(strings.TrimSpace(voice), "~s~")
+	voiceId = voiceIdPattern.ReplaceAllString(voiceId, "")
+	if len([]rune(voiceId)) > 64 {
+		voiceId = string([]rune(voiceId)[:64])
+	}
+	if voiceId == "" {
+		voiceId = "（未提供）"
+	}
+	modelName = voiceIdPattern.ReplaceAllString(strings.TrimSpace(modelName), "")
+	message := fmt.Sprintf(
+		"你用的音色「%s」不能在这个分组使用：语音-官方 只能选官方音色，语音-第三方 不能选官方音色。切换分组后请在客户端刷新音色列表（GET /v1/voices?model=%s），或改选列表里对应的音色；不要反复重试同一个音色。",
+		voiceId, modelName,
+	)
+	apiErr.SetMessage(message)
+	switch relayErr := apiErr.RelayError.(type) {
+	case types.OpenAIError:
+		relayErr.Message = message
+		apiErr.RelayError = relayErr
+	case types.ClaudeError:
+		relayErr.Message = message
+		apiErr.RelayError = relayErr
+	}
+}
+
 func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types.NewAPIError) {
 	info.InitChannelMeta(c)
 
@@ -189,6 +227,7 @@ func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 			// reset status code 重置状态码
 			service.ResetStatusCode(newAPIError, statusCodeMappingStr)
 			annotateVoiceNotFound(newAPIError, audioReq.Voice, audioReq.Model)
+			annotateOfficialVoiceMismatch(newAPIError, audioReq.Voice, audioReq.Model)
 			return newAPIError
 		}
 	}
