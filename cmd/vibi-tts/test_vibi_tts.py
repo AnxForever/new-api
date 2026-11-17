@@ -268,12 +268,15 @@ class SpeechHttpContractTests(unittest.TestCase):
         self.addCleanup(adapter.shutdown)
         return f"http://127.0.0.1:{adapter.server_port}", upstream.state
 
-    def request_speech(self, adapter_url, payload):
+    def request_speech(self, adapter_url, payload, route=None):
+        headers = {"Content-Type": "application/json"}
+        if route:
+            headers["X-TTS-Route"] = route
         request = Request(
             adapter_url + "/v1/audio/speech",
             data=json.dumps(payload).encode(),
             method="POST",
-            headers={"Content-Type": "application/json"},
+            headers=headers,
         )
         try:
             with urlopen(request, timeout=3) as response:
@@ -313,6 +316,57 @@ class SpeechHttpContractTests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertIn(b"The selected voice was not found.", body)
         self.assertEqual(len(upstream.submissions), 1)
+
+    def test_chinese_brackets_are_text_not_tags(self):
+        # A Chinese script labels speakers with brackets; those are words to
+        # read, not delivery instructions, so the request must not be rejected
+        # for asking a Chinese voice to perform a tag.
+        adapter_url, upstream = self.make_adapter("complete")
+        status, _headers, audio = self.request_speech(
+            adapter_url,
+            {
+                "model": "eleven-v4",
+                "input": "他说[旁白]这件事很复杂",
+                "voice": "syntheticvoiceid",
+            },
+        )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(audio, b"ID3-synthetic-mp3")
+        self.assertEqual(upstream.submissions[0]["text"], "他说[旁白]这件事很复杂")
+
+    def test_delivery_tag_on_a_chinese_voice_speaks_without_the_tag(self):
+        # A Chinese voice cannot act on a delivery tag, but dropping the tag
+        # keeps the words. Failing the request costs the user the whole message.
+        adapter_url, upstream = self.make_adapter("complete")
+        status, _headers, audio = self.request_speech(
+            adapter_url,
+            {
+                "model": "eleven-v4",
+                "input": "[laughs]你好呀",
+                "voice": "syntheticvoiceid",
+            },
+        )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(audio, b"ID3-synthetic-mp3")
+        self.assertEqual(upstream.submissions[0]["text"].strip(), "你好呀")
+
+    def test_third_party_route_drops_tags_instead_of_failing(self):
+        adapter_url, upstream = self.make_adapter("complete")
+        status, _headers, audio = self.request_speech(
+            adapter_url,
+            {
+                "model": "eleven-v4",
+                "input": "你好[sighs]呀",
+                "voice": "syntheticvoiceid",
+            },
+            route="vibi",
+        )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(audio, b"ID3-synthetic-mp3")
+        self.assertEqual(upstream.submissions[0]["text"].strip(), "你好呀")
 
     def test_async_tts_returns_a_task_before_polling_or_downloading_audio(self):
         adapter_url, upstream = self.make_adapter("complete")

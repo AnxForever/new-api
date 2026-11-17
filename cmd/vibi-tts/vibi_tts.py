@@ -242,6 +242,48 @@ AUDIO_TAG_BRACKET_RE = re.compile(
 )
 
 
+def has_audio_tags(text: str) -> bool:
+    """True when text carries a delivery tag the official engine understands.
+
+    Chinese scripts routinely use brackets as speaker labels or narration
+    marks — [旁白]、[林晚]、[第一幕] — and every one of those used to count as a
+    delivery tag, so ordinary Chinese text was rejected with "Audio tags
+    require an official voice" on the Chinese voices. Only brackets the
+    official engine actually knows are instructions; the rest stay text.
+    Call this after normalize_audio_tags, which rewrites the known Chinese
+    forms to their English equivalents.
+    """
+    for match in AUDIO_TAG_RE.finditer(text or ""):
+        inner = match.group(0)[1:-1].strip().lower()
+        if inner in AUDIO_TAG_ENGLISH or inner in AUDIO_TAG_ALIASES:
+            return True
+    return False
+
+
+def strip_audio_tags(text: str) -> str:
+    """Remove the recognised delivery tags and keep every other bracket.
+
+    A removed tag leaves a space only between two Latin words; between CJK
+    characters and at either edge it disappears, so the sentence reads the way
+    the user typed it instead of picking up a stray space.
+    """
+    text = text or ""
+    pieces: list[str] = []
+    cursor = 0
+    for match in AUDIO_TAG_RE.finditer(text):
+        inner = match.group(0)[1:-1].strip()
+        if inner.lower() not in AUDIO_TAG_ENGLISH and inner not in AUDIO_TAG_ALIASES:
+            continue
+        before = text[match.start() - 1] if match.start() > 0 else ""
+        after = text[match.end()] if match.end() < len(text) else ""
+        pieces.append(text[cursor:match.start()])
+        if before.isascii() and before.isalnum() and after.isascii() and after.isalnum():
+            pieces.append(" ")
+        cursor = match.end()
+    pieces.append(text[cursor:])
+    return "".join(pieces)
+
+
 def normalize_audio_tags(text: str) -> str:
     """Map Chinese/full-width audio tags to the official `[english]` form."""
     if not text:
@@ -2373,7 +2415,7 @@ class Server:
         model_id = model
         lang = language
         text = normalize_audio_tags(text)
-        tags_present = bool(AUDIO_TAG_RE.search(text))
+        tags_present = has_audio_tags(text)
         official_state = self.official_voice_state(voice)
         non_official_provider = (
             provider_hint in ("minimax", "capcut")
@@ -2402,12 +2444,12 @@ class Server:
                 )
             direct_official = True
         elif route_mode == "vibi":
+            # The group promises no tag support, so drop the tags and speak the
+            # rest. Rejecting the request costs the user the whole message over
+            # a stage direction they did not know was special.
             if tags_present:
-                raise SpeechInputError(
-                    "Third-party route does not support audio tags; "
-                    "use the smart or official route"
-                    "（语音-第三方 不支持 [标签]，请改用 语音-智能 或 语音-官方）"
-                )
+                text = strip_audio_tags(text)
+                tags_present = False
             # The third-party list hides every official voice, so the route
             # must reject all of them too. The 21 premade ids happen to exist
             # on Vibi, but accepting them here would bill official voices at
@@ -2432,19 +2474,17 @@ class Server:
             raise SpeechInputError("invalid route")
         if route_mode == "auto" and tags_present:
             if not direct_official:
-                raise SpeechInputError(
-                    "Audio tags require an official voice; "
-                    "choose a voice marked as official"
-                    "（[标签] 只对官方音色生效，中文音色请去掉标签；"
-                    "可用官方音色：Sarah、Adam、Bella 等）"
-                )
-            if model not in OFFICIAL_TAG_MODELS:
+                # A Chinese voice cannot act on a delivery tag, but dropping the
+                # tag keeps the words; a 400 throws away the whole request.
+                text = strip_audio_tags(text)
+                tags_present = False
+            elif model not in OFFICIAL_TAG_MODELS:
                 raise SpeechInputError(
                     "Audio tags are supported on eleven-v3, eleven-v4 "
                     "and eleven-v4-turbo"
                     "（音频标签只支持这三个模型）"
                 )
-        if direct_official and not AUDIO_TAG_RE.sub(" ", text).strip():
+        if direct_official and not strip_audio_tags(text).strip():
             raise SpeechInputError(
                 "Audio tags need text to speak（只有标签、没有要朗读的文本）"
             )
