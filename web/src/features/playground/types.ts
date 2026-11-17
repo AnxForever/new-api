@@ -173,6 +173,9 @@ export interface VoiceOption {
   source: 'preset' | 'cloned' | string
   status: string
   provider?: string
+  /** Serve this voice through the ElevenLabs official API, which honours
+   * square-bracket audio tags such as [whispers]. */
+  official?: boolean
   /** Public clones are usable by everyone on the site; private ones only by
    * their owner. Only present for cloned voices. */
   visibility?: 'public' | 'private'

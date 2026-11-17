@@ -23,9 +23,10 @@ For commercial licensing, please contact support@quantumnous.com
  * Flash/Turbo trim expression for latency. Showing a slider that does nothing
  * is worse than disabling it.
  *
- * Audio tags such as [whispers] are deliberately absent: the upstream strips
- * bracketed text instead of performing it (verified 2026-11-17), so no model
- * advertises them here.
+ * Audio tags such as [whispers] are not a per-model capability: the Vibi path
+ * strips them, while voices served by the official API honour them. The UI
+ * names the official voices next to the tuning controls instead of advertising
+ * tags for every model.
  */
 export interface VoiceModelCapabilities {
   style: boolean

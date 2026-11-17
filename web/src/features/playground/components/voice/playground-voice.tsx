@@ -176,7 +176,7 @@ function voiceTuningNote(
   }
   if (!caps.style && !caps.speed) {
     return t(
-      'This model only applies stability and similarity. Emotion tags in square brackets are ignored.'
+      'This model only applies stability and similarity. Square-bracket tags are accepted only by official voices.'
     )
   }
   if (caps.latencyFirst) {
@@ -336,6 +336,9 @@ export function PlaygroundVoice({
     [t]
   )
   const tuningNote = voiceTuningNote(caps, tuningProvider, t)
+  const officialVoiceNames = presets
+    .filter((item) => item.official)
+    .map((item) => item.name)
   const selectedLibraryVoice =
     config.libraryVoice?.voice_id === config.voiceId
       ? config.libraryVoice
@@ -1025,6 +1028,9 @@ export function PlaygroundVoice({
                   {supportedSpeed === tuning.speed
                     ? ''
                     : ` ${t('The saved speed will be clamped for this provider.')}`}
+                  {officialVoiceNames.length > 0
+                    ? ` ${t('Official voices accept square-bracket tags: {{names}}.', { names: officialVoiceNames.join(', ') })}`
+                    : ''}
                 </p>
                 <PronunciationEditor
                   rules={config.pronunciations}

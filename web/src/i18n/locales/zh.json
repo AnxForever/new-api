@@ -7619,6 +7619,8 @@
     "Volume": "音量",
     "Cloned voices only support speed, pitch and volume.": "克隆音色由 MiniMax 合成，支持语速、音调和音量。",
     "This model only applies stability and similarity. Emotion tags in square brackets are ignored.": "该模型只响应稳定性和相似度；方括号里的情绪标签目前不生效。",
+    "This model only applies stability and similarity. Square-bracket tags are accepted only by official voices.": "该模型只响应稳定性和相似度；方括号情绪标签只对官方音色生效。",
+    "Official voices accept square-bracket tags: {{names}}.": "官方情绪音色：{{names}}。在这些音色上写 [whispers]、[laughs] 等方括号标签会生效。",
     "Flash and Turbo models trade some expression for lower latency.": "Flash / Turbo 为低延迟会弱化部分表现参数。",
     "Any gender": "不限性别",
     "Any language": "不限语言",

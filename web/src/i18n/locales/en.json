@@ -7619,6 +7619,8 @@
     "Volume": "Volume",
     "Cloned voices only support speed, pitch and volume.": "Cloned voices only support speed, pitch and volume.",
     "This model only applies stability and similarity. Emotion tags in square brackets are ignored.": "This model only applies stability and similarity. Emotion tags in square brackets are ignored.",
+    "This model only applies stability and similarity. Square-bracket tags are accepted only by official voices.": "This model only applies stability and similarity. Square-bracket tags are accepted only by official voices.",
+    "Official voices accept square-bracket tags: {{names}}.": "Official voices accept square-bracket tags: {{names}}.",
     "Flash and Turbo models trade some expression for lower latency.": "Flash and Turbo models trade some expression for lower latency.",
     "Any gender": "Any gender",
     "Any language": "Any language",
