@@ -51,7 +51,6 @@ MODEL_ALIASES = {
     "eleven-turbo-v2.5": "eleven_turbo_v2_5",
     "eleven-turbo-v2": "eleven_turbo_v2",
     "eleven-flash-v2": "eleven_flash_v2",
-    "eleven-storytel-v2": "eleven_storytel_v2",
 }
 # Vibi's current MiniMax models are selected independently from ElevenLabs
 # models. Keep their identifiers exact for the upstream protocol.
@@ -148,6 +147,79 @@ OFFICIAL_VOICE_DISPLAY_NAMES = {
     "Sarah": "Sarah · 女声 · 成熟安心",
     "Will": "Will · 男声 · 轻松随和",
 }
+# ElevenLabs's published voice names — the names in their docs and in every
+# client's picker. A client written against the official docs sends one of
+# these instead of an id, so each maps to the id that actually synthesizes on
+# this account. Checked one by one against the live account (GET
+# /v1/voices/{id} plus a synth per id): every id below answers with audio.
+# Patrick, Grace and Mimi are absent on purpose — their documented ids answer
+# 404 voice_not_found here, and an alias to a different voice would silently
+# bill the user for the wrong person. See OFFICIAL_VOICE_UNAVAILABLE.
+OFFICIAL_VOICE_NAME_ALIASES = {
+    "Rachel": "21m00Tcm4TlvDq8ikWAM",
+    "Domi": "AZnzlk1XvdvUeBnXmlld",
+    "Bella": "hpp4J3VqNfWAUOO0d1Us",
+    "Antoni": "ErXwobaYiN019PkySvjV",
+    "Elli": "MF3mGyEYCl7XYWbV9V6O",
+    "Josh": "TxGEqnHWrfWFTfGW9XjX",
+    "Arnold": "VR6AewLTigWG4xSOukaG",
+    "Adam": "pNInz6obpgDQGcFmaJgB",
+    "Sam": "yoZ06aMxZJJ28mfd3POQ",
+    "Charlotte": "XB0fDUnXU5powFXDhCwa",
+    "Emily": "LcfcDJNUP1GQjkzn1xUU",
+    "Drew": "29vD33N1CtxCmqQRPOHJ",
+    "Paul": "5Q0t7uMcjvnagumLfvZi",
+    "Clyde": "2EiwWnXFnvU5JabPnv8n",
+    "Dave": "CYw3kZ02Hs0563khs1Fj",
+    "Fin": "D38z5RcWu1voky8WS1ja",
+    "James": "ZQe5CZNOzWyzPSCn5a3c",
+    "Glinda": "z9fAnlkpzviPz146aGWa",
+    "Michael": "flq6f7yk4E4fJM5XTYuZ",
+    "Freya": "jsCqWAovK2LkecY7zXl4",
+    "Thomas": "GBv7mTt0atIp3Br8iCZE",
+    "Aria": "9BWtsMINqrJLrRacOk9x",
+    "Sarah": "EXAVITQu4vr4xnSDxMaL",
+    "Roger": "CwhRBWXzGAHq8TQ4Fs17",
+    "Laura": "FGY2WhTYpPnrIDTdsKH5",
+    "Charlie": "IKne3meq5aSn9XLyUdCD",
+    "George": "JBFqnCBsd6RMkjVDRZzb",
+    "Callum": "N2lVS1w4EtoT3dr4eOWO",
+    "River": "SAz9YHcvj6GT2YYXdXww",
+    "Harry": "SOYHLrjzK2X1ezoPC6cr",
+    "Liam": "TX3LPaxmHKxFdv7VOQHJ",
+    "Alice": "Xb7hH8MSUJpSbSDYk0k2",
+    "Matilda": "XrExE9yKIg1WjnnlVkGX",
+    "Will": "bIHbv24MWmeRgasZH58o",
+    "Jessica": "cgSgspJ2msm6clMCkdW9",
+    "Eric": "cjVigY5qzO86Huf0OWal",
+    "Chris": "iP95p4xoKVk53GoZ742B",
+    "Brian": "nPczCjzI2devNBz1zQrb",
+    "Daniel": "onwK4e9ZLuTAKqWW03F9",
+    "Lily": "pFZP5JQG7iQjIQuC4Bku",
+    "Bill": "pqHfZKP75CvOlQylNhV4",
+}
+# Voices the official docs name but this account cannot speak. The documented
+# ids answer 404 voice_not_found, and pointing the name at some other id would
+# bill the user for a different person without telling them — so these stay
+# unsupported and get their own error, which names them instead of leaving the
+# caller staring at a generic "voice not in list".
+OFFICIAL_VOICE_UNAVAILABLE = frozenset({"Patrick", "Grace", "Mimi"})
+# Clients differ in case ("rachel", "RACHEL", "Rachel"); the official names are
+# all ASCII, so one lowercase table covers every spelling without touching the
+# Vibi display-name lookup that follows it.
+OFFICIAL_VOICE_ALIAS_LOWER = {
+    name.lower(): voice_id for name, voice_id in OFFICIAL_VOICE_NAME_ALIASES.items()
+}
+# Official ids this account can synthesize even though GET /v1/voices does not
+# list them. The listing returns only 25 of the library voices (Rachel, Domi,
+# Aria, Emily, ... are absent while every one of them returns audio), so a
+# documented id must not be read as "not official" just because it is missing.
+OFFICIAL_LIBRARY_VOICE_IDS = frozenset(OFFICIAL_VOICE_NAME_ALIASES.values())
+# Reverse map, so a catalog entry that has to keep the id the client asked for
+# can still carry the published name next to the account's own.
+OFFICIAL_VOICE_ID_NAMES = {
+    voice_id: name for name, voice_id in OFFICIAL_VOICE_NAME_ALIASES.items()
+}
 
 MODEL_LIMITS = {
     "eleven_v4": 10000,
@@ -159,7 +231,6 @@ MODEL_LIMITS = {
     "eleven_turbo_v2_5": 40000,
     "eleven_turbo_v2": 30000,
     "eleven_flash_v2": 30000,
-    "eleven_storytel_v2": 10000,
 }
 # Vibi has not published per-MiniMax-model character caps; apply the existing
 # conservative default until those limits are documented.
@@ -184,8 +255,10 @@ VOICE_PRESETS = {
 }
 # ElevenLabs voice ids are short alphanumeric strings; MiniMax clones are
 # UUIDs, so hyphens have to be accepted here or a cloned voice silently falls
-# back to the default one.
-VOICE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{7,63}$")
+# back to the default one. The lower bound is three because the official docs
+# and every client picker also use short names as ids ("Adam", "Bella"), and
+# /v1/text-to-speech/{id} is documented to take either.
+VOICE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{2,63}$")
 CLONE_ID_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I
 )
@@ -910,6 +983,19 @@ class Config:
             return self.voice
         if name in self.official_voice_ids:
             return name
+        # A client written against the official docs sends the published name
+        # ("Rachel"), which is neither an id nor one of our display names.
+        alias = OFFICIAL_VOICE_ALIAS_LOWER.get(name.lower())
+        if alias:
+            return alias
+        # A documented voice this account genuinely cannot speak: say so, and do
+        # not silently hand back a different person's voice.
+        if name.capitalize() in OFFICIAL_VOICE_UNAVAILABLE:
+            raise SpeechInputError(
+                f"官方音色「{name}」在当前账号不可用"
+                "（ElevenLabs 文档里的这个 id 在本账号返回 voice_not_found）。"
+                "请换用 Sarah、Adam、Bella、Laura、Jessica、George 等官方音色。"
+            )
         entry = self.voice_map.get(name.lower())
         if entry:
             return str(entry["id"])
@@ -1019,7 +1105,13 @@ class Client:
         payload = self._official_json(
             "GET", f"/v1/voices/{urllib.parse.quote(voice_id, safe='')}"
         )
-        if not isinstance(payload, dict) or payload.get("voice_id") != voice_id:
+        # The old shared-library ids are answered with the voice they were
+        # migrated to, so `voice_id` here is legitimately NOT the id we asked
+        # for (the documented Rachel id answers with a voice called Janet).
+        # Demanding equality turned every documented id that this account has
+        # migrated into a 502, which is why clients written against the
+        # official docs kept failing on voices that synthesize perfectly well.
+        if not isinstance(payload, dict) or not payload.get("voice_id"):
             raise OfficialAPIError(502)
         return payload
 
@@ -1383,6 +1475,44 @@ class Server:
             )
         return voice
 
+    def official_voices_fetch(
+        self, voice_ids: list[str], workers: int = 4
+    ) -> list[tuple[str, dict | None, int | None]]:
+        """Fetch several voice details at once, capped at `workers` in flight.
+
+        Only used by the catalog, which needs details the account listing omits.
+        A failure is reported per id instead of aborting the batch: one deleted
+        voice must not blank the whole picker.
+        """
+        results: list[tuple[str, dict | None, int | None]] = []
+        lock = threading.Lock()
+        queue = list(voice_ids)
+
+        def worker() -> None:
+            while True:
+                with lock:
+                    if not queue:
+                        return
+                    voice_id = queue.pop(0)
+                try:
+                    voice = self.official_voice(voice_id)
+                except OfficialAPIError as exc:
+                    with lock:
+                        results.append((voice_id, None, exc.status))
+                    continue
+                with lock:
+                    results.append((voice_id, voice, None))
+
+        threads = [
+            threading.Thread(target=worker, daemon=True)
+            for _ in range(min(workers, len(voice_ids)) or 0)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        return results
+
     def official_voice_map(self) -> tuple[dict[str, dict], int | None]:
         """Return the account's whole voice list in one upstream call.
 
@@ -1429,11 +1559,17 @@ class Server:
             return "official" if voice_id in self.cfg.official_voice_ids else "not_official"
         index, _error = self.official_voice_map()
         if index:
-            # A listing beats everything else: it is the account's whole
-            # catalog, so it also settles ids the env allowlist still carries
-            # from a voice that has since been deleted. A stale allowlist entry
-            # must not keep a Vibi-mirrored premade off the third-party route.
-            return "official" if voice_id in index else "not_official"
+            # A listing beats everything else for ids it contains: it also
+            # settles ids the env allowlist still carries from a voice that
+            # has since been deleted. But this account's GET /v1/voices returns
+            # only 25 of the library voices it can actually synthesize
+            # (Rachel, Domi, Aria, Emily, ... are missing while every one of
+            # them returns audio). A documented official id must therefore not
+            # be read as "not official" just because the listing omits it —
+            # that is what rejected every official-doc client with a 400.
+            if voice_id in index or voice_id in OFFICIAL_LIBRARY_VOICE_IDS:
+                return "official"
+            return "not_official"
         if voice_id in self.cfg.official_voice_ids:
             # Listing unavailable: the allowlist is derived from the account,
             # so it is still a usable answer for those ids.
@@ -2026,17 +2162,40 @@ class Server:
         # Voice Design creation) can be synthesized officially.
         for voice_id, voice in sorted(official_index.items()):
             official_voices[voice_id] = self.official_voice_item(voice, "preset")
-        for voice_id in sorted(self.cfg.official_voice_ids):
-            if voice_id in official_voices or not official_index:
-                # The listing already covers this id; when the listing itself
-                # failed, one request per allowlisted voice would just time out.
+        listed = set(official_index)
+        # The listing is incomplete for this account (25 voices while dozens
+        # more synthesize fine), so ask about every id we know is official. One
+        # request each would add ~40 round trips to a cold page view, so they go
+        # out a few at a time; every answer is cached for the same TTL as the
+        # listing, which makes later page views free.
+        missing = [
+            voice_id
+            for voice_id in sorted(
+                set(self.cfg.official_voice_ids) | OFFICIAL_LIBRARY_VOICE_IDS
+            )
+            if voice_id not in listed
+        ] if official_index else []
+        # When the listing itself failed, every detail request would just sit on
+        # the same timeout; the catalog then carries only what is cached.
+        for voice_id, voice, error_status in self.official_voices_fetch(missing):
+            if voice is None:
+                if error_status is not None:
+                    official_error = error_status
                 continue
-            try:
-                voice = self.official_voice(voice_id)
-            except OfficialAPIError as exc:
-                official_error = exc.status
-                continue
-            official_voices[voice_id] = self.official_voice_item(voice, "preset")
+            item = self.official_voice_item(voice, "preset")
+            # Keep the id we asked about: a migrated legacy id answers with the
+            # voice it now points at, and the picker has to hand back a value
+            # that synthesizes. The account's own name for that id travels in
+            # `aliases` so the list still shows which person speaks.
+            if item["voice_id"] != voice_id:
+                item["aliases"] = sorted({*item["aliases"], item["name"]})
+                item["voice_id"] = voice_id
+                published = OFFICIAL_VOICE_ID_NAMES.get(voice_id)
+                if published:
+                    item["name"] = OFFICIAL_VOICE_DISPLAY_NAMES.get(
+                        published, published
+                    )
+            official_voices[voice_id] = item
         presets = [
             item
             for item in self.cfg.voice_catalog()
@@ -2437,10 +2596,20 @@ class Server:
                     "可用官方音色：Sarah、Adam、Bella、Laura、Jessica、George，"
                     "完整 id 列表见 GET /v1/voices）"
                 )
-            if model not in OFFICIAL_TAG_MODELS:
+            # The gate used to be a hardcoded three models, which contradicted
+            # the account: GET /v1/models lists nine speech engines, and the
+            # site already advertises several of them in this group. Ask the
+            # account instead of keeping a second, staler list here. When the
+            # listing cannot be read, let the speech call itself decide —
+            # rejecting on an unknown list would fail a model that works.
+            try:
+                available = self.official_models()
+            except OfficialAPIError:
+                available = frozenset()
+            if available and model not in available:
                 raise SpeechInputError(
-                    "Official route supports eleven-v3, eleven-v4 "
-                    "and eleven-v4-turbo（语音-官方 分组只支持这三个模型）"
+                    f"该模型不支持官方音色（语音-官方 分组的可用模型："
+                    f"{'、'.join(sorted(available))}）"
                 )
             direct_official = True
         elif route_mode == "vibi":
