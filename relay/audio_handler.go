@@ -161,7 +161,11 @@ func annotateOfficialVoiceMismatch(apiErr *types.NewAPIError, voice, modelName s
 	}
 	modelName = voiceIdPattern.ReplaceAllString(strings.TrimSpace(modelName), "")
 	message := fmt.Sprintf(
-		"你用的音色「%s」不能在这个分组使用：语音-官方 只能选官方音色，语音-第三方 不能选官方音色。切换分组后请在客户端刷新音色列表（GET /v1/voices?model=%s），或改选列表里对应的音色；不要反复重试同一个音色。",
+		"你用的音色「%s」不能在这个分组使用：语音-官方 只能选官方音色，语音-第三方 不能选官方音色。"+
+			"直接换个当前分组能用的音色重新提交即可："+
+			"语音-官方 用 Sarah、Adam、Bella、Laura、Jessica、George，或者 alloy、echo、nova 这类名字；"+
+			"语音-智能、语音-第三方 用列表里的中文音色。"+
+			"切换分组后请在客户端刷新音色列表（GET /v1/voices?model=%s），不要反复重试同一个音色。",
 		voiceId, modelName,
 	)
 	apiErr.SetMessage(message)

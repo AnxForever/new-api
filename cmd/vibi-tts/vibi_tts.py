@@ -20,9 +20,12 @@ import hashlib
 import io
 import json
 import logging
+import math
 import os
 import re
 import socket
+import sqlite3
+import sys
 import threading
 import time
 import urllib.error
@@ -32,6 +35,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 LOG = logging.getLogger("vibi-tts")
+
+NEWAPI_DB_PATH = os.environ.get("NEWAPI_DB_PATH", "/opt/new-api/data/new-api.db").strip()
+TOKEN_GROUP_TTL = 60
+_token_group_lock = threading.Lock()
+_token_group_cache: dict[str, tuple[float, str]] = {}
 
 MODEL_ALIASES = {
     "eleven-v4": "eleven_v4",
@@ -69,10 +77,77 @@ MODEL_ALIASES.update(
         "tts-1": "eleven_v4_turbo",
         "tts-1-hd": "eleven_v4",
         "gpt-4o-mini-tts": "eleven_v4_turbo",
+        # SillyTavern's OpenAI voice picker also offers the dated aliases.
+        "tts-1-1106": "eleven_v4_turbo",
+        "tts-1-hd-1106": "eleven_v4",
     }
 )
 # Text-to-speech only: the upstream's *_sts_v2 models are voice changers.
 MODEL_ALIASES.update({value: value for value in list(MODEL_ALIASES.values())})
+
+OFFICIAL_ELEVENLABS_BASE_URL = "https://api.elevenlabs.io"
+OFFICIAL_ELEVENLABS_OUTPUT_FORMAT = "mp3_44100_128"
+OFFICIAL_ELEVENLABS_MODEL_LIST_TTL = 300
+OFFICIAL_ELEVENLABS_VOICE_TTL = 300
+OFFICIAL_ELEVENLABS_VOICE_TIMEOUT = 5
+OFFICIAL_ELEVENLABS_VOICE_ERROR_TTL = 30
+OFFICIAL_ACCOUNT_TTL = 20
+DEFAULT_OFFICIAL_CREDITS_PER_CHAR = 0.5
+DEFAULT_OFFICIAL_CREDIT_RESERVE = 2000
+# Measured on the live account (2026-11-17): SFX 0.5s = 6 credits, music 3s =
+# 200 credits. Voice Design does not report its cost, so reserve a conservative
+# block for the three previews.
+OFFICIAL_SOUND_CREDITS_PER_SECOND = 12
+OFFICIAL_SOUND_MAX_SECONDS = 30.0
+OFFICIAL_SOUND_MAX_CHARS = 1000
+OFFICIAL_MUSIC_CREDITS_PER_SECOND = 67
+OFFICIAL_MUSIC_MIN_MS = 3000
+OFFICIAL_MUSIC_MAX_MS = 120000
+OFFICIAL_MUSIC_MODELS = frozenset({"music_v1", "music_v2", "music_v2_5"})
+OFFICIAL_VOICE_DESIGN_CREDITS = 2000
+# Three auto-generated previews can exceed 1.4 MB (base64 audio).
+OFFICIAL_VOICE_DESIGN_MAX_BYTES = 4 << 20
+OFFICIAL_SOUND_TIMEOUT = 120
+OFFICIAL_MUSIC_TIMEOUT = 300
+OFFICIAL_VOICE_DESIGN_TIMEOUT = 120
+OFFICIAL_ELEVENLABS_VOICE_SETTINGS = frozenset(
+    {
+        "stability",
+        "similarity_boost",
+        "style",
+        "use_speaker_boost",
+        "speed",
+        "clone_strength",
+    }
+)
+
+# Client pickers show `name` (Operit even appends the voice id), so the official
+# English marketing sentence is too long on a phone. Keep the name first, then
+# gender and the two qualities that matter most when choosing a voice.
+OFFICIAL_VOICE_DISPLAY_NAMES = {
+    "Adam": "Adam · 男声 · 强势坚定",
+    "Alice": "Alice · 女声 · 清晰知性（英音）",
+    "Bella": "Bella · 女声 · 明亮专业",
+    "Bill": "Bill · 男声 · 睿智沉稳",
+    "Brian": "Brian · 男声 · 低沉宽厚",
+    "Callum": "Callum · 男声 · 沙哑狡黠",
+    "Charlie": "Charlie · 男声 · 低沉热血（澳音）",
+    "Chris": "Chris · 男声 · 亲和自然",
+    "Daniel": "Daniel · 男声 · 稳重播音（英音）",
+    "Eric": "Eric · 男声 · 沉稳可信",
+    "George": "George · 男声 · 温暖叙事（英音）",
+    "Harry": "Harry · 男声 · 粗犷战士",
+    "Jamy": "Jamy · 女声 · 温柔讲述（中文）",
+    "Jessica": "Jessica · 女声 · 活泼甜美",
+    "Laura": "Laura · 女声 · 俏皮元气",
+    "Liam": "Liam · 男声 · 活力自信",
+    "Lily": "Lily · 女声 · 丝滑优雅（英音）",
+    "Matilda": "Matilda · 女声 · 专业明快",
+    "River": "River · 中性 · 松弛平和",
+    "Roger": "Roger · 男声 · 慵懒磁性",
+    "Sarah": "Sarah · 女声 · 成熟安心",
+    "Will": "Will · 男声 · 轻松随和",
+}
 
 MODEL_LIMITS = {
     "eleven_v4": 10000,
@@ -114,6 +189,75 @@ VOICE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{7,63}$")
 CLONE_ID_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I
 )
+# ElevenLabs treats square-bracketed text as delivery/emotion instructions.
+# Use the same shape for routing: tagged text needs the official API, while
+# untagged text can stay on the cheaper Vibi path.
+AUDIO_TAG_RE = re.compile(r"\[[^\[\]\r\n]{1,64}\]")
+# The official engine only understands English tags in square brackets. Users
+# write Chinese/full-width variants, so normalise the common ones instead of
+# rejecting the request. Unknown brackets are left as ordinary text.
+AUDIO_TAG_ALIASES = {
+    "笑": "laughs",
+    "笑声": "laughs",
+    "大笑": "laughs",
+    "笑出声": "laughs",
+    "咯咯笑": "giggles",
+    "叹气": "sighs",
+    "叹息": "sighs",
+    "低语": "whispers",
+    "耳语": "whispers",
+    "小声": "whispers",
+    "轻声": "whispers",
+    "哭": "crying",
+    "哭泣": "crying",
+    "抽泣": "crying",
+    "呜咽": "crying",
+    "喊": "shouting",
+    "大喊": "shouting",
+    "喊叫": "shouting",
+    "吼": "shouting",
+    "尖叫": "screams",
+    "喘气": "gasps",
+    "吸气": "gasps",
+    "呻吟": "groans",
+    "清嗓": "clears throat",
+    "清嗓子": "clears throat",
+}
+AUDIO_TAG_ENGLISH = frozenset(
+    {
+        "laughs",
+        "giggles",
+        "sighs",
+        "whispers",
+        "crying",
+        "shouting",
+        "screams",
+        "gasps",
+        "groans",
+        "clears throat",
+    }
+)
+AUDIO_TAG_BRACKET_RE = re.compile(
+    r"[\[【（(]([^\[\]【】（）()\r\n]{1,32})[\]】）)]"
+)
+
+
+def normalize_audio_tags(text: str) -> str:
+    """Map Chinese/full-width audio tags to the official `[english]` form."""
+    if not text:
+        return text
+
+    def replace(match: re.Match) -> str:
+        inner = match.group(1).strip()
+        mapped = AUDIO_TAG_ALIASES.get(inner)
+        if mapped:
+            return f"[{mapped}]"
+        lowered = inner.lower()
+        if lowered in AUDIO_TAG_ENGLISH:
+            return f"[{lowered}]"
+        return match.group(0)
+
+    return AUDIO_TAG_BRACKET_RE.sub(replace, text)
 # Vibi reports most queue-side failures with a generic "please try again"
 # message; those are worth retrying. Errors such as an unknown voice or text
 # over the model limit are deterministic, and resubmitting only burns time.
@@ -133,6 +277,9 @@ MINIMAX_SETTINGS = ("speed", "pitch", "vol")
 # CapCut understands speed and pitch; volume is not part of its API.
 CAPCUT_SETTINGS = ("speed", "pitch")
 CAPCUT_MODEL = "capcut"
+# The official API documents audio tags for v3, v4 and v4 Turbo. Older models
+# either ignore the brackets or read the tag word aloud, so reject them here.
+OFFICIAL_TAG_MODELS = frozenset({"eleven_v3", "eleven_v4", "eleven_v4_turbo"})
 MODEL_ALIASES[CAPCUT_MODEL] = CAPCUT_MODEL
 MODEL_LIMITS[CAPCUT_MODEL] = 10000
 
@@ -368,6 +515,17 @@ TASK_ROUTES = {
     },
 }
 # Unary POST proxies: the body is either JSON or raw multipart.
+# Local-only official endpoints; nginx never proxies the adapter's 8090 port,
+# so these are reachable only from New API on the same host.
+OFFICIAL_MEDIA_ROUTES = frozenset(
+    {
+        "/v1/sound-generation",
+        "/v1/music",
+        "/v1/text-to-voice/design",
+        "/v1/text-to-voice",
+    }
+)
+
 PROXY_ROUTES = {
     "dialogue": ("/v1/dialogue", "json"),
     "speech-to-text": ("/v1/speech-to-text", "multipart"),
@@ -444,6 +602,14 @@ def normalize_voice_settings(raw, provider: str = "elevenlabs") -> dict:
         if not 0.01 <= vol <= 10.0:
             raise ValueError("vol must be between 0.01 and 10")
         out["vol"] = round(vol, 3)
+    if raw.get("clone_strength") is not None:
+        try:
+            clone_strength = float(raw["clone_strength"])
+        except (TypeError, ValueError):
+            raise ValueError("clone_strength must be a number")
+        if not 0.0 <= clone_strength <= 1.0:
+            raise ValueError("clone_strength must be between 0 and 1")
+        out["clone_strength"] = round(clone_strength, 3)
     return out
 
 
@@ -462,8 +628,80 @@ class TaskFailed(Exception):
     """The upstream reported a failed task; it refunds credits for those."""
 
 
+class OfficialQuotaError(RuntimeError):
+    """The local official-API character budget for this month is exhausted."""
+
+
+class OfficialAPIError(RuntimeError):
+    """A sanitized error from the optional official ElevenLabs source."""
+
+    def __init__(
+        self,
+        status: int = 0,
+        *,
+        generation_request: bool = False,
+        submit_unknown: bool = False,
+        detail: str = "",
+    ):
+        self.status = status
+        self.generation_request = generation_request
+        self.submit_unknown = submit_unknown
+        self.detail = detail
+        message = (
+            f"ElevenLabs HTTP {status}"
+            if status
+            else "ElevenLabs request failed"
+        )
+        if detail:
+            message += f": {detail}"
+        super().__init__(message)
+
+    @property
+    def client_status(self) -> int:
+        if self.submit_unknown:
+            return 504
+        if self.status == 429 and self.generation_request:
+            return 429
+        if self.generation_request and 400 <= self.status < 500:
+            # Do not expose an upstream 401 as a New API token failure.
+            return 400
+        if self.generation_request and self.status >= 500:
+            return 504
+        if self.status == 400:
+            return 400
+        return 502
+
+
+def official_error_detail(exc: urllib.error.HTTPError) -> str:
+    """Extract the provider's validation hint without echoing secret data."""
+    try:
+        payload = json.loads(exc.read(2048))
+    except (ValueError, OSError, UnicodeDecodeError):
+        return ""
+    details = payload.get("detail") if isinstance(payload, dict) else None
+    if isinstance(details, list) and details and isinstance(details[0], dict):
+        return str(details[0].get("msg") or "")[:200]
+    if isinstance(details, str):
+        return details[:200]
+    return ""
+
+
 def env(name: str, default: str = "") -> str:
     return (os.environ.get(name) or default).strip()
+
+
+def secret_env(name: str) -> str:
+    """Read a secret from an environment value or an explicitly named file."""
+    value = env(name)
+    if value:
+        return value
+    secret_path = env(f"{name}_FILE")
+    if not secret_path:
+        return ""
+    try:
+        return Path(secret_path).read_text(encoding="utf-8").strip()
+    except OSError:
+        raise SystemExit(f"{name}_FILE could not be read") from None
 
 
 def env_int(name: str, default: int) -> int:
@@ -506,6 +744,13 @@ class Upstream:
         return bool(self.base_url and self.api_key)
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Prevent authenticated official requests from forwarding keys on redirect."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class Config:
     def __init__(self, listen: str):
         self.listen = listen
@@ -514,6 +759,76 @@ class Config:
         )
         self.fallback = Upstream(
             env("VIBI_FALLBACK_BASE_URL"), env("VIBI_FALLBACK_API_KEY")
+        )
+        self.official = Upstream(
+            OFFICIAL_ELEVENLABS_BASE_URL, secret_env("ELEVENLABS_API_KEY")
+        )
+        direct_voice_ids = [
+            item.strip()
+            for item in env("ELEVENLABS_DIRECT_VOICE_IDS").split(",")
+            if item.strip()
+        ]
+        if any(
+            not VOICE_ID_RE.fullmatch(item)
+            or CLONE_ID_RE.fullmatch(item)
+            or SYSTEM_VOICE_RE.fullmatch(item)
+            for item in direct_voice_ids
+        ):
+            raise SystemExit("ELEVENLABS_DIRECT_VOICE_IDS contains an invalid voice ID")
+        self.official_voice_ids = frozenset(direct_voice_ids)
+        if self.official_voice_ids and not self.official.api_key:
+            raise SystemExit(
+                "ELEVENLABS_API_KEY or ELEVENLABS_API_KEY_FILE is required "
+                "when ELEVENLABS_DIRECT_VOICE_IDS is configured"
+            )
+        self.official_cache_revision = env("ELEVENLABS_CACHE_REVISION", "1")
+        # Route an allowlisted voice to the official API only when the text
+        # actually contains audio tags; untagged text stays on Vibi so plain
+        # speech keeps the cheaper cost and the existing voice behaviour.
+        self.official_tag_routing = env("ELEVENLABS_TAG_ROUTING", "0").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+            "on",
+        )
+        # Route every official voice to the official engine, including plain
+        # text (better consistency; the account's credits are cheap).
+        self.official_always_direct = env(
+            "ELEVENLABS_OFFICIAL_ALWAYS", "0"
+        ).strip().lower() in ("1", "true", "yes", "on")
+        try:
+            self.official_monthly_char_budget = max(
+                0, int(env("ELEVENLABS_MONTHLY_CHAR_BUDGET", "0").strip() or "0")
+            )
+        except ValueError:
+            raise SystemExit(
+                "ELEVENLABS_MONTHLY_CHAR_BUDGET must be a non-negative integer"
+            )
+        self.official_usage_file = env("ELEVENLABS_USAGE_FILE").strip()
+        if self.official_monthly_char_budget and not self.official_usage_file:
+            raise SystemExit(
+                "ELEVENLABS_USAGE_FILE is required when "
+                "ELEVENLABS_MONTHLY_CHAR_BUDGET is set"
+            )
+        try:
+            self.official_credits_per_char = max(
+                0.01,
+                float(env("ELEVENLABS_CREDITS_PER_CHAR", "").strip()
+                      or DEFAULT_OFFICIAL_CREDITS_PER_CHAR),
+            )
+        except ValueError:
+            raise SystemExit("ELEVENLABS_CREDITS_PER_CHAR must be a number")
+        try:
+            self.official_credit_reserve = max(
+                0, int(env("ELEVENLABS_CREDIT_RESERVE", "").strip()
+                       or DEFAULT_OFFICIAL_CREDIT_RESERVE)
+            )
+        except ValueError:
+            raise SystemExit("ELEVENLABS_CREDIT_RESERVE must be a non-negative integer")
+        self.official_key_fingerprint = (
+            hashlib.sha256(self.official.api_key.encode()).hexdigest()
+            if self.official.api_key
+            else ""
         )
         self.voice = env("VIBI_VOICE_ID")
         self.voice_map = dict(VOICE_PRESETS)
@@ -551,13 +866,21 @@ class Config:
         name = (raw or "").strip()
         if not name:
             return self.voice
+        if name in self.official_voice_ids:
+            return name
         entry = self.voice_map.get(name.lower())
         if entry:
             return str(entry["id"])
         if VOICE_ID_RE.match(name):
             return name
-        LOG.warning("unknown voice %r, falling back to the default", name)
-        return self.voice
+        # Never substitute another voice silently: a client that sent a display
+        # name (or a removed voice) would otherwise be billed for audio in a
+        # different voice without noticing.
+        raise SpeechInputError(
+            f"unknown voice {name!r}"
+            "（音色不存在；请调用 GET /v1/voices 获取可用音色 id，"
+            "不要传显示名）"
+        )
 
     def voice_catalog(self) -> list[dict]:
         aliases: dict[str, list[str]] = {}
@@ -587,7 +910,226 @@ class Client:
             )
             LOG.info("routing upstream through proxy %s", redact(cfg.proxy))
         self.opener = urllib.request.build_opener(*handlers)
+        self.official_opener = urllib.request.build_opener(*handlers, NoRedirect())
         self.cfg = cfg
+
+    def _official_json(
+        self,
+        method: str,
+        path: str,
+        body: dict | None = None,
+        timeout: float | None = None,
+        max_bytes: int = MAX_BODY,
+    ) -> dict | list:
+        if not self.cfg.official.api_key:
+            raise OfficialAPIError(503)
+        data = None
+        headers = {
+            "xi-api-key": self.cfg.official.api_key,
+            "Accept": "application/json",
+            "User-Agent": USER_AGENT,
+        }
+        if body is not None:
+            data = json.dumps(body, separators=(",", ":")).encode()
+            headers["Content-Type"] = "application/json"
+        request = urllib.request.Request(
+            self.cfg.official.base_url + path,
+            data=data,
+            method=method,
+            headers=headers,
+        )
+        try:
+            with self.official_opener.open(
+                request, timeout=timeout or self.cfg.request_timeout
+            ) as response:
+                payload = response.read(max_bytes + 1)
+                if len(payload) > max_bytes:
+                    raise OfficialAPIError(502)
+        except urllib.error.HTTPError as exc:
+            status = exc.code
+            detail = official_error_detail(exc)
+            exc.close()
+            raise OfficialAPIError(status, detail=detail) from None
+        except (urllib.error.URLError, socket.timeout, TimeoutError):
+            raise OfficialAPIError() from None
+        try:
+            data = json.loads(payload or b"{}")
+        except (ValueError, UnicodeDecodeError):
+            raise OfficialAPIError(502) from None
+        if not isinstance(data, (dict, list)):
+            raise OfficialAPIError(502)
+        return data
+
+    def official_models(self) -> frozenset[str]:
+        payload = self._official_json("GET", "/v1/models")
+        if not isinstance(payload, list):
+            raise OfficialAPIError(502)
+        return frozenset(
+            str(item["model_id"])
+            for item in payload
+            if isinstance(item, dict)
+            and item.get("can_do_text_to_speech") is True
+            and isinstance(item.get("model_id"), str)
+            and item["model_id"]
+        )
+
+    def official_voice(self, voice_id: str) -> dict:
+        payload = self._official_json(
+            "GET", f"/v1/voices/{urllib.parse.quote(voice_id, safe='')}"
+        )
+        if not isinstance(payload, dict) or payload.get("voice_id") != voice_id:
+            raise OfficialAPIError(502)
+        return payload
+
+    def official_voice_list(self) -> dict[str, dict]:
+        payload = self._official_json(
+            "GET", "/v1/voices", timeout=OFFICIAL_ELEVENLABS_VOICE_TIMEOUT
+        )
+        voices = payload.get("voices") if isinstance(payload, dict) else None
+        if not isinstance(voices, list):
+            raise OfficialAPIError(502)
+        index = {}
+        for item in voices:
+            if (
+                isinstance(item, dict)
+                and isinstance(item.get("voice_id"), str)
+                and item["voice_id"]
+            ):
+                index[item["voice_id"]] = item
+        return index
+
+    def official_json_post(
+        self,
+        path: str,
+        body: dict,
+        timeout: float,
+        max_bytes: int = MAX_BODY,
+    ) -> dict | list:
+        return self._official_json("POST", path, body, timeout, max_bytes)
+
+    def official_user(self) -> dict:
+        payload = self._official_json("GET", "/v1/user")
+        if not isinstance(payload, dict):
+            raise OfficialAPIError(502)
+        return payload
+
+    def official_audio(self, path: str, body: dict, timeout: float) -> bytes:
+        """POST a JSON body to an official audio endpoint and return the file.
+
+        Same error contract as official_speech: a 5xx or a timeout may still
+        have been charged upstream, so the caller must not retry blindly.
+        """
+        if not self.cfg.official.api_key:
+            raise OfficialAPIError(503)
+        request = urllib.request.Request(
+            self.cfg.official.base_url + path,
+            data=json.dumps(body, separators=(",", ":")).encode(),
+            method="POST",
+            headers={
+                "xi-api-key": self.cfg.official.api_key,
+                "Accept": "audio/mpeg",
+                "Content-Type": "application/json",
+                "User-Agent": USER_AGENT,
+            },
+        )
+        try:
+            with self.official_opener.open(request, timeout=timeout) as response:
+                if not (response.headers.get("Content-Type") or "").lower().startswith(
+                    "audio/"
+                ):
+                    raise OfficialAPIError(
+                        502, generation_request=True, submit_unknown=True
+                    )
+                audio = response.read(MAX_AUDIO + 1)
+        except urllib.error.HTTPError as exc:
+            status = exc.code
+            detail = official_error_detail(exc)
+            exc.close()
+            raise OfficialAPIError(
+                status,
+                generation_request=True,
+                submit_unknown=status >= 500,
+                detail=detail,
+            ) from None
+        except (urllib.error.URLError, socket.timeout, TimeoutError):
+            raise OfficialAPIError(
+                generation_request=True, submit_unknown=True
+            ) from None
+        if not audio or len(audio) > MAX_AUDIO:
+            raise OfficialAPIError(502, generation_request=True, submit_unknown=True)
+        return audio
+
+    def official_speech(
+        self,
+        model: str,
+        voice: str,
+        text: str,
+        settings: dict | None = None,
+        language: str | None = None,
+    ) -> bytes:
+        if not self.cfg.official.api_key:
+            raise OfficialAPIError(503)
+        if model == "eleven_multilingual_v2":
+            language = None
+        body: dict[str, object] = {"text": text, "model_id": model}
+        if language:
+            body["language_code"] = language
+        official_settings = {
+            key: value
+            for key, value in (settings or {}).items()
+            if key in OFFICIAL_ELEVENLABS_VOICE_SETTINGS
+        }
+        if official_settings:
+            body["voice_settings"] = official_settings
+        encoded_body = json.dumps(body, separators=(",", ":")).encode()
+        url = (
+            f"{self.cfg.official.base_url}/v1/text-to-speech/"
+            f"{urllib.parse.quote(voice, safe='')}?output_format="
+            f"{urllib.parse.quote(OFFICIAL_ELEVENLABS_OUTPUT_FORMAT, safe='')}"
+        )
+        request = urllib.request.Request(
+            url,
+            data=encoded_body,
+            method="POST",
+            headers={
+                "xi-api-key": self.cfg.official.api_key,
+                "Accept": "audio/mpeg",
+                "Content-Type": "application/json",
+                "User-Agent": USER_AGENT,
+            },
+        )
+        try:
+            with self.official_opener.open(
+                request, timeout=self.cfg.request_timeout
+            ) as response:
+                if response.status != 200:
+                    raise OfficialAPIError(
+                        response.status,
+                        generation_request=True,
+                        submit_unknown=response.status >= 500,
+                    )
+                if not (response.headers.get("Content-Type") or "").lower().startswith(
+                    "audio/"
+                ):
+                    raise OfficialAPIError(
+                        502, generation_request=True, submit_unknown=True
+                    )
+                audio = response.read(MAX_AUDIO + 1)
+        except urllib.error.HTTPError as exc:
+            status = exc.code
+            exc.close()
+            raise OfficialAPIError(
+                status,
+                generation_request=True,
+                submit_unknown=status >= 500,
+            ) from None
+        except (urllib.error.URLError, socket.timeout, TimeoutError):
+            raise OfficialAPIError(
+                generation_request=True, submit_unknown=True
+            ) from None
+        if not audio or len(audio) > MAX_AUDIO:
+            raise OfficialAPIError(502, generation_request=True, submit_unknown=True)
+        return audio
 
     def request(self, method: str, url: str, api_key: str, body: dict | None = None,
                 timeout: float | None = None) -> tuple[int, bytes]:
@@ -739,6 +1281,17 @@ class Server:
         self.voice_error = ""
         self.library_lock = threading.Lock()
         self.library_cache: dict[str, tuple[float, dict]] = {}
+        self.official_models_lock = threading.Lock()
+        self.official_models_at = 0.0
+        self.official_models_cache: frozenset[str] = frozenset()
+        self.official_voice_lock = threading.Lock()
+        self.official_voice_cache: dict[str, tuple[float, dict]] = {}
+        self.official_voice_index_at = 0.0
+        self.official_voice_index: dict[str, dict] = {}
+        self.official_usage_lock = threading.Lock()
+        self.official_account_lock = threading.Lock()
+        self.official_account_at = 0.0
+        self.official_account_cache: dict | None = None
         cfg.cache_dir.mkdir(parents=True, exist_ok=True)
 
     # ---- cache -----------------------------------------------------------
@@ -764,6 +1317,228 @@ class Server:
             tmp.replace(path)
         except OSError as exc:
             LOG.warning("cache write failed: %s", exc)
+
+    def official_models(self) -> frozenset[str]:
+        with self.official_models_lock:
+            if time.time() - self.official_models_at < OFFICIAL_ELEVENLABS_MODEL_LIST_TTL:
+                return self.official_models_cache
+        models = self.client.official_models()
+        with self.official_models_lock:
+            self.official_models_cache = models
+            self.official_models_at = time.time()
+            return self.official_models_cache
+
+    def official_voice(self, voice_id: str) -> dict:
+        with self.official_voice_lock:
+            cached = self.official_voice_cache.get(voice_id)
+            if cached and cached[0] > time.time():
+                return cached[1]
+        voice = self.client.official_voice(voice_id)
+        with self.official_voice_lock:
+            self.official_voice_cache[voice_id] = (
+                time.time() + OFFICIAL_ELEVENLABS_VOICE_TTL,
+                voice,
+            )
+        return voice
+
+    def official_voice_map(self) -> tuple[dict[str, dict], int | None]:
+        """Return the account's whole voice list in one upstream call.
+
+        The catalog and the library both need several official voices at once;
+        fetching them one by one would turn a page view into 20+ requests.
+        """
+        now = time.time()
+        with self.official_voice_lock:
+            if self.official_voice_index_at > now:
+                return self.official_voice_index, None
+        try:
+            index = self.client.official_voice_list()
+        except OfficialAPIError as exc:
+            # Do not pay the upstream timeout on every request while the
+            # listing is down. A previously cached listing beats an empty one.
+            with self.official_voice_lock:
+                self.official_voice_index_at = (
+                    now + OFFICIAL_ELEVENLABS_VOICE_ERROR_TTL
+                )
+                if self.official_voice_index:
+                    return dict(self.official_voice_index), exc.status
+            return {}, exc.status
+        with self.official_voice_lock:
+            self.official_voice_index = index
+            self.official_voice_index_at = now + OFFICIAL_ELEVENLABS_VOICE_TTL
+        return index, None
+
+    def official_voice_state(self, voice_id: str) -> str:
+        """Is this id an official-account voice? official / not_official / unknown.
+
+        The three-way answer exists because the two wrong answers cost
+        different things. Saying "not official" about a real official voice
+        makes the official group reject a request it could serve; saying
+        "official" about a Vibi voice lets the third-party group bill an
+        official voice at the cheaper rate. So a failed account listing must
+        not be read as "not in the account": it is `unknown`, and callers
+        decide (the official route lets the upstream answer, the third-party
+        route keeps its current strictness).
+
+        The env allowlist is the fast path; voices created later through Voice
+        Design only exist in the cached account listing.
+        """
+        if not self.cfg.official.api_key:
+            return "official" if voice_id in self.cfg.official_voice_ids else "not_official"
+        index, _error = self.official_voice_map()
+        if index:
+            # A listing beats everything else: it is the account's whole
+            # catalog, so it also settles ids the env allowlist still carries
+            # from a voice that has since been deleted. A stale allowlist entry
+            # must not keep a Vibi-mirrored premade off the third-party route.
+            return "official" if voice_id in index else "not_official"
+        if voice_id in self.cfg.official_voice_ids:
+            # Listing unavailable: the allowlist is derived from the account,
+            # so it is still a usable answer for those ids.
+            return "official"
+        # Ask about this one id instead of guessing; a 404 is a real answer,
+        # any other failure stays unknown.
+        if self.official_voice_probe(voice_id):
+            return "official"
+        return "unknown"
+
+    def official_voice_probe(self, voice_id: str) -> bool:
+        """One-id existence check used only when the account listing failed."""
+        if not VOICE_ID_RE.fullmatch(voice_id or ""):
+            return False
+        try:
+            self.official_voice(voice_id)
+        except OfficialAPIError:
+            return False
+        return True
+
+    def is_official_voice(self, voice_id: str) -> bool:
+        """True only when the id is positively known to be official."""
+        return self.official_voice_state(voice_id) == "official"
+
+    def official_only_voice(self, voice_id: str) -> bool:
+        """True for account voices that do not exist on Vibi.
+
+        The premade ids are mirrored by Vibi, so plain text can use the
+        cheaper third-party path. Voice Design creations and professional
+        voices exist only in the official account and must always go direct.
+        """
+        if voice_id in self.cfg.official_voice_ids:
+            return False
+        return self.official_voice_state(voice_id) == "official"
+
+    @staticmethod
+    def official_voice_item(voice: dict, source: str) -> dict:
+        voice_id = str(voice.get("voice_id") or "")
+        labels = voice.get("labels")
+        raw_name = str(voice.get("name") or voice_id)
+        base_name = raw_name.split(" - ", 1)[0].strip()
+        display_name = OFFICIAL_VOICE_DISPLAY_NAMES.get(base_name, raw_name)
+        return {
+            "voice_id": voice_id,
+            "name": display_name,
+            "description": str(voice.get("description") or ""),
+            "preview_url": str(voice.get("preview_url") or ""),
+            "labels": labels if isinstance(labels, dict) else {},
+            "aliases": [raw_name, base_name] if display_name != raw_name else [],
+            "provider": "elevenlabs",
+            "source": source,
+            "status": "ready",
+            "official": True,
+            "category": str(voice.get("category") or ""),
+        }
+
+    @staticmethod
+    def official_voice_revision(voice: dict) -> str:
+        sharing = voice.get("sharing")
+        sharing_revision = {}
+        if isinstance(sharing, dict):
+            sharing_revision = {
+                key: sharing.get(key)
+                for key in ("date_unix", "disable_at_unix", "status")
+            }
+        fine_tuning = voice.get("fine_tuning")
+        fine_tuning_revision = (
+            fine_tuning.get("state") if isinstance(fine_tuning, dict) else None
+        )
+        revision = {
+            "voice_id": voice.get("voice_id"),
+            "created_at_unix": voice.get("created_at_unix"),
+            "is_legacy": voice.get("is_legacy"),
+            "preview_url": voice.get("preview_url"),
+            "settings": voice.get("settings"),
+            "verified_languages": voice.get("verified_languages"),
+            "fine_tuning_state": fine_tuning_revision,
+            "sharing": sharing_revision,
+        }
+        serialized = json.dumps(revision, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(serialized.encode()).hexdigest()
+
+    def _official_cache_key(
+        self,
+        model: str,
+        voice_id: str,
+        text: str,
+        settings: dict,
+        language: str | None,
+        voice_revision: str,
+    ) -> str:
+        components = [
+            "official-elevenlabs",
+            self.cfg.official.base_url,
+            self.cfg.official_key_fingerprint,
+            self.cfg.official_cache_revision,
+            voice_revision,
+            OFFICIAL_ELEVENLABS_OUTPUT_FORMAT,
+            model,
+            voice_id,
+            language or "",
+            text,
+            json.dumps(settings, sort_keys=True, separators=(",", ":")),
+        ]
+        return hashlib.sha256("\x00".join(components).encode()).hexdigest()
+
+    def _official_library_result(
+        self, source: str, result: dict, search: str = ""
+    ) -> dict:
+        if source not in ("default", "shared") or not self.cfg.official.api_key:
+            return result
+        official_index, official_error = self.official_voice_map()
+        voices = []
+        for item in result["voices"]:
+            voice_id = str(item.get("voice_id") or "")
+            if voice_id in self.cfg.official_voice_ids or voice_id in official_index:
+                voice = official_index.get(voice_id)
+                if voice is not None:
+                    item = self.official_voice_item(voice, "library")
+                else:
+                    # The allowlist is derived from the account, so the voice
+                    # still synthesizes officially even when the listing is
+                    # unavailable. Keep it selectable instead of hiding it.
+                    item = {**item, "provider": "elevenlabs", "official": True}
+            voices.append(item)
+        if source == "default":
+            # The Vibi mirror only has the premade voices. Voice Design
+            # creations and professional voices exist only in the official
+            # account, so merge them into the default library the studio's
+            # official tab reads.
+            known = {str(item.get("voice_id") or "") for item in voices}
+            needle = (search or "").strip().lower()
+            for voice_id, voice in official_index.items():
+                if voice_id in known:
+                    continue
+                if needle:
+                    haystack = (
+                        f"{voice.get('name') or ''} "
+                        f"{voice.get('description') or ''}"
+                    ).lower()
+                    if needle not in haystack:
+                        continue
+                voices.append(self.official_voice_item(voice, "library"))
+        response = {**result, "voices": voices}
+        if official_error is not None:
+            response["official_error"] = official_error
+        return response
 
     # ---- upstream --------------------------------------------------------
     def health(self) -> tuple[bool, str]:
@@ -842,10 +1617,393 @@ class Server:
         with self.voice_lock:
             self.voice_at = 0.0
 
+    # ---- official monthly budget ----------------------------------------
+    def _official_usage(self) -> dict:
+        """Read this month's official character usage from the local file."""
+        month = time.strftime("%Y-%m", time.gmtime())
+        path = self.cfg.official_usage_file
+        if not path:
+            return {"month": month, "chars": 0}
+        try:
+            with open(path, encoding="utf-8") as stream:
+                data = json.load(stream)
+        except FileNotFoundError:
+            return {"month": month, "chars": 0}
+        except (OSError, ValueError) as exc:
+            LOG.warning("official usage file unreadable: %s", exc)
+            return {"month": month, "chars": 0}
+        if not isinstance(data, dict) or data.get("month") != month:
+            return {"month": month, "chars": 0}
+        try:
+            chars = int(data.get("chars") or 0)
+        except (TypeError, ValueError):
+            chars = 0
+        return {"month": month, "chars": max(0, chars)}
+
+    def _official_write_usage(self, usage: dict) -> None:
+        path = self.cfg.official_usage_file
+        if not path:
+            return
+        directory = os.path.dirname(path)
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+        temporary = path + ".tmp"
+        with open(temporary, "w", encoding="utf-8") as stream:
+            json.dump(usage, stream, separators=(",", ":"))
+        os.replace(temporary, path)
+
+    def official_account(self) -> dict | None:
+        """Read the official account's real credit usage, cached briefly."""
+        if not self.cfg.official.api_key:
+            return None
+        now = time.time()
+        with self.official_account_lock:
+            if (
+                self.official_account_cache is not None
+                and now - self.official_account_at < OFFICIAL_ACCOUNT_TTL
+            ):
+                return dict(self.official_account_cache)
+        try:
+            payload = self.client.official_user()
+        except OfficialAPIError as exc:
+            LOG.warning(
+                "official account usage unavailable: status=%s",
+                exc.status or "transport",
+            )
+            return None
+        subscription = (
+            payload.get("subscription") if isinstance(payload, dict) else None
+        )
+        if not isinstance(subscription, dict):
+            return None
+        try:
+            used = int(subscription.get("character_count") or 0)
+            limit = int(subscription.get("character_limit") or 0)
+        except (TypeError, ValueError):
+            return None
+        account = {"used": max(0, used), "limit": max(0, limit)}
+        with self.official_account_lock:
+            self.official_account_cache = account
+            self.official_account_at = now
+        return dict(account)
+
+    def official_budget_check(self, chars: int) -> None:
+        """Reject a request before it can exceed either budget."""
+        budget = self.cfg.official_monthly_char_budget
+        if budget > 0:
+            with self.official_usage_lock:
+                usage = self._official_usage()
+                if usage["chars"] + chars > budget:
+                    raise OfficialQuotaError(
+                        "官方情绪额度本月已用完 "
+                        f"({usage['chars']}/{budget} 字符)；"
+                        "不带方括号标签的请求仍会自动走 Vibi"
+                    )
+        estimate = max(
+            1, math.ceil(max(0, chars) * self.cfg.official_credits_per_char)
+        )
+        self.official_credit_check(estimate)
+
+    def official_credit_check(self, credits: int) -> None:
+        """Fail closed unless the account can pay for `credits` right now.
+
+        Non-TTS endpoints (sound effects, music, voice design) cost a fixed
+        block per call rather than one credit per character, so they share this
+        gate instead of the character-based budget above.
+        """
+        account = self.official_account()
+        if account is None:
+            raise OfficialQuotaError(
+                "官方额度状态暂时不可用，已暂停官方合成；"
+                "请稍后重试，或改用 语音-第三方"
+            )
+        if account["limit"] <= 0:
+            raise OfficialQuotaError(
+                "官方账号额度信息异常，已暂停官方合成；"
+                "请改用 语音-第三方"
+            )
+        remaining = account["limit"] - account["used"]
+        needed = max(1, int(credits))
+        if remaining - self.cfg.official_credit_reserve < needed:
+            raise OfficialQuotaError(
+                f"官方 credits 额度不足（剩余 {max(0, remaining)}，"
+                f"本次约需 {needed}）；"
+                "请改用 语音-第三方，或等官方额度重置"
+            )
+
+    def official_credit_spent(self) -> None:
+        """Drop the cached usage so the next request re-reads the account."""
+        with self.official_account_lock:
+            self.official_account_at = 0.0
+
+    def invalidate_official_voices(self) -> None:
+        with self.official_voice_lock:
+            self.official_voice_index_at = 0.0
+
+    def resolve_voice(self, raw: str) -> str:
+        """Resolve an id, an alias or a display name to a voice id.
+
+        Clients often send the name shown in the picker ("Sarah") instead of
+        the id. Match display names case-insensitively before rejecting them.
+        """
+        try:
+            return self.cfg.resolve_voice(raw)
+        except SpeechInputError:
+            name = str(raw or "").strip()
+            if not name:
+                raise
+            key = name.lower()
+
+            def matches(display: str, *extra: str) -> bool:
+                candidates = {display.lower()}
+                candidates.update(value.lower() for value in extra if value)
+                return key in candidates
+
+            index, _error = self.official_voice_map()
+            for voice in index.values():
+                display = str(voice.get("name") or "")
+                base = display.split(" - ")[0].strip()
+                short = OFFICIAL_VOICE_DISPLAY_NAMES.get(base, "")
+                if matches(display, base, short):
+                    return str(voice.get("voice_id") or "")
+            for item in self.cfg.voice_catalog():
+                display = str(item.get("name") or "")
+                aliases = [str(value) for value in item.get("aliases") or []]
+                if matches(display, display.split("·")[0].strip(), *aliases):
+                    return str(item.get("voice_id") or "")
+            raise
+
+    # ---- official media (internal endpoints, never exposed by nginx) ----
+    def sound_generation(
+        self,
+        text,
+        duration_seconds=None,
+        prompt_influence=None,
+        loop: bool = False,
+        model_id: str = "",
+    ) -> bytes:
+        body_text = str(text or "").strip()
+        if not body_text:
+            raise SpeechInputError("text is required")
+        if len(body_text) > OFFICIAL_SOUND_MAX_CHARS:
+            raise SpeechInputError(
+                f"text exceeds {OFFICIAL_SOUND_MAX_CHARS} characters"
+            )
+        body: dict[str, object] = {"text": body_text}
+        if duration_seconds is not None:
+            try:
+                duration = float(duration_seconds)
+            except (TypeError, ValueError):
+                raise SpeechInputError("duration_seconds must be a number") from None
+            if not 0.5 <= duration <= OFFICIAL_SOUND_MAX_SECONDS:
+                raise SpeechInputError(
+                    "duration_seconds must be between 0.5 and 30"
+                )
+            body["duration_seconds"] = duration
+        if prompt_influence is not None:
+            try:
+                influence = float(prompt_influence)
+            except (TypeError, ValueError):
+                raise SpeechInputError("prompt_influence must be a number") from None
+            if not 0 <= influence <= 1:
+                raise SpeechInputError("prompt_influence must be between 0 and 1")
+            body["prompt_influence"] = influence
+        if loop:
+            body["loop"] = True
+        if model_id:
+            if model_id not in ("eleven_text_to_sound_v2", "eleven_text_to_sound_v3"):
+                raise SpeechInputError("unknown sound generation model")
+            body["model_id"] = model_id
+        # Without an explicit duration the upstream decides; assume the worst
+        # case for the credit gate rather than under-reserve.
+        duration_hint = float(
+            body.get("duration_seconds") or OFFICIAL_SOUND_MAX_SECONDS
+        )
+        self.official_credit_check(
+            math.ceil(duration_hint * OFFICIAL_SOUND_CREDITS_PER_SECOND)
+        )
+        audio = self.client.official_audio(
+            "/v1/sound-generation?output_format="
+            + urllib.parse.quote(OFFICIAL_ELEVENLABS_OUTPUT_FORMAT, safe=""),
+            body,
+            OFFICIAL_SOUND_TIMEOUT,
+        )
+        self.official_credit_spent()
+        return audio
+
+    def music(
+        self,
+        prompt,
+        music_length_ms=None,
+        model_id: str = "",
+        force_instrumental: bool = False,
+    ) -> bytes:
+        body_prompt = str(prompt or "").strip()
+        if not body_prompt:
+            raise SpeechInputError("prompt is required")
+        if len(body_prompt) > 2000:
+            raise SpeechInputError("prompt exceeds 2000 characters")
+        if music_length_ms is None:
+            length = 30000
+        elif isinstance(music_length_ms, bool) or not isinstance(
+            music_length_ms, (int, float)
+        ):
+            raise SpeechInputError("music_length_ms must be a number")
+        else:
+            length = int(music_length_ms)
+        if not OFFICIAL_MUSIC_MIN_MS <= length <= OFFICIAL_MUSIC_MAX_MS:
+            raise SpeechInputError(
+                "music_length_ms must be between "
+                f"{OFFICIAL_MUSIC_MIN_MS} and {OFFICIAL_MUSIC_MAX_MS}"
+            )
+        model = model_id or "music_v1"
+        if model not in OFFICIAL_MUSIC_MODELS:
+            raise SpeechInputError("unknown music model")
+        body: dict[str, object] = {
+            "prompt": body_prompt,
+            "music_length_ms": length,
+            "model_id": model,
+        }
+        if force_instrumental:
+            body["force_instrumental"] = True
+        self.official_credit_check(
+            math.ceil(length / 1000 * OFFICIAL_MUSIC_CREDITS_PER_SECOND)
+        )
+        audio = self.client.official_audio(
+            "/v1/music?output_format="
+            + urllib.parse.quote(OFFICIAL_ELEVENLABS_OUTPUT_FORMAT, safe=""),
+            body,
+            OFFICIAL_MUSIC_TIMEOUT,
+        )
+        self.official_credit_spent()
+        return audio
+
+    def voice_design_previews(
+        self,
+        voice_description,
+        text="",
+        guidance_scale=None,
+        should_enhance=None,
+    ) -> dict:
+        description = str(voice_description or "").strip()
+        if not 20 <= len(description) <= 1000:
+            raise SpeechInputError(
+                "voice_description must be 20-1000 characters"
+            )
+        body: dict[str, object] = {"voice_description": description}
+        preview_text = str(text or "").strip()
+        if preview_text:
+            # The provider rejects preview text shorter than 100 characters.
+            if len(preview_text) < 100:
+                raise SpeechInputError("text must be at least 100 characters")
+            if len(preview_text) > 1000:
+                raise SpeechInputError("text exceeds 1000 characters")
+            body["text"] = preview_text
+        else:
+            # Upstream requires one of text/auto_generate_text; without it the
+            # request fails with "You need to provide either 'text' or
+            # 'auto_generate_text'".
+            body["auto_generate_text"] = True
+        if guidance_scale is not None:
+            try:
+                scale = float(guidance_scale)
+            except (TypeError, ValueError):
+                raise SpeechInputError("guidance_scale must be a number") from None
+            if not 0 <= scale <= 100:
+                raise SpeechInputError("guidance_scale must be between 0 and 100")
+            body["guidance_scale"] = scale
+        if should_enhance is not None:
+            if not isinstance(should_enhance, bool):
+                raise SpeechInputError("should_enhance must be a boolean")
+            body["should_enhance"] = should_enhance
+        self.official_credit_check(OFFICIAL_VOICE_DESIGN_CREDITS)
+        payload = self.client.official_json_post(
+            "/v1/text-to-voice/create-previews",
+            body,
+            OFFICIAL_VOICE_DESIGN_TIMEOUT,
+            OFFICIAL_VOICE_DESIGN_MAX_BYTES,
+        )
+        raw = payload.get("previews") if isinstance(payload, dict) else None
+        if not isinstance(raw, list) or not any(
+            isinstance(item, dict) and item.get("generated_voice_id")
+            for item in raw
+        ):
+            raise OfficialAPIError(502)
+        self.official_credit_spent()
+        # Pass the official payload through untouched: the Go side and the
+        # studio render the provider's own preview fields.
+        return payload
+
+    def voice_design_create(
+        self, voice_name, voice_description, generated_voice_id
+    ) -> dict:
+        name = str(voice_name or "").strip()
+        if not 1 <= len(name) <= 100:
+            raise SpeechInputError("voice_name must be 1-100 characters")
+        description = str(voice_description or "").strip()
+        if not 20 <= len(description) <= 1000:
+            raise SpeechInputError(
+                "voice_description must be 20-1000 characters"
+            )
+        generated = str(generated_voice_id or "").strip()
+        if not VOICE_ID_RE.fullmatch(generated):
+            raise SpeechInputError("invalid generated_voice_id")
+        payload = self.client.official_json_post(
+            "/v1/text-to-voice",
+            {
+                "voice_name": name,
+                "voice_description": description,
+                "generated_voice_id": generated,
+            },
+            OFFICIAL_VOICE_DESIGN_TIMEOUT,
+        )
+        voice_id = payload.get("voice_id") if isinstance(payload, dict) else None
+        if not isinstance(voice_id, str) or not voice_id:
+            raise OfficialAPIError(502)
+        # The new voice must be routable immediately, otherwise the smart group
+        # would send it to Vibi and fail with "voice not found".
+        self.invalidate_official_voices()
+        return payload
+
+    def official_budget_add(self, chars: int) -> None:
+        budget = self.cfg.official_monthly_char_budget
+        if budget > 0:
+            with self.official_usage_lock:
+                usage = self._official_usage()
+                usage["chars"] += max(0, chars)
+                self._official_write_usage(usage)
+        # The next request should re-read the account instead of trusting a
+        # usage snapshot taken before this generation.
+        with self.official_account_lock:
+            self.official_account_at = 0.0
+
     def catalog(self) -> dict:
-        presets = self.cfg.voice_catalog()
+        official_voices = {}
+        official_index, official_error = self.official_voice_map()
+        # Every voice in the official account (premade, professional and any
+        # Voice Design creation) can be synthesized officially.
+        for voice_id, voice in sorted(official_index.items()):
+            official_voices[voice_id] = self.official_voice_item(voice, "preset")
+        for voice_id in sorted(self.cfg.official_voice_ids):
+            if voice_id in official_voices or not official_index:
+                # The listing already covers this id; when the listing itself
+                # failed, one request per allowlisted voice would just time out.
+                continue
+            try:
+                voice = self.official_voice(voice_id)
+            except OfficialAPIError as exc:
+                official_error = exc.status
+                continue
+            official_voices[voice_id] = self.official_voice_item(voice, "preset")
+        presets = [
+            item
+            for item in self.cfg.voice_catalog()
+            if str(item.get("voice_id") or "") not in self.cfg.official_voice_ids
+        ]
+        presets.extend(official_voices.values())
         for item in presets:
-            item["source"] = "preset"
+            if item.get("source") != "library":
+                item["source"] = "preset"
             item["status"] = "ready"
         cloned, error = self.cloned_voices()
         for item in cloned:
@@ -862,7 +2020,15 @@ class Server:
                     "status": str(item.get("status") or ""),
                 }
             )
-        payload = {"voices": presets, "default_voice_id": self.cfg.voice}
+        default_voice_id = self.cfg.voice
+        if (
+            default_voice_id in self.cfg.official_voice_ids
+            and default_voice_id not in official_voices
+        ):
+            default_voice_id = ""
+        payload = {"voices": presets, "default_voice_id": default_voice_id}
+        if official_error is not None:
+            payload["official_error"] = official_error
         if error:
             payload["cloned_error"] = error
         return payload
@@ -911,8 +2077,9 @@ class Server:
         now = time.time()
         with self.library_lock:
             cached = self.library_cache.get(cache_key)
-            if cached and cached[0] > now:
-                return cached[1]
+            cached_result = cached[1] if cached and cached[0] > now else None
+        if cached_result is not None:
+            return self._official_library_result(source, cached_result, search)
 
         target = self.cfg.primary
         try:
@@ -937,7 +2104,7 @@ class Server:
             with self.library_lock:
                 stale = self.library_cache.get(cache_key)
             if stale:
-                return stale[1]
+                return self._official_library_result(source, stale[1], search)
             raise
         voices = []
         for item in raw:
@@ -993,7 +2160,7 @@ class Server:
                 )
                 self.library_cache.pop(oldest, None)
             self.library_cache[cache_key] = (now + LIBRARY_CACHE_TTL, result)
-        return result
+        return self._official_library_result(source, result, search)
 
     def proxy_voice(self, method: str, path: str, body: bytes | None = None,
                     content_type: str | None = None) -> tuple[int, bytes]:
@@ -1198,14 +2365,90 @@ class Server:
         raise RuntimeError("no upstream configured")
 
     # ---- request path ----------------------------------------------------
-    def synthesize(self, model_alias: str, voice: str, text: str, settings: dict | None = None, language: str | None = None, provider_hint: str | None = None) -> tuple[bytes, str]:
+    def synthesize(self, model_alias: str, voice: str, text: str, settings: dict | None = None, language: str | None = None, provider_hint: str | None = None, route_mode: str = "auto") -> tuple[bytes, str]:
         model = MODEL_ALIASES[model_alias.lower().strip()]
         settings = settings or {}
         minimax_model_selected = model in MINIMAX_MODEL_IDS
         provider = "elevenlabs"
         model_id = model
         lang = language
-        clone = self.voice_profile(voice)
+        text = normalize_audio_tags(text)
+        tags_present = bool(AUDIO_TAG_RE.search(text))
+        official_state = self.official_voice_state(voice)
+        non_official_provider = (
+            provider_hint in ("minimax", "capcut")
+            or minimax_model_selected
+            or model == CAPCUT_MODEL
+        )
+        official_voice = official_state == "official" and not non_official_provider
+        if route_mode == "official":
+            # Only a positive "this id is not in the account" is a mismatch.
+            # `unknown` means the listing and the one-id probe both failed, and
+            # rejecting on that turns a transient upstream hiccup into a 400
+            # for a voice that works. Let the official upstream answer instead.
+            if official_state == "not_official" or non_official_provider:
+                shown = voice if len(voice) <= 64 else voice[:64]
+                raise SpeechInputError(
+                    "Official route requires an official voice"
+                    "（语音-官方 分组只能选官方音色，"
+                    f"「{shown}」不在官方音色列表里。"
+                    "可用官方音色：Sarah、Adam、Bella、Laura、Jessica、George，"
+                    "完整 id 列表见 GET /v1/voices）"
+                )
+            if model not in OFFICIAL_TAG_MODELS:
+                raise SpeechInputError(
+                    "Official route supports eleven-v3, eleven-v4 "
+                    "and eleven-v4-turbo（语音-官方 分组只支持这三个模型）"
+                )
+            direct_official = True
+        elif route_mode == "vibi":
+            if tags_present:
+                raise SpeechInputError(
+                    "Third-party route does not support audio tags; "
+                    "use the smart or official route"
+                    "（语音-第三方 不支持 [标签]，请改用 语音-智能 或 语音-官方）"
+                )
+            # The third-party list hides every official voice, so the route
+            # must reject all of them too. The 21 premade ids happen to exist
+            # on Vibi, but accepting them here would bill official voices at
+            # the third-party rate and contradict the group description.
+            if self.is_official_voice(voice):
+                raise SpeechInputError(
+                    "第三方通道不能使用官方音色，"
+                    "请改用 语音-智能 或 语音-官方"
+                )
+            direct_official = False
+        elif route_mode == "auto":
+            direct_official = official_voice
+            if (
+                direct_official
+                and not self.cfg.official_always_direct
+                and self.cfg.official_tag_routing
+            ):
+                # Tags need the official engine; plain text stays on Vibi when
+                # the same voice exists there (the 21 premade ids).
+                direct_official = tags_present or self.official_only_voice(voice)
+        else:
+            raise SpeechInputError("invalid route")
+        if route_mode == "auto" and tags_present:
+            if not direct_official:
+                raise SpeechInputError(
+                    "Audio tags require an official voice; "
+                    "choose a voice marked as official"
+                    "（[标签] 只对官方音色生效，中文音色请去掉标签；"
+                    "可用官方音色：Sarah、Adam、Bella 等）"
+                )
+            if model not in OFFICIAL_TAG_MODELS:
+                raise SpeechInputError(
+                    "Audio tags are supported on eleven-v3, eleven-v4 "
+                    "and eleven-v4-turbo"
+                    "（音频标签只支持这三个模型）"
+                )
+        if direct_official and not AUDIO_TAG_RE.sub(" ", text).strip():
+            raise SpeechInputError(
+                "Audio tags need text to speak（只有标签、没有要朗读的文本）"
+            )
+        clone = None if direct_official else self.voice_profile(voice)
         if provider_hint == "capcut" or model == CAPCUT_MODEL:
             if model == CAPCUT_MODEL and provider_hint not in (None, "", "capcut"):
                 raise SpeechInputError("CapCut models require the CapCut provider")
@@ -1255,6 +2498,55 @@ class Server:
             if lang and lang.lower() != "en":
                 raise SpeechInputError("This model supports English only; select language en or a multilingual model")
             lang = "en"
+        if direct_official and provider == "elevenlabs":
+            if model_id not in self.official_models():
+                raise OfficialAPIError(400)
+            voice_metadata = self.official_voice(voice)
+            official_language = lang
+            if model_id == "eleven_multilingual_v2":
+                official_language = None
+            official_settings = {
+                key: value
+                for key, value in settings.items()
+                if key in OFFICIAL_ELEVENLABS_VOICE_SETTINGS
+            }
+            key = self._official_cache_key(
+                model_id,
+                voice,
+                text,
+                official_settings,
+                official_language,
+                self.official_voice_revision(voice_metadata),
+            )
+            cached = self.cache_get(key)
+            if cached:
+                return cached, "official-elevenlabs-cache"
+            self.official_budget_check(len(text))
+            if not self.slots.acquire(timeout=self.cfg.queue_wait):
+                raise Busy("server busy: too many pending speech requests")
+            try:
+                cached = self.cache_get(key)
+                if cached:
+                    return cached, "official-elevenlabs-cache"
+                data = self.client.official_speech(
+                    model_id,
+                    voice,
+                    text,
+                    official_settings,
+                    official_language,
+                )
+                self.cache_put(key, data)
+                self.official_budget_add(len(text))
+                return data, "official-elevenlabs"
+            finally:
+                self.slots.release()
+
+        # clone_strength is a new official-only override. Keep the existing
+        # Vibi request body unchanged for every non-allowlisted voice.
+        if provider == "elevenlabs" and "clone_strength" in settings:
+            settings = {
+                key: value for key, value in settings.items() if key != "clone_strength"
+            }
         lang = lang or self.cfg.language
         key = hashlib.sha256(
             "\x00".join(
@@ -1494,6 +2786,90 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return self.rfile.read(length)
 
+    def send_audio_media(self, audio: bytes) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "audio/mpeg")
+        self.send_header("Content-Length", str(len(audio)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(audio)
+
+    def handle_official_media(self, route: str) -> None:
+        body = self.body_bytes(MAX_BODY)
+        if body is None:
+            self.send_error_json(400, "invalid request body")
+            return
+        try:
+            request = json.loads(body)
+        except (ValueError, UnicodeDecodeError):
+            self.send_error_json(400, "invalid JSON body")
+            return
+        if not isinstance(request, dict):
+            self.send_error_json(400, "request body must be a JSON object")
+            return
+        started = time.time()
+        try:
+            if route == "/v1/sound-generation":
+                audio = self.app.sound_generation(
+                    request.get("text"),
+                    request.get("duration_seconds"),
+                    request.get("prompt_influence"),
+                    bool(request.get("loop")),
+                    str(request.get("model_id") or ""),
+                )
+                self.send_audio_media(audio)
+                detail = f"bytes={len(audio)}"
+                kind = "sound-generation"
+            elif route == "/v1/music":
+                audio = self.app.music(
+                    request.get("prompt"),
+                    request.get("music_length_ms"),
+                    str(request.get("model_id") or ""),
+                    bool(request.get("force_instrumental")),
+                )
+                self.send_audio_media(audio)
+                detail = f"bytes={len(audio)}"
+                kind = "music"
+            elif route == "/v1/text-to-voice/design":
+                payload = self.app.voice_design_previews(
+                    request.get("voice_description"),
+                    str(request.get("text") or ""),
+                    request.get("guidance_scale"),
+                    request.get("should_enhance"),
+                )
+                self.send_json(200, payload)
+                detail = f"previews={len(payload['previews'])}"
+                kind = "voice-design-previews"
+            else:
+                payload = self.app.voice_design_create(
+                    request.get("voice_name"),
+                    request.get("voice_description"),
+                    request.get("generated_voice_id"),
+                )
+                self.send_json(200, payload)
+                detail = "voice-created"
+                kind = "voice-design-create"
+        except SpeechInputError as exc:
+            self.send_error_json(400, str(exc))
+            return
+        except OfficialQuotaError as exc:
+            LOG.warning("official credits unavailable for %s: %s", route, exc)
+            self.send_error_json(429, str(exc))
+            return
+        except OfficialAPIError as exc:
+            LOG.warning(
+                "official %s failed status=%s", route, exc.status or "transport"
+            )
+            self.send_error_json(exc.client_status, str(exc))
+            return
+        except (RuntimeError, ValueError, urllib.error.URLError) as exc:
+            LOG.warning("%s failed err=%s", route, exc)
+            self.send_error_json(502, str(exc))
+            return
+        LOG.info(
+            "%s ok %s ms=%d", kind, detail, int((time.time() - started) * 1000)
+        )
+
     def handle_clone(self) -> None:
         content_type = self.headers.get("Content-Type") or ""
         if not content_type.startswith("multipart/form-data"):
@@ -1538,6 +2914,45 @@ class Handler(BaseHTTPRequestHandler):
             one("gender")[:20],
             one("language")[:20],
         )
+
+    def caller_group(self) -> str:
+        """Resolve the caller token's site group so the voice list matches it.
+
+        The list endpoints are public, but clients such as Operit send their API
+        key. A token in the official group must only see official voices; the
+        third-party group must not see them. Unknown or missing tokens keep the
+        full catalog, which is also what the studio and channel-key calls use.
+        """
+        auth = self.headers.get("Authorization") or ""
+        if not auth.lower().startswith("bearer "):
+            return ""
+        key = auth[7:].strip()
+        if key.startswith("sk-"):
+            key = key[3:]
+        if not key:
+            return ""
+        now = time.time()
+        with _token_group_lock:
+            cached = _token_group_cache.get(key)
+            if cached and cached[0] > now:
+                return cached[1]
+        group = ""
+        try:
+            uri = "file:" + NEWAPI_DB_PATH + "?mode=ro"
+            with sqlite3.connect(uri, uri=True, timeout=1.0) as db:
+                row = db.execute(
+                    'SELECT t."group", u."group" FROM tokens t '
+                    "LEFT JOIN users u ON u.id = t.user_id "
+                    "WHERE t.key = ? AND t.status = 1 LIMIT 1",
+                    (key,),
+                ).fetchone()
+            if row:
+                group = (row[0] or row[1] or "").strip()
+        except Exception:
+            LOG.debug("token group lookup failed", exc_info=True)
+        with _token_group_lock:
+            _token_group_cache[key] = (now + TOKEN_GROUP_TTL, group)
+        return group
 
     def do_GET(self) -> None:  # noqa: N802
         route = self.path.split("?")[0].rstrip("/")
@@ -1587,7 +3002,24 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error_json(502, "Unable to read transcription attachment")
             return
         if route in ("/v1/voices", "/v1/audio/voices"):
-            self.send_json(200, self.app.catalog())
+            payload = self.app.catalog()
+            # Some OpenAI-compatible clients (Operit) parse only an `id` field.
+            # Keep voice_id for our own frontend and add id as an alias.
+            for item in payload.get("voices", []):
+                if isinstance(item, dict) and isinstance(item.get("voice_id"), str):
+                    item.setdefault("id", item["voice_id"])
+            group = self.caller_group()
+            if group in ("语音-官方", "语音-第三方"):
+                want_official = group == "语音-官方"
+                payload["voices"] = [
+                    item
+                    for item in payload.get("voices", [])
+                    if bool(item.get("official")) == want_official
+                ]
+                ids = {item.get("voice_id") for item in payload["voices"]}
+                if payload.get("default_voice_id") not in ids:
+                    payload.pop("default_voice_id", None)
+            self.send_json(200, payload)
             return
         if route == "/v1/voices/processing":
             try:
@@ -1781,6 +3213,9 @@ class Handler(BaseHTTPRequestHandler):
                 lambda: self.app.proxy_raw("POST", upstream, body, content_type),
             )
             return
+        if route in OFFICIAL_MEDIA_ROUTES:
+            self.handle_official_media(route)
+            return
         if route == "/v1/voices/clone":
             self.handle_clone()
             return
@@ -1801,6 +3236,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not route.startswith("/v1/audio/speech"):
             self.send_error_json(404, "not found")
+            return
+        route_mode = (self.headers.get("X-TTS-Route") or "auto").strip().lower()
+        if route_mode not in ("auto", "vibi", "official"):
+            self.send_error_json(400, "invalid X-TTS-Route")
             return
         length = int(self.headers.get("Content-Length") or 0)
         if length <= 0 or length > MAX_BODY:
@@ -1863,17 +3302,33 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as exc:
             self.send_error_json(400, str(exc))
             return
-        voice = self.app.cfg.resolve_voice(voice_token)
+        try:
+            voice = self.app.resolve_voice(voice_token)
+        except SpeechInputError as exc:
+            self.send_error_json(400, str(exc))
+            return
 
         started = time.time()
         try:
-            audio, source = self.app.synthesize(alias, voice, text, settings, language or None, provider_hint or None)
+            audio, source = self.app.synthesize(alias, voice, text, settings, language or None, provider_hint or None, route_mode)
 
         except Busy as exc:
             self.send_error_json(429, str(exc))
             return
         except SpeechInputError as exc:
             self.send_error_json(400, str(exc))
+            return
+        except OfficialQuotaError as exc:
+            LOG.warning("official monthly budget exhausted: %s", exc)
+            self.send_error_json(429, str(exc))
+            return
+        except OfficialAPIError as exc:
+            LOG.warning(
+                "official speech failed model=%s status=%s",
+                model,
+                exc.status or "transport",
+            )
+            self.send_error_json(exc.client_status, str(exc))
             return
         except TaskFailed as exc:
             LOG.warning("task failed model=%s err=%s", model, exc)
@@ -1920,6 +3375,14 @@ class AppServer(ThreadingHTTPServer):
         self.app = app
         self.voice_jobs_lock = threading.Lock()
         self.voice_jobs = None
+
+    def handle_error(self, request, client_address):
+        # A client that cancels playback or navigates away closes the socket
+        # mid-response; that is not an adapter failure and needs no traceback.
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (BrokenPipeError, ConnectionResetError)):
+            return
+        super().handle_error(request, client_address)
 
 
 def main() -> int:

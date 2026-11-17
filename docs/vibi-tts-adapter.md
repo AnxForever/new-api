@@ -7,7 +7,7 @@
 | 服务 | systemd 文件与默认监听 | 客户端接口 | 行为 |
 |---|---|---|---|
 | Vibi TTS adapter | scripts/vibi-deploy/vibi-tts.service，127.0.0.1:8090 | OpenAI 兼容 POST /v1/audio/speech | 提交 Vibi TTS 任务、轮询并下载完成的 MP3，最后返回音频字节 |
-| ElevenLabs compatibility | scripts/vibi-deploy/vibi-eleven.service，127.0.0.1:8091 | GET /v1/models、GET /v1/voices、GET /v2/voices、POST /v1/text-to-speech/{voice_id} | 将 ElevenLabs 格式请求转成 New API 语音请求；MP3 完成后返回 |
+| ElevenLabs compatibility | scripts/vibi-deploy/vibi-eleven.service，127.0.0.1:8091 | GET /v1/models、GET /v1/voices、GET /v2/voices、POST /v1/text-to-speech/{voice_id}、POST /v1/text-to-dialogue | 将 ElevenLabs 格式请求转成 New API 语音请求；MP3 完成后返回；对话按段合成后拼接 |
 | MiniMax compatibility | scripts/vibi-deploy/vibi-minimax.service，127.0.0.1:8092 | GET/POST /v1/get_voice、POST /v1/t2a_v2 | 将 MiniMax 基础格式请求转成 New API 语音请求；MP3 完成后返回 |
 
 三个服务默认只监听回环地址。scripts/vibi-deploy/voice-suite-locations.conf 提供 HTTPS 精确路径转发配置；8091、8092 不能直接对公网开放。MiniMax 兼容服务是独立进程，需安装服务并配置反代后才可通过公共域名访问。本表不代表这些服务已经在线。
@@ -20,6 +20,7 @@ Vibi 凭据由适配器通过受限的服务端 EnvironmentFile 读取，不下�
 |---|---|---|---|---|
 | OpenAI-compatible TTS | https://YOUR_NEW_API_DOMAIN/v1 | /audio/speech | Authorization: Bearer，本站 New API API Key | 200 + MP3 |
 | ElevenLabs-compatible | https://YOUR_NEW_API_DOMAIN | /v1/text-to-speech/{voice_id} | xi-api-key，本站 New API API Key | 200 + MP3；/stream 也是完整音频生成后返回 |
+| ElevenLabs dialogue-compatible | https://YOUR_NEW_API_DOMAIN | /v1/text-to-dialogue | xi-api-key，本站 New API API Key | 200 + MP3；每段 `inputs[]` 单独合成后拼接，按段计费 |
 | MiniMax-format subset | https://YOUR_NEW_API_DOMAIN | /v1/t2a_v2 | Authorization: Bearer，本站 New API API Key | 200 JSON，data.audio 是 MP3 十六进制内容 |
 
 OpenAI 兼容入口按已启用模型、音色提供商元数据和有效 provider 选择 ElevenLabs、MiniMax 或 CapCut。CapCut 和 MiniMax 系统音色的 ID 都可能是数字，原始 OpenAI TTS 请求要提供明确的 provider metadata；使用 Voice Studio 时由音色选择自动附带。New API Key 只放在请求头，不能放进 URL。
@@ -87,6 +88,51 @@ scripts/setup-vibi-voice.py 是 2026-11-01 初始接入遗留脚本，只为当�
 - 转写上游 JSON 最大 16 MiB；任务记录只保存有界预览，完整转写通过 TXT 附件下载。
 - 多角色对白使用一个独立 Dialogue 任务，不需要由客户端把每个说话人拆成单独的 TTS 请求。
 - 提交结果未知时不自动重发付费任务，防止上游已受理但响应丢失后重复扣费；任务状态未查清前不要重试。
+
+## 三分组与官方直连（2026-11-17）
+
+站内只保留生图与 TTS 后，语音按路由拆成三个计费组，三者共用同一个 `vibi-tts` 适配器（`127.0.0.1:8090`）：
+
+| 分组 | 倍率 | 适配器头 | 行为 |
+|---|---:|---|---|
+| `语音-智能` | 0.6 | `X-TTS-Route: auto` | 官方音色 + 文本含 `[标签]` → 官方；官方音色 + 普通文本 → Vibi；非官方音色带标签 → 400 |
+| `语音-第三方` | 0.4 | `X-TTS-Route: vibi` | 全部走 Vibi；含方括号标签直接 400，不做静默删除 |
+| `语音-官方` | 1.0 | `X-TTS-Route: official` | 强制官方；只认 `eleven-v3` / `eleven-v4` / `eleven-v4-turbo`，普通文本也走官方 |
+
+New API 侧用渠道 `header_override` 固定路由：#38=`auto`、#71=`vibi`、#72=`official`。渠道 72 的 models 只有上面三个，别的模型在该组会 404。
+
+**官方音色判定**（`official_voice_state()`，2026-11-17 重写）返回三态而不是布尔：
+
+1. 账户音色列表（`GET /v1/voices`，缓存 300s）拿得到时，**以列表为准**——列表是账户的完整目录，能同时判定「在」和「不在」，所以它也能作废 `ELEVENLABS_DIRECT_VOICE_IDS` 里已经删掉的旧 id。旧实现先信白名单，导致白名单里残留的 id 被永久当作官方音色。
+2. 列表拉取失败时退回白名单（白名单本身就是从账户导出的）。
+3. 两者都不确定时，对这一个 id 发一次 `GET /v1/voices/{id}` 探针；404 是明确答复（not_official），其它失败是 `unknown`。
+
+`语音-官方` 分组只在**确定**「不是官方音色」时才 400；`unknown` 直接放行让官方上游自己回答。这样上游抖动不会把一个可用音色变成 400。`语音-第三方` 仍然按「确认是官方音色」拒绝，避免把官方音色按第三方价卖出。
+
+**官方音色白名单**（`ELEVENLABS_DIRECT_VOICE_IDS`）由账户导出，当前 25 个（21 premade + Jamy / Priscilla Yang / Rizal / Darian 四个 professional）。其中 premade 的 id 与 Vibi `/v1/default-voices` 一致，所以智能组在普通文本时能正常回落到第三方；professional 与 Voice Design 音色只存在于官方账户，智能组强制走官方。**新增或删除官方音色后要重新导出这个变量**，它只作为列表不可用时的兜底。
+
+**音色元数据**：`GET /v1/voices`（catalog）与 `GET /v1/voices/library?source=default` 中，白名单音色带 `official: true`、`provider: "elevenlabs"`；shared 库不带。适配器用一次 `GET /v1/voices` 批量取官方元数据并缓存 300s，不会为每个音色单独发请求；批量拉取失败时 library 仍按白名单标 `official: true`，只是不做名称/试听地址替换。New API 的 `voiceCatalogItem` 会原样透传 `official/provider/description/preview_url`。
+
+**预算**：`GET /v1/user` 的 `subscription.character_count / character_limit` 是唯一可信额度来源，缓存 20s，每次成功调用后失效。读取失败或额度异常时 **fail-closed** 返回 429「官方额度状态暂时不可用」，不会因为本地字符上限关闭而超支。`ELEVENLABS_MONTHLY_CHAR_BUDGET` 只作为可选的本地字符上限，线上为 `0`（关闭）。扣费以 credits 计（v3/v4 约 0.44–0.5 credits/字符），本地字符预算与官方按月重置日（购买日 14 号）不一致，不要再用字符数推算剩余额度。
+
+## 官方音效 / 音乐 / Voice Design（2026-11-17，内部端点）
+
+8090 适配器新增四个**只监听回环**的端点，供 New API 代理调用；nginx 从不代理 8090，所以它们不会暴露到公网：
+
+| 端点 | 请求 | 响应 | 官方上游 |
+|---|---|---|---|
+| `POST /v1/sound-generation` | `{text, duration_seconds?, prompt_influence?, loop?, model_id?}` | `audio/mpeg` | `/v1/sound-generation` |
+| `POST /v1/music` | `{prompt, music_length_ms?, model_id?, force_instrumental?}` | `audio/mpeg` | `/v1/music` |
+| `POST /v1/text-to-voice/design` | `{voice_description, text?, guidance_scale?, should_enhance?}` | 官方原始 JSON `{previews:[...]}` | `/v1/text-to-voice/create-previews` |
+| `POST /v1/text-to-voice` | `{voice_name, voice_description, generated_voice_id}` | 官方原始 JSON | `/v1/text-to-voice` |
+
+限制与超时：SFX `duration_seconds` 0.5–30、`text` ≤1000；Music `music_length_ms` 3000–120000（主动封顶 120s，官方允许 600s）、prompt ≤2000；Voice Design 描述 20–1000，预览 `text` 若传必须 **100–1000 字符**（官方硬限制）；不传 `text` 时 facade 自动补 `auto_generate_text: true`，三条自动试听约 1.5MB，该端点响应上限单独放宽到 4MB。适配器等上游 SFX/Design 120s、Music 300s，New API 侧音乐代理也应 ≥300s。
+
+额度：四个端点都走 `official_credit_check()`（读 `/v1/user`，失败 fail-closed 429），预检估算 SFX 12 credits/秒、Music 67 credits/秒、Voice Design 2000 credits/次；成功后 `official_credit_spent()` 让下一次请求重读真实余额。官方 4xx 的 `detail[0].msg` 会带进错误文本，便于前端提示（不会回显密钥）。
+
+**音色解析不再静默替换**：`resolve_voice()` 只接受音色 id 或已知别名；传显示名/不存在的声音会返回 400「unknown voice ...（请调用 GET /v1/voices 获取可用音色 id）」，不再悄悄换成默认音色。默认音色 `VIBI_VOICE_ID` 设为 Nina（中文），避免省略 voice 时合成英文 Bella。
+
+**动态官方音色索引**：`catalog()` 现在收录账户 `/v1/voices` 里的全部音色（premade、professional、Voice Design 生成的 generated），都带 `official: true`、`provider: "elevenlabs"`、`category`。`GET /v1/voices/library?source=default` 会把不在 Vibi 默认列表里的账户音色（Jamy、Design 生成的音色）合并进去并按 id 去重，`search` 同时过滤合并项；`source=shared` 不合并。`synthesize()` 对「在账户里但不在 21 个静态白名单」的音色（设计音色、Jamy）即使普通文本也强制走官方；`语音-第三方` 组遇到这类音色直接 400，不会落到 Vibi 报 voice not found。创建成功后立即失效索引缓存。
 
 ## 实测耗时（2026-11-01，v4，中文）
 
@@ -398,12 +444,18 @@ RP 每轮文本不同，按 4 秒预期设计；要更低延迟优先选 `eleven
 | `GET /v1/models` | 可用的 `eleven_*` 模型名 |
 | `POST /v1/text-to-speech/{voice_id}` | 返回 MP3；`xi-api-key` 填本站 `sk-` 令牌 |
 | `POST /v1/text-to-speech/{voice_id}/stream` | 同上（一次性返回完整音频） |
+| `POST /v1/text-to-dialogue` | ElevenLabs 多人对话：按 `inputs[]` 逐段调 `/v1/audio/speech`，再用 ffmpeg 拼成一个 MP3 |
+| `POST /v1/text-to-dialogue/stream` | 同上（一次性返回完整音频） |
+
+对话接口的 `model_id` 缺省为 `eleven_v3`；每段必须带 `text` 和 `voice_id`。
+上限：20 段、10 个不同音色、合计 20,000 字符；每段独立计费，某段失败会中止并返回该段的上游错误。
+拼接优先用 ffmpeg 无损 copy，参数不一致时转码为 128 kbps MP3；没有 ffmpeg 时退化为按字节连接。
 
 鉴权：读 `xi-api-key` 或 `Authorization: Bearer`，无效令牌返回 401。
 实测 13 个字符 → 上游 200 / 44,348 字节，New API 记账 **40 配额**（turbo 倍率 3.082，13×3.082≈40）。
 `model_id` 使用模型列表返回的 `eleven_*` 名称；未知值返回 400，不会静默切换模型。
 
-nginx 把 `/v1/text-to-speech/`、`/v1/voices`、`/v1/voices/` 指到 8091；`/v1/audio/voices` 仍直连适配器。
+nginx 把 `/v1/text-to-speech/`、`/v1/text-to-dialogue`、`/v1/voices`、`/v1/voices/` 指到 8091；`/v1/audio/voices` 仍直连适配器。
 
 `scripts/vibi-deploy/eleven-models-map.conf` 应放在 nginx 的 `http` 上下文，
 `eleven-models-location.conf` 应 include 到站点已有的 HTTPS `server` 内。
