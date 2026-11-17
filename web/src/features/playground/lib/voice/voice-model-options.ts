@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 /**
  * Presentation metadata for the speech model picker. The channel exposes raw
  * model ids; showing them bare in a dropdown says nothing about latency,
- * pricing tier or whether audio tags work. Descriptions are i18n keys.
+ * pricing tier or which tuning knobs work. Descriptions are i18n keys.
  */
 export type VoiceModelTier =
   | 'preview'
@@ -210,12 +210,12 @@ const MODEL_META: Record<string, VoiceModelMeta> = {
   },
   'eleven-v4': {
     label: 'v4',
-    description: 'Most expressive; use audio tags instead of style or speed.',
+    description: 'Most expressive; tune with stability and similarity.',
     tier: 'standard',
   },
   'eleven-v3': {
     label: 'v3',
-    description: 'Emotionally rich; supports audio tags.',
+    description: 'Emotionally rich; style and speed can be tuned.',
     tier: 'standard',
   },
   'eleven-multilingual-v2': {
@@ -230,12 +230,12 @@ const MODEL_META: Record<string, VoiceModelMeta> = {
   },
   'eleven-v4-turbo': {
     label: 'v4 Turbo',
-    description: 'Cheaper v4 tier; audio tags, no style or speed.',
+    description: 'Cheaper v4 tier; stability and similarity only.',
     tier: 'value',
   },
   'eleven-v3-conversational': {
     label: 'v3 Conversational',
-    description: 'Conversational delivery with audio tags.',
+    description: 'Conversational delivery.',
     tier: 'value',
   },
   'eleven-turbo-v2.5': {

@@ -176,12 +176,7 @@ function voiceTuningNote(
   }
   if (!caps.style && !caps.speed) {
     return t(
-      'This model only applies stability and similarity. Add audio tags like [whispers] or [laughs] to the text for emotion.'
-    )
-  }
-  if (caps.audioTags) {
-    return t(
-      'This model supports audio tags like [whispers] or [laughs]; write them into the text.'
+      'This model only applies stability and similarity. Emotion tags in square brackets are ignored.'
     )
   }
   if (caps.latencyFirst) {

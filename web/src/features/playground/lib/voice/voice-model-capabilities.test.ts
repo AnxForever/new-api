@@ -26,17 +26,15 @@ describe('getVoiceModelCapabilities', () => {
       expect(getVoiceModelCapabilities(model)).toEqual({
         style: false,
         speed: false,
-        audioTags: true,
         latencyFirst: false,
       })
     }
   })
 
-  test('v3 models support style, speed and audio tags', () => {
+  test('v3 models support style and speed', () => {
     expect(getVoiceModelCapabilities('eleven-v3')).toEqual({
       style: true,
       speed: true,
-      audioTags: true,
       latencyFirst: false,
     })
   })
@@ -44,7 +42,6 @@ describe('getVoiceModelCapabilities', () => {
   test('flash and turbo trade expression for latency', () => {
     for (const model of ['eleven-flash-v2.5', 'eleven-turbo-v2.5']) {
       expect(getVoiceModelCapabilities(model)).toMatchObject({
-        audioTags: false,
         latencyFirst: true,
       })
     }
@@ -54,7 +51,6 @@ describe('getVoiceModelCapabilities', () => {
     expect(getVoiceModelCapabilities('eleven-multilingual-v2')).toEqual({
       style: true,
       speed: true,
-      audioTags: false,
       latencyFirst: false,
     })
   })
@@ -63,7 +59,6 @@ describe('getVoiceModelCapabilities', () => {
     expect(getVoiceModelCapabilities('tts-1')).toEqual({
       style: false,
       speed: false,
-      audioTags: true,
       latencyFirst: false,
     })
   })

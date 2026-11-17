@@ -820,9 +820,16 @@ nginx 配置（`/etc/nginx/sites-available/anxforever.shop`）要点：
 - 下拉框显示名：Base UI 的 `SelectValue` 只从 `items` 映射取标签，不读已挂载的选项；
   音色/模型/分组三个下拉补上 `items` 后，触发框不再显示原始 UUID。
 - 模型能力矩阵（`lib/voice/voice-model-capabilities.ts`）：
-  `eleven-v4` / `v4-turbo` / `tts-1` 系列只保留稳定性与相似度，情绪靠 `[whispers]` 等音频标签；
-  `eleven-v3` 支持风格、语速与音频标签；Flash/Turbo 为低延迟会弱化部分表现参数。
+  `eleven-v4` / `v4-turbo` / `tts-1` 系列只保留稳定性与相似度；
+  `eleven-v3` 支持风格与语速；Flash/Turbo 为低延迟会弱化部分表现参数。
   UI 会禁用模型不支持的滑杆并给出对应提示，避免"调了没效果"。
+- **音频标签不生效（2026-11-17 实测更正）**：此前文档与 UI 说"情绪靠 `[whispers]`
+  等音频标签"，直连上游实测为假。上游会把英文方括号连同内容整段静默删除：
+  `[laughs]` 单独合成返回 0.55 秒纯静音，`[whispers] 老婆，我在。` 与不加标签的
+  时长、响度、周期性一致（v4/v3、珊珊与 Rachel、zh/en 均如此），但字符照常计费；
+  星号 `*叹气*` 会被念出来。能力矩阵已删掉 `audioTags` 字段与对应提示，
+  模型描述不再宣传标签；客服知识库对应用 `kb_voice_audio_tags`。
+  若上游以后真的支持，先复测再恢复这层文案。
 - 克隆音色（MiniMax）新增音调 `pitch`（-12~12）与音量 `vol`（0.1~2）滑杆；
   前端只在选中克隆音色时发送这三个字段，ElevenLabs 音色仍发完整的 `voice_settings`。
 - 朗读范围 `speechFilter`：全部文本 / 只读引号内台词 / 忽略 `*动作描写*` / 两者叠加。

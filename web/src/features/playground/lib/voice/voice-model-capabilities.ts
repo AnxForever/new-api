@@ -19,14 +19,17 @@ For commercial licensing, please contact support@quantumnous.com
 /**
  * How the selected speech model reacts to the tuning knobs.
  *
- * ElevenLabs models diverge: v4 only honours stability/similarity_boost and
- * expects emotion as audio tags, while Flash/Turbo trim expression for
- * latency. Showing a slider that does nothing is worse than disabling it.
+ * ElevenLabs models diverge: v4 only honours stability/similarity_boost, while
+ * Flash/Turbo trim expression for latency. Showing a slider that does nothing
+ * is worse than disabling it.
+ *
+ * Audio tags such as [whispers] are deliberately absent: the upstream strips
+ * bracketed text instead of performing it (verified 2026-11-17), so no model
+ * advertises them here.
  */
 export interface VoiceModelCapabilities {
   style: boolean
   speed: boolean
-  audioTags: boolean
   latencyFirst: boolean
 }
 
@@ -36,16 +39,16 @@ export function getVoiceModelCapabilities(
   const name = model.toLowerCase()
   // OpenAI names reach the same ElevenLabs models through the adapter.
   if (name === 'tts-1' || name === 'tts-1-hd' || name === 'gpt-4o-mini-tts') {
-    return { style: false, speed: false, audioTags: true, latencyFirst: false }
+    return { style: false, speed: false, latencyFirst: false }
   }
   if (name.includes('v4')) {
-    return { style: false, speed: false, audioTags: true, latencyFirst: false }
+    return { style: false, speed: false, latencyFirst: false }
   }
   if (name.includes('v3')) {
-    return { style: true, speed: true, audioTags: true, latencyFirst: false }
+    return { style: true, speed: true, latencyFirst: false }
   }
   if (name.includes('flash') || name.includes('turbo')) {
-    return { style: true, speed: true, audioTags: false, latencyFirst: true }
+    return { style: true, speed: true, latencyFirst: true }
   }
-  return { style: true, speed: true, audioTags: false, latencyFirst: false }
+  return { style: true, speed: true, latencyFirst: false }
 }
