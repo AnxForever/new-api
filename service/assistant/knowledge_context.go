@@ -97,6 +97,16 @@ func ResolveKnowledgeQuery(messages []dto.Message) KnowledgeQuery {
 		} else if positiveKnowledgePhrase(text, "预设", "preset") {
 			query.VoiceOrigin = "preset"
 		}
+		if positiveKnowledgePhrase(text, "operit") &&
+			!containsKnowledgePhrase(text, "克隆", "clone", "录音", "上传") {
+			// Operit's voice provider is OpenAI-compatible and its official
+			// setup uses preset voices. Answer directly instead of asking for
+			// a protocol/origin the user cannot know.
+			query.Protocol = "openai_tts"
+			if query.VoiceOrigin == "" {
+				query.VoiceOrigin = "preset"
+			}
+		}
 		if containsKnowledgePhrase(text, "不是克隆", "不想克隆", "不要克隆", "not cloning") {
 			query.CustomizationGoal = ""
 			if query.Task == "voice_clone" {
