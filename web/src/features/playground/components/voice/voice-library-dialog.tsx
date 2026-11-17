@@ -39,13 +39,15 @@ import { useAuthStore } from '@/stores/auth-store'
 import { describeSpeechError, getUserVoiceLibrary } from '../../api'
 import { formatVoiceLabels } from '../../lib/voice/voice-library-labels'
 import {
+  getVoiceProviderForVoice,
   isOfficialVoice,
   librarySourcesForProvider,
+  OFFICIAL_VOICE_GROUP,
   THIRD_PARTY_VOICE_GROUP,
   type LibrarySource,
   type VoiceProvider,
 } from '../../lib/voice/voice-model-options'
-import type { VoiceLibraryItem } from '../../types'
+import type { VoiceLibraryItem, VoiceOption } from '../../types'
 
 const PAGE_SIZE = 30
 const DEBOUNCE_MS = 350
@@ -130,10 +132,13 @@ interface LibraryQueryParams {
   language?: string
 }
 
-function apiSourceFor(source: LibrarySource): 'default' | 'shared' | 'minimax' | 'capcut' {
-  // The official tab is the premade catalog with `official === true`; the
-  // adapter still expects source=default for that catalog.
-  return source === 'official' ? 'default' : source
+function apiSourceFor(source: LibrarySource): 'default' | 'minimax' | 'capcut' {
+  // The official and catalog tabs both read the adapter's `default` list and
+  // split it by the `official` flag in the browser.
+  if (source === 'official' || source === 'catalog' || source === 'default') {
+    return 'default'
+  }
+  return source
 }
 
 function libraryQueryKey(params: LibraryQueryParams) {
@@ -175,11 +180,26 @@ interface VoiceLibraryDialogProps {
   model: string
   group: string
   provider?: VoiceProvider
+  catalogVoices?: VoiceOption[]
   onSelect: (voice: VoiceLibraryItem) => void
 }
 
 function labelLine(item: VoiceLibraryItem, t: TFunction): string {
   return formatVoiceLabels(item.labels, t)
+}
+
+// The studio already holds the site catalog (presets + visible clones). Reuse
+// it for the catalog tab so the library never offers a voice the current group
+// cannot synthesize.
+function catalogLibraryItem(voice: VoiceOption): VoiceLibraryItem {
+  return {
+    voice_id: voice.voice_id,
+    name: voice.name,
+    labels: voice.labels,
+    source: 'catalog',
+    provider: voice.provider,
+    official: voice.official === true,
+  }
 }
 
 export function VoiceLibraryDialog({
@@ -188,6 +208,7 @@ export function VoiceLibraryDialog({
   model,
   group,
   provider = 'elevenlabs',
+  catalogVoices = [],
   onSelect,
 }: VoiceLibraryDialogProps) {
   const { t } = useTranslation()
@@ -197,10 +218,16 @@ export function VoiceLibraryDialog({
   )
   const availableSources = useMemo(() => {
     const sources = librarySourcesForProvider(provider)
-    // The third-party route rejects official voices, so offering the official
-    // tab there would only produce a failed request after selection.
+    // Show only what the selected group can actually synthesize. The official
+    // route accepts account voices; the third-party route accepts the Vibi
+    // catalog; the smart route accepts both.
+    if (group === OFFICIAL_VOICE_GROUP) {
+      return sources.filter((item) => item === 'official')
+    }
     if (group === THIRD_PARTY_VOICE_GROUP) {
-      return sources.filter((item) => item !== 'official')
+      return sources.filter(
+        (item) => item === 'catalog' || item === 'minimax' || item === 'capcut'
+      )
     }
     return sources
   }, [group, provider])
@@ -216,7 +243,7 @@ export function VoiceLibraryDialog({
   const sourceLabels: Record<LibrarySource, string> = {
     official: 'Official voices',
     default: 'ElevenLabs premade',
-    shared: 'Community library',
+    catalog: 'Site voices',
     minimax: 'MiniMax system voices',
     capcut: 'CapCut voices',
   }
@@ -238,7 +265,8 @@ export function VoiceLibraryDialog({
   // Premade voices arrive as one small catalog; search it locally instead of
   // fetching the same upstream list for every search term. Both the shared and
   // MiniMax endpoints accept a server-side search.
-  const localCatalog = source === 'default' || source === 'official'
+  const localCatalog =
+    source === 'default' || source === 'official' || source === 'catalog'
   const librarySearch = localCatalog ? '' : query
   const libraryGender =
     !localCatalog && gender !== ANY ? gender : undefined
@@ -284,7 +312,11 @@ export function VoiceLibraryDialog({
     initialPageParam: 0,
     getNextPageParam: (lastPage) =>
       lastPage.has_more ? lastPage.page + 1 : undefined,
-    enabled: open && Boolean(model) && availableSources.includes(source),
+    enabled:
+      open &&
+      Boolean(model) &&
+      availableSources.includes(source) &&
+      source !== 'catalog',
     staleTime: LIBRARY_STALE_MS,
     gcTime: LIBRARY_GC_MS,
     retry: false,
@@ -292,9 +324,8 @@ export function VoiceLibraryDialog({
     refetchOnReconnect: false,
   })
 
-  // The community library is slow upstream (seconds, not milliseconds), so warm
-  // the premade catalog as soon as the studio knows which model it serves and
-  // start the shared first page in the background while the user browses.
+  // Warm the official list as soon as the dialog opens instead of waiting for
+  // the user to switch tabs.
   useEffect(() => {
     if (
       !model ||
@@ -319,32 +350,6 @@ export function VoiceLibraryDialog({
       gcTime: LIBRARY_GC_MS,
     })
   }, [availableSources, group, model, queryClient, sessionId])
-
-  useEffect(() => {
-    if (
-      !open ||
-      !model ||
-      sessionId === 'anonymous' ||
-      !availableSources.includes('shared')
-    ) {
-      return
-    }
-    const params: LibraryQueryParams = {
-      sessionId,
-      model,
-      group,
-      source: 'shared',
-      search: '',
-    }
-    void queryClient.prefetchInfiniteQuery({
-      queryKey: libraryQueryKey(params),
-      queryFn: ({ pageParam, signal }) =>
-        fetchLibraryPage(params, pageParam, signal),
-      initialPageParam: 0,
-      staleTime: LIBRARY_STALE_MS,
-      gcTime: LIBRARY_GC_MS,
-    })
-  }, [availableSources, group, model, open, queryClient, sessionId])
 
   // MiniMax system voices are the fast native catalog behind the same
   // provider as cloned voices; warm its first page when the dialog opens.
@@ -401,13 +406,25 @@ export function VoiceLibraryDialog({
     })
   }, [availableSources, group, model, open, queryClient, sessionId])
   const voices = useMemo(() => {
-    const items = library.data?.pages.flatMap((page) => page.voices) ?? []
+    const items =
+      source === 'catalog'
+        ? catalogVoices
+            .filter(
+              (voice) =>
+                (getVoiceProviderForVoice(voice) ?? 'elevenlabs') === provider
+            )
+            .map(catalogLibraryItem)
+        : (library.data?.pages.flatMap((page) => page.voices) ?? [])
     const unique = [
       ...new Map(items.map((item) => [item.voice_id, item])).values(),
     ]
     const term = search.trim().toLocaleLowerCase()
-    const scoped =
-      source === 'official' ? unique.filter(isOfficialVoice) : unique
+    let scoped = unique
+    if (source === 'official') {
+      scoped = unique.filter(isOfficialVoice)
+    } else if (source === 'catalog') {
+      scoped = unique.filter((item) => !isOfficialVoice(item))
+    }
     if (!localCatalog || !term) return scoped
     return scoped.filter((item) =>
       [item.name, item.description, ...Object.values(item.labels ?? {})]
@@ -416,7 +433,7 @@ export function VoiceLibraryDialog({
         .toLocaleLowerCase()
         .includes(term)
     )
-  }, [library.data, localCatalog, source, search])
+  }, [catalogVoices, library.data, localCatalog, provider, source, search])
   const loading = library.isFetching
 
   useEffect(() => {
@@ -500,7 +517,7 @@ export function VoiceLibraryDialog({
       }}
       title={t('Voice library')}
       description={t(
-        'Preview official, shared, MiniMax and CapCut voices, then use one in the studio.'
+        'Preview official and site voices, then use one in the studio.'
       )}
       contentClassName='sm:max-w-2xl'
       bodyClassName='space-y-3'
@@ -550,19 +567,16 @@ export function VoiceLibraryDialog({
 
       {source === 'official' ? (
         <p className='rounded-lg bg-emerald-50 px-3 py-2 text-xs leading-relaxed text-emerald-800 dark:bg-emerald-300/10 dark:text-emerald-200'>
-          {t(
-            'Official voices run on the paid official channel, support [whispers] and [laughs] tags, and are billed at the official rate. In the smart group they route to the official engine automatically, so you do not need to switch groups.'
-          )}
+          {group === OFFICIAL_VOICE_GROUP
+            ? t(
+                'Official voices are billed at the official rate and support tags such as [whispers] and [laughs].'
+              )
+            : t(
+                'Official voices run on the paid official channel, support [whispers] and [laughs] tags, and are billed at the official rate. In the smart group they route to the official engine automatically, so you do not need to switch groups.'
+              )}
         </p>
       ) : null}
 
-      {source === 'shared' ? (
-        <p className='rounded-lg bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800 dark:bg-amber-300/10 dark:text-amber-200'>
-          {t(
-            'Community visibility, previews and selection do not guarantee synthesis access here. Adding a voice to a personal external account does not guarantee access on this site.'
-          )}
-        </p>
-      ) : null}
 
       {!localCatalog ? (
         <div className='flex flex-wrap items-center gap-2'>

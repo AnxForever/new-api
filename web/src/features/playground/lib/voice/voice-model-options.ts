@@ -37,7 +37,7 @@ export type VoiceProvider = (typeof VOICE_PROVIDERS)[number]
 export const LIBRARY_SOURCES = [
   'official',
   'default',
-  'shared',
+  'catalog',
   'minimax',
   'capcut',
 ] as const
@@ -423,8 +423,10 @@ export function librarySourcesForProvider(
 ): LibrarySource[] {
   if (provider === 'minimax') return ['minimax']
   if (provider === 'capcut') return ['capcut']
-  // The paid account's 21 premade voices are the official tab; shared stays
-  // on the third-party channel. `default` remains an internal API source (the
-  // official tab requests it and filters `official === true`), not a tab.
-  return ['official', 'shared']
+  // Both tabs read the same `default` upstream list: `official` keeps the
+  // account voices, `catalog` keeps the Vibi presets that the third-party
+  // route can synthesize. The community shared library is intentionally not
+  // offered because those voices are not usable on this site without being
+  // added to the account first.
+  return ['official', 'catalog']
 }

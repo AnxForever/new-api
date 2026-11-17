@@ -375,6 +375,15 @@ export function PlaygroundVoice({
     const fallback = presets.find((item) => !item.official)
     if (fallback) updateConfig('voiceId', fallback.voice_id)
   }, [group, presets, selectedVoiceIsOfficial, updateConfig])
+  // The official route only accepts account voices. Switching from a Chinese
+  // preset or a third-party clone would otherwise leave an unusable voice
+  // selected and fail with "Official route requires an official voice".
+  useEffect(() => {
+    if (group !== OFFICIAL_VOICE_GROUP) return
+    if (selectedVoiceIsOfficial) return
+    const fallback = presets.find((item) => item.official)
+    if (fallback) updateConfig('voiceId', fallback.voice_id)
+  }, [group, presets, selectedVoiceIsOfficial, updateConfig])
   const selectedLibraryVoice =
     config.libraryVoice?.voice_id === config.voiceId
       ? config.libraryVoice
@@ -1427,6 +1436,7 @@ export function PlaygroundVoice({
         group={group}
         model={config.model}
         provider={selectedProvider}
+        catalogVoices={catalog.voices}
         open={libraryOpen}
         onOpenChange={setLibraryOpen}
         onSelect={(voice) => {
