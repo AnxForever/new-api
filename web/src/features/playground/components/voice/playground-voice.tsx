@@ -366,6 +366,15 @@ export function PlaygroundVoice({
     if (!config.model || isOfficialVoiceModel(config.model)) return
     updateConfig('model', 'eleven-v4')
   }, [config.model, needsOfficialModel, updateConfig])
+  // The third-party route rejects official voices. Switching groups can leave
+  // one selected, so fall back to the first non-official preset instead of
+  // letting the next generation fail.
+  useEffect(() => {
+    if (group !== THIRD_PARTY_VOICE_GROUP) return
+    if (!selectedVoiceIsOfficial) return
+    const fallback = presets.find((item) => !item.official)
+    if (fallback) updateConfig('voiceId', fallback.voice_id)
+  }, [group, presets, selectedVoiceIsOfficial, updateConfig])
   const selectedLibraryVoice =
     config.libraryVoice?.voice_id === config.voiceId
       ? config.libraryVoice
