@@ -1,0 +1,504 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { Copy, Download, Loader2 } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
+
+import { Button } from '@/components/ui/button'
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from '@/components/ui/native-select'
+import { Slider } from '@/components/ui/slider'
+import { Textarea } from '@/components/ui/textarea'
+
+import {
+  createMusic,
+  createSoundEffect,
+  createVoiceDesignPreviews,
+  createVoiceFromDesign,
+  type OfficialVoiceDesignPreview,
+} from './api'
+
+interface GeneratedAudio {
+  blob: Blob
+  url: string
+}
+
+function downloadAudio(audio: GeneratedAudio, filename: string) {
+  const link = document.createElement('a')
+  link.href = audio.url
+  link.download = filename
+  link.click()
+}
+
+function AudioResult(props: { audio: GeneratedAudio; filename: string }) {
+  const { t } = useTranslation()
+  return (
+    <div className='space-y-2 rounded-lg border p-3'>
+      <audio className='w-full' controls src={props.audio.url} />
+      <Button
+        size='sm'
+        variant='outline'
+        onClick={() => downloadAudio(props.audio, props.filename)}
+      >
+        <Download className='size-4' />
+        {t('Download')}
+      </Button>
+    </div>
+  )
+}
+
+function useGeneratedAudio() {
+  const [audio, setAudio] = useState<GeneratedAudio | null>(null)
+  useEffect(() => {
+    if (!audio) return
+    return () => URL.revokeObjectURL(audio.url)
+  }, [audio])
+  return [audio, setAudio] as const
+}
+
+export function OfficialSoundEffectPanel() {
+  const { t } = useTranslation()
+  const [text, setText] = useState('')
+  const [duration, setDuration] = useState('auto')
+  const [influence, setInfluence] = useState(0.3)
+  const [loop, setLoop] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [audio, setAudio] = useGeneratedAudio()
+
+  const submit = async () => {
+    if (!text.trim()) return
+    setBusy(true)
+    try {
+      const blob = await createSoundEffect({
+        text: text.trim(),
+        prompt_influence: influence,
+        loop,
+        ...(duration === 'auto'
+          ? {}
+          : { duration_seconds: Number(duration) }),
+      })
+      setAudio({ blob, url: URL.createObjectURL(blob) })
+      toast.success(t('Sound effect generated'))
+    } catch (error) {
+      toast.error((error as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{t('Official sound effects')}</CardTitle>
+        <CardDescription>
+          {t(
+            'Describe a sound in words. The official model returns a short MP3.'
+          )}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className='space-y-3'>
+        <div className='space-y-2'>
+          <Label htmlFor='sfx-text'>{t('Sound description')}</Label>
+          <Textarea
+            id='sfx-text'
+            placeholder={t('e.g. Heavy rain on a tin roof, distant thunder')}
+            rows={3}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+          />
+        </div>
+        <div className='flex flex-wrap items-end gap-4'>
+          <div className='space-y-2'>
+            <Label>{t('Duration (seconds)')}</Label>
+            <NativeSelect
+              className='w-32'
+              value={duration}
+              onChange={(event) => setDuration(event.target.value)}
+            >
+              <NativeSelectOption value='auto'>
+                {t('Auto')}
+              </NativeSelectOption>
+              {[1, 3, 5, 10, 15, 22, 30].map((value) => (
+                <NativeSelectOption key={value} value={String(value)}>
+                  {value}s
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </div>
+          <div className='w-48 space-y-2'>
+            <div className='flex items-center justify-between text-sm'>
+              <Label>{t('Prompt influence')}</Label>
+              <span className='text-muted-foreground tabular-nums'>
+                {influence.toFixed(1)}
+              </span>
+            </div>
+            <Slider
+              max={1}
+              min={0}
+              step={0.1}
+              value={[influence]}
+              onValueChange={(next) => {
+                const first = Array.isArray(next) ? next[0] : next
+                if (typeof first === 'number') setInfluence(first)
+              }}
+            />
+          </div>
+          <label className='flex items-center gap-2 pb-1 text-sm'>
+            <input
+              checked={loop}
+              type='checkbox'
+              onChange={(event) => setLoop(event.target.checked)}
+            />
+            {t('Seamless loop')}
+          </label>
+        </div>
+        <Button disabled={!text.trim() || busy} onClick={() => void submit()}>
+          {busy ? <Loader2 className='size-4 animate-spin' /> : null}
+          {t('Generate sound effect')}
+        </Button>
+        <p className='text-muted-foreground text-xs'>
+          {t('Longer audio consumes more official credits.')}
+        </p>
+        {audio ? (
+          <AudioResult audio={audio} filename='sound-effect.mp3' />
+        ) : null}
+      </CardContent>
+    </Card>
+  )
+}
+
+export function OfficialMusicPanel() {
+  const { t } = useTranslation()
+  const [prompt, setPrompt] = useState('')
+  const [length, setLength] = useState('30000')
+  const [instrumental, setInstrumental] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [audio, setAudio] = useGeneratedAudio()
+
+  const submit = async () => {
+    if (!prompt.trim()) return
+    setBusy(true)
+    try {
+      const blob = await createMusic({
+        prompt: prompt.trim(),
+        music_length_ms: Number(length),
+        force_instrumental: instrumental,
+      })
+      setAudio({ blob, url: URL.createObjectURL(blob) })
+      toast.success(t('Music generated'))
+    } catch (error) {
+      toast.error((error as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{t('Official music')}</CardTitle>
+        <CardDescription>
+          {t(
+            'Describe the mood, genre and instruments. Music generation can take a minute or two.'
+          )}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className='space-y-3'>
+        <div className='space-y-2'>
+          <Label htmlFor='music-prompt'>{t('Music description')}</Label>
+          <Textarea
+            id='music-prompt'
+            placeholder={t(
+              'e.g. Warm lo-fi piano with soft vinyl noise, calm and nostalgic'
+            )}
+            rows={3}
+            value={prompt}
+            onChange={(event) => setPrompt(event.target.value)}
+          />
+        </div>
+        <div className='flex flex-wrap items-end gap-4'>
+          <div className='space-y-2'>
+            <Label>{t('Length')}</Label>
+            <NativeSelect
+              className='w-36'
+              value={length}
+              onChange={(event) => setLength(event.target.value)}
+            >
+              <NativeSelectOption value='10000'>
+                {t('10 seconds')}
+              </NativeSelectOption>
+              <NativeSelectOption value='30000'>
+                {t('30 seconds')}
+              </NativeSelectOption>
+              <NativeSelectOption value='60000'>
+                {t('1 minute')}
+              </NativeSelectOption>
+              <NativeSelectOption value='120000'>
+                {t('2 minutes')}
+              </NativeSelectOption>
+            </NativeSelect>
+          </div>
+          <label className='flex items-center gap-2 pb-1 text-sm'>
+            <input
+              checked={instrumental}
+              type='checkbox'
+              onChange={(event) => setInstrumental(event.target.checked)}
+            />
+            {t('Instrumental only')}
+          </label>
+        </div>
+        <Button disabled={!prompt.trim() || busy} onClick={() => void submit()}>
+          {busy ? <Loader2 className='size-4 animate-spin' /> : null}
+          {t('Generate music')}
+        </Button>
+        <p className='text-muted-foreground text-xs'>
+          {t('Longer audio consumes more official credits.')}
+        </p>
+        {audio ? <AudioResult audio={audio} filename='music.mp3' /> : null}
+      </CardContent>
+    </Card>
+  )
+}
+
+export function OfficialVoiceDesignPanel() {
+  const { t } = useTranslation()
+  const [description, setDescription] = useState('')
+  const [sample, setSample] = useState('')
+  const [guidance, setGuidance] = useState(5)
+  const [enhance, setEnhance] = useState(false)
+  const [previews, setPreviews] = useState<OfficialVoiceDesignPreview[]>([])
+  const [selected, setSelected] = useState<OfficialVoiceDesignPreview | null>(
+    null
+  )
+  const [name, setName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [savedVoiceId, setSavedVoiceId] = useState('')
+
+  const generate = async () => {
+    if (description.trim().length < 20) {
+      toast.error(t('The voice description needs at least 20 characters'))
+      return
+    }
+    const sampleText = sample.trim()
+    if (sampleText && [...sampleText].length < 100) {
+      toast.error(t('The preview text needs at least 100 characters'))
+      return
+    }
+    setBusy(true)
+    setSavedVoiceId('')
+    try {
+      const items = await createVoiceDesignPreviews({
+        voice_description: description.trim(),
+        text: sampleText || undefined,
+        guidance_scale: guidance,
+        should_enhance: enhance,
+      })
+      setPreviews(items)
+      setSelected(null)
+      if (!items.length) toast.error(t('No previews returned'))
+    } catch (error) {
+      toast.error((error as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const save = async () => {
+    if (!selected) return
+    if (!name.trim()) {
+      toast.error(t('Please enter a voice name'))
+      return
+    }
+    setSaving(true)
+    try {
+      const voice = await createVoiceFromDesign({
+        voice_name: name.trim(),
+        voice_description: description.trim(),
+        generated_voice_id: selected.generated_voice_id,
+      })
+      setSavedVoiceId(voice.voice_id)
+      toast.success(t('Voice saved to the official account'))
+    } catch (error) {
+      toast.error((error as Error).message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const copyId = async () => {
+    if (!savedVoiceId) return
+    await navigator.clipboard.writeText(savedVoiceId)
+    toast.success(t('Voice ID copied'))
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{t('Official Voice Design')}</CardTitle>
+        <CardDescription>
+          {t(
+            'Describe a voice in words, listen to three previews, then save the one you like to the official account.'
+          )}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className='space-y-3'>
+        <div className='space-y-2'>
+          <Label htmlFor='design-description'>{t('Voice description')}</Label>
+          <Textarea
+            id='design-description'
+            placeholder={t(
+              'e.g. A warm middle-aged woman with a slight southern accent, calm and reassuring'
+            )}
+            rows={3}
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+          />
+        </div>
+        <div className='space-y-2'>
+          <Label htmlFor='design-sample'>
+            {t('Preview text (optional, at least 100 characters)')}
+          </Label>
+          <Textarea
+            id='design-sample'
+            placeholder={t(
+              'Leave empty to use the official sample. If you write your own, it must be at least 100 characters.'
+            )}
+            rows={2}
+            value={sample}
+            onChange={(event) => setSample(event.target.value)}
+          />
+        </div>
+        <div className='flex flex-wrap items-end gap-4'>
+          <div className='w-48 space-y-2'>
+            <div className='flex items-center justify-between text-sm'>
+              <Label>{t('Guidance')}</Label>
+              <span className='text-muted-foreground tabular-nums'>
+                {guidance}
+              </span>
+            </div>
+            <Slider
+              max={20}
+              min={0}
+              step={1}
+              value={[guidance]}
+              onValueChange={(next) => {
+                const first = Array.isArray(next) ? next[0] : next
+                if (typeof first === 'number') setGuidance(first)
+              }}
+            />
+          </div>
+          <label className='flex items-center gap-2 pb-1 text-sm'>
+            <input
+              checked={enhance}
+              type='checkbox'
+              onChange={(event) => setEnhance(event.target.checked)}
+            />
+            {t('Enhance short descriptions')}
+          </label>
+        </div>
+        <Button
+          disabled={description.trim().length < 20 || busy}
+          onClick={() => void generate()}
+        >
+          {busy ? <Loader2 className='size-4 animate-spin' /> : null}
+          {t('Generate previews')}
+        </Button>
+
+        {previews.length ? (
+          <div className='grid gap-3 md:grid-cols-3'>
+            {previews.map((preview, index) => (
+              <div
+                key={preview.generated_voice_id}
+                className='space-y-2 rounded-lg border p-3'
+              >
+                <div className='text-sm font-medium'>
+                  {t('Preview {{index}}', { index: index + 1 })}
+                </div>
+                <audio
+                  className='w-full'
+                  controls
+                  src={`data:${preview.media_type || 'audio/mpeg'};base64,${preview.audio_base_64}`}
+                />
+                <Button
+                  className='w-full'
+                  size='sm'
+                  variant={
+                    selected?.generated_voice_id ===
+                    preview.generated_voice_id
+                      ? 'default'
+                      : 'outline'
+                  }
+                  onClick={() => {
+                    setSelected(preview)
+                    setSavedVoiceId('')
+                  }}
+                >
+                  {t('Choose this voice')}
+                </Button>
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        {selected ? (
+          <div className='space-y-3 rounded-lg border p-3'>
+            <div className='space-y-2'>
+              <Label htmlFor='design-name'>{t('Voice name')}</Label>
+              <Input
+                id='design-name'
+                placeholder={t('e.g. My narrator')}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+              />
+            </div>
+            <Button disabled={saving} onClick={() => void save()}>
+              {saving ? <Loader2 className='size-4 animate-spin' /> : null}
+              {t('Save to official account')}
+            </Button>
+          </div>
+        ) : null}
+
+        {savedVoiceId ? (
+          <div className='flex flex-wrap items-center gap-2 rounded-lg border border-dashed p-3 text-sm'>
+            <span>
+              {t('Saved voice ID: {{id}}', { id: savedVoiceId })}
+            </span>
+            <Button size='sm' variant='outline' onClick={() => void copyId()}>
+              <Copy className='size-4' />
+              {t('Copy voice ID')}
+            </Button>
+          </div>
+        ) : null}
+      </CardContent>
+    </Card>
+  )
+}

@@ -52,6 +52,11 @@ import {
   voiceTaskFileUrl,
 } from './api'
 import {
+  OfficialMusicPanel,
+  OfficialSoundEffectPanel,
+  OfficialVoiceDesignPanel,
+} from './official-tools'
+import {
   taskKey,
   taskLabel,
   type DialogueSpeaker,
@@ -930,6 +935,11 @@ function SharedAccountVoiceTools() {
           <TabsTrigger value='dubbing'>{t('AI dubbing')}</TabsTrigger>
           <TabsTrigger value='changer'>{t('Voice changer')}</TabsTrigger>
           <TabsTrigger value='dialogue'>{t('Dialogue')}</TabsTrigger>
+          <TabsTrigger value='sfx'>{t('Sound effects')}</TabsTrigger>
+          <TabsTrigger value='music'>{t('Music')}</TabsTrigger>
+          <TabsTrigger value='voice-design'>
+            {t('Voice Design')}
+          </TabsTrigger>
           <TabsTrigger value='models'>{t('Models')}</TabsTrigger>
         </TabsList>
         <TabsContent value='history'>
@@ -946,6 +956,15 @@ function SharedAccountVoiceTools() {
         </TabsContent>
         <TabsContent value='dialogue'>
           <DialoguePanel />
+        </TabsContent>
+        <TabsContent value='sfx'>
+          <OfficialSoundEffectPanel />
+        </TabsContent>
+        <TabsContent value='music'>
+          <OfficialMusicPanel />
+        </TabsContent>
+        <TabsContent value='voice-design'>
+          <OfficialVoiceDesignPanel />
         </TabsContent>
         <TabsContent value='models'>
           <ModelsPanel />

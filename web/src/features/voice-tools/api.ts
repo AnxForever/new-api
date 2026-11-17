@@ -30,6 +30,76 @@ import type {
 
 const BASE = '/api/user/voice-tools'
 
+export interface OfficialVoiceDesignPreview {
+  audio_base_64: string
+  generated_voice_id: string
+  media_type?: string
+  duration_secs?: number
+  language?: string
+}
+
+async function requireAudioBlob(data: Blob): Promise<Blob> {
+  if (!data.type.includes('application/json')) return data
+  let message = '官方语音服务暂时不可用'
+  try {
+    const parsed = JSON.parse(await data.text()) as {
+      message?: string
+      error?: { message?: string }
+    }
+    message = parsed.error?.message || parsed.message || message
+  } catch {
+    // Keep the generic message for a malformed upstream error.
+  }
+  throw new Error(message)
+}
+
+export async function createSoundEffect(params: {
+  text: string
+  duration_seconds?: number
+  prompt_influence?: number
+  loop?: boolean
+}): Promise<Blob> {
+  const res = await api.post(`${BASE}/sound-effects`, params, {
+    responseType: 'blob',
+  })
+  return requireAudioBlob(res.data as Blob)
+}
+
+export async function createMusic(params: {
+  prompt: string
+  music_length_ms: number
+  force_instrumental?: boolean
+}): Promise<Blob> {
+  const res = await api.post(`${BASE}/music`, params, {
+    responseType: 'blob',
+  })
+  return requireAudioBlob(res.data as Blob)
+}
+
+export async function createVoiceDesignPreviews(params: {
+  voice_description: string
+  text?: string
+  guidance_scale?: number
+  should_enhance?: boolean
+}): Promise<OfficialVoiceDesignPreview[]> {
+  const res = await api.post(`${BASE}/voice-design/previews`, params)
+  requireServerSuccess(res.data)
+  const data = (res.data?.data ?? {}) as {
+    previews?: OfficialVoiceDesignPreview[]
+  }
+  return Array.isArray(data.previews) ? data.previews : []
+}
+
+export async function createVoiceFromDesign(params: {
+  voice_name: string
+  voice_description: string
+  generated_voice_id: string
+}): Promise<{ voice_id: string; name?: string }> {
+  const res = await api.post(`${BASE}/voice-design/voices`, params)
+  requireServerSuccess(res.data)
+  return (res.data?.data ?? {}) as { voice_id: string; name?: string }
+}
+
 export async function listVoiceTasks(
   kind: string,
   page: number,

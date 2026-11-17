@@ -1,0 +1,297 @@
+package controller
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/service"
+
+	"github.com/gin-gonic/gin"
+)
+
+// The official account's generative audio endpoints (sound effects, music and
+// Voice Design) are account-scoped like the other advanced voice tools: they
+// spend the shared account's credits and create voices that only that account
+// owns. They therefore live under the admin-only voice-tools group until the
+// site has per-request pricing and per-user ownership for them.
+const (
+	maxOfficialVoiceJSON  = 1 << 20
+	maxOfficialVoiceAudio = 64 << 20
+)
+
+// Music can take minutes on the upstream side, so this client is deliberately
+// more patient than the normal voice-tool proxy.
+var officialVoiceClient = &http.Client{
+	Timeout: 12 * time.Minute,
+	CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+}
+
+func readOfficialVoiceJSON(c *gin.Context, dst any) error {
+	if c.Request.Body == nil {
+		return errors.New("请求体不能为空")
+	}
+	decoder := json.NewDecoder(io.LimitReader(c.Request.Body, maxOfficialVoiceJSON))
+	if err := decoder.Decode(dst); err != nil {
+		return errors.New("请求参数格式不正确")
+	}
+	return nil
+}
+
+func officialVoiceRequest(c *gin.Context, path string, payload any, accept string) (int, string, []byte, error) {
+	channel, err := voiceToolChannel(c)
+	if err != nil {
+		return 0, "", nil, err
+	}
+	keys := channel.GetKeys()
+	if len(keys) == 0 {
+		return 0, "", nil, errors.New("语音渠道没有可用的密钥")
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return 0, "", nil, err
+	}
+	req, err := http.NewRequestWithContext(
+		c.Request.Context(),
+		http.MethodPost,
+		strings.TrimRight(channel.GetBaseURL(), "/")+path,
+		bytes.NewReader(body),
+	)
+	if err != nil {
+		return 0, "", nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", accept)
+	req.Header.Set("Authorization", "Bearer "+keys[0])
+	resp, err := officialVoiceClient.Do(req)
+	if err != nil {
+		return 0, "", nil, err
+	}
+	defer service.CloseResponseBodyGracefully(resp)
+	payloadBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxOfficialVoiceAudio))
+	if err != nil {
+		return resp.StatusCode, "", nil, err
+	}
+	return resp.StatusCode, resp.Header.Get("Content-Type"), payloadBytes, nil
+}
+
+func proxyOfficialVoiceJSON(c *gin.Context, path string, payload any) {
+	status, _, body, err := officialVoiceRequest(c, path, payload, "application/json")
+	if err != nil {
+		common.ApiErrorMsg(c, "官方语音服务请求失败: "+err.Error())
+		return
+	}
+	writeVoiceToolJSON(c, status, body)
+}
+
+func proxyOfficialVoiceAudio(c *gin.Context, path string, payload any) {
+	status, contentType, body, err := officialVoiceRequest(c, path, payload, "audio/mpeg")
+	if err != nil {
+		common.ApiErrorMsg(c, "官方语音服务请求失败: "+err.Error())
+		return
+	}
+	if status < http.StatusOK || status >= http.StatusMultipleChoices {
+		common.ApiErrorMsg(c, upstreamVoiceMessage(status, body))
+		return
+	}
+	if !strings.HasPrefix(contentType, "audio/") {
+		contentType = "audio/mpeg"
+	}
+	c.Data(status, contentType, body)
+}
+
+type officialSoundEffectRequest struct {
+	Text            string   `json:"text"`
+	DurationSeconds *float64 `json:"duration_seconds"`
+	PromptInfluence *float64 `json:"prompt_influence"`
+	Loop            bool     `json:"loop"`
+}
+
+// CreateOfficialSoundEffect generates a short sound effect on the official account.
+func CreateOfficialSoundEffect(c *gin.Context) {
+	var req officialSoundEffectRequest
+	if err := readOfficialVoiceJSON(c, &req); err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	text := strings.TrimSpace(req.Text)
+	if text == "" {
+		common.ApiErrorMsg(c, "请填写音效描述")
+		return
+	}
+	if len([]rune(text)) > 1000 {
+		common.ApiErrorMsg(c, "音效描述不能超过 1000 个字符")
+		return
+	}
+	payload := map[string]any{"text": text}
+	if req.DurationSeconds != nil {
+		if *req.DurationSeconds < 0.5 || *req.DurationSeconds > 30 {
+			common.ApiErrorMsg(c, "音效时长必须在 0.5 到 30 秒之间")
+			return
+		}
+		payload["duration_seconds"] = *req.DurationSeconds
+	}
+	if req.PromptInfluence != nil {
+		if *req.PromptInfluence < 0 || *req.PromptInfluence > 1 {
+			common.ApiErrorMsg(c, "提示词影响力必须在 0 到 1 之间")
+			return
+		}
+		payload["prompt_influence"] = *req.PromptInfluence
+	}
+	if req.Loop {
+		payload["loop"] = true
+	}
+	proxyOfficialVoiceAudio(c, "/v1/sound-generation", payload)
+}
+
+type officialMusicRequest struct {
+	Prompt            string `json:"prompt"`
+	MusicLengthMS     int    `json:"music_length_ms"`
+	ForceInstrumental bool   `json:"force_instrumental"`
+	ModelID           string `json:"model_id"`
+}
+
+// CreateOfficialMusic generates a music track on the official account.
+func CreateOfficialMusic(c *gin.Context) {
+	var req officialMusicRequest
+	if err := readOfficialVoiceJSON(c, &req); err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	prompt := strings.TrimSpace(req.Prompt)
+	if prompt == "" {
+		common.ApiErrorMsg(c, "请填写音乐描述")
+		return
+	}
+	if len([]rune(prompt)) > 2000 {
+		common.ApiErrorMsg(c, "音乐描述不能超过 2000 个字符")
+		return
+	}
+	length := req.MusicLengthMS
+	if length == 0 {
+		length = 30000
+	}
+	// The adapter caps music at two minutes to keep one request from burning a
+	// large share of the shared official budget.
+	if length < 3000 || length > 120000 {
+		common.ApiErrorMsg(c, "音乐时长必须在 3 秒到 2 分钟之间")
+		return
+	}
+	modelID := strings.TrimSpace(req.ModelID)
+	if modelID == "" {
+		modelID = "music_v1"
+	}
+	if modelID != "music_v1" {
+		common.ApiErrorMsg(c, "当前账户只开放 music_v1")
+		return
+	}
+	payload := map[string]any{
+		"prompt":             prompt,
+		"music_length_ms":    length,
+		"model_id":           modelID,
+		"force_instrumental": req.ForceInstrumental,
+	}
+	proxyOfficialVoiceAudio(c, "/v1/music", payload)
+}
+
+type officialVoiceDesignRequest struct {
+	VoiceDescription string   `json:"voice_description"`
+	Text             string   `json:"text"`
+	GuidanceScale    *float64 `json:"guidance_scale"`
+	ShouldEnhance    bool     `json:"should_enhance"`
+	Loudness         *float64 `json:"loudness"`
+	Seed             *int     `json:"seed"`
+}
+
+// CreateOfficialVoiceDesignPreviews asks the official Voice Design API for
+// three previews built from a natural-language description.
+func CreateOfficialVoiceDesignPreviews(c *gin.Context) {
+	var req officialVoiceDesignRequest
+	if err := readOfficialVoiceJSON(c, &req); err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	description := strings.TrimSpace(req.VoiceDescription)
+	if len([]rune(description)) < 20 {
+		common.ApiErrorMsg(c, "音色描述至少需要 20 个字符")
+		return
+	}
+	if len([]rune(description)) > 1000 {
+		common.ApiErrorMsg(c, "音色描述不能超过 1000 个字符")
+		return
+	}
+	payload := map[string]any{
+		"voice_description": description,
+		"should_enhance":    req.ShouldEnhance,
+	}
+	if text := strings.TrimSpace(req.Text); text != "" {
+		// The official preview endpoint rejects short samples outright.
+		if len([]rune(text)) < 100 {
+			common.ApiErrorMsg(c, "试听文本至少需要 100 个字符")
+			return
+		}
+		if len([]rune(text)) > 1000 {
+			common.ApiErrorMsg(c, "试听文本不能超过 1000 个字符")
+			return
+		}
+		payload["text"] = text
+	}
+	if req.GuidanceScale != nil {
+		if *req.GuidanceScale < 0 || *req.GuidanceScale > 100 {
+			common.ApiErrorMsg(c, "引导强度必须在 0 到 100 之间")
+			return
+		}
+		payload["guidance_scale"] = *req.GuidanceScale
+	}
+	if req.Loudness != nil {
+		payload["loudness"] = *req.Loudness
+	}
+	if req.Seed != nil {
+		payload["seed"] = *req.Seed
+	}
+	proxyOfficialVoiceJSON(c, "/v1/text-to-voice/design", payload)
+}
+
+type officialVoiceCreateRequest struct {
+	VoiceName        string `json:"voice_name"`
+	VoiceDescription string `json:"voice_description"`
+	GeneratedVoiceID string `json:"generated_voice_id"`
+}
+
+// CreateOfficialVoiceFromDesign saves one of the generated previews as a
+// permanent voice on the official account, making it available to the library.
+func CreateOfficialVoiceFromDesign(c *gin.Context) {
+	var req officialVoiceCreateRequest
+	if err := readOfficialVoiceJSON(c, &req); err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	name := strings.TrimSpace(req.VoiceName)
+	if name == "" || len([]rune(name)) > 100 {
+		common.ApiErrorMsg(c, "音色名称不能为空，且不能超过 100 个字符")
+		return
+	}
+	description := strings.TrimSpace(req.VoiceDescription)
+	if len([]rune(description)) < 20 || len([]rune(description)) > 1000 {
+		common.ApiErrorMsg(c, "音色描述需要在 20 到 1000 个字符之间")
+		return
+	}
+	generated := strings.TrimSpace(req.GeneratedVoiceID)
+	if generated == "" || len(generated) > 200 {
+		common.ApiErrorMsg(c, "预览音色 ID 不正确")
+		return
+	}
+	payload := map[string]any{
+		"voice_name":         name,
+		"voice_description":  description,
+		"generated_voice_id": generated,
+	}
+	proxyOfficialVoiceJSON(c, "/v1/text-to-voice", payload)
+}

@@ -140,6 +140,12 @@ func SetApiRouter(router *gin.Engine) {
 					voiceTools.POST("/dubbing/upload/chunk", controller.UploadVoiceDubbingChunk)
 					voiceTools.POST("/dubbing/upload/complete", controller.CompleteVoiceDubbingUpload)
 					voiceTools.POST("/changer", controller.CreateVoiceChanger)
+					// Official generative audio. These spend the shared
+					// official account's credits, so they stay admin-only.
+					voiceTools.POST("/sound-effects", controller.CreateOfficialSoundEffect)
+					voiceTools.POST("/music", controller.CreateOfficialMusic)
+					voiceTools.POST("/voice-design/previews", controller.CreateOfficialVoiceDesignPreviews)
+					voiceTools.POST("/voice-design/voices", controller.CreateOfficialVoiceFromDesign)
 				}
 				selfRoute.PUT("/self", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.UpdateSelf)
 				selfRoute.DELETE("/self", middleware.DisableCache(), controller.DeleteSelf)
