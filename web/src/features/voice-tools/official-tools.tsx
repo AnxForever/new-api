@@ -288,10 +288,13 @@ export function OfficialMusicPanel() {
   )
 }
 
+const DEFAULT_VOICE_DESIGN_SAMPLE =
+  '你好，欢迎来到本站。这是一段用来试听音色的示例文本，你可以听听这个声音的音色、语速和情绪是否合适。如果喜欢这个声音，就把它保存下来，在音色工坊里使用。我们每天都会更新更多好用的声音，欢迎常来看看。'
+
 export function OfficialVoiceDesignPanel() {
   const { t } = useTranslation()
   const [description, setDescription] = useState('')
-  const [sample, setSample] = useState('')
+  const [sample, setSample] = useState(DEFAULT_VOICE_DESIGN_SAMPLE)
   const [guidance, setGuidance] = useState(5)
   const [enhance, setEnhance] = useState(false)
   const [previews, setPreviews] = useState<OfficialVoiceDesignPreview[]>([])
@@ -308,8 +311,8 @@ export function OfficialVoiceDesignPanel() {
       toast.error(t('The voice description needs at least 20 characters'))
       return
     }
-    const sampleText = sample.trim()
-    if (sampleText && [...sampleText].length < 100) {
+    const sampleText = sample.trim() || DEFAULT_VOICE_DESIGN_SAMPLE
+    if ([...sampleText].length < 100) {
       toast.error(t('The preview text needs at least 100 characters'))
       return
     }
@@ -390,7 +393,7 @@ export function OfficialVoiceDesignPanel() {
           <Textarea
             id='design-sample'
             placeholder={t(
-              'Leave empty to use the official sample. If you write your own, it must be at least 100 characters.'
+              'Leave empty to use the built-in sample. If you write your own, it must be at least 100 characters.'
             )}
             rows={2}
             value={sample}

@@ -7625,6 +7625,7 @@
     "Preview text": "试听文本",
     "Preview text (optional, at least 100 characters)": "试听文本（可选，至少 100 字符）",
     "Leave empty to use the official sample. If you write your own, it must be at least 100 characters.": "留空则用官方默认试听文案；自己填写时至少需要 100 个字符。",
+    "Leave empty to use the built-in sample. If you write your own, it must be at least 100 characters.": "留空则使用内置试听文案；自己填写时至少需要 100 个字符。",
     "The preview text needs at least 100 characters": "试听文本至少需要 100 个字符",
     "Guidance": "引导强度",
     "Enhance short descriptions": "自动扩写简短描述",
