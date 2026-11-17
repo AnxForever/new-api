@@ -6,6 +6,7 @@ import socket
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest import mock
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import Request, urlopen
@@ -18,6 +19,7 @@ LEGACY_MODEL_IDS = {
 }
 PRIVATE_ID = "synthetic-private-id-0001"
 PRIVATE_NAME = "synthetic-private-name-0001"
+OFFICIAL_ID = "officialvoice0001"
 
 
 class FakeState:
@@ -34,6 +36,19 @@ class FakeState:
                     "source": "preset",
                 }
                 for index in range(12)
+            ]
+            + [
+                {
+                    "voice_id": OFFICIAL_ID,
+                    "name": "Official Voice 01",
+                    "description": "Official premade sample",
+                    "labels": {"language": "en"},
+                    "aliases": [],
+                    "source": "preset",
+                    "provider": "elevenlabs",
+                    "official": True,
+                    "preview_url": "https://example.invalid/official-preview.mp3",
+                }
             ]
             + [
                 {
@@ -155,20 +170,36 @@ class ElevenCompatHTTPTests(unittest.TestCase):
         ):
             self.assertNotIn(private_value, serialized)
 
-    def test_models_advertise_all_ten_supported_tts_models(self):
+    def test_models_advertise_every_accepted_tts_model(self):
         status, _headers, body = self.request_json("GET", "/v1/models")
         ids = {item["model_id"] for item in body}
         self.assertEqual(status, 200)
-        self.assertEqual(len(ids), 10)
         self.assertEqual(ids, set(compat.SUPPORTED_MODEL_MAP))
         self.assertFalse(ids & LEGACY_MODEL_IDS)
+        # The site's own short names are accepted too, so a client that read
+        # them from the site never has to translate them back.
+        for short_name in ("eleven", "eleven-turbo", "tts-1", "tts-1-hd", "gpt-4o-mini-tts"):
+            self.assertIn(short_name, ids)
 
     def test_v1_and_v2_voice_catalogs_hide_private_clones(self):
         status, _headers, anonymous = self.request_json("GET", "/v1/voices")
         self.assertEqual(status, 200)
-        self.assertEqual(len(anonymous["voices"]), 12)
+        self.assertEqual(len(anonymous["voices"]), 13)
         self.assertNotIn("my-clone", {item["voice_id"] for item in anonymous["voices"]})
         self.assert_no_private_catalog_data(anonymous)
+
+        official = next(
+            item for item in anonymous["voices"] if item["voice_id"] == OFFICIAL_ID
+        )
+        self.assertTrue(official["official"])
+        self.assertEqual(official["provider"], "elevenlabs")
+        self.assertEqual(
+            official["preview_url"], "https://example.invalid/official-preview.mp3"
+        )
+        self.assertEqual(
+            anonymous["voices"][0]["preview_url"],
+            "/voices/previews/preset-00.mp3?v=2",
+        )
 
         status, _headers, audio_alias = self.request_json("GET", "/v1/audio/voices")
         self.assertEqual(status, 200)
@@ -180,7 +211,7 @@ class ElevenCompatHTTPTests(unittest.TestCase):
             "GET", "/v1/voices", headers=keyed
         )
         self.assertEqual(status, 200)
-        self.assertEqual(len(catalog["voices"]), 13)
+        self.assertEqual(len(catalog["voices"]), 14)
         self.assertEqual(catalog["voices"][-1]["voice_id"], "my-clone")
         self.assert_no_private_catalog_data(catalog)
 
@@ -200,7 +231,7 @@ class ElevenCompatHTTPTests(unittest.TestCase):
             "GET", "/v2/voices?page_size=5", headers=keyed
         )
         self.assertEqual(status, 200)
-        self.assertEqual(first["total_count"], 13)
+        self.assertEqual(first["total_count"], 14)
         self.assertTrue(first["has_more"])
         self.assertEqual(first["next_page_token"], "5")
         status, _headers, second = self.request_json(
@@ -285,6 +316,95 @@ class ElevenCompatHTTPTests(unittest.TestCase):
         )
         self.assertEqual(status, 403)
         self.assert_no_private_catalog_data(body)
+
+    def test_dialogue_synthesizes_each_input_and_returns_one_audio_stream(self):
+        headers = {"xi-api-key": "synthetic-client-key", "Content-Type": "application/json"}
+        body = {
+            "inputs": [
+                {"text": "Hello there", "voice_id": "preset-00"},
+                {"text": "Hi, how are you?", "voice_id": "preset-01"},
+            ],
+            "language_code": "en",
+        }
+        with mock.patch.object(compat, "concat_audio", return_value=b"joined-audio"):
+            status, response_headers, audio = self.request(
+                "POST",
+                "/v1/text-to-dialogue?output_format=mp3_44100_128",
+                body,
+                headers,
+            )
+        self.assertEqual(status, 200)
+        self.assertEqual(response_headers.get_content_type(), "audio/mpeg")
+        self.assertEqual(audio, b"joined-audio")
+        self.assertEqual(len(self.state.speech_calls), 2)
+        self.assertEqual(
+            self.state.speech_calls[0]["body"],
+            {"model": "eleven-v3", "input": "Hello there", "voice": "preset-00", "language": "en"},
+        )
+        self.assertEqual(
+            self.state.speech_calls[1]["body"],
+            {"model": "eleven-v3", "input": "Hi, how are you?", "voice": "preset-01", "language": "en"},
+        )
+        self.assertEqual(
+            self.state.speech_calls[0]["authorization"], "Bearer synthetic-client-key"
+        )
+
+        status, _headers, audio = self.request(
+            "POST",
+            "/v1/text-to-dialogue/stream",
+            {"inputs": [{"text": "Solo", "voice_id": "preset-02"}], "model_id": "eleven_v3"},
+            headers,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(audio, b"ID3-synthetic-mp3")
+        self.assertEqual(self.state.speech_calls[-1]["body"]["model"], "eleven-v3")
+
+    def test_dialogue_rejects_invalid_requests_and_relays_upstream_errors(self):
+        headers = {"xi-api-key": "synthetic-client-key", "Content-Type": "application/json"}
+        for body in (
+            {},
+            {"inputs": []},
+            {"inputs": "not-a-list"},
+            {"inputs": ["not-an-object"]},
+            {"inputs": [{"voice_id": "preset-00"}]},
+            {"inputs": [{"text": "  ", "voice_id": "preset-00"}]},
+            {"inputs": [{"text": 12, "voice_id": "preset-00"}]},
+            {"inputs": [{"text": "hi", "voice_id": "bad voice!"}]},
+            {"inputs": [{"text": "hi"}], "model_id": "not-a-model"},
+            {"inputs": [{"text": "hi"}], "language_code": 12},
+            {"inputs": [{"text": "x" * 20001, "voice_id": "preset-00"}]},
+            {"inputs": [{"text": "hi", "voice_id": f"voice-{index:06d}"} for index in range(11)]},
+            {"inputs": [{"text": "hi", "voice_id": "preset-00"}] * 21},
+        ):
+            with self.subTest(body=str(body)[:80]):
+                status, _headers, _payload = self.request(
+                    "POST", "/v1/text-to-dialogue", body, headers
+                )
+                self.assertEqual(status, 400)
+
+        status, _headers, _payload = self.request(
+            "POST", "/v1/text-to-dialogue",
+            {"inputs": [{"text": "hi", "voice_id": "preset-00"}]},
+            {"Content-Type": "application/json"},
+        )
+        self.assertEqual(status, 401)
+
+        status, _headers, _payload = self.request(
+            "POST", "/v1/text-to-dialogue?output_format=pcm_16000",
+            {"inputs": [{"text": "hi", "voice_id": "preset-00"}]},
+            headers,
+        )
+        self.assertEqual(status, 400)
+
+        self.state.status = 400
+        self.state.message = "upstream rejected the voice"
+        status, _headers, payload = self.request_json(
+            "POST", "/v1/text-to-dialogue",
+            {"inputs": [{"text": "hi", "voice_id": "preset-00"}]},
+            headers,
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(payload["detail"]["message"], "upstream rejected the voice")
 
     def test_auth_downstream_status_format_errors_and_preflight(self):
         headers = {"xi-api-key": "synthetic-client-key", "Content-Type": "application/json"}

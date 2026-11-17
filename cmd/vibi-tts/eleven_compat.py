@@ -2,9 +2,10 @@
 """ElevenLabs-compatible facade in front of New API's OpenAI speech relay.
 
 Clients that speak the ElevenLabs TTS API (POST /v1/text-to-speech/{voice_id},
-xi-api-key auth) are translated into an OpenAI /v1/audio/speech call against the
-local New API instance, so quota and billing stay in one place. Standard library
-only.
+POST /v1/text-to-dialogue, xi-api-key auth) are translated into OpenAI
+/v1/audio/speech calls against the local New API instance, so quota and billing
+stay in one place. Dialogue turns are synthesized one by one and joined into a
+single MP3. Standard library only; ffmpeg is used for joining when available.
 """
 
 from __future__ import annotations
@@ -14,7 +15,10 @@ import json
 import logging
 import os
 import re
+import shutil
 import socket
+import subprocess
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -35,11 +39,26 @@ MODEL_MAP = {
     "eleven_turbo_v2": "eleven-turbo-v2",
     "eleven_flash_v2_5": "eleven-flash-v2.5",
     "eleven_flash_v2": "eleven-flash-v2",
-    "eleven_storytel_v2": "eleven-storytel-v2",
+    # Clients that read the site's own model list send the short public names.
+    # They mean the same engines the ElevenLabs ids above do, so accept
+    # them instead of answering "unknown model_id" to a name we advertise.
+    "eleven": "eleven-v4",
+    "eleven-turbo": "eleven-v4-turbo",
+    "eleven-v3": "eleven-v3",
+    "eleven-multilingual-v2": "eleven-multilingual-v2",
+    "eleven-turbo-v2.5": "eleven-turbo-v2.5",
+    "eleven-flash-v2.5": "eleven-flash-v2.5",
+    "tts-1": "eleven-v4-turbo",
+    "tts-1-hd": "eleven-v4",
+    "gpt-4o-mini-tts": "eleven-v4-turbo",
     "eleven_monolingual_v1": "eleven-multilingual-v2",
 }
 DEFAULT_MODEL = "eleven-v4-turbo"
-VOICE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
+# Official voice ids are 20-character alphanumerics, but ElevenLabs's own
+# route accepts the published name too ("Sarah", "Adam"), and every client
+# picker offers the name. Refusing anything shorter than six characters turned
+# those into a 400 that looked like a broken key.
+VOICE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{2,64}$")
 LEGACY_MODEL_IDS = {
     "eleven_monolingual_v1",
 }
@@ -49,7 +68,6 @@ SUPPORTED_TTS_MODELS = {
     "eleven-v3",
     "eleven-v3-conversational",
     "eleven-multilingual-v2",
-    "eleven-storytel-v2",
     "eleven-flash-v2.5",
     "eleven-turbo-v2.5",
     "eleven-turbo-v2",
@@ -69,10 +87,59 @@ SUPPORTED_MP3_FORMATS = {
     "mp3_44100_192",
 }
 DEFAULT_MP3_FORMAT = "mp3_44100_128"
+DEFAULT_DIALOGUE_MODEL = "eleven-v3"
+MAX_DIALOGUE_INPUTS = 20
+MAX_DIALOGUE_VOICES = 10
+MAX_DIALOGUE_CHARS = 20000
 
 
 class InvalidQuery(ValueError):
     pass
+
+
+class RelayError(Exception):
+    """A /v1/audio/speech failure translated for the ElevenLabs client."""
+
+    def __init__(self, status: int, message: str, kind: str):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+        self.kind = kind
+
+
+def concat_audio(parts: list[bytes]) -> bytes:
+    """Join per-speaker MP3 segments into one playable file."""
+    if len(parts) == 1:
+        return parts[0]
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg:
+        for extra in (["-c", "copy"], ["-c:a", "libmp3lame", "-b:a", "128k"]):
+            try:
+                with tempfile.TemporaryDirectory() as tmp:
+                    list_path = os.path.join(tmp, "inputs.txt")
+                    with open(list_path, "w", encoding="utf-8") as handle:
+                        for index, part in enumerate(parts):
+                            path = os.path.join(tmp, f"part-{index:03d}.mp3")
+                            with open(path, "wb") as audio:
+                                audio.write(part)
+                            handle.write("file '%s'\n" % path.replace("\\", "/"))
+                    output = os.path.join(tmp, "dialogue.mp3")
+                    result = subprocess.run(
+                        [
+                            ffmpeg, "-y", "-loglevel", "error",
+                            "-f", "concat", "-safe", "0", "-i", list_path,
+                            *extra, output,
+                        ],
+                        capture_output=True,
+                        timeout=180,
+                    )
+                    if result.returncode == 0 and os.path.getsize(output) > 0:
+                        with open(output, "rb") as audio:
+                            return audio.read()
+            except (OSError, subprocess.SubprocessError) as exc:
+                LOG.warning("audio concat failed: %s", exc)
+                break
+    return b"".join(parts)
 
 
 def env(name: str, default: str = "") -> str:
@@ -159,12 +226,21 @@ class Handler(BaseHTTPRequestHandler):
                     "aliases",
                     "source",
                     "status",
+                    "provider",
+                    "official",
                 )
                 if key in voice
             }
-            public_voice["preview_url"] = (
-                f"/voices/previews/{voice_id}.mp3?v=2"
-            )
+            # Only the Chinese presets have a mirrored sample on this host.
+            # Official premade voices already ship a public preview URL from
+            # the provider; keep it so the picker can play them.
+            preview_url = voice.get("preview_url")
+            if voice.get("official") and isinstance(preview_url, str) and preview_url.startswith("https://"):
+                public_voice["preview_url"] = preview_url
+            else:
+                public_voice["preview_url"] = (
+                    f"/voices/previews/{voice_id}.mp3?v=2"
+                )
             voices.append(public_voice)
 
         public_ids = {voice["voice_id"] for voice in voices}
@@ -286,9 +362,171 @@ class Handler(BaseHTTPRequestHandler):
         self.send_cors_headers()
         self.end_headers()
 
+    def read_json_object(self) -> dict | None:
+        raw_length = self.headers.get("Content-Length")
+        try:
+            length = int(raw_length or "")
+        except ValueError:
+            self.fail(400, "invalid request body length")
+            return None
+        if length <= 0:
+            self.fail(400, "invalid request body length")
+            return None
+        if length > MAX_BODY:
+            self.fail(413, "request body is too large")
+            return None
+        try:
+            request = json.loads(self.rfile.read(length))
+        except (ValueError, UnicodeDecodeError):
+            self.fail(400, "invalid JSON body")
+            return None
+        if not isinstance(request, dict):
+            self.fail(400, "request body must be a JSON object")
+            return None
+        return request
+
+    def check_mp3_output_format(self, parsed) -> bool:
+        query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
+        formats = query.get("output_format", [DEFAULT_MP3_FORMAT])
+        if len(formats) != 1 or formats[0] not in SUPPORTED_MP3_FORMATS:
+            self.fail(400, "only supported MP3 output formats are available")
+            return False
+        return True
+
+    def send_audio(self, audio: bytes) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "audio/mpeg")
+        self.send_header("Content-Length", str(len(audio)))
+        self.send_cors_headers()
+        self.end_headers()
+        self.wfile.write(audio)
+
+    def relay_speech(self, token: str, payload: dict) -> bytes:
+        relay = self.newapi.rstrip("/") + "/v1/audio/speech"
+        req = urllib.request.Request(
+            relay, data=json.dumps(payload).encode(), method="POST",
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=180) as resp:
+                return resp.read(MAX_AUDIO)
+        except urllib.error.HTTPError as exc:
+            body = exc.read(4096)
+            LOG.warning("relay status=%s", exc.code)
+            if exc.code == 401:
+                raise RelayError(401, "invalid API key", "invalid_api_key") from exc
+            try:
+                error_payload = json.loads(body)
+            except ValueError:
+                error_payload = {}
+            error = error_payload.get("error") if isinstance(error_payload, dict) else None
+            detail = error.get("message") if isinstance(error, dict) else None
+            if not isinstance(detail, str) or not detail:
+                detail = body.decode("utf-8", "replace") or "upstream request failed"
+            detail = str(detail)
+            if exc.code == 403:
+                raise RelayError(403, detail[:300], "forbidden") from exc
+            if exc.code == 404:
+                raise RelayError(404, detail[:300], "not_found") from exc
+            if exc.code == 429:
+                raise RelayError(429, detail[:300], "rate_limit") from exc
+            if exc.code == 504:
+                raise RelayError(504, detail[:300], "timeout") from exc
+            if 400 <= exc.code < 500:
+                raise RelayError(exc.code, detail[:300], "invalid_request") from exc
+            raise RelayError(502, detail[:300], "upstream_error") from exc
+        except (urllib.error.URLError, socket.timeout) as exc:
+            raise RelayError(504, str(exc), "timeout") from exc
+
+    def handle_dialogue(self, parsed) -> None:
+        token = self.token()
+        if not token:
+            self.fail(401, "missing xi-api-key", "invalid_api_key")
+            return
+        request = self.read_json_object()
+        if request is None:
+            return
+        if not self.check_mp3_output_format(parsed):
+            return
+
+        model_id = request.get("model_id")
+        if model_id is None:
+            model = DEFAULT_DIALOGUE_MODEL
+        else:
+            if not isinstance(model_id, str) or not model_id.strip():
+                self.fail(400, "invalid model_id")
+                return
+            model = SUPPORTED_MODEL_MAP.get(model_id.strip())
+            if model is None:
+                self.fail(400, "unknown model_id")
+                return
+
+        language = request.get("language_code")
+        if language is not None and not isinstance(language, str):
+            self.fail(400, "language_code must be a string")
+            return
+
+        inputs = request.get("inputs")
+        if not isinstance(inputs, list) or not inputs:
+            self.fail(400, "inputs are required")
+            return
+        if len(inputs) > MAX_DIALOGUE_INPUTS:
+            self.fail(400, "too many inputs")
+            return
+
+        segments = []
+        voices = set()
+        total_chars = 0
+        for item in inputs:
+            if not isinstance(item, dict):
+                self.fail(400, "each input must be an object")
+                return
+            text = item.get("text")
+            if not isinstance(text, str) or not text.strip():
+                self.fail(400, "text is required for each input")
+                return
+            voice_id = item.get("voice_id")
+            if not isinstance(voice_id, str) or not VOICE_ID_RE.match(voice_id):
+                self.fail(400, "invalid voice id")
+                return
+            voices.add(voice_id)
+            total_chars += len(text)
+            segments.append({"text": text, "voice_id": voice_id})
+
+        if len(voices) > MAX_DIALOGUE_VOICES:
+            self.fail(400, "too many distinct voices")
+            return
+        if total_chars > MAX_DIALOGUE_CHARS:
+            self.fail(400, "dialogue text is too long")
+            return
+
+        parts = []
+        for segment in segments:
+            translated = {
+                "model": model,
+                "input": segment["text"],
+                "voice": segment["voice_id"],
+            }
+            if language:
+                translated["language"] = language
+            try:
+                parts.append(self.relay_speech(token, translated))
+            except RelayError as exc:
+                self.fail(exc.status, exc.message, exc.kind)
+                return
+
+        audio = concat_audio(parts)
+        if len(audio) > MAX_AUDIO:
+            self.fail(502, "upstream audio is too large", "upstream_error")
+            return
+        self.send_audio(audio)
+
     def do_POST(self) -> None:  # noqa: N802
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
+        if path in ("/v1/text-to-dialogue", "/v1/text-to-dialogue/stream"):
+            self.handle_dialogue(parsed)
+            return
         if not path.startswith("/v1/text-to-speech/"):
             self.fail(404, "not found", "not_found")
             return
@@ -305,25 +543,8 @@ class Handler(BaseHTTPRequestHandler):
             self.fail(401, "missing xi-api-key", "invalid_api_key")
             return
 
-        raw_length = self.headers.get("Content-Length")
-        try:
-            length = int(raw_length or "")
-        except ValueError:
-            self.fail(400, "invalid request body length")
-            return
-        if length <= 0:
-            self.fail(400, "invalid request body length")
-            return
-        if length > MAX_BODY:
-            self.fail(413, "request body is too large")
-            return
-        try:
-            request = json.loads(self.rfile.read(length))
-        except (ValueError, UnicodeDecodeError):
-            self.fail(400, "invalid JSON body")
-            return
-        if not isinstance(request, dict):
-            self.fail(400, "request body must be a JSON object")
+        request = self.read_json_object()
+        if request is None:
             return
 
         text = request.get("text")
@@ -350,11 +571,7 @@ class Handler(BaseHTTPRequestHandler):
         if language is not None and not isinstance(language, str):
             self.fail(400, "language_code must be a string")
             return
-
-        query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
-        formats = query.get("output_format", [DEFAULT_MP3_FORMAT])
-        if len(formats) != 1 or formats[0] not in SUPPORTED_MP3_FORMATS:
-            self.fail(400, "only supported MP3 output formats are available")
+        if not self.check_mp3_output_format(parsed):
             return
 
         translated = {"model": model, "input": text, "voice": voice_id}
@@ -364,58 +581,12 @@ class Handler(BaseHTTPRequestHandler):
             # New API's AudioRequest uses `language`; the adapter translates it
             # to the provider's `language_code` field.
             translated["language"] = language
-        payload = json.dumps(translated).encode()
-
-        relay = self.newapi.rstrip("/") + "/v1/audio/speech"
-        req = urllib.request.Request(
-            relay, data=payload, method="POST",
-            headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"},
-        )
         try:
-            with urllib.request.urlopen(req, timeout=180) as resp:
-                audio = resp.read(MAX_AUDIO)
-        except urllib.error.HTTPError as exc:
-            body = exc.read(4096)
-            LOG.warning("relay status=%s", exc.code)
-            if exc.code == 401:
-                self.fail(401, "invalid API key", "invalid_api_key")
-                return
-            try:
-                payload = json.loads(body)
-            except ValueError:
-                payload = {}
-            error = payload.get("error") if isinstance(payload, dict) else None
-            detail = error.get("message") if isinstance(error, dict) else None
-            if not isinstance(detail, str) or not detail:
-                detail = body.decode("utf-8", "replace") or "upstream request failed"
-            detail = str(detail)
-            if exc.code == 403:
-                self.fail(403, detail[:300], "forbidden")
-                return
-            if exc.code == 404:
-                self.fail(404, detail[:300], "not_found")
-                return
-            if exc.code == 429:
-                self.fail(429, detail[:300], "rate_limit")
-                return
-            if exc.code == 504:
-                self.fail(504, detail[:300], "timeout")
-                return
-            if 400 <= exc.code < 500:
-                self.fail(exc.code, detail[:300], "invalid_request")
-                return
-            self.fail(502, detail[:300], "upstream_error")
+            audio = self.relay_speech(token, translated)
+        except RelayError as exc:
+            self.fail(exc.status, exc.message, exc.kind)
             return
-        except (urllib.error.URLError, socket.timeout) as exc:
-            self.fail(504, str(exc), "timeout")
-            return
-
-        self.send_response(200)
-        self.send_header("Content-Type", "audio/mpeg")
-        self.send_header("Content-Length", str(len(audio)))
-        self.send_cors_headers()
-        self.end_headers()
-        self.wfile.write(audio)
+        self.send_audio(audio)
 
 
 class AppServer(ThreadingHTTPServer):
