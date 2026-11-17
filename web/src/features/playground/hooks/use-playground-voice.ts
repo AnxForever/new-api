@@ -53,7 +53,9 @@ import {
   getVoiceProviders,
   getVoiceSpeedRange,
   isOfficialVoice,
+  isOfficialVoiceModel,
   switchVoiceProvider,
+  THIRD_PARTY_VOICE_GROUP,
   type VoiceProvider,
   VOICE_PROVIDERS,
 } from '../lib/voice/voice-model-options'
@@ -603,6 +605,51 @@ export function usePlaygroundVoice({
         )
         return null
       }
+      // Square-bracket tags only work on official voices. Rather than letting
+      // the request fail with a 400, switch this one generation to an official
+      // voice (and an official-capable model) when the user is in a group that
+      // supports the official route.
+      const tagsPresent = /\[[^[\]\r\n]{1,64}\]/.test(content)
+      let voiceId = config.voiceId
+      let model = config.model
+      if (tagsPresent && modelProvider === 'elevenlabs') {
+        const selectedVoice = catalog.voices.find(
+          (item) => item.voice_id === config.voiceId
+        )
+        const voiceOfficial =
+          selectedVoice?.official === true ||
+          config.libraryVoice?.official === true
+        if (!voiceOfficial) {
+          if (group === THIRD_PARTY_VOICE_GROUP) {
+            toast.error(
+              t(
+                '「语音-第三方」分组不支持 [标签]，请切到「语音-智能」或「语音-官方」分组'
+              )
+            )
+            return null
+          }
+          const fallback = catalog.voices.find(
+            (item) =>
+              item.official === true &&
+              (item.provider ?? 'elevenlabs') === 'elevenlabs'
+          )
+          if (!fallback) {
+            toast.error(
+              t(
+                '这段文字带 [标签]，但当前没有可用的官方音色；请换一个官方音色或去掉标签'
+              )
+            )
+            return null
+          }
+          voiceId = fallback.voice_id
+          model = isOfficialVoiceModel(model) ? model : 'eleven-v4'
+          toast.info(
+            t('检测到 [标签]，已改用官方音色 {{name}} 生成', {
+              name: fallback.name,
+            })
+          )
+        }
+      }
       // Cloned voices, MiniMax system voices and CapCut voices are rendered
       // by their own providers, which understand speed/pitch/volume but not
       // the ElevenLabs expressiveness knobs. MiniMax and CapCut also need the
@@ -627,9 +674,9 @@ export function usePlaygroundVoice({
           : undefined
       try {
         return await synthesizeSpeech(
-          config.model,
+          model,
           content,
-          config.voiceId,
+          voiceId,
           settings,
           language,
           provider,
@@ -641,6 +688,8 @@ export function usePlaygroundVoice({
       }
     },
     [
+      catalog.voices,
+      config.libraryVoice?.official,
       config.model,
       config.voiceId,
       config.settings,
