@@ -289,7 +289,7 @@ export function OfficialMusicPanel() {
 }
 
 const DEFAULT_VOICE_DESIGN_SAMPLE =
-  '你好，欢迎来到本站。这是一段用来试听音色的示例文本，你可以听听这个声音的音色、语速和情绪是否合适。如果喜欢这个声音，就把它保存下来，在音色工坊里使用。我们每天都会更新更多好用的声音，欢迎常来看看。'
+  '你好，欢迎来到本站。这是一段用来试听音色的示例文本，你可以听听这个声音的音色、语速和情绪是否合适。如果喜欢这个声音，就把它保存下来，在音色工坊里使用。我们每天都会更新更多好用的声音，欢迎常来看看。谢谢你的支持，祝你使用愉快。'
 
 export function OfficialVoiceDesignPanel() {
   const { t } = useTranslation()
