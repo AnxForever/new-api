@@ -63,7 +63,7 @@ func ResolveKnowledgeQuery(messages []dto.Message) KnowledgeQuery {
 		if positiveKnowledgePhrase(text, "官方账号", "官方账户", "official account") {
 			query.Surface = "official_account"
 			explicitSurface = true
-		} else if positiveKnowledgePhrase(text, "第三方", "客户端", "酒馆", "sillytavern", "third-party", "client", "chatbox", "open webui", "openwebui", "cherry studio", "cherrystudio", "lobechat", "lobe chat", "nextchat", "librechat") {
+		} else if positiveKnowledgePhrase(text, "第三方", "客户端", "酒馆", "sillytavern", "third-party", "client", "chatbox", "open webui", "openwebui", "cherry studio", "cherrystudio", "lobechat", "lobe chat", "nextchat", "librechat", "operit") {
 			query.Surface = "third_party"
 			explicitSurface = true
 		} else if positiveKnowledgePhrase(text, "本站", "站内", "工坊", "站点里", "on this site") {
@@ -116,7 +116,7 @@ func ResolveKnowledgeQuery(messages []dto.Message) KnowledgeQuery {
 			query.CustomizationGoal = "select"
 			query.Task = "voice_library"
 		}
-		if positiveKnowledgePhrase(text, "客户端", "第三方", "接入", "酒馆", "sillytavern", "client", "integrat", "chatbox", "open webui", "openwebui", "cherry studio", "cherrystudio", "lobechat", "lobe chat", "nextchat", "librechat") {
+		if positiveKnowledgePhrase(text, "客户端", "第三方", "接入", "酒馆", "sillytavern", "client", "integrat", "chatbox", "open webui", "openwebui", "cherry studio", "cherrystudio", "lobechat", "lobe chat", "nextchat", "librechat", "operit") {
 			query.Task = "voice_client"
 		} else if query.Task == "" && positiveKnowledgePhrase(text, "找不到", "没找到", "入口", "失败", "处理中", "not found", "processing", "failed") {
 			query.Task = "voice_troubleshoot"
