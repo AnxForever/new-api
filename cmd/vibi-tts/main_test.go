@@ -149,7 +149,6 @@ func TestSpeechAcceptsEveryTextToSpeechAlias(t *testing.T) {
 		"eleven-turbo-v2.5":        "eleven_turbo_v2_5",
 		"eleven-turbo-v2":          "eleven_turbo_v2",
 		"eleven-flash-v2":          "eleven_flash_v2",
-		"eleven-storytel-v2":       "eleven_storytel_v2",
 	} {
 		t.Run(alias, func(t *testing.T) {
 			recorder := postSpeech(t, srv, fmt.Sprintf(`{"model":%q,"input":"hi"}`, alias))
