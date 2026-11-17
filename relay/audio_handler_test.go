@@ -59,6 +59,30 @@ func TestResolveOwnVoice(t *testing.T) {
 	})
 }
 
+func TestMapOfficialVoiceAlias(t *testing.T) {
+	cases := []struct {
+		group string
+		voice string
+		want  string
+	}{
+		{"语音-官方", "alloy", "Sarah"},
+		{"语音-官方", "ALLOY", "Sarah"},
+		{"语音-官方", "ash", "Callum"},
+		{"语音-官方", "coral", "Alice"},
+		{"语音-官方", "sage", "Matilda"},
+		{"语音-官方", "shimmer", "Jessica"},
+		{"语音-官方", "alloy~s~legacy", "Sarah~s~legacy"},
+		{"语音-官方", "El018FmI047NtSsCfyrY", "El018FmI047NtSsCfyrY"},
+		{"语音-官方", "Nina", "Nina"},
+		{"语音-智能", "alloy", "alloy"},
+		{"语音-第三方", "alloy", "alloy"},
+		{"", "alloy", "alloy"},
+	}
+	for _, tc := range cases {
+		assert.Equal(t, tc.want, mapOfficialVoiceAlias(tc.group, tc.voice), "%s/%s", tc.group, tc.voice)
+	}
+}
+
 func TestAnnotateVoiceNotFoundNamesTheRejectedId(t *testing.T) {
 	rejected := func(message string) *types.NewAPIError {
 		return types.WithOpenAIError(types.OpenAIError{Message: message, Type: "upstream_error"}, http.StatusBadRequest)

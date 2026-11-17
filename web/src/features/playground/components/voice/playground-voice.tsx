@@ -76,6 +76,8 @@ import {
   isOfficialVoice,
   isOfficialVoiceModel,
   OFFICIAL_VOICE_GROUP,
+  SMART_VOICE_GROUP,
+  THIRD_PARTY_VOICE_GROUP,
   VOICE_PROVIDER_OPTIONS,
   type VoiceProvider,
   type VoiceModelTier,
@@ -348,13 +350,22 @@ export function PlaygroundVoice({
         ...(config.libraryVoice?.official ? [config.libraryVoice.name] : []),
       ]
     : []
-  // Channel 72 only serves the three official models. A saved Flash/Turbo
-  // model would otherwise survive the group switch and fail at generation.
+  const selectedVoiceIsOfficial =
+    config.libraryVoice?.official === true ||
+    presets.some(
+      (item) => item.voice_id === config.voiceId && item.official === true
+    )
+  // Channel 72 only serves the three official models. The smart group routes
+  // official voices to that same channel, so both groups need an official model
+  // even if the user previously saved Flash/Turbo.
+  const needsOfficialModel =
+    group === OFFICIAL_VOICE_GROUP ||
+    (group === SMART_VOICE_GROUP && selectedVoiceIsOfficial)
   useEffect(() => {
-    if (group !== OFFICIAL_VOICE_GROUP) return
+    if (!needsOfficialModel) return
     if (!config.model || isOfficialVoiceModel(config.model)) return
     updateConfig('model', 'eleven-v4')
-  }, [config.model, group, updateConfig])
+  }, [config.model, needsOfficialModel, updateConfig])
   const selectedLibraryVoice =
     config.libraryVoice?.voice_id === config.voiceId
       ? config.libraryVoice
@@ -1411,6 +1422,21 @@ export function PlaygroundVoice({
         onOpenChange={setLibraryOpen}
         onSelect={(voice) => {
           if (isOfficialVoice(voice)) {
+            if (group === THIRD_PARTY_VOICE_GROUP) {
+              toast.error(
+                t(
+                  '「语音-第三方」分组不能使用官方音色，请切到「语音-智能」或「语音-官方」'
+                )
+              )
+              return
+            }
+            if (group === SMART_VOICE_GROUP) {
+              if (!isOfficialVoiceModel(config.model)) {
+                updateConfig('model', 'eleven-v4')
+              }
+              selectLibraryVoice(voice)
+              return
+            }
             const officialGroup = groups.find(
               (item) => item.value === OFFICIAL_VOICE_GROUP
             )
@@ -1423,6 +1449,7 @@ export function PlaygroundVoice({
               toast.error(
                 t('官方音色需要「语音-官方」分组，请先在分组里选择')
               )
+              return
             }
           }
           selectLibraryVoice(voice)

@@ -41,6 +41,39 @@ func resolveOwnVoice(c *gin.Context, voice string) (string, *types.NewAPIError) 
 	return resolved, nil
 }
 
+// officialOpenAIVoiceAliases maps OpenAI's six built-in voice names to official
+// premade voices. Clients such as Operit's OpenAI provider never read
+// /v1/voices and send these names verbatim; the adapter's normal alias table
+// points them at Chinese Vibi voices, which the official-only group rejects.
+// The mapping is applied only to that group, so the smart and third-party
+// groups keep their existing Chinese aliases.
+var officialOpenAIVoiceAliases = map[string]string{
+	"alloy":   "Sarah",
+	"ash":     "Callum",
+	"coral":   "Alice",
+	"echo":    "Adam",
+	"fable":   "Bella",
+	"onyx":    "George",
+	"nova":    "Laura",
+	"sage":    "Matilda",
+	"shimmer": "Jessica",
+}
+
+func mapOfficialVoiceAlias(group, voice string) string {
+	if group != "语音-官方" {
+		return voice
+	}
+	base, tuning, encoded := strings.Cut(strings.TrimSpace(voice), "~s~")
+	mapped, ok := officialOpenAIVoiceAliases[strings.ToLower(base)]
+	if !ok {
+		return voice
+	}
+	if encoded {
+		return mapped + "~s~" + tuning
+	}
+	return mapped
+}
+
 // ensureVoiceUsable blocks synthesis with someone else's private clone. The
 // adapter reaches one shared upstream account, so the relay is the only layer
 // that knows which site user is calling.
@@ -111,6 +144,7 @@ func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 	if !ok {
 		return types.NewError(errors.New("invalid request type"), types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
 	}
+	audioReq.Voice = mapOfficialVoiceAlias(info.UsingGroup, audioReq.Voice)
 	voice, newAPIError := resolveOwnVoice(c, audioReq.Voice)
 	if newAPIError != nil {
 		return newAPIError

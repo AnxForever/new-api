@@ -41,6 +41,7 @@ import { formatVoiceLabels } from '../../lib/voice/voice-library-labels'
 import {
   isOfficialVoice,
   librarySourcesForProvider,
+  THIRD_PARTY_VOICE_GROUP,
   type LibrarySource,
   type VoiceProvider,
 } from '../../lib/voice/voice-model-options'
@@ -194,10 +195,15 @@ export function VoiceLibraryDialog({
   const sessionId = useAuthStore(
     (state) => state.auth.session?.sid ?? 'anonymous'
   )
-  const availableSources = useMemo(
-    () => librarySourcesForProvider(provider),
-    [provider]
-  )
+  const availableSources = useMemo(() => {
+    const sources = librarySourcesForProvider(provider)
+    // The third-party route rejects official voices, so offering the official
+    // tab there would only produce a failed request after selection.
+    if (group === THIRD_PARTY_VOICE_GROUP) {
+      return sources.filter((item) => item !== 'official')
+    }
+    return sources
+  }, [group, provider])
   const defaultSource = availableSources[0] ?? 'default'
   const [source, setSource] = useState<LibrarySource>(() => defaultSource)
   const [search, setSearch] = useState('')
@@ -545,7 +551,7 @@ export function VoiceLibraryDialog({
       {source === 'official' ? (
         <p className='rounded-lg bg-emerald-50 px-3 py-2 text-xs leading-relaxed text-emerald-800 dark:bg-emerald-300/10 dark:text-emerald-200'>
           {t(
-            'Official voices run on the paid official channel, support [whispers] and [laughs] tags, and are billed at the official rate. Selecting one switches the group to 语音-官方.'
+            'Official voices run on the paid official channel, support [whispers] and [laughs] tags, and are billed at the official rate. In the smart group they route to the official engine automatically, so you do not need to switch groups.'
           )}
         </p>
       ) : null}
