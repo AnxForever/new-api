@@ -39,7 +39,9 @@ import { useAuthStore } from '@/stores/auth-store'
 import { describeSpeechError, getUserVoiceLibrary } from '../../api'
 import { formatVoiceLabels } from '../../lib/voice/voice-library-labels'
 import {
+  isOfficialVoice,
   librarySourcesForProvider,
+  type LibrarySource,
   type VoiceProvider,
 } from '../../lib/voice/voice-model-options'
 import type { VoiceLibraryItem } from '../../types'
@@ -114,8 +116,6 @@ const CAPCUT_GENDER_ITEMS = [
   { value: 'Male', labelKey: 'Male' },
 ] as const
 
-type LibrarySource = 'default' | 'shared' | 'minimax' | 'capcut'
-
 const LIBRARY_STALE_MS = 60 * 60 * 1000
 const LIBRARY_GC_MS = 4 * 60 * 60 * 1000
 
@@ -129,13 +129,19 @@ interface LibraryQueryParams {
   language?: string
 }
 
+function apiSourceFor(source: LibrarySource): 'default' | 'shared' | 'minimax' | 'capcut' {
+  // The official tab is the premade catalog with `official === true`; the
+  // adapter still expects source=default for that catalog.
+  return source === 'official' ? 'default' : source
+}
+
 function libraryQueryKey(params: LibraryQueryParams) {
   return [
     'voice-library',
     params.sessionId,
     params.model,
     params.group,
-    params.source,
+    apiSourceFor(params.source),
     params.search ?? '',
     params.gender,
     params.language,
@@ -151,7 +157,7 @@ function fetchLibraryPage(
     {
       model: params.model,
       group: params.group,
-      source: params.source,
+      source: apiSourceFor(params.source),
       search: params.search,
       gender: params.gender,
       language: params.language,
@@ -202,6 +208,7 @@ export function VoiceLibraryDialog({
   const { playback, play, stop: stopPreview } = useAudioPlayback()
 
   const sourceLabels: Record<LibrarySource, string> = {
+    official: 'Official voices',
     default: 'ElevenLabs premade',
     shared: 'Community library',
     minimax: 'MiniMax system voices',
@@ -225,11 +232,12 @@ export function VoiceLibraryDialog({
   // Premade voices arrive as one small catalog; search it locally instead of
   // fetching the same upstream list for every search term. Both the shared and
   // MiniMax endpoints accept a server-side search.
-  const librarySearch = source === 'default' ? '' : query
+  const localCatalog = source === 'default' || source === 'official'
+  const librarySearch = localCatalog ? '' : query
   const libraryGender =
-    source !== 'default' && gender !== ANY ? gender : undefined
+    !localCatalog && gender !== ANY ? gender : undefined
   const libraryLanguage =
-    source !== 'default' && language !== ANY ? language : undefined
+    !localCatalog && language !== ANY ? language : undefined
   const queryKey = useMemo(
     () =>
       libraryQueryKey({
@@ -285,7 +293,7 @@ export function VoiceLibraryDialog({
     if (
       !model ||
       sessionId === 'anonymous' ||
-      !availableSources.includes('default')
+      !availableSources.includes('official')
     ) {
       return
     }
@@ -293,7 +301,7 @@ export function VoiceLibraryDialog({
       sessionId,
       model,
       group,
-      source: 'default',
+      source: 'official',
       search: '',
     }
     void queryClient.prefetchInfiniteQuery({
@@ -392,15 +400,17 @@ export function VoiceLibraryDialog({
       ...new Map(items.map((item) => [item.voice_id, item])).values(),
     ]
     const term = search.trim().toLocaleLowerCase()
-    if (source !== 'default' || !term) return unique
-    return unique.filter((item) =>
+    const scoped =
+      source === 'official' ? unique.filter(isOfficialVoice) : unique
+    if (!localCatalog || !term) return scoped
+    return scoped.filter((item) =>
       [item.name, item.description, ...Object.values(item.labels ?? {})]
         .filter(Boolean)
         .join(' ')
         .toLocaleLowerCase()
         .includes(term)
     )
-  }, [library.data, source, search])
+  }, [library.data, localCatalog, source, search])
   const loading = library.isFetching
 
   useEffect(() => {
@@ -450,7 +460,10 @@ export function VoiceLibraryDialog({
 
   const handleSelect = (item: VoiceLibraryItem) => {
     stopPreview()
-    onSelect(item)
+    onSelect({
+      ...item,
+      official: isOfficialVoice(item) || source === 'official',
+    })
     onOpenChange(false)
   }
 
@@ -481,7 +494,7 @@ export function VoiceLibraryDialog({
       }}
       title={t('Voice library')}
       description={t(
-        'Preview voices from the ElevenLabs, MiniMax and CapCut libraries, then use one in the studio.'
+        'Preview official, shared, MiniMax and CapCut voices, then use one in the studio.'
       )}
       contentClassName='sm:max-w-2xl'
       bodyClassName='space-y-3'
@@ -529,6 +542,14 @@ export function VoiceLibraryDialog({
         </div>
       </div>
 
+      {source === 'official' ? (
+        <p className='rounded-lg bg-emerald-50 px-3 py-2 text-xs leading-relaxed text-emerald-800 dark:bg-emerald-300/10 dark:text-emerald-200'>
+          {t(
+            'Official voices run on the paid official channel, support [whispers] and [laughs] tags, and are billed at the official rate. Selecting one switches the group to 语音-官方.'
+          )}
+        </p>
+      ) : null}
+
       {source === 'shared' ? (
         <p className='rounded-lg bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800 dark:bg-amber-300/10 dark:text-amber-200'>
           {t(
@@ -537,7 +558,7 @@ export function VoiceLibraryDialog({
         </p>
       ) : null}
 
-      {source !== 'default' ? (
+      {!localCatalog ? (
         <div className='flex flex-wrap items-center gap-2'>
           <Select
             items={genderItems.map((item) => ({
@@ -615,7 +636,14 @@ export function VoiceLibraryDialog({
               key={item.voice_id}
             >
               <div className='min-w-0 flex-1'>
-                <p className='truncate text-sm font-medium'>{item.name}</p>
+                <p className='flex items-center gap-1.5 text-sm font-medium'>
+                  <span className='truncate'>{item.name}</span>
+                  {isOfficialVoice(item) || source === 'official' ? (
+                    <span className='shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300'>
+                      {t('Official · emotion tags')}
+                    </span>
+                  ) : null}
+                </p>
                 {item.description ? (
                   <p className='text-muted-foreground mt-0.5 line-clamp-2 text-xs'>
                     {item.description}

@@ -32,6 +32,50 @@ export type VoiceModelTier =
 export const VOICE_PROVIDERS = ['elevenlabs', 'minimax', 'capcut'] as const
 export type VoiceProvider = (typeof VOICE_PROVIDERS)[number]
 
+/** Library tabs. `official` browses the paid official account; it is a
+ * separate tab because selecting one switches synthesis to that channel. */
+export const LIBRARY_SOURCES = [
+  'official',
+  'default',
+  'shared',
+  'minimax',
+  'capcut',
+] as const
+export type LibrarySource = (typeof LIBRARY_SOURCES)[number]
+
+export function isOfficialVoice(item: {
+  official?: boolean
+  source?: string
+}): boolean {
+  return item.official === true || item.source === 'official'
+}
+
+/** Site group names for the three speech routes. `语音-智能` is the default:
+ * official voices with tags go official, plain text stays on Vibi. */
+export const SMART_VOICE_GROUP = '语音-智能'
+export const OFFICIAL_VOICE_GROUP = '语音-官方'
+/** Channel 72 exposes exactly these three models. */
+export const OFFICIAL_VOICE_MODELS = [
+  'eleven-v3',
+  'eleven-v4',
+  'eleven-v4-turbo',
+] as const
+
+export function isOfficialVoiceModel(model: string): boolean {
+  return (OFFICIAL_VOICE_MODELS as readonly string[]).includes(
+    model.trim().toLowerCase()
+  )
+}
+
+export function preferredSpeechGroup(
+  groups: readonly { value: string }[]
+): string | undefined {
+  return (
+    groups.find((group) => group.value === SMART_VOICE_GROUP)?.value ??
+    groups[0]?.value
+  )
+}
+
 export interface VoiceProviderOption {
   value: VoiceProvider
   label: string
@@ -375,8 +419,11 @@ export function providerForVoice(
 /** Library APIs and previews have different sources and settings per provider. */
 export function librarySourcesForProvider(
   provider: VoiceProvider
-): Array<'default' | 'shared' | 'minimax' | 'capcut'> {
+): LibrarySource[] {
   if (provider === 'minimax') return ['minimax']
   if (provider === 'capcut') return ['capcut']
-  return ['default', 'shared']
+  // The paid account's 21 premade voices are the official tab; shared stays
+  // on the third-party channel. `default` remains an internal API source (the
+  // official tab requests it and filters `official === true`), not a tab.
+  return ['official', 'shared']
 }

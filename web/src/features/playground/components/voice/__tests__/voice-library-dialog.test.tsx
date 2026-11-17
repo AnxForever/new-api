@@ -40,6 +40,18 @@ const beta: VoiceLibraryItem = {
   preview_url: 'https://audio.example.test/beta.mp3',
 }
 
+// The official tab requests the `default` catalog and keeps only the 21
+// premade voices the official channel marks with `official: true`.
+const officialVoice = (index: number): VoiceLibraryItem => ({
+  voice_id: `official-${index}`,
+  name: `Official ${index}`,
+  preview_url: `https://audio.example.test/official-${index}.mp3`,
+  official: true,
+})
+const officialVoices = Array.from({ length: 21 }, (_, index) =>
+  officialVoice(index + 1)
+)
+
 class PreviewAudio extends EventTarget {
   src = ''
   pause = vi.fn()
@@ -88,11 +100,23 @@ beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   vi.stubGlobal('Audio', PreviewAudio)
   getLibrary = spyOnLibrary()
-  getLibrary.mockResolvedValue({
-    voices: [alpha, beta],
-    page: 0,
-    has_more: false,
-    source: 'default',
+  getLibrary.mockImplementation(async (params) => {
+    // `default` is the API source behind the official tab; only that catalog
+    // carries `official: true`, the shared and native libraries do not.
+    if (params.source !== 'default') {
+      return {
+        voices: [alpha, beta],
+        page: params.page ?? 0,
+        has_more: false,
+        source: params.source,
+      }
+    }
+    return {
+      voices: officialVoices,
+      page: params.page ?? 0,
+      has_more: false,
+      source: 'default',
+    }
   })
 })
 
@@ -107,7 +131,7 @@ describe('voice library loading', () => {
   test('community guidance explains access limits without blocking the Use action', async () => {
     const onSelect = vi.fn()
     render(<LibraryHarness onSelect={onSelect} />)
-    await screen.findByText('Alpha')
+    await screen.findByText('Official 1')
     fireEvent.click(screen.getByRole('button', { name: 'Community library' }))
     expect(
       await screen.findByText(
@@ -117,7 +141,9 @@ describe('voice library loading', () => {
     const use = (await screen.findAllByRole('button', { name: 'Use' }))[0]
     expect(use).toBeEnabled()
     fireEvent.click(use)
-    expect(onSelect).toHaveBeenCalledWith(alpha)
+    // Shared voices are not official, so selecting one must not route the
+    // synthesis to the official group.
+    expect(onSelect).toHaveBeenCalledWith({ ...alpha, official: false })
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
@@ -146,14 +172,22 @@ describe('voice library loading', () => {
     expect(window.localStorage.getItem('newapi:voice-guide:v1')).toBe('1')
   })
 
-  test('renders the voices returned for the default library', async () => {
+  test('opens on Official voices and maps that tab to the default API source', async () => {
     render(<LibraryHarness />)
 
-    await screen.findByText('Alpha')
-    expect(screen.getByText('Beta')).toBeInTheDocument()
+    await screen.findByText('Official 1')
+    expect(
+      screen.getByRole('button', { name: 'Official voices' })
+    ).toHaveAttribute('aria-pressed', 'true')
+    expect(
+      screen.getByRole('button', { name: 'Community library' })
+    ).toHaveAttribute('aria-pressed', 'false')
+    // The whole 21-voice premade catalog is shown and each entry is badged.
+    expect(screen.getAllByText('Official · emotion tags')).toHaveLength(21)
     expect(getLibrary.mock.calls[0][0]).toMatchObject({
       model: 'eleven-v4-turbo',
       group: 'default',
+      // The official tab still requests the adapter's `default` catalog.
       source: 'default',
       page: 0,
     })
@@ -162,66 +196,78 @@ describe('voice library loading', () => {
     expect(getLibrary.mock.calls[0][0].language).toBeUndefined()
   })
 
+  test('selecting an official voice returns official: true and closes the dialog', async () => {
+    const onSelect = vi.fn()
+    render(<LibraryHarness onSelect={onSelect} />)
+
+    await screen.findByText('Official 1')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Use' })[0])
+
+    expect(onSelect).toHaveBeenCalledWith(officialVoices[0])
+    expect(onSelect.mock.calls[0][0].official).toBe(true)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
   test('appends the next page when Load more is clicked', async () => {
     getLibrary
       .mockResolvedValueOnce({
-        voices: [alpha],
+        voices: [officialVoices[0]],
         page: 0,
         has_more: true,
         source: 'default',
       })
       .mockResolvedValueOnce({
-        voices: [beta],
+        voices: [officialVoices[1]],
         page: 1,
         has_more: false,
         source: 'default',
       })
 
     render(<LibraryHarness />)
-    await screen.findByText('Alpha')
+    await screen.findByText('Official 1')
     fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
 
-    await screen.findByText('Beta')
-    expect(screen.getByText('Alpha')).toBeInTheDocument()
+    await screen.findByText('Official 2')
+    expect(screen.getByText('Official 1')).toBeInTheDocument()
     expect(getLibrary.mock.calls.at(-1)?.[0]).toMatchObject({ page: 1 })
   })
 
   test('retries the failed page and keeps the voices already loaded', async () => {
     getLibrary
       .mockResolvedValueOnce({
-        voices: [alpha],
+        voices: [officialVoices[0]],
         page: 0,
         has_more: true,
         source: 'default',
       })
       .mockRejectedValueOnce(new Error('Library unavailable'))
       .mockResolvedValueOnce({
-        voices: [beta],
+        voices: [officialVoices[1]],
         page: 1,
         has_more: false,
         source: 'default',
       })
 
     render(<LibraryHarness />)
-    await screen.findByText('Alpha')
+    await screen.findByText('Official 1')
     fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
     await screen.findByRole('button', { name: 'Retry' })
-    expect(screen.getByText('Alpha')).toBeInTheDocument()
+    expect(screen.getByText('Official 1')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-    await screen.findByText('Beta')
-    expect(screen.getByText('Alpha')).toBeInTheDocument()
+    await screen.findByText('Official 2')
+    expect(screen.getByText('Official 1')).toBeInTheDocument()
     // The retry must ask for page 1 again, not restart from page 0.
     expect(getLibrary.mock.calls.at(-1)?.[0]).toMatchObject({ page: 1 })
   })
 
   test('reopening uses the cached page without fetching it again', async () => {
     render(<LibraryHarness />)
-    await screen.findByText('Alpha')
+    await screen.findByText('Official 1')
     fireEvent.click(screen.getAllByRole('button', { name: 'Close' })[0])
     fireEvent.click(screen.getByRole('button', { name: 'Open library' }))
 
-    await screen.findByText('Alpha')
+    await screen.findByText('Official 1')
     expect(getLibrary).toHaveBeenCalledTimes(1)
     expect(getLibrary.mock.calls.at(-1)?.[0]).toMatchObject({ page: 0 })
   })
@@ -231,6 +277,9 @@ describe('voice library loading', () => {
 
     expect(await screen.findByText('Alpha')).toBeInTheDocument()
     expect(screen.getByText('MiniMax system voices')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Official voices' })
+    ).not.toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: 'ElevenLabs premade' })
     ).not.toBeInTheDocument()

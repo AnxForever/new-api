@@ -457,7 +457,8 @@ function RequestPreview(props: {
                   {t('Open image studio')}
                 </Button>
               )}
-              {props.example.group === '语音' && (
+              {(props.example.group === '语音' ||
+                props.example.group?.startsWith('语音-')) && (
                 <Button size='sm' render={<Link to='/voice-studio' />}>
                   {t('Open voice studio')}
                 </Button>

@@ -25,6 +25,7 @@ import { getUserGroups } from '@/features/playground/api'
 import { PlaygroundVoice } from '@/features/playground/components/voice/playground-voice'
 import { usePlaygroundVoice } from '@/features/playground/hooks/use-playground-voice'
 import { useSpeechGroups } from '@/features/playground/hooks/use-speech-groups'
+import { preferredSpeechGroup } from '@/features/playground/lib/voice/voice-model-options'
 
 import { VoiceStudioGuide } from './guide'
 
@@ -49,7 +50,7 @@ export function VoiceStudio() {
   // effect then never replaces once the speech group arrives.
   const isResolvingGroup = isLoading || isProbingSpeechGroups
   const defaultGroup =
-    speechGroups[0]?.value ??
+    preferredSpeechGroup(speechGroups) ??
     (isResolvingGroup ? '' : (groups[0]?.value ?? ''))
 
   useEffect(() => {

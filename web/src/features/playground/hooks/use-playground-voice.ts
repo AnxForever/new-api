@@ -52,6 +52,7 @@ import {
   getVoiceProviderForVoice,
   getVoiceProviders,
   getVoiceSpeedRange,
+  isOfficialVoice,
   switchVoiceProvider,
   type VoiceProvider,
   VOICE_PROVIDERS,
@@ -162,6 +163,8 @@ function parseLibraryVoice(raw: unknown): VoiceLibraryItem | undefined {
       item.labels && typeof item.labels === 'object' ? item.labels : undefined,
     source: 'library',
     provider: typeof item.provider === 'string' ? item.provider : undefined,
+    official: isOfficialVoice(item),
+    preview_proxied: item.preview_proxied === true,
   }
 }
 
@@ -364,7 +367,11 @@ export function usePlaygroundVoice({
           ...prev,
           voiceId: voice.voice_id,
           voiceProvider,
-          libraryVoice: { ...voice, source: 'library' },
+          libraryVoice: {
+            ...voice,
+            source: 'library',
+            official: isOfficialVoice(voice),
+          },
         }
         saveVoiceConfig(next)
         return next
@@ -546,6 +553,7 @@ export function usePlaygroundVoice({
           source: 'library',
           status: 'ready',
           provider: config.libraryVoice.provider,
+          official: config.libraryVoice.official,
         }
       : undefined)
 

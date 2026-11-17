@@ -91,11 +91,15 @@ beforeEach(() => {
         voice_id: 'alpha',
         name: 'Alpha',
         preview_url: 'https://audio.example.test/alpha.mp3',
+        // The dialog opens on the official tab, which keeps only the
+        // `official: true` voices of the default catalog.
+        official: true,
       },
       {
         voice_id: 'beta',
         name: 'Beta',
         preview_url: 'https://audio.example.test/beta.mp3',
+        official: true,
       },
     ],
     page: 0,
@@ -260,6 +264,7 @@ describe('preview playback lifecycle', () => {
           voice_id: params.source,
           name: params.source === 'default' ? 'Alpha' : 'Community voice',
           preview_url: 'https://audio.example.test/preview.mp3',
+          official: params.source === 'default',
         },
       ],
       page: 0,
@@ -274,11 +279,11 @@ describe('preview playback lifecycle', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Community library' }))
     await screen.findByText('Community voice')
     expect(audio.pause).toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'ElevenLabs premade' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Official voices' }))
     await screen.findByText('Alpha')
     expect(getLibrary).toHaveBeenCalledTimes(2)
     expect(
-      screen.getByRole('button', { name: 'ElevenLabs premade' })
+      screen.getByRole('button', { name: 'Official voices' })
     ).toHaveAttribute('aria-pressed', 'true')
   })
 
@@ -302,7 +307,14 @@ describe('preview playback lifecycle', () => {
     const getLibrary = vi
       .spyOn(voiceApi, 'getUserVoiceLibrary')
       .mockResolvedValueOnce({
-        voices: [{ voice_id: 'initial', name: 'Initial', preview_url: '' }],
+        voices: [
+          {
+            voice_id: 'initial',
+            name: 'Initial',
+            preview_url: '',
+            official: true,
+          },
+        ],
         page: 0,
         has_more: false,
         source: 'default',

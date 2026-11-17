@@ -31,6 +31,7 @@ import {
   usePlaygroundVoice,
   useSpeechGroups,
 } from './hooks'
+import { preferredSpeechGroup } from './lib/voice/voice-model-options'
 
 export function Playground() {
   const { t } = useTranslation()
@@ -86,7 +87,7 @@ export function Playground() {
   // conversation is using; fall back to the chat group until the probe lands.
   const { groups: speechGroups } = useSpeechGroups(groups)
   const voice = usePlaygroundVoice({
-    group: speechGroups[0]?.value ?? config.group,
+    group: preferredSpeechGroup(speechGroups) ?? config.group,
     messages,
   })
   const voiceReady = !!voice.config.model && !!voice.config.voiceId

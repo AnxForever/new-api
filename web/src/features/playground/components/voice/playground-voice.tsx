@@ -35,7 +35,7 @@ import {
   Trash2,
   Volume2,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -73,6 +73,9 @@ import {
   getVoiceProviderForModel,
   getVoiceProviderForVoice,
   getVoiceSpeedRange,
+  isOfficialVoice,
+  isOfficialVoiceModel,
+  OFFICIAL_VOICE_GROUP,
   VOICE_PROVIDER_OPTIONS,
   type VoiceProvider,
   type VoiceModelTier,
@@ -338,8 +341,20 @@ export function PlaygroundVoice({
   )
   const tuningNote = voiceTuningNote(caps, tuningProvider, t)
   const officialVoiceNames = modelSupportsOfficialTags(config.model)
-    ? presets.filter((item) => item.official).map((item) => item.name)
+    ? [
+        ...presets
+          .filter((item) => item.official)
+          .map((item) => item.name),
+        ...(config.libraryVoice?.official ? [config.libraryVoice.name] : []),
+      ]
     : []
+  // Channel 72 only serves the three official models. A saved Flash/Turbo
+  // model would otherwise survive the group switch and fail at generation.
+  useEffect(() => {
+    if (group !== OFFICIAL_VOICE_GROUP) return
+    if (!config.model || isOfficialVoiceModel(config.model)) return
+    updateConfig('model', 'eleven-v4')
+  }, [config.model, group, updateConfig])
   const selectedLibraryVoice =
     config.libraryVoice?.voice_id === config.voiceId
       ? config.libraryVoice
@@ -363,6 +378,15 @@ export function PlaygroundVoice({
     selectedLibraryVoice &&
     showLibraryVoice &&
     !matchesSelectedProvider(selectedLibraryVoice)
+  let libraryVoiceLabel = selectedLibraryVoice?.name ?? ''
+  if (selectedLibraryVoice && isOfficialVoice(selectedLibraryVoice)) {
+    libraryVoiceLabel = `${selectedLibraryVoice.name} · ${t('Official')}`
+  }
+  if (unavailableLibraryVoice && selectedLibraryVoice) {
+    libraryVoiceLabel = t('{{name}} · select a matching provider first', {
+      name: selectedLibraryVoice.name,
+    })
+  }
   // Base UI resolves the trigger label from this map, not from the mounted
   // items (the popup is only rendered when open). Without it the trigger
   // would print the raw voice id.
@@ -371,11 +395,7 @@ export function PlaygroundVoice({
     if (selectedLibraryVoice && showLibraryVoice) {
       items.push({
         value: selectedLibraryVoice.voice_id,
-        label: unavailableLibraryVoice
-          ? t('{{name}} · select a matching provider first', {
-              name: selectedLibraryVoice.name,
-            })
-          : selectedLibraryVoice.name,
+        label: libraryVoiceLabel,
         disabled: unavailableLibraryVoice,
       })
     }
@@ -389,7 +409,12 @@ export function PlaygroundVoice({
       })
     }
     for (const item of selectablePresets) {
-      items.push({ value: item.voice_id, label: item.name })
+      items.push({
+        value: item.voice_id,
+        label: item.official
+          ? `${item.name} · ${t('Official')}`
+          : item.name,
+      })
     }
     for (const item of selectableSharedCloned) {
       const status = voiceStatusLabel(item, t)
@@ -423,6 +448,7 @@ export function PlaygroundVoice({
     selectableSharedCloned,
     selectedLibraryVoice,
     showLibraryVoice,
+    libraryVoiceLabel,
     unavailableLibraryVoice,
     voiceProviderMismatch,
     t,
@@ -720,11 +746,7 @@ export function PlaygroundVoice({
                       value={selectedLibraryVoice.voice_id}
                       disabled={unavailableLibraryVoice}
                     >
-                      {unavailableLibraryVoice
-                        ? t('{{name}} · select a matching provider', {
-                            name: selectedLibraryVoice.name,
-                          })
-                        : selectedLibraryVoice.name}
+                      {libraryVoiceLabel}
                     </SelectItem>
                   </SelectGroup>
                 ) : null}
@@ -753,7 +775,9 @@ export function PlaygroundVoice({
                     <SelectLabel>{t('Preset voices')}</SelectLabel>
                     {selectablePresets.map((item) => (
                       <SelectItem key={item.voice_id} value={item.voice_id}>
-                        {item.name}
+                        {item.official
+                          ? `${item.name} · ${t('Official')}`
+                          : item.name}
                       </SelectItem>
                     ))}
                   </SelectGroup>
@@ -1030,7 +1054,7 @@ export function PlaygroundVoice({
                     ? ''
                     : ` ${t('The saved speed will be clamped for this provider.')}`}
                   {officialVoiceNames.length > 0
-                    ? ` ${t('Official voices accept square-bracket tags: {{names}}.', { names: officialVoiceNames.join(', ') })}`
+                    ? ` ${t('Voices marked “Official” accept square-bracket tags such as [whispers] and [laughs].')}`
                     : ''}
                 </p>
                 <PronunciationEditor
@@ -1385,7 +1409,24 @@ export function PlaygroundVoice({
         provider={selectedProvider}
         open={libraryOpen}
         onOpenChange={setLibraryOpen}
-        onSelect={selectLibraryVoice}
+        onSelect={(voice) => {
+          if (isOfficialVoice(voice)) {
+            const officialGroup = groups.find(
+              (item) => item.value === OFFICIAL_VOICE_GROUP
+            )
+            if (officialGroup) {
+              onGroupChange(officialGroup.value)
+              if (!isOfficialVoiceModel(config.model)) {
+                updateConfig('model', 'eleven-v4')
+              }
+            } else {
+              toast.error(
+                t('官方音色需要「语音-官方」分组，请先在分组里选择')
+              )
+            }
+          }
+          selectLibraryVoice(voice)
+        }}
       />
 
       <ConfirmDialog

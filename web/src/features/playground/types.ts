@@ -207,6 +207,9 @@ export interface VoiceLibraryItem {
   provider?: string
   /** Preview must go through the authenticated proxy instead of a CDN URL. */
   preview_proxied?: boolean
+  /** Served by the official speech channel; selecting it routes synthesis to
+   * the official group instead of the shared third-party upstream. */
+  official?: boolean
 }
 
 export interface VoiceLibraryPage {
