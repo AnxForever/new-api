@@ -77,3 +77,15 @@ func TestUpstreamVoiceMessageIsWrittenForBeginners(t *testing.T) {
 		})
 	}
 }
+
+// The official-clone quota read fails while the provider's read side stalls.
+// That message is shown to beginners as the reason they cannot clone, so it
+// must say the failure is not theirs and name a route that still works.
+func TestQuotaUnavailableMessageIsActionable(t *testing.T) {
+	msg := officialCloneQuotaUnavailableMessage
+	for _, want := range []string{"不是你操作错了", "重查名额", "语音-第三方"} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("quota message = %q, want it to mention %q", msg, want)
+		}
+	}
+}

@@ -163,17 +163,22 @@ func officialCloneAdapterError(status int, payload []byte, quota *officialCloneQ
 	return errors.New(upstreamVoiceMessage(status, payload))
 }
 
+// officialCloneQuotaUnavailableMessage is shown when the provider's read side
+// stalls. It must say the failure is not the caller's, and name the route that
+// still works: the standard engine keeps cloning while keyed reads are down.
+const officialCloneQuotaUnavailableMessage = "官方克隆名额这会儿读不出来（官方那边响应慢，不是你操作错了）：等一分钟再点一次「重查名额」；想马上做音色，先把分组切到「语音-第三方」，用标准引擎克隆，之后还能搬到官方。"
+
 func fetchOfficialCloneQuota(ctx context.Context, channel *model.Channel) (*officialCloneQuota, error) {
 	status, payload, err := voiceAdapterRequest(ctx, channel, http.MethodGet, "/v1/official-clones/quota", nil, "")
 	if err != nil {
-		return nil, errors.New("官方克隆名额暂时查不到，请稍后再试")
+		return nil, errors.New(officialCloneQuotaUnavailableMessage)
 	}
 	if status < 200 || status >= 300 {
 		return nil, officialCloneAdapterError(status, payload, nil)
 	}
 	var quota officialCloneQuota
 	if err := common.Unmarshal(payload, &quota); err != nil {
-		return nil, errors.New("官方克隆名额暂时查不到，请稍后再试")
+		return nil, errors.New(officialCloneQuotaUnavailableMessage)
 	}
 	return &quota, nil
 }
