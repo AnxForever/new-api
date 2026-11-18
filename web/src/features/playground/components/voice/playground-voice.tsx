@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQuery } from '@tanstack/react-query'
 import {
   ChevronDown,
   Cloud,
@@ -56,6 +57,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { toIntlLocale } from '@/i18n/languages'
 import { cn } from '@/lib/utils'
 
+import { getOfficialCloneQuota } from '../../api'
 import type { usePlaygroundVoice } from '../../hooks/use-playground-voice'
 import {
   isSpeechSegmentationMode,
@@ -291,6 +293,34 @@ export function PlaygroundVoice({
       : undefined
   const [promoteOpen, setPromoteOpen] = useState(false)
   const [promoting, setPromoting] = useState(false)
+  // The limits are site-wide and move as other users clone, so the confirm
+  // text quotes the numbers the server just reported instead of hardcoding
+  // last month's plan.
+  const promoteQuotaQuery = useQuery({
+    queryKey: ['official-clone-quota', config.model, group],
+    queryFn: () => getOfficialCloneQuota(config.model, group),
+    enabled: promoteOpen && !!config.model,
+    staleTime: 0,
+    retry: false,
+  })
+  const promoteQuota = promoteQuotaQuery.data
+  const promoteQuotaLine = promoteQuota
+    ? t(
+        'This uses 1 of the {{slots}} official slots ({{slotsLeft}} left) and 1 of the {{edits}} creates or enables this month ({{editsLeft}} left).',
+        {
+          slots: promoteQuota.account.slot_limit,
+          slotsLeft: Math.max(
+            0,
+            promoteQuota.account.slot_limit - promoteQuota.account.slots_used
+          ),
+          edits: promoteQuota.account.edit_limit,
+          editsLeft: Math.max(
+            0,
+            promoteQuota.account.edit_limit - promoteQuota.account.edits_used
+          ),
+        }
+      )
+    : ''
   const confirmPromote = async () => {
     if (!promotableVoice) return
     setPromoting(true)
@@ -379,9 +409,7 @@ export function PlaygroundVoice({
   const tuningNote = voiceTuningNote(caps, tuningProvider, t)
   const officialVoiceNames = modelSupportsOfficialTags(config.model)
     ? [
-        ...presets
-          .filter((item) => item.official)
-          .map((item) => item.name),
+        ...presets.filter((item) => item.official).map((item) => item.name),
         ...(config.libraryVoice?.official ? [config.libraryVoice.name] : []),
       ]
     : []
@@ -451,9 +479,7 @@ export function PlaygroundVoice({
     for (const item of selectablePresets) {
       items.push({
         value: item.voice_id,
-        label: item.official
-          ? `${item.name} · ${t('Official')}`
-          : item.name,
+        label: item.official ? `${item.name} · ${t('Official')}` : item.name,
       })
     }
     for (const item of selectableSharedCloned) {
@@ -590,7 +616,7 @@ export function PlaygroundVoice({
   }
 
   return (
-    <div className='mx-auto flex w-full max-w-7xl min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 py-6 md:px-8'>
+    <div className='mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col gap-5 overflow-y-auto px-4 py-6 md:px-8'>
       <div className='space-y-1'>
         <h2 className='flex items-center gap-2 text-lg font-semibold'>
           <Volume2 className='size-5' />
@@ -1423,6 +1449,20 @@ export function PlaygroundVoice({
                           }`
                         : ''}
                     </p>
+                    {item.status === 'processing' ? (
+                      <p className='text-muted-foreground mt-1 text-xs'>
+                        {t(
+                          'Still processing. This usually takes a few minutes and carries on if you leave the page.'
+                        )}
+                      </p>
+                    ) : null}
+                    {item.status === 'failed' ? (
+                      <p className='text-destructive mt-1 text-xs'>
+                        {t(
+                          'This clone did not finish. Delete it and upload a cleaner recording: one speaker, no background noise, 30 seconds or more.'
+                        )}
+                      </p>
+                    ) : null}
                   </div>
                   {item.status === 'processing' ? (
                     <Loader2 className='text-muted-foreground size-4 animate-spin' />
@@ -1511,9 +1551,17 @@ export function PlaygroundVoice({
         open={promoteOpen}
         onOpenChange={setPromoteOpen}
         title={t('Move this voice to the official account?')}
-        desc={t(
-          'It speaks a sample itself, then a new official clone is built from it, so you do not need to record again. This uses 1 of your 2 official voices and 1 of the 5 monthly creates or enables. The sound is close but not identical to the original, because it is cloned from a recording of this voice.'
-        )}
+        desc={[
+          t(
+            'It speaks a sample itself, then a new official clone is built from it, so you do not need to record again.'
+          ),
+          promoteQuotaLine,
+          t(
+            'The sound is close but not identical to the original, because it is cloned from a recording of this voice.'
+          ),
+        ]
+          .filter(Boolean)
+          .join(' ')}
         confirmText={t('Move it')}
         isLoading={promoting}
         handleConfirm={confirmPromote}

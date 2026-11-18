@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Dialog } from '@/components/dialog'
@@ -38,8 +39,8 @@ import { toIntlLocale } from '@/i18n/languages'
 import { cn } from '@/lib/utils'
 
 import { getOfficialCloneQuota } from '../../api'
-import type { OfficialCloneQuota } from '../../types'
 import { OFFICIAL_VOICE_GROUP } from '../../lib/voice/voice-model-options'
+import type { OfficialCloneQuota } from '../../types'
 
 const LANGUAGES = [
   'Chinese',
@@ -65,6 +66,24 @@ const PREVIEW_TEXT: Record<string, string> = {
 // 官方克隆的名字上限比标准克隆短，后端按 40 个字符校验。
 const OFFICIAL_NAME_MAX = 40
 const STANDARD_NAME_MAX = 64
+// The adapter refuses anything above this, so catch it before the upload.
+const MAX_SAMPLE_BYTES = 20 * 1024 * 1024
+const MIN_SAMPLE_SECONDS = 10
+const GOOD_SAMPLE_SECONDS = 30
+
+function formatSampleSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`
+}
+
+function formatSampleLength(seconds: number): string {
+  const whole = Math.max(0, Math.round(seconds))
+  const minutes = Math.floor(whole / 60)
+  const rest = whole % 60
+  return minutes > 0
+    ? `${minutes}:${String(rest).padStart(2, '0')}`
+    : `${rest}s`
+}
 
 type CloneEngine = 'standard' | 'official'
 
@@ -110,6 +129,9 @@ export function VoiceCloneDialog({
   const inputRef = useRef<HTMLInputElement>(null)
   const [engine, setEngine] = useState<CloneEngine>('standard')
   const [file, setFile] = useState<File | null>(null)
+  const [sampleUrl, setSampleUrl] = useState('')
+  const [sampleSeconds, setSampleSeconds] = useState(0)
+  const [sampleError, setSampleError] = useState('')
   const [name, setName] = useState('')
   const [language, setLanguage] = useState('Chinese')
   const [gender, setGender] = useState('Female')
@@ -117,6 +139,7 @@ export function VoiceCloneDialog({
   const [visibility, setVisibility] = useState<'public' | 'private'>('private')
   const [previewText, setPreviewText] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [elapsed, setElapsed] = useState(0)
   const [confirmPublic, setConfirmPublic] = useState(false)
 
   // 每次打开都重新查：名额是全站共享的，随时在变。
@@ -178,6 +201,43 @@ export function VoiceCloneDialog({
     setEngine(group === OFFICIAL_VOICE_GROUP ? 'official' : 'standard')
   }, [open, group])
 
+  // 长克隆时给个秒数，用户知道请求还活着；关掉弹窗也不会中断。
+  useEffect(() => {
+    if (!isSubmitting) {
+      setElapsed(0)
+      return
+    }
+    const started = Date.now()
+    const timer = window.setInterval(
+      () => setElapsed(Math.floor((Date.now() - started) / 1000)),
+      1000
+    )
+    return () => window.clearInterval(timer)
+  }, [isSubmitting])
+
+  // Let the object URL go when the sample changes, the dialog closes or the
+  // page unmounts; otherwise a long session leaks one blob per pick.
+  useEffect(() => {
+    if (!sampleUrl) return
+    return () => URL.revokeObjectURL(sampleUrl)
+  }, [sampleUrl])
+
+  // 选完就能先听一遍，不用等提交完才发现选错了文件。
+  const chooseSample = (next: File | null) => {
+    setFile(next)
+    setSampleSeconds(0)
+    setSampleError('')
+    setSampleUrl(next ? URL.createObjectURL(next) : '')
+    if (next && next.size > MAX_SAMPLE_BYTES) {
+      setSampleError(
+        t(
+          'This recording is {{size}}. The limit is 20 MB — trim it or export a lower bitrate first.',
+          { size: formatSampleSize(next.size) }
+        )
+      )
+    }
+  }
+
   const changeEngine = (next: CloneEngine) => {
     if (next === 'standard' && standardBlockedReason) return
     setEngine(next)
@@ -198,6 +258,9 @@ export function VoiceCloneDialog({
   const reset = () => {
     setEngine(group === OFFICIAL_VOICE_GROUP ? 'official' : 'standard')
     setFile(null)
+    setSampleUrl('')
+    setSampleSeconds(0)
+    setSampleError('')
     setName('')
     setLanguage('Chinese')
     setGender('Female')
@@ -207,9 +270,19 @@ export function VoiceCloneDialog({
     if (inputRef.current) inputRef.current.value = ''
   }
 
+  // 标准克隆要跑几分钟。关掉窗口不等于放弃：请求还在跑，做完会自己出现在
+  // 「自定义音色」里，所以不把用户锁在弹窗里。
   const close = (next: boolean) => {
-    if (isSubmitting) return
-    if (!next) reset()
+    if (!next) {
+      if (isSubmitting) {
+        toast.info(
+          t(
+            'Cloning continues in the background. The voice shows up under Custom voices when it is ready.'
+          )
+        )
+      }
+      reset()
+    }
     onOpenChange(next)
   }
 
@@ -230,7 +303,7 @@ export function VoiceCloneDialog({
   }
 
   const handleSubmit = async () => {
-    if (!file || !name.trim() || isSubmitting) return
+    if (!file || !name.trim() || isSubmitting || sampleError) return
     if (isOfficial) {
       await submitOfficial(file)
       return
@@ -281,11 +354,14 @@ export function VoiceCloneDialog({
               !file ||
               !name.trim() ||
               isSubmitting ||
+              !!sampleError ||
               (isOfficial && !!officialBlockedReason) ||
               (!isOfficial && !!standardBlockedReason)
             }
           >
-            {isSubmitting ? t('Cloning...') : t('Start cloning')}
+            {isSubmitting
+              ? t('Cloning... {{seconds}}s', { seconds: elapsed })
+              : t('Start cloning')}
           </Button>
         </>
       }
@@ -387,13 +463,66 @@ export function VoiceCloneDialog({
           ref={inputRef}
           type='file'
           accept='audio/*,video/*'
-          onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+          onChange={(event) => chooseSample(event.target.files?.[0] ?? null)}
         />
         <p className='text-muted-foreground text-xs'>
           {t(
             'Record 10 seconds to 5 minutes of quiet speech; 30 seconds or more works best. MP3, WAV and M4A are supported, and the file must be under 20 MB.'
           )}
         </p>
+        {file ? (
+          <div className='space-y-2 rounded-lg border p-3'>
+            <div className='flex items-center justify-between gap-2 text-xs'>
+              <span className='min-w-0 truncate font-medium'>{file.name}</span>
+              <span className='text-muted-foreground shrink-0'>
+                {formatSampleSize(file.size)}
+              </span>
+            </div>
+            {sampleUrl ? (
+              <audio
+                aria-label={t('Listen to the recording before cloning')}
+                className='w-full'
+                controls
+                preload='metadata'
+                src={sampleUrl}
+                onLoadedMetadata={(event) =>
+                  setSampleSeconds(event.currentTarget.duration)
+                }
+              />
+            ) : null}
+            {sampleError ? (
+              <p className='text-destructive text-xs'>{sampleError}</p>
+            ) : null}
+            {!sampleError &&
+            sampleSeconds > 0 &&
+            sampleSeconds < MIN_SAMPLE_SECONDS ? (
+              <p className='text-destructive text-xs'>
+                {t(
+                  'This recording is only {{length}}. A clone needs at least 10 seconds, and 30 seconds or more sounds much closer to the original.',
+                  { length: formatSampleLength(sampleSeconds) }
+                )}
+              </p>
+            ) : null}
+            {!sampleError &&
+            sampleSeconds >= MIN_SAMPLE_SECONDS &&
+            sampleSeconds < GOOD_SAMPLE_SECONDS ? (
+              <p className='text-muted-foreground text-xs'>
+                {t(
+                  '{{length}} works, but 30 seconds or more sounds much closer to the original.',
+                  { length: formatSampleLength(sampleSeconds) }
+                )}
+              </p>
+            ) : null}
+            {!sampleError && sampleSeconds > 300 ? (
+              <p className='text-muted-foreground text-xs'>
+                {t(
+                  'That is {{length}} long. Anything over 5 minutes is trimmed by the provider, so a shorter clip is fine.',
+                  { length: formatSampleLength(sampleSeconds) }
+                )}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       <div className='space-y-2'>
