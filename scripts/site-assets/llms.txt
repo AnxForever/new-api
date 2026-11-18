@@ -42,6 +42,8 @@
   **clamped**, never rejected. Non-numeric speed is a 400.
 - Billing: `quota = characters × model_ratio × group_ratio`; 1 元 = 500,000 quota.
   Failed requests are not billed.
+- Audio tags (`[laughs]`, `【大笑】`, …) work only in `语音-官方` with an official voice;
+  `语音-第三方` strips them and still speaks the text (no error). See §4.2.
 
 ---
 
@@ -177,6 +179,19 @@ curl -X POST https://anxforever.shop/v1/text-to-speech/Sarah \
 - 克隆音色 / MiniMax / CapCut 音色：服务端自动切到对应供应商，`model` 名照填 `tts-1` 即可。
 - 官方音色 + 官方组：`model` 填 `tts-1`（Turbo）或 `tts-1-hd`（标准），只影响计费档与质量。
 
+### 4.2 情绪 / 音频标签（audio tags）
+
+- **只有「语音-官方」分组 + 官方音色生效。** 「语音-第三方」分组的请求会自动去掉标签、照常合成，返回 200，不报错。
+- 语法：方括号指令写在要影响的那句话前面，`[laughs] 你好`。中文/全角写法服务端会先归一化：`【大笑】`、`[低语]`、`（小声）` 都能用。
+- 认得的标签只有这 10 个及其中文别名（其余方括号一律当普通文字念，不报错，也不当标签计费）：
+  `laughs`（笑/笑声/大笑/笑出声）、`giggles`（咯咯笑）、`sighs`（叹气/叹息）、
+  `whispers`（低语/耳语/小声/轻声）、`crying`（哭/哭泣/抽泣/呜咽）、
+  `shouting`（喊/大喊/喊叫/吼）、`screams`（尖叫）、`gasps`（喘气/吸气）、
+  `groans`（呻吟）、`clears throat`（清嗓/清嗓子）。
+- 整段只有标签没有正文 → `400 Audio tags need text to speak（只有标签、没有要朗读的文本）`。
+- 标签和正文一样按字符计费。
+- 直接打 facade（没带 `X-TTS-Route` 头，走 auto）时，带标签的请求只允许 `eleven-v3` / `eleven-v4` / `eleven-v4-turbo` 三个模型，其他模型会 400；站内两个分组都带路由头，不受这条限制。
+
 ---
 
 ## 5. 客户端怎么填
@@ -284,6 +299,17 @@ curl -X POST https://anxforever.shop/v1/text-to-speech/Sarah \
   },
   "speed": {"presets": [0.7, 1.2], "clones": [0.5, 2.0], "out_of_range": "clamped"},
   "third_party_only_voices": ["Lulu", "星河", "阿曼", "小凡", "Yun", "Jason", "小宸", "婷婷"],
+  "audio_tags": {
+    "group": "语音-官方",
+    "english": ["laughs", "giggles", "sighs", "whispers", "crying", "shouting",
+                "screams", "gasps", "groans", "clears throat"],
+    "chinese_aliases": {"笑": "laughs", "大笑": "laughs", "叹气": "sighs", "低语": "whispers",
+                        "耳语": "whispers", "轻声": "whispers", "哭": "crying", "抽泣": "crying",
+                        "喊": "shouting", "尖叫": "screams", "喘气": "gasps", "呻吟": "groans",
+                        "清嗓": "clears throat"},
+    "third_party": "stripped, request still succeeds",
+    "tag_only_text": "400 Audio tags need text to speak"
+  },
   "clone_voice": {"alias": "my-clone", "group": "语音-第三方"},
   "billing": {"quota_per_yuan": 500000, "model_ratio": {"standard": 120.45, "turbo": 60.225}},
   "human_docs": ["/docs/voice-api-guide.html", "/docs/operit-voice-guide.html"],

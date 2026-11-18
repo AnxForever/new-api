@@ -171,9 +171,9 @@
   <pre><code>curl -X POST https://anxforever.shop/v1/audio/speech \
   -H "Authorization: Bearer sk-你的令牌" \
   -H "Content-Type: application/json" \
-  -d '{"model":"tts-1","voice":"my-clone","input":"你好，这是一次测试。","speed":1.0}' \
+  -d '{"model":"tts-1","voice":"Sarah","input":"你好，这是一次测试。","speed":1.0}' \
   -o out.mp3</code></pre>
-  <p>返回 <code>200</code> 且 <code>out.mp3</code> 能播放，就说明链路通了；客户端里报错多半只是字段名或地址填法不同。</p>
+  <p>返回 <code>200</code> 且 <code>out.mp3</code> 能播放，就说明链路通了；客户端里报错多半只是字段名或地址填法不同。想用自己克隆的音色，把 <code>voice</code> 换成 <code>my-clone</code>，同时把令牌分组换成「语音-第三方」（官方分组不合成克隆音色）。</p>
 
   <h2>四、语速：填多少都不报错</h2>
   <p>客户端给的语速超出范围也不会失败，服务端会按最接近的边界值合成：</p>
@@ -183,7 +183,35 @@
   </ul>
   <p class="muted">只有「语速写成了文字」（例如 <code>"speed": "fast"</code>）才会报错——那不是取值范围问题，是字段填错了。</p>
 
-  <h2>五、报错对照</h2>
+  <h2>五、情绪标签：让声音笑、叹气、小声说话</h2>
+  <p>只有 <strong>「语音-官方」分组的官方音色</strong>认标签。「语音-第三方」的音色不支持，但也不会报错——标签会被自动去掉，只念正文。</p>
+  <p>写法：把指令放在方括号里，接在要影响的那句话前面。英文直接写，中文也可以：</p>
+  <pre><code>[laughs] 你好呀，今天心情不错。
+【大笑】你好呀，今天心情不错。
+[whispers] 小声一点，别被人听见。</code></pre>
+  <p>服务端会先把中文/全角写法换成官方认的英文标签再合成，所以上面三种写法都能用。认得的标签如下，<strong>不在表里的方括号</strong>（比如 <code>[旁白]</code>、<code>[林晚]</code>）当普通文字念，不会被当成指令，也不会报错：</p>
+  <div class="scroll">
+    <table>
+      <thead><tr><th>效果</th><th>英文标签</th><th>中文写法</th></tr></thead>
+      <tbody>
+        <tr><td>笑</td><td><code>laughs</code></td><td>笑 / 笑声 / 大笑 / 笑出声</td></tr>
+        <tr><td>咯咯笑</td><td><code>giggles</code></td><td>咯咯笑</td></tr>
+        <tr><td>叹气</td><td><code>sighs</code></td><td>叹气 / 叹息</td></tr>
+        <tr><td>低语</td><td><code>whispers</code></td><td>低语 / 耳语 / 小声 / 轻声</td></tr>
+        <tr><td>哭</td><td><code>crying</code></td><td>哭 / 哭泣 / 抽泣 / 呜咽</td></tr>
+        <tr><td>喊</td><td><code>shouting</code></td><td>喊 / 大喊 / 喊叫 / 吼</td></tr>
+        <tr><td>尖叫</td><td><code>screams</code></td><td>尖叫</td></tr>
+        <tr><td>喘气</td><td><code>gasps</code></td><td>喘气 / 吸气</td></tr>
+        <tr><td>呻吟</td><td><code>groans</code></td><td>呻吟</td></tr>
+        <tr><td>清嗓</td><td><code>clears throat</code></td><td>清嗓 / 清嗓子</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="note">
+    <b>两点注意：</b>① 整段只有标签、没有正文时返回 <code>400 Audio tags need text to speak</code>；② 标签本身也按字符计费，和正文一样算进字数。
+  </div>
+
+  <h2>六、报错对照</h2>
   <div class="scroll">
     <table>
       <thead><tr><th>报错</th><th>原因</th><th>怎么办</th></tr></thead>
@@ -199,7 +227,7 @@
     </table>
   </div>
 
-  <h2>六、几个容易踩的点</h2>
+  <h2>七、几个容易踩的点</h2>
   <ul>
     <li>地址只填到 <code>/v1</code>；如果客户端自己在后面拼 <code>/audio/speech</code>，不要再把完整路径粘到地址栏。</li>
     <li>语音是「生成时」选的，换音色不用重新建令牌。</li>
