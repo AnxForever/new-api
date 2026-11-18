@@ -21,31 +21,88 @@ import LanguageDetector from 'i18next-browser-languagedetector'
 import { initReactI18next } from 'react-i18next'
 
 import { convertDetectedLanguage } from './languages'
-import en from './locales/en.json'
-import fr from './locales/fr.json'
-import ja from './locales/ja.json'
-import ru from './locales/ru.json'
-import vi from './locales/vi.json'
-import zhTW from './locales/zh-TW.json'
-import zhCN from './locales/zh.json'
 
-export const resources = {
-  en,
-  zhCN,
-  fr,
-  ru,
-  ja,
-  vi,
-  zhTW,
-} as const
+type LocaleCode = 'en' | 'zhCN' | 'fr' | 'ru' | 'ja' | 'vi' | 'zhTW'
 
-i18n
+// Every locale used to be a static import, so the entry chunk carried all
+// seven JSON files (~5 MB raw, ~1.4 MB gzip) while a visitor only ever reads
+// one language. They are async chunks now, loaded on demand by the backend
+// below: `init` waits for the detected language, and `changeLanguage` waits
+// for the next one instead of flashing keys or the fallback language.
+const LOCALE_LOADERS: Record<LocaleCode, () => Promise<{ default: unknown }>> =
+  {
+    en: () => import('./locales/en.json'),
+    zhCN: () => import('./locales/zh.json'),
+    fr: () => import('./locales/fr.json'),
+    ru: () => import('./locales/ru.json'),
+    ja: () => import('./locales/ja.json'),
+    vi: () => import('./locales/vi.json'),
+    zhTW: () => import('./locales/zh-TW.json'),
+  }
+
+const SUPPORTED: LocaleCode[] = ['en', 'zhCN', 'fr', 'ru', 'ja', 'vi', 'zhTW']
+
+const loadedLocales = new Map<LocaleCode, unknown>()
+
+/**
+ * i18next normalises what the detector hands it (`zhCN` reaches a backend as
+ * `zh-CN`), so every lookup goes through this instead of comparing raw codes.
+ */
+function toLocaleCode(language: string): LocaleCode {
+  if (SUPPORTED.includes(language as LocaleCode)) return language as LocaleCode
+  const converted = convertDetectedLanguage(language)
+  if (SUPPORTED.includes(converted as LocaleCode)) {
+    return converted as LocaleCode
+  }
+  const base = language.toLowerCase().split('-')[0]
+  return SUPPORTED.find((code) => code.toLowerCase() === base) ?? 'en'
+}
+
+async function loadLocale(code: LocaleCode): Promise<unknown> {
+  const cached = loadedLocales.get(code)
+  if (cached) return cached
+  const module = await LOCALE_LOADERS[code]()
+  // The JSON files are already namespace-wrapped (`{ translation: {...} }`),
+  // which is what `resources` wants but one level too deep for a backend: a
+  // backend returns the namespace content itself.
+  const bundle =
+    (module.default as { translation?: unknown } | undefined)?.translation ??
+    module.default
+  loadedLocales.set(code, bundle)
+  return bundle
+}
+
+/**
+ * i18next backend that resolves a language to its own chunk. Registering it
+ * (instead of preloading every locale) is what lets `changeLanguage()` return
+ * only once the new translations are in the store.
+ */
+const localesBackend = {
+  type: 'backend' as const,
+  init() {},
+  read(
+    language: string,
+    _namespace: string,
+    callback: (error: Error | null, data?: unknown) => void
+  ) {
+    loadLocale(toLocaleCode(language)).then(
+      (data) => callback(null, data),
+      (error: unknown) => callback(error as Error)
+    )
+  },
+}
+
+/**
+ * Resolves once the first screen has its translations. Render the app after
+ * this, otherwise the first paint shows raw keys.
+ */
+export const i18nReady = i18n
   .use(LanguageDetector)
+  .use(localesBackend)
   .use(initReactI18next)
   .init({
-    resources,
     fallbackLng: 'en',
-    supportedLngs: ['en', 'zhCN', 'fr', 'ru', 'ja', 'vi', 'zhTW'],
+    supportedLngs: SUPPORTED,
     load: 'currentOnly',
     nsSeparator: false, // Allow literal colons in keys (e.g., URLs, labels)
     debug: import.meta.env.DEV,
