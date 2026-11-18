@@ -123,7 +123,7 @@ func annotateVoiceNotFound(apiErr *types.NewAPIError, voice, modelName string) {
 	}
 	modelName = voiceIdPattern.ReplaceAllString(strings.TrimSpace(modelName), "")
 	message := fmt.Sprintf(
-		"你用的音色「%s」在这个账号用不了（The selected voice was not found）。打开「音色工坊」页面（/voice-studio），在音色下拉列表里重新选一个，再点一次生成；刚克隆的音色要等列表里显示「已完成」才可以用。接程序的用户可以用自己的密钥访问 GET /v1/voices?model=%s 查看可用音色。不要反复提交同一个音色。",
+		"你用的音色「%s」在这个账号用不了（The selected voice was not found）。打开「音色工坊」页面（/voice-studio），在音色下拉列表里重新选一个，再点一次生成；客户端（Operit 等）的音色列表是缓存的，换过令牌或分组后必须在客户端里点一次「刷新音色列表」，否则会一直重发这个旧音色。刚克隆的音色要等列表里显示「已完成」才可以用。接程序的用户可以用自己的密钥访问 GET /v1/voices?model=%s 查看可用音色。不要反复提交同一个音色。",
 		voiceId, modelName,
 	)
 	apiErr.SetMessage(message)
