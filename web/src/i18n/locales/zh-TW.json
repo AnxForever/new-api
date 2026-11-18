@@ -8088,7 +8088,7 @@
     "Slots are full: a voice unused for 7 days will be put away to make room.": "名額滿了，會自動收起一個 7 天沒用的音色騰出位置",
     "Checking official slots...": "正在查詢官方名額...",
     "Official slots could not be loaded. Try again later.": "官方名額暫時查不到，請稍後再試",
-    "The official slots could not be read right now — the voice provider is slow to answer, not a mistake on your side. Wait a minute and click Check the slots again. If you just want a voice now, click Switch to free Standard cloning — you can move it to official later.": "官方名額現在讀不出來，是官方那邊回應慢，不是你操作錯了。等一分鐘點「重查名額」。如果現在就想要音色，點「改用免費標準克隆」，之後還能搬到官方。",
+    "The official slots could not be read right now — the voice provider is slow to answer, not a mistake on your side. Wait a minute and click Check the slots again, or use the free Standard route shown under the other engine.": "官方名額現在讀不出來，是官方那邊回應慢，不是你操作錯了。等一分鐘點「重查名額」；也可以點下面那個「切到「語音-第三方」免費克隆」，先用標準引擎做一個。",
     "The official slots could not be read just now (the voice provider is slow). If this step fails, wait a minute and try it again.": "官方名額現在讀不出來（官方那邊回應慢）。這一步如果失敗，等一分鐘再試一次。",
     "Check the slots again": "重查名額",
     "Switch to free Standard cloning": "改用免費標準克隆",

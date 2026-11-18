@@ -176,7 +176,7 @@ export function VoiceCloneDialog({
     officialBlockedReason = t('Checking official slots...')
   } else if (!quota || !quotaLeft) {
     officialBlockedReason = t(
-      'The official slots could not be read right now — the voice provider is slow to answer, not a mistake on your side. Wait a minute and click Check the slots again. If you just want a voice now, click Switch to free Standard cloning — you can move it to official later.'
+      'The official slots could not be read right now — the voice provider is slow to answer, not a mistake on your side. Wait a minute and click Check the slots again, or use the free Standard route shown under the other engine.'
     )
   } else if (quotaLeft.edits === 0) {
     officialBlockedReason = resetDate
@@ -495,7 +495,7 @@ export function VoiceCloneDialog({
                         onSwitchGroup(THIRD_PARTY_VOICE_GROUP)
                       }
                     >
-                      {t('Switch to free Standard cloning')}
+                      {t('Switch to 语音-第三方 and clone for free')}
                     </Button>
                   ) : null}
                 </span>
