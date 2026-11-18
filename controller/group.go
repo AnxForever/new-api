@@ -29,7 +29,18 @@ func GetUserGroups(c *gin.Context) {
 	userId := c.GetInt("id")
 	userGroup, _ = model.GetUserGroup(userId, false)
 	userUsableGroups := service.GetUserUsableGroups(userGroup)
+	publicGroups := setting.GetUserUsableGroupsCopy()
 	for groupName, _ := range ratio_setting.GetGroupRatioCopy() {
+		// The user's own group is always usable (empty-group tokens fall back to
+		// it), but a private group such as 会员 only exists to carry a discount
+		// and has no voice channels. Listing it here offers users a key group
+		// that cannot synthesize speech, so it is only shown when it is one of
+		// the groups every user can pick.
+		if groupName == userGroup {
+			if _, ok := publicGroups[groupName]; !ok {
+				continue
+			}
+		}
 		// UserUsableGroups contains the groups that the user can use
 		if desc, ok := userUsableGroups[groupName]; ok {
 			usableGroups[groupName] = map[string]any{
