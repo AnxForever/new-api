@@ -1552,25 +1552,46 @@ func updateUserQuotaUsedQuotaAndRequestCount(id int, quota int, usedQuota int, r
 
 // UpgradeUsersToGroup moves every user whose cumulative spend has reached
 // thresholdQuota out of one of fromGroups and into targetGroup, returning the
-// number of rows changed.
+// number of users changed.
 //
 // The storefront grants its voice discount by user group (GroupGroupRatio maps
 // 会员 -> 语音-官方 to the 9折 rate), so the upgrade is a plain group rewrite.
 // Only the groups named in fromGroups are touched: internal groups such as 对话
 // and the legacy per-model groups must never be rewritten here.
+//
+// A token with an empty group routes by its owner's group, and targetGroup has
+// no voice channel (pricing it would undo the discount). Each such token is
+// therefore pinned to the group its owner is leaving, in the same transaction,
+// so a key that worked before the upgrade keeps working after it.
 func UpgradeUsersToGroup(fromGroups []string, targetGroup string, thresholdQuota int) (int64, error) {
 	if targetGroup == "" || len(fromGroups) == 0 || thresholdQuota <= 0 {
 		return 0, nil
 	}
-	values := make([]any, 0, len(fromGroups))
-	for _, group := range fromGroups {
-		values = append(values, group)
+	groupCol := clause.Column{Name: "group"}
+	reached := clause.Gte{Column: clause.Column{Name: "used_quota"}, Value: thresholdQuota}
+	var upgraded int64
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		for _, group := range fromGroups {
+			inGroup := clause.Eq{Column: groupCol, Value: group}
+			owners := tx.Model(&User{}).Select("id").Where(reached).Where(inGroup)
+			if err := tx.Model(&Token{}).
+				Where("user_id IN (?)", owners).
+				Where(clause.Or(clause.Eq{Column: groupCol, Value: ""}, clause.Eq{Column: groupCol, Value: nil})).
+				Update("group", group).Error; err != nil {
+				return err
+			}
+			result := tx.Model(&User{}).Where(reached).Where(inGroup).Update("group", targetGroup)
+			if result.Error != nil {
+				return result.Error
+			}
+			upgraded += result.RowsAffected
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
 	}
-	result := DB.Model(&User{}).
-		Where(clause.Gte{Column: clause.Column{Name: "used_quota"}, Value: thresholdQuota}).
-		Where(clause.IN{Column: clause.Column{Name: "group"}, Values: values}).
-		Update("group", targetGroup)
-	return result.RowsAffected, result.Error
+	return upgraded, nil
 }
 
 // GetUsernameById gets username from Redis first, falls back to DB if needed
