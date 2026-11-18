@@ -64,8 +64,9 @@ curl -X POST https://anxforever.shop/api/token/ \
   -d '{"name":"给我的AI","group":"语音-官方","unlimited_quota":true}'
 # 2) 找到 id（列表里 name 相同取最大 id）
 curl https://anxforever.shop/api/token/ -H "Authorization: Bearer $PAT"
-# 3) 取明文
-curl https://anxforever.shop/api/token/123/key -H "Authorization: Bearer $PAT"
+# 3) 取明文（注意是 POST）
+curl -X POST https://anxforever.shop/api/token/123/key \
+  -H "Authorization: Bearer $PAT"
 ```
 
 管理端路径**结尾带斜杠**（`/api/token/`），少了会 301。
