@@ -39,7 +39,10 @@ import { toIntlLocale } from '@/i18n/languages'
 import { cn } from '@/lib/utils'
 
 import { getOfficialCloneQuota } from '../../api'
-import { OFFICIAL_VOICE_GROUP } from '../../lib/voice/voice-model-options'
+import {
+  OFFICIAL_VOICE_GROUP,
+  THIRD_PARTY_VOICE_GROUP,
+} from '../../lib/voice/voice-model-options'
 import type { OfficialCloneQuota } from '../../types'
 
 const LANGUAGES = [
@@ -92,6 +95,8 @@ interface VoiceCloneDialogProps {
   /** The adapter channel is resolved from the model, so the quota needs it. */
   model: string
   group: string
+  /** Optional: lets the dialog offer the free route when official is down. */
+  onSwitchGroup?: (group: string) => void
   onOpenChange: (open: boolean) => void
   onClone: (
     form: FormData,
@@ -121,6 +126,7 @@ export function VoiceCloneDialog({
   open,
   model,
   group,
+  onSwitchGroup,
   onOpenChange,
   onClone,
   onCloneOfficial,
@@ -148,10 +154,15 @@ export function VoiceCloneDialog({
     queryFn: () => getOfficialCloneQuota(model, group),
     enabled: open && !!model,
     staleTime: 0,
-    retry: false,
+    // 官方账号那边偶尔一次读超时，紧接着的第二次通常就能过；失败后还留一个
+    // 「重新查询」按钮，别让用户只剩关掉重开这一条路。
+    retry: 1,
+    retryDelay: 1500,
   })
   const quota = quotaQuery.data
   const quotaLeft = quota ? officialQuotaLeft(quota) : null
+  const quotaUnknown =
+    !quotaQuery.isPending && !quotaQuery.isFetching && !quotaLeft
   const resetDate = quota?.account.reset_unix
     ? new Date(quota.account.reset_unix * 1000).toLocaleDateString(
         toIntlLocale(i18n.resolvedLanguage || i18n.language),
@@ -161,11 +172,11 @@ export function VoiceCloneDialog({
   // 这些情况后端一定会拒绝，提前把官方选项关掉并说明原因。全站名额满了
   // 不算：后端会先收起一个 7 天没用的音色腾位置。
   let officialBlockedReason = ''
-  if (quotaQuery.isPending) {
+  if (quotaQuery.isPending || (quotaQuery.isFetching && !quota)) {
     officialBlockedReason = t('Checking official slots...')
   } else if (!quota || !quotaLeft) {
     officialBlockedReason = t(
-      'Official slots could not be loaded. Try again later.'
+      'The official slots could not be read right now — the voice provider is slow to answer, not a mistake on your side. Wait a minute and click Check the slots again. If you just want a voice now, click Switch to free Standard cloning — you can move it to official later.'
     )
   } else if (quotaLeft.edits === 0) {
     officialBlockedReason = resetDate
@@ -390,9 +401,24 @@ export function VoiceCloneDialog({
                 {t('Standard (unlimited)')}
               </span>
               {standardBlockedReason ? (
-                <span className='text-muted-foreground block text-xs'>
-                  {standardBlockedReason}
-                </span>
+                <>
+                  <span className='text-muted-foreground block text-xs'>
+                    {standardBlockedReason}
+                  </span>
+                  {onSwitchGroup ? (
+                    <Button
+                      type='button'
+                      variant='outline'
+                      size='sm'
+                      className='mt-1'
+                      onClick={() =>
+                        onSwitchGroup(THIRD_PARTY_VOICE_GROUP)
+                      }
+                    >
+                      {t('Switch to 语音-第三方 and clone for free')}
+                    </Button>
+                  ) : null}
+                </>
               ) : null}
             </span>
           </label>
@@ -443,12 +469,35 @@ export function VoiceCloneDialog({
                 <span
                   className={cn(
                     'block text-xs',
-                    quotaQuery.isPending
+                    quotaQuery.isPending || quotaQuery.isFetching
                       ? 'text-muted-foreground'
                       : 'text-destructive'
                   )}
                 >
                   {officialBlockedReason}
+                </span>
+              ) : null}
+              {quotaUnknown ? (
+                <span className='mt-1 flex flex-wrap items-center gap-2'>
+                  <Button
+                    type='button'
+                    variant='outline'
+                    size='sm'
+                    onClick={() => quotaQuery.refetch()}
+                  >
+                    {t('Check the slots again')}
+                  </Button>
+                  {group === OFFICIAL_VOICE_GROUP && onSwitchGroup ? (
+                    <Button
+                      type='button'
+                      size='sm'
+                      onClick={() =>
+                        onSwitchGroup(THIRD_PARTY_VOICE_GROUP)
+                      }
+                    >
+                      {t('Switch to free Standard cloning')}
+                    </Button>
+                  ) : null}
                 </span>
               ) : null}
             </span>

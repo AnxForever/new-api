@@ -301,26 +301,33 @@ export function PlaygroundVoice({
     queryFn: () => getOfficialCloneQuota(config.model, group),
     enabled: promoteOpen && !!config.model,
     staleTime: 0,
-    retry: false,
+    retry: 1,
+    retryDelay: 1500,
   })
   const promoteQuota = promoteQuotaQuery.data
-  const promoteQuotaLine = promoteQuota
-    ? t(
-        'This uses 1 of the {{slots}} official slots ({{slotsLeft}} left) and 1 of the {{edits}} creates or enables this month ({{editsLeft}} left).',
-        {
-          slots: promoteQuota.account.slot_limit,
-          slotsLeft: Math.max(
-            0,
-            promoteQuota.account.slot_limit - promoteQuota.account.slots_used
-          ),
-          edits: promoteQuota.account.edit_limit,
-          editsLeft: Math.max(
-            0,
-            promoteQuota.account.edit_limit - promoteQuota.account.edits_used
-          ),
-        }
-      )
-    : ''
+  let promoteQuotaLine = ''
+  if (promoteQuota) {
+    promoteQuotaLine = t(
+      'This uses 1 of the {{slots}} official slots ({{slotsLeft}} left) and 1 of the {{edits}} creates or enables this month ({{editsLeft}} left).',
+      {
+        slots: promoteQuota.account.slot_limit,
+        slotsLeft: Math.max(
+          0,
+          promoteQuota.account.slot_limit - promoteQuota.account.slots_used
+        ),
+        edits: promoteQuota.account.edit_limit,
+        editsLeft: Math.max(
+          0,
+          promoteQuota.account.edit_limit - promoteQuota.account.edits_used
+        ),
+      }
+    )
+  } else if (promoteQuotaQuery.isError) {
+    // 读不到名额不代表这一步一定失败，别直接拦住；说清楚慢在哪就够了。
+    promoteQuotaLine = t(
+      'The official slots could not be read just now (the voice provider is slow). If this step fails, wait a minute and try it again.'
+    )
+  }
   const confirmPromote = async () => {
     if (!promotableVoice) return
     setPromoting(true)
@@ -1542,6 +1549,7 @@ export function PlaygroundVoice({
         open={cloneOpen}
         model={config.model}
         group={group}
+        onSwitchGroup={onGroupChange}
         onOpenChange={setCloneOpen}
         onClone={cloneVoice}
         onCloneOfficial={cloneOfficialVoice}
