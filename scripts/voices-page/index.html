@@ -34,6 +34,12 @@
   .name { font-weight: 600; }
   .tag { color: var(--muted); font-size: 12px; }
   .tag.official { color: #f0b429; }
+  .tag.tags {
+    color: #7ee0a4; border: 1px solid rgba(126, 224, 164, 0.4); border-radius: 999px;
+    padding: 1px 7px; white-space: nowrap;
+  }
+  .tag.third { border: 1px solid var(--border); border-radius: 999px; padding: 1px 7px; white-space: nowrap; }
+  .badges { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
   .aliases { display: flex; flex-wrap: wrap; gap: 6px; }
   .alias {
     font: 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -54,9 +60,18 @@
     <h1>音色试听</h1>
     <a href="https://anxforever.shop">← 返回主站</a>
   </header>
-  <p class="sub">共 59 个：48 个官方音色 + 11 个「语音-第三方」专属预置（标「官方」的音色支持 <code>[laughs]</code>、<code>[whispers]</code> 这类方括号音频标签），OpenAI 兼容接口。示例音频使用 <code>eleven-v4-turbo</code> 生成，可直接用表中别名调用。</p>
+  <p class="sub">共 59 个：48 个官方音色 + 11 个「语音-第三方」专属预置。标「官方」的音色能在「语音-官方」分组使用，其中标 <b style="color:#7ee0a4">情绪标签</b> 的还能念出 <code>[laughs]</code>、<code>【低语】</code> 这类指令；标「第三方专属」的只能在「语音-第三方」分组用（详见下方）。示例音频使用 <code>eleven-v4-turbo</code> 生成，可直接用表中别名调用。</p>
 
   <div id="grid" class="grid"><div class="loading">正在加载音色…</div></div>
+
+  <div class="note">
+    <h2>带「情绪标签」标记的音色怎么用</h2>
+    <p class="muted" style="margin:0 0 10px">只有标了「情绪标签」的官方音色、在 <b>「语音-官方」分组</b>的令牌下才念得出情绪。把指令写在方括号里，放在要影响的那句话前面：</p>
+    <pre>[laughs] 你好呀，今天心情不错。
+【低语】小声一点，别被人听见。</pre>
+    <p class="muted" style="margin:10px 0 0">认得这 10 个：<code>laughs</code> 笑 / <code>giggles</code> 咯咯笑 / <code>sighs</code> 叹气 / <code>whispers</code> 低语·耳语·小声·轻声 / <code>crying</code> 哭 / <code>shouting</code> 喊 / <code>screams</code> 尖叫 / <code>gasps</code> 喘气 / <code>groans</code> 呻吟 / <code>clears throat</code> 清嗓。中文写法会先换成英文再合成，两种都行。</p>
+    <p class="muted" style="margin:6px 0 0">不在表里的方括号（比如 <code>[旁白]</code>、<code>[林晚]</code>）当普通文字念，不会报错；「语音-第三方」的音色会自动忽略标签、只念正文；整段只有标签、没有正文会返回 <code>400 Audio tags need text to speak</code>。标签本身也按字数计费。</p>
+  </div>
 
   <div class="note">
     <h2>接入方式</h2>
@@ -64,7 +79,7 @@
     <pre>Base URL: https://anxforever.shop/v1
 API Key : sk-（你的令牌）
 Model   : tts-1 或 eleven-v4-turbo
-Voice   : alloy / onyx / girlfriend / boyfriend …</pre>
+Voice   : Sarah / Nina / Rachel / alloy …（第三方专属音色见卡片标记）</pre>
     <p class="muted" style="margin:10px 0 0"><b>让 AI 帮你接：</b>把 <a href="/llms.txt"><code>https://anxforever.shop/llms.txt</code></a> 发给你的 AI（ChatGPT / Claude / 豆包 / Kimi 都行），它会照着文档把地址、Key、模型、音色填好。人类看的教程在 <a href="/docs/">/docs/</a>。</p>
     <p class="muted" style="margin:10px 0 0">音色列表接口：<a href="/v1/voices">/v1/voices</a> · <b>语音-官方</b> ¥0.087 / 千字（Turbo/Flash ¥0.043）· <b>语音-第三方</b> 清仓免费，含中文预置音色、克隆音色和 MiniMax / CapCut 音色 · 充值 ¥1 起</p>
     <p class="muted" style="margin:6px 0 0">官方额度每月重置一次；价格可能随上游额度调整，届时在站内公告。累计消费满 ¥10 自动升级为会员，语音 9 折。第三方通道库存（约 19.5 万字）用完即下架，需要的音色请在此之前用。</p>
@@ -94,7 +109,23 @@ Voice   : alloy / onyx / girlfriend / boyfriend …</pre>
       const tag = document.createElement('span');
       tag.className = v.official ? 'tag official' : 'tag';
       tag.textContent = (v.official ? '官方 · ' : '') + gender + (typeof labels.language === 'string' ? ' · ' + labels.language.toUpperCase() : '');
-      row.append(name, tag);
+      const badges = document.createElement('span');
+      badges.className = 'badges';
+      badges.appendChild(tag);
+      if (v.official) {
+        const tagBadge = document.createElement('span');
+        tagBadge.className = 'tag tags';
+        tagBadge.textContent = '情绪标签';
+        tagBadge.title = '可用 [laughs]、[whispers]、【大笑】、【低语】 这类方括号指令（需「语音-官方」分组）';
+        badges.appendChild(tagBadge);
+      } else {
+        const exclusive = document.createElement('span');
+        exclusive.className = 'tag third';
+        exclusive.textContent = '第三方专属';
+        exclusive.title = '只能在「语音-第三方」分组使用，不算情绪标签';
+        badges.appendChild(exclusive);
+      }
+      row.append(name, badges);
       const aliases = document.createElement('div');
       aliases.className = 'aliases';
       for (const value of Array.isArray(v.aliases) ? v.aliases : []) {
