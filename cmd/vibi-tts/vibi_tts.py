@@ -113,6 +113,16 @@ OFFICIAL_ACCOUNT_ERROR_TTL = 30
 # probe answers immediately; a real answer (even a 4xx) closes it again.
 OFFICIAL_READ_BREAKER_FAILURES = 2
 OFFICIAL_READ_BREAKER_TTL = 60
+# Accounts are pooled: one key per request, round-robin, and a key the
+# upstream refuses (auth or quota) rests for a while instead of being retried
+# on every call. A call that never reached the upstream is not charged, so
+# moving it to the next key is safe; transport failures are not retried.
+OFFICIAL_KEY_BLOCK_TTL = 300
+OFFICIAL_KEY_FAILURE_STATUSES = frozenset({401, 402, 403})
+# A voice that exists on one account only (an Instant Clone, a Voice Design
+# creation) answers 404 on the other. That is not a broken key, so try the
+# next account without resting it.
+OFFICIAL_KEY_SWITCH_STATUSES = frozenset({404})
 # eleven_v3 only accepts 0 / 0.5 / 1 for stability and answers 400 otherwise.
 OFFICIAL_V3_STABILITY_STEPS = (0.0, 0.5, 1.0)
 # Keep the last account voice listing across restarts: a restart during an
@@ -913,6 +923,34 @@ def secret_env(name: str) -> str:
         raise SystemExit(f"{name}_FILE could not be read") from None
 
 
+def secret_env_list(name: str) -> list[str]:
+    """Read a pool of secrets, preserving order and dropping duplicates.
+
+    Accepts `NAME` (comma or space separated) and/or `NAME_FILE`, one key per
+    line. Blank lines and `#` comments are ignored so a hand-written pool file
+    stays readable.
+    """
+    values: list[str] = []
+    raw = env(name)
+    if raw:
+        values.extend(item for item in raw.replace(",", " ").split() if item)
+    path = env(f"{name}_FILE")
+    if path:
+        try:
+            text = Path(path).read_text(encoding="utf-8")
+        except OSError:
+            raise SystemExit(f"{name}_FILE could not be read") from None
+        for line in text.splitlines():
+            line = line.strip()
+            if line and not line.startswith("#"):
+                values.append(line)
+    ordered: list[str] = []
+    for value in values:
+        if value not in ordered:
+            ordered.append(value)
+    return ordered
+
+
 def env_int(name: str, default: int) -> int:
     raw = env(name)
     if not raw:
@@ -969,8 +1007,13 @@ class Config:
         self.fallback = Upstream(
             env("VIBI_FALLBACK_BASE_URL"), env("VIBI_FALLBACK_API_KEY")
         )
+        self.official_keys = tuple(secret_env_list("ELEVENLABS_API_KEYS"))
+        single_key = secret_env("ELEVENLABS_API_KEY")
+        if single_key and single_key not in self.official_keys:
+            self.official_keys = (single_key, *self.official_keys)
         self.official = Upstream(
-            OFFICIAL_ELEVENLABS_BASE_URL, secret_env("ELEVENLABS_API_KEY")
+            OFFICIAL_ELEVENLABS_BASE_URL,
+            self.official_keys[0] if self.official_keys else "",
         )
         direct_voice_ids = [
             item.strip()
@@ -1039,9 +1082,12 @@ class Config:
             )
         except ValueError:
             raise SystemExit("ELEVENLABS_CREDIT_RESERVE must be a non-negative integer")
+        self.official_allow_unverified_quota = env(
+            "ELEVENLABS_ALLOW_UNVERIFIED_QUOTA", "0"
+        ).strip().lower() in ("1", "true", "yes", "on")
         self.official_key_fingerprint = (
-            hashlib.sha256(self.official.api_key.encode()).hexdigest()
-            if self.official.api_key
+            hashlib.sha256("\x00".join(self.official_keys).encode()).hexdigest()
+            if self.official_keys
             else ""
         )
         self.voice = env("VIBI_VOICE_ID")
@@ -1142,6 +1188,117 @@ class Client:
         self.official_read_lock = threading.Lock()
         self.official_read_failures = 0
         self.official_read_open_until = 0.0
+        self.official_keys = tuple(getattr(cfg, "official_keys", ()) or ())
+        self.official_key_lock = threading.Lock()
+        self.official_key_cursor = 0
+        self.official_blocked: dict[str, float] = {}
+        # Which pooled account served a voice last time. Clones and Voice
+        # Design creations exist on one account only, so a plain round-robin
+        # would hit 404 on the other one every other request.
+        self.official_voice_key_lock = threading.Lock()
+        self.official_voice_keys: dict[str, str] = {}
+
+    def official_voice_key(self, voice_id: str) -> str | None:
+        with self.official_voice_key_lock:
+            return self.official_voice_keys.get(voice_id)
+
+    def remember_official_voice_key(self, voice_id: str, key: str) -> None:
+        if not voice_id or not key:
+            return
+        with self.official_voice_key_lock:
+            if len(self.official_voice_keys) >= 2000:
+                self.official_voice_keys.pop(next(iter(self.official_voice_keys)))
+            self.official_voice_keys[voice_id] = key
+
+    @staticmethod
+    def official_key_id(key: str) -> str:
+        """A stable, non-reversible name for a key, safe to log and cache."""
+        return hashlib.sha256(key.encode()).hexdigest()[:16]
+
+    def official_keys_available(self) -> list[str]:
+        now = time.time()
+        with self.official_key_lock:
+            for key_id, until in list(self.official_blocked.items()):
+                if until <= now:
+                    self.official_blocked.pop(key_id, None)
+            return [
+                key
+                for key in self.official_keys
+                if self.official_key_id(key) not in self.official_blocked
+            ]
+
+    def pick_official_key(
+        self, prefer: str | None = None, skip: frozenset[str] = frozenset()
+    ) -> str:
+        """Next key in the pool: `prefer` when still usable, else round-robin."""
+        available = [key for key in self.official_keys_available() if key not in skip]
+        if prefer and prefer in available:
+            return prefer
+        if not available:
+            raise OfficialAPIError(503)
+        with self.official_key_lock:
+            chosen = available[self.official_key_cursor % len(available)]
+            self.official_key_cursor += 1
+        return chosen
+
+    def block_official_key(
+        self, key: str, seconds: float = OFFICIAL_KEY_BLOCK_TTL
+    ) -> None:
+        with self.official_key_lock:
+            self.official_blocked[self.official_key_id(key)] = time.time() + seconds
+
+    def official_request(
+        self,
+        request: urllib.request.Request,
+        timeout: float,
+        max_bytes: int,
+        key: str | None = None,
+    ) -> tuple[bytes, str, str]:
+        """Send one official request, moving to the next key when refused.
+
+        A 401/402/403 means the call was not served, so it was not charged and
+        another account may take it; that key then rests. A 404 may mean the
+        voice lives on the other account, so it moves on without resting the
+        key. Transport failures are never retried here: the request may have
+        run upstream and only the answer was lost.
+
+        Returns the body, its Content-Type and the key that served it.
+        """
+        tried: set[str] = set()
+        while True:
+            chosen = self.pick_official_key(prefer=key, skip=frozenset(tried))
+            key = None
+            tried.add(chosen)
+            request.add_header("xi-api-key", chosen)
+            try:
+                with self.official_opener.open(request, timeout=timeout) as response:
+                    return (
+                        response.read(max_bytes + 1),
+                        (response.headers.get("Content-Type") or "").lower(),
+                        chosen,
+                    )
+            except urllib.error.HTTPError as exc:
+                status = exc.code
+                detail = official_error_detail(exc)
+                exc.close()
+                if status in OFFICIAL_KEY_FAILURE_STATUSES:
+                    LOG.warning(
+                        "official key %s refused the request: status=%s",
+                        self.official_key_id(chosen)[:8],
+                        status,
+                    )
+                    self.block_official_key(chosen)
+                if status in OFFICIAL_KEY_FAILURE_STATUSES or status in OFFICIAL_KEY_SWITCH_STATUSES:
+                    untried = [
+                        other
+                        for other in self.official_keys_available()
+                        if other not in tried
+                    ]
+                    if untried:
+                        continue
+                raise OfficialAPIError(status, detail=detail) from None
+            except (urllib.error.URLError, socket.timeout, TimeoutError):
+                raise OfficialAPIError() from None
 
     def official_read_available(self) -> bool:
         with self.official_read_lock:
@@ -1173,12 +1330,12 @@ class Client:
         timeout: float | None = None,
         max_bytes: int = MAX_BODY,
         form: tuple[bytes, str] | None = None,
+        key: str | None = None,
     ) -> dict | list:
-        if not self.cfg.official.api_key:
+        if not self.official_keys:
             raise OfficialAPIError(503)
         data = None
         headers = {
-            "xi-api-key": self.cfg.official.api_key,
             "Accept": "application/json",
             "User-Agent": USER_AGENT,
         }
@@ -1197,30 +1354,19 @@ class Client:
             headers=headers,
         )
         try:
-            with self.official_opener.open(
-                request, timeout=timeout or self.cfg.request_timeout
-            ) as response:
-                payload = response.read(max_bytes + 1)
-                if len(payload) > max_bytes:
-                    raise OfficialAPIError(502)
-        except urllib.error.HTTPError as exc:
+            payload, _mime, _key = self.official_request(
+                request, timeout or self.cfg.request_timeout, max_bytes, key
+            )
+        except OfficialAPIError as exc:
             if read:
-                self._official_read_result(True)
-            status = exc.code
-            detail = official_error_detail(exc)
-            exc.close()
-            raise OfficialAPIError(status, detail=detail) from None
-        except OfficialAPIError:
-            # An oversized body still means the endpoint answered.
-            if read:
-                self._official_read_result(True)
+                # A transport failure (no HTTP status) is what opens the breaker;
+                # a status means the endpoint answered.
+                self._official_read_result(bool(exc.status))
             raise
-        except (urllib.error.URLError, socket.timeout, TimeoutError):
-            if read:
-                self._official_read_result(False)
-            raise OfficialAPIError() from None
         if read:
             self._official_read_result(True)
+        if len(payload) > max_bytes:
+            raise OfficialAPIError(502)
         try:
             data = json.loads(payload or b"{}")
         except (ValueError, UnicodeDecodeError):
@@ -1247,11 +1393,12 @@ class Client:
             and item["model_id"]
         )
 
-    def official_voice(self, voice_id: str) -> dict:
+    def official_voice(self, voice_id: str, key: str | None = None) -> dict:
         payload = self._official_json(
             "GET",
             f"/v1/voices/{urllib.parse.quote(voice_id, safe='')}",
             timeout=OFFICIAL_ELEVENLABS_VOICE_TIMEOUT,
+            key=key,
         )
         # The old shared-library ids are answered with the voice they were
         # migrated to, so `voice_id` here is legitimately NOT the id we asked
@@ -1263,9 +1410,9 @@ class Client:
             raise OfficialAPIError(502)
         return payload
 
-    def official_voice_list(self) -> dict[str, dict]:
+    def official_voice_list(self, key: str | None = None) -> dict[str, dict]:
         payload = self._official_json(
-            "GET", "/v1/voices", timeout=OFFICIAL_ELEVENLABS_VOICE_TIMEOUT
+            "GET", "/v1/voices", timeout=OFFICIAL_ELEVENLABS_VOICE_TIMEOUT, key=key
         )
         voices = payload.get("voices") if isinstance(payload, dict) else None
         if not isinstance(voices, list):
@@ -1286,20 +1433,21 @@ class Client:
         body: dict,
         timeout: float,
         max_bytes: int = MAX_BODY,
+        key: str | None = None,
     ) -> dict | list:
-        return self._official_json("POST", path, body, timeout, max_bytes)
+        return self._official_json("POST", path, body, timeout, max_bytes, key=key)
 
-    def official_user(self) -> dict:
+    def official_user(self, key: str | None = None) -> dict:
         payload = self._official_json(
-            "GET", "/v1/user", timeout=OFFICIAL_ACCOUNT_TIMEOUT
+            "GET", "/v1/user", timeout=OFFICIAL_ACCOUNT_TIMEOUT, key=key
         )
         if not isinstance(payload, dict):
             raise OfficialAPIError(502)
         return payload
 
-    def official_subscription(self) -> dict:
+    def official_subscription(self, key: str | None = None) -> dict:
         payload = self._official_json(
-            "GET", "/v1/user/subscription", timeout=OFFICIAL_ACCOUNT_TIMEOUT
+            "GET", "/v1/user/subscription", timeout=OFFICIAL_ACCOUNT_TIMEOUT, key=key
         )
         if not isinstance(payload, dict):
             raise OfficialAPIError(502)
@@ -1340,54 +1488,48 @@ class Client:
             "DELETE", f"/v1/voices/{urllib.parse.quote(voice_id, safe='')}"
         )
 
-    def official_audio(self, path: str, body: dict, timeout: float) -> bytes:
+    def official_audio(
+        self, path: str, body: dict, timeout: float, key: str | None = None
+    ) -> bytes:
         """POST a JSON body to an official audio endpoint and return the file.
 
         Same error contract as official_speech: a 5xx or a timeout may still
         have been charged upstream, so the caller must not retry blindly.
         """
-        if not self.cfg.official.api_key:
+        if not self.official_keys:
             raise OfficialAPIError(503)
         request = urllib.request.Request(
             self.cfg.official.base_url + path,
             data=json.dumps(body, separators=(",", ":")).encode(),
             method="POST",
             headers={
-                "xi-api-key": self.cfg.official.api_key,
                 "Accept": "audio/mpeg",
                 "Content-Type": "application/json",
                 "User-Agent": USER_AGENT,
             },
         )
         try:
-            with self.official_opener.open(request, timeout=timeout) as response:
-                if not (response.headers.get("Content-Type") or "").lower().startswith(
-                    "audio/"
-                ):
-                    raise OfficialAPIError(
-                        502, generation_request=True, submit_unknown=True
-                    )
-                audio = response.read(MAX_AUDIO + 1)
-        except urllib.error.HTTPError as exc:
-            status = exc.code
-            detail = official_error_detail(exc)
-            exc.close()
+            audio, mime, _key = self.official_request(request, timeout, MAX_AUDIO, key)
+        except OfficialAPIError as exc:
             raise OfficialAPIError(
-                status,
+                exc.status,
                 generation_request=True,
-                submit_unknown=status >= 500,
-                detail=detail,
+                submit_unknown=exc.status == 0 or exc.status >= 500,
+                detail=exc.detail,
             ) from None
-        except (urllib.error.URLError, socket.timeout, TimeoutError):
-            raise OfficialAPIError(
-                generation_request=True, submit_unknown=True
-            ) from None
+        if not mime.startswith("audio/"):
+            raise OfficialAPIError(502, generation_request=True, submit_unknown=True)
         if not audio or len(audio) > MAX_AUDIO:
             raise OfficialAPIError(502, generation_request=True, submit_unknown=True)
         return audio
 
     def official_raw(
-        self, path: str, body: bytes, content_type: str, timeout: float
+        self,
+        path: str,
+        body: bytes,
+        content_type: str,
+        timeout: float,
+        key: str | None = None,
     ) -> tuple[bytes, str]:
         """POST a pre-encoded body (multipart) to the official API.
 
@@ -1395,34 +1537,30 @@ class Client:
         transformations, so unlike official_audio a failure here is always safe
         to retry from the caller's point of view.
         """
-        if not self.cfg.official.api_key:
+        if not self.official_keys:
             raise OfficialAPIError(503)
         request = urllib.request.Request(
             self.cfg.official.base_url + path,
             data=body,
             method="POST",
             headers={
-                "xi-api-key": self.cfg.official.api_key,
                 "Accept": "application/json, audio/mpeg",
                 "Content-Type": content_type,
                 "User-Agent": USER_AGENT,
             },
         )
         try:
-            with self.official_opener.open(request, timeout=timeout) as response:
-                payload = response.read(MAX_UPLOAD + 1)
-                mime = (response.headers.get("Content-Type") or "").lower()
-        except urllib.error.HTTPError as exc:
-            status = exc.code
-            detail = official_error_detail(exc)
-            exc.close()
+            payload, mime, _key = self.official_request(
+                request, timeout, MAX_UPLOAD, key
+            )
+        except OfficialAPIError as exc:
+            if exc.status == 0:
+                raise OfficialAPIError(504, generation_request=True) from None
             # 4xx is the caller's own fault (short clip, empty text), so it maps
             # to a 400 instead of collapsing into a generic upstream failure.
             raise OfficialAPIError(
-                status, generation_request=True, detail=detail
+                exc.status, generation_request=True, detail=exc.detail
             ) from None
-        except (urllib.error.URLError, socket.timeout, TimeoutError):
-            raise OfficialAPIError(504, generation_request=True) from None
         if not payload or len(payload) > MAX_UPLOAD:
             raise OfficialAPIError(502)
         return payload, mime
@@ -1434,8 +1572,9 @@ class Client:
         text: str,
         settings: dict | None = None,
         language: str | None = None,
+        key: str | None = None,
     ) -> bytes:
-        if not self.cfg.official.api_key:
+        if not self.official_keys:
             raise OfficialAPIError(503)
         if model == "eleven_multilingual_v2":
             language = None
@@ -1460,41 +1599,25 @@ class Client:
             data=encoded_body,
             method="POST",
             headers={
-                "xi-api-key": self.cfg.official.api_key,
                 "Accept": "audio/mpeg",
                 "Content-Type": "application/json",
                 "User-Agent": USER_AGENT,
             },
         )
         try:
-            with self.official_opener.open(
-                request, timeout=self.cfg.request_timeout
-            ) as response:
-                if response.status != 200:
-                    raise OfficialAPIError(
-                        response.status,
-                        generation_request=True,
-                        submit_unknown=response.status >= 500,
-                    )
-                if not (response.headers.get("Content-Type") or "").lower().startswith(
-                    "audio/"
-                ):
-                    raise OfficialAPIError(
-                        502, generation_request=True, submit_unknown=True
-                    )
-                audio = response.read(MAX_AUDIO + 1)
-        except urllib.error.HTTPError as exc:
-            status = exc.code
-            exc.close()
+            audio, mime, used_key = self.official_request(
+                request, self.cfg.request_timeout, MAX_AUDIO, self.official_voice_key(voice) or key
+            )
+        except OfficialAPIError as exc:
             raise OfficialAPIError(
-                status,
+                exc.status,
                 generation_request=True,
-                submit_unknown=status >= 500,
+                submit_unknown=exc.status == 0 or exc.status >= 500,
+                detail=exc.detail,
             ) from None
-        except (urllib.error.URLError, socket.timeout, TimeoutError):
-            raise OfficialAPIError(
-                generation_request=True, submit_unknown=True
-            ) from None
+        self.remember_official_voice_key(voice, used_key)
+        if not mime.startswith("audio/"):
+            raise OfficialAPIError(502, generation_request=True, submit_unknown=True)
         if not audio or len(audio) > MAX_AUDIO:
             raise OfficialAPIError(502, generation_request=True, submit_unknown=True)
         return audio
@@ -1660,9 +1783,10 @@ class Server:
         self.official_voice_detail_at = 0.0
         self.official_usage_lock = threading.Lock()
         self.official_account_lock = threading.Lock()
-        self.official_account_at = 0.0
-        self.official_account_error_at = 0.0
-        self.official_account_cache: dict | None = None
+        # Per-key: pooled accounts each have their own balance and their own
+        # failure window, so one unreadable account must not blind the others.
+        self.official_accounts: dict[str, tuple[float, dict]] = {}
+        self.official_account_errors: dict[str, float] = {}
         cfg.cache_dir.mkdir(parents=True, exist_ok=True)
         # A restart during an outage must not blank the picker down to the
         # compiled fallback: the last listing is what the account really had.
@@ -1871,7 +1995,7 @@ class Server:
         The env allowlist is the fast path; voices created later through Voice
         Design only exist in the cached account listing.
         """
-        if not self.cfg.official.api_key:
+        if not self.cfg.official_keys:
             return "official" if voice_id in self.cfg.official_voice_ids else "not_official"
         index, _error = self.official_voice_map()
         if index:
@@ -1995,7 +2119,7 @@ class Server:
     def _official_library_result(
         self, source: str, result: dict, search: str = ""
     ) -> dict:
-        if source not in ("default", "shared") or not self.cfg.official.api_key:
+        if source not in ("default", "shared") or not self.cfg.official_keys:
             return result
         official_index, official_error = self.official_voice_map()
         voices = []
@@ -2146,30 +2270,33 @@ class Server:
             json.dump(usage, stream, separators=(",", ":"))
         os.replace(temporary, path)
 
-    def official_account(self) -> dict | None:
-        """Read the official account's real credit usage, cached briefly."""
-        if not self.cfg.official.api_key:
+    def official_account(self, key: str | None = None) -> dict | None:
+        """Read one account's real credit usage, cached briefly."""
+        if not self.cfg.official_keys:
             return None
+        try:
+            key = key or self.client.pick_official_key()
+        except OfficialAPIError:
+            return None
+        account_id = self.client.official_key_id(key)
         now = time.time()
         with self.official_account_lock:
-            if (
-                self.official_account_cache is not None
-                and now - self.official_account_at < OFFICIAL_ACCOUNT_TTL
-            ):
-                return dict(self.official_account_cache)
-            if self.official_account_error_at and (
-                now - self.official_account_error_at < OFFICIAL_ACCOUNT_ERROR_TTL
-            ):
+            cached = self.official_accounts.get(account_id)
+            if cached and now - cached[0] < OFFICIAL_ACCOUNT_TTL:
+                return dict(cached[1])
+            error_at = self.official_account_errors.get(account_id, 0.0)
+            if error_at and now - error_at < OFFICIAL_ACCOUNT_ERROR_TTL:
                 return None
         try:
-            payload = self.client.official_user()
+            payload = self.client.official_user(key=key)
         except OfficialAPIError as exc:
             LOG.warning(
-                "official account usage unavailable: status=%s",
+                "official account %s usage unavailable: status=%s",
+                account_id[:8],
                 exc.status or "transport",
             )
             with self.official_account_lock:
-                self.official_account_error_at = now
+                self.official_account_errors[account_id] = now
             return None
         subscription = (
             payload.get("subscription") if isinstance(payload, dict) else None
@@ -2183,13 +2310,16 @@ class Server:
             return None
         account = {"used": max(0, used), "limit": max(0, limit)}
         with self.official_account_lock:
-            self.official_account_cache = account
-            self.official_account_at = now
-            self.official_account_error_at = 0.0
+            self.official_accounts[account_id] = (now, account)
+            self.official_account_errors.pop(account_id, None)
         return dict(account)
 
-    def official_budget_check(self, chars: int) -> None:
-        """Reject a request before it can exceed either budget."""
+    def official_budget_check(self, chars: int) -> str | None:
+        """Reject a request before it can exceed either budget.
+
+        Returns the key that should serve the request, so the caller does not
+        pay for the balance check on one account and then speak on another.
+        """
         budget = self.cfg.official_monthly_char_budget
         if budget > 0:
             with self.official_usage_lock:
@@ -2203,39 +2333,58 @@ class Server:
         estimate = max(
             1, math.ceil(max(0, chars) * self.cfg.official_credits_per_char)
         )
-        self.official_credit_check(estimate)
+        return self.official_credit_check(estimate)
 
-    def official_credit_check(self, credits: int) -> None:
-        """Fail closed unless the account can pay for `credits` right now.
+    def official_credit_check(self, credits: int) -> str:
+        """Pick the pooled account with the most headroom; return its key.
 
         Non-TTS endpoints (sound effects, music, voice design) cost a fixed
         block per call rather than one credit per character, so they share this
-        gate instead of the character-based budget above.
+        gate instead of the character-based budget above. An account whose
+        balance cannot be read is skipped; the call only fails closed when no
+        account can be verified — unless the operator opted into letting the
+        upstream enforce the limit.
         """
-        account = self.official_account()
-        if account is None:
+        needed = max(1, int(credits))
+        best: tuple[int, str] | None = None
+        readable = 0
+        for key in self.client.official_keys_available():
+            account = self.official_account(key)
+            if account is None:
+                continue
+            readable += 1
+            if account["limit"] <= 0:
+                continue
+            remaining = account["limit"] - account["used"]
+            if remaining - self.cfg.official_credit_reserve < needed:
+                continue
+            if best is None or remaining > best[0]:
+                best = (remaining, key)
+        if best is not None:
+            return best[1]
+        if self.cfg.official_allow_unverified_quota and not readable:
+            # Operator opt-in: serve with any key and let the upstream answer
+            # 402 when the real balance runs out; the local monthly budget
+            # above still caps what this deployment spends.
+            return self.client.pick_official_key()
+        if not readable:
             raise OfficialQuotaError(
                 "官方额度状态暂时不可用，已暂停官方合成；"
                 "请稍后重试，或改用 语音-第三方"
             )
-        if account["limit"] <= 0:
-            raise OfficialQuotaError(
-                "官方账号额度信息异常，已暂停官方合成；"
-                "请改用 语音-第三方"
-            )
-        remaining = account["limit"] - account["used"]
-        needed = max(1, int(credits))
-        if remaining - self.cfg.official_credit_reserve < needed:
-            raise OfficialQuotaError(
-                f"官方 credits 额度不足（剩余 {max(0, remaining)}，"
-                f"本次约需 {needed}）；"
-                "请改用 语音-第三方，或等官方额度重置"
-            )
+        raise OfficialQuotaError(
+            f"官方 credits 额度不足（本次约需 {needed}，"
+            f"{readable} 个账号都不够）；"
+            "请改用 语音-第三方，或等官方额度重置"
+        )
 
-    def official_credit_spent(self) -> None:
+    def official_credit_spent(self, key: str | None = None) -> None:
         """Drop the cached usage so the next request re-reads the account."""
         with self.official_account_lock:
-            self.official_account_at = 0.0
+            if key is None:
+                self.official_accounts.clear()
+            else:
+                self.official_accounts.pop(self.client.official_key_id(key), None)
 
     def invalidate_official_voices(self, *voice_ids: str) -> None:
         with self.official_voice_lock:
@@ -2334,7 +2483,7 @@ class Server:
         duration_hint = float(
             body.get("duration_seconds") or OFFICIAL_SOUND_MAX_SECONDS
         )
-        self.official_credit_check(
+        key = self.official_credit_check(
             math.ceil(duration_hint * OFFICIAL_SOUND_CREDITS_PER_SECOND)
         )
         audio = self.client.official_audio(
@@ -2342,8 +2491,9 @@ class Server:
             + urllib.parse.quote(OFFICIAL_ELEVENLABS_OUTPUT_FORMAT, safe=""),
             body,
             OFFICIAL_SOUND_TIMEOUT,
+            key,
         )
-        self.official_credit_spent()
+        self.official_credit_spent(key)
         return audio
 
     def music(
@@ -2381,7 +2531,7 @@ class Server:
         }
         if force_instrumental:
             body["force_instrumental"] = True
-        self.official_credit_check(
+        key = self.official_credit_check(
             math.ceil(length / 1000 * OFFICIAL_MUSIC_CREDITS_PER_SECOND)
         )
         audio = self.client.official_audio(
@@ -2389,8 +2539,9 @@ class Server:
             + urllib.parse.quote(OFFICIAL_ELEVENLABS_OUTPUT_FORMAT, safe=""),
             body,
             OFFICIAL_MUSIC_TIMEOUT,
+            key,
         )
-        self.official_credit_spent()
+        self.official_credit_spent(key)
         return audio
 
     def voice_design_previews(
@@ -2431,12 +2582,13 @@ class Server:
             if not isinstance(should_enhance, bool):
                 raise SpeechInputError("should_enhance must be a boolean")
             body["should_enhance"] = should_enhance
-        self.official_credit_check(OFFICIAL_VOICE_DESIGN_CREDITS)
+        key = self.official_credit_check(OFFICIAL_VOICE_DESIGN_CREDITS)
         payload = self.client.official_json_post(
             "/v1/text-to-voice/create-previews",
             body,
             OFFICIAL_VOICE_DESIGN_TIMEOUT,
             OFFICIAL_VOICE_DESIGN_MAX_BYTES,
+            key=key,
         )
         raw = payload.get("previews") if isinstance(payload, dict) else None
         if not isinstance(raw, list) or not any(
@@ -2444,7 +2596,14 @@ class Server:
             for item in raw
         ):
             raise OfficialAPIError(502)
-        self.official_credit_spent()
+        # A generated voice preview only exists on the account that made it, so
+        # the create call has to come back to this key.
+        for item in raw:
+            if isinstance(item, dict) and item.get("generated_voice_id"):
+                self.client.remember_official_voice_key(
+                    str(item["generated_voice_id"]), key
+                )
+        self.official_credit_spent(key)
         # Pass the official payload through untouched: the Go side and the
         # studio render the provider's own preview fields.
         return payload
@@ -2471,6 +2630,7 @@ class Server:
                 "generated_voice_id": generated,
             },
             OFFICIAL_VOICE_DESIGN_TIMEOUT,
+            key=self.client.official_voice_key(generated),
         )
         voice_id = payload.get("voice_id") if isinstance(payload, dict) else None
         if not isinstance(voice_id, str) or not voice_id:
@@ -2491,11 +2651,11 @@ class Server:
         measured block.
         """
         upstream_path, timeout = OFFICIAL_UPLOAD_ROUTES[route]
-        self.official_credit_check(1)
+        key = self.official_credit_check(1)
         payload, mime = self.client.official_raw(
-            upstream_path, body, content_type, timeout
+            upstream_path, body, content_type, timeout, key
         )
-        self.official_credit_spent()
+        self.official_credit_spent(key)
         return payload, mime
 
     # ---- official clones (internal endpoints, the gateway owns users) ----
@@ -2724,7 +2884,7 @@ class Server:
         # The next request should re-read the account instead of trusting a
         # usage snapshot taken before this generation.
         with self.official_account_lock:
-            self.official_account_at = 0.0
+            self.official_accounts.clear()
 
     def catalog(self) -> dict:
         official_voices = {}
@@ -3368,7 +3528,7 @@ class Server:
             cached = self.cache_get(key)
             if cached:
                 return cached, "official-elevenlabs-cache"
-            self.official_budget_check(len(text))
+            speech_key = self.official_budget_check(len(text))
             if not self.slots.acquire(timeout=self.cfg.queue_wait):
                 raise Busy("server busy: too many pending speech requests")
             try:
@@ -3381,6 +3541,7 @@ class Server:
                     text,
                     official_settings,
                     official_language,
+                    speech_key,
                 )
                 self.cache_put(key, data)
                 self.official_budget_add(len(text))

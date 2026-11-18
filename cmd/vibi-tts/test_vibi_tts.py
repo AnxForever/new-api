@@ -1349,5 +1349,168 @@ class V3StabilityTests(unittest.TestCase):
         self.assertIs(mod.snap_v3_stability("eleven_v4", other), other)
 
 
+class FakeResponse:
+    def __init__(self, payload, content_type="application/json"):
+        self.payload = payload
+        self.headers = {"Content-Type": content_type}
+        self.status = 200
+
+    def read(self, size=-1):
+        return self.payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+
+class PooledOpener:
+    """An opener that answers per API key, so pool routing is observable."""
+
+    def __init__(self, answers):
+        self.answers = answers
+        self.used = []
+
+    def open(self, request, timeout=None):
+        key = next(
+            value
+            for name, value in request.headers.items()
+            if name.lower() == "xi-api-key"
+        )
+        self.used.append(key)
+        answer = self.answers[key]
+        if isinstance(answer, int):
+            raise urllib.error.HTTPError(
+                request.full_url, answer, "refused", {}, io.BytesIO(b"{}")
+            )
+        if isinstance(answer, tuple):
+            payload, content_type = answer
+            return FakeResponse(payload, content_type)
+        return FakeResponse(answer)
+
+
+class OfficialKeyPoolTests(unittest.TestCase):
+    def setUp(self):
+        for name in ("ELEVENLABS_API_KEY", "ELEVENLABS_API_KEY_FILE", "ELEVENLABS_API_KEYS_FILE"):
+            os.environ.pop(name, None)
+        os.environ["ELEVENLABS_API_KEYS"] = "key-a,key-b"
+        os.environ["VIBI_CACHE_DIR"] = tempfile.mkdtemp()
+        self.cfg = mod.Config("127.0.0.1:0")
+        self.client = mod.Client(self.cfg)
+
+    def tearDown(self):
+        for name in ("ELEVENLABS_API_KEYS", "VIBI_CACHE_DIR"):
+            os.environ.pop(name, None)
+
+    def test_the_pool_round_robins(self):
+        self.assertEqual(self.cfg.official_keys, ("key-a", "key-b"))
+        self.assertEqual(
+            [self.client.pick_official_key() for _ in range(4)],
+            ["key-a", "key-b", "key-a", "key-b"],
+        )
+
+    def test_a_refused_key_rests_and_the_next_one_serves(self):
+        opener = PooledOpener({"key-a": 401, "key-b": b'{"ok": 1}'})
+        self.client.official_opener = opener
+        self.assertEqual(self.client._official_json("GET", "/v1/user"), {"ok": 1})
+        self.assertEqual(opener.used, ["key-a", "key-b"])
+        self.assertEqual(self.client.official_keys_available(), ["key-b"])
+
+    def test_a_voice_that_lives_on_the_other_account_does_not_rest_the_key(self):
+        opener = PooledOpener(
+            {"key-a": 404, "key-b": b'{"voice_id": "voice-1", "name": "Mine"}'}
+        )
+        self.client.official_opener = opener
+        voice = self.client.official_voice("voice-1")
+        self.assertEqual(voice["voice_id"], "voice-1")
+        self.assertEqual(opener.used, ["key-a", "key-b"])
+        self.assertEqual(self.client.official_keys_available(), ["key-a", "key-b"])
+
+    def test_a_404_with_a_single_key_is_still_an_error(self):
+        os.environ["ELEVENLABS_API_KEYS"] = "key-a"
+        client = mod.Client(mod.Config("127.0.0.1:0"))
+        client.official_opener = PooledOpener({"key-a": 404})
+        with self.assertRaises(mod.OfficialAPIError) as raised:
+            client.official_voice("missing")
+        self.assertEqual(raised.exception.status, 404)
+
+    def test_speech_remembers_which_account_owns_the_voice(self):
+        opener = PooledOpener(
+            {
+                "key-a": 404,
+                "key-b": (b"ID3-audio", "audio/mpeg"),
+            }
+        )
+        self.client.official_opener = opener
+        audio = self.client.official_speech(
+            "eleven_v4", "voice-only-on-b", "hi", None, None
+        )
+        self.assertEqual(audio, b"ID3-audio")
+        self.assertEqual(self.client.official_voice_key("voice-only-on-b"), "key-b")
+        # The next request for that voice starts on its owner, no 404 first.
+        opener.used.clear()
+        self.client.official_speech("eleven_v4", "voice-only-on-b", "hi", None, None)
+        self.assertEqual(opener.used, ["key-b"])
+
+
+class OfficialCreditPoolTests(unittest.TestCase):
+    def setUp(self):
+        for name in ("ELEVENLABS_API_KEY", "ELEVENLABS_API_KEY_FILE", "ELEVENLABS_API_KEYS_FILE"):
+            os.environ.pop(name, None)
+        os.environ["ELEVENLABS_API_KEYS"] = "key-a,key-b"
+        os.environ["ELEVENLABS_CREDIT_RESERVE"] = "0"
+        os.environ.pop("ELEVENLABS_ALLOW_UNVERIFIED_QUOTA", None)
+        os.environ["VIBI_CACHE_DIR"] = tempfile.mkdtemp()
+        self.server = mod.Server(mod.Config("127.0.0.1:0"))
+
+    def tearDown(self):
+        for name in (
+            "ELEVENLABS_API_KEYS",
+            "ELEVENLABS_CREDIT_RESERVE",
+            "ELEVENLABS_ALLOW_UNVERIFIED_QUOTA",
+            "VIBI_CACHE_DIR",
+        ):
+            os.environ.pop(name, None)
+
+    def test_the_account_with_the_most_headroom_serves(self):
+        balances = {
+            "key-a": {"used": 900, "limit": 1000},
+            "key-b": {"used": 100, "limit": 1000},
+        }
+        self.server.official_account = lambda key=None: balances.get(key)
+        self.assertEqual(self.server.official_credit_check(10), "key-b")
+
+    def test_an_unreadable_account_is_skipped_not_fatal(self):
+        balances = {"key-a": None, "key-b": {"used": 0, "limit": 1000}}
+        self.server.official_account = lambda key=None: balances.get(key)
+        self.assertEqual(self.server.official_credit_check(10), "key-b")
+
+    def test_fail_closed_when_no_account_can_be_read(self):
+        self.server.official_account = lambda key=None: None
+        with self.assertRaises(mod.OfficialQuotaError):
+            self.server.official_credit_check(10)
+
+    def test_the_operator_can_let_the_upstream_enforce_the_limit(self):
+        self.server.official_account = lambda key=None: None
+        self.server.cfg.official_allow_unverified_quota = True
+        self.assertIn(self.server.official_credit_check(10), ("key-a", "key-b"))
+
+
+class SecretListTests(unittest.TestCase):
+    def tearDown(self):
+        for name in ("POOL_KEYS", "POOL_KEYS_FILE"):
+            os.environ.pop(name, None)
+
+    def test_env_and_file_are_merged_ignoring_comments(self):
+        handle, path = tempfile.mkstemp()
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write("# first account\nkey-b\n\nkey-c\n")
+        os.environ["POOL_KEYS"] = "key-a, key-b"
+        os.environ["POOL_KEYS_FILE"] = path
+        self.assertEqual(mod.secret_env_list("POOL_KEYS"), ["key-a", "key-b", "key-c"])
+        os.unlink(path)
+
+
 if __name__ == "__main__":
     unittest.main()
