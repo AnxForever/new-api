@@ -146,6 +146,25 @@ OFFICIAL_VOICE_DISPLAY_NAMES = {
     "Roger": "Roger · 男声 · 慵懒磁性",
     "Sarah": "Sarah · 女声 · 成熟安心",
     "Will": "Will · 男声 · 轻松随和",
+    # Chinese voices added from the shared library (2026-11-18): the official
+    # group had almost no Mandarin voices, so new users defaulting to it kept
+    # picking a Chinese third-party voice and getting a 400.
+    "Anna Su": "Anna · 女声 · 亲切活泼（中文·台湾腔）",
+    "Stacy": "Stacy · 女声 · 甜美可爱（中文）",
+    "Yun": "Yun · 女声 · 优雅温柔（中文）",
+    "Stella Gu": "Stella · 女声 · 高冷疏离（中文）",
+    "Mingyao Ye": "Mingyao · 女声 · 悲伤哭腔（中文）",
+    "Helen Sun": "Helen · 女声 · 知性讲解（中文）",
+    "Chloe Chan": "Chloe · 女声 · 元气快嘴（粤语）",
+    "Sage": "Sage · 女声 · 舒缓治愈（中文）",
+    "James Gao": "James Gao · 男声 · 沉稳亲和（中文）",
+    "Adam Li": "Adam Li · 男声 · 低沉稳重（中文）",
+    "Evan Zhao": "Evan · 男声 · 温暖可信（中文）",
+    "Jason Chen": "Jason · 男声 · 低沉磁性（中文）",
+    "Martin Li": "Martin · 男声 · 沙哑严肃（中文）",
+    "Haoran": "Haoran · 男声 · 广告旁白（中文）",
+    "LiuPing": "LiuPing · 男声 · 清晰播音（中文）",
+    "Yu": "Yu · 男声 · 阳光活力（中文·台湾腔）",
 }
 # ElevenLabs's published voice names — the names in their docs and in every
 # client's picker. A client written against the official docs sends one of
