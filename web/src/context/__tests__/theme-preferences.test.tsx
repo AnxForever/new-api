@@ -55,6 +55,12 @@ function ThemeControls() {
       >
         Anthropic preset
       </button>
+      <button
+        type='button'
+        onClick={() => customization.setPreset('berry-cream')}
+      >
+        Berry Cream preset
+      </button>
       <button type='button' onClick={() => customization.setPreset('default')}>
         Default preset
       </button>
@@ -123,9 +129,9 @@ describe('theme preference persistence', () => {
 
     render(<ThemeFixture />)
 
-    expect(screen.getByLabelText('Theme mode')).toHaveTextContent('system')
+    expect(screen.getByLabelText('Theme mode')).toHaveTextContent('light')
     expect(document.documentElement).toHaveClass('light')
-    expect(document.body).not.toHaveAttribute('data-theme-preset')
+    expect(document.body).toHaveAttribute('data-theme-preset', 'berry-cream')
     expect(document.body).toHaveAttribute('data-theme-font', 'system')
     expect(document.body).not.toHaveAttribute('data-theme-radius')
     expect(document.body).not.toHaveAttribute('data-theme-scale')
@@ -169,9 +175,9 @@ describe('theme preference persistence', () => {
     first.unmount()
     render(<ThemeFixture />)
 
-    expect(screen.getByLabelText('Theme mode')).toHaveTextContent('system')
+    expect(screen.getByLabelText('Theme mode')).toHaveTextContent('light')
     expect(document.documentElement).toHaveClass('light')
-    expect(document.body).not.toHaveAttribute('data-theme-preset')
+    expect(document.body).toHaveAttribute('data-theme-preset', 'berry-cream')
     expect(document.body).toHaveAttribute('data-theme-font', 'system')
     expect(document.body).not.toHaveAttribute('data-theme-radius')
     expect(document.body).not.toHaveAttribute('data-theme-scale')
@@ -192,8 +198,8 @@ describe('theme preference persistence', () => {
 
       render(<ThemeFixture />)
 
-      expect(screen.getByLabelText('Theme mode')).toHaveTextContent('system')
-      expect(document.body).not.toHaveAttribute('data-theme-preset')
+      expect(screen.getByLabelText('Theme mode')).toHaveTextContent('light')
+      expect(document.body).toHaveAttribute('data-theme-preset', 'berry-cream')
       expect(document.body).toHaveAttribute('data-theme-font', 'system')
       expect(document.body).not.toHaveAttribute('data-theme-radius')
       expect(document.body).not.toHaveAttribute('data-theme-scale')
@@ -208,8 +214,8 @@ describe('theme preference persistence', () => {
 
     render(<ThemeFixture />)
 
-    expect(screen.getByLabelText('Theme mode')).toHaveTextContent('system')
-    expect(document.body).not.toHaveAttribute('data-theme-preset')
+    expect(screen.getByLabelText('Theme mode')).toHaveTextContent('light')
+    expect(document.body).toHaveAttribute('data-theme-preset', 'berry-cream')
   })
 
   it('still applies and resets preferences when storage writes fail', async () => {
@@ -229,8 +235,8 @@ describe('theme preference persistence', () => {
 
     await user.click(screen.getByRole('button', { name: 'Reset' }))
 
-    expect(screen.getByLabelText('Theme mode')).toHaveTextContent('system')
-    expect(document.body).not.toHaveAttribute('data-theme-preset')
+    expect(screen.getByLabelText('Theme mode')).toHaveTextContent('light')
+    expect(document.body).toHaveAttribute('data-theme-preset', 'berry-cream')
   })
 
   it('preserves saved theme preferences during frontend cache initialization', () => {
@@ -293,9 +299,10 @@ describe('theme font selection', () => {
 
     expect(document.body).toHaveAttribute('data-theme-font', 'serif')
 
-    await user.click(screen.getByRole('button', { name: 'Default preset' }))
+    await user.click(screen.getByRole('button', { name: 'Berry Cream preset' }))
 
     expect(document.body).toHaveAttribute('data-theme-font', 'system')
     expect(localStorage.getItem('newapi:theme:v1:font')).toBeNull()
+    expect(localStorage.getItem('newapi:theme:v1:preset')).toBeNull()
   })
 })

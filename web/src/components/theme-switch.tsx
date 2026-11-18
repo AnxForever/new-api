@@ -27,20 +27,28 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { useThemeCustomization } from '@/context/theme-customization-provider'
 import { useTheme } from '@/context/theme-provider'
 import { cn } from '@/lib/utils'
 
 export function ThemeSwitch() {
   const { t } = useTranslation()
-  const { theme, setTheme } = useTheme()
+  const { theme, resolvedTheme, setTheme } = useTheme()
+  const { customization } = useThemeCustomization()
 
   /* Update theme-color meta tag
-   * when theme is updated */
+   * when theme or preset is updated */
   useEffect(() => {
-    const themeColor = theme === 'dark' ? '#020817' : '#fff'
+    const isBerry = customization.preset === 'berry-cream'
+    let themeColor = '#fff'
+    if (resolvedTheme === 'dark') {
+      themeColor = isBerry ? '#1E1317' : '#020817'
+    } else if (isBerry) {
+      themeColor = '#FFFAF0'
+    }
     const metaThemeColor = document.querySelector("meta[name='theme-color']")
     if (metaThemeColor) metaThemeColor.setAttribute('content', themeColor)
-  }, [theme])
+  }, [resolvedTheme, customization.preset])
 
   return (
     <DropdownMenu modal={false}>

@@ -59,10 +59,10 @@ export function SearchBar(props: SearchBarProps) {
         value={props.value}
         onChange={(e) => props.onChange(e.target.value)}
         className={cn(
-          'border-border/60 bg-background placeholder:text-muted-foreground/50',
+          'berry-search-pill border-border/60 bg-background placeholder:text-muted-foreground/50',
           'hover:border-border',
           'focus:border-primary/50 focus:ring-primary/20 focus:ring-2',
-          'h-10 w-full rounded-lg border pr-16 pl-10 text-sm transition-all outline-none'
+          'h-11 w-full rounded-lg border pr-14 pl-10 text-base transition-all outline-none sm:h-10 sm:pr-16 sm:text-sm'
         )}
         aria-label={t('Search models')}
       />
@@ -72,7 +72,7 @@ export function SearchBar(props: SearchBarProps) {
             variant='ghost'
             size='icon'
             onClick={props.onClear}
-            className='text-muted-foreground/60 hover:text-foreground size-7'
+            className='text-muted-foreground/60 hover:text-foreground size-9 sm:size-7'
             aria-label={t('Clear search')}
           >
             <X className='size-4' />

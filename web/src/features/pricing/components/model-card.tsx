@@ -321,7 +321,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         <CopyButton
           value={props.model.model_name}
           tooltip={t('Copy model name')}
-          className='size-7'
+          className='size-9 sm:size-7'
           iconClassName='size-3.5'
         />
       </CardHeader>
@@ -429,6 +429,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
             variant='ghost'
             size='sm'
             onClick={() => props.onClick(props.model.model_name || '')}
+            className='h-9 px-3 sm:h-7'
           >
             {t('Details')}
             <ChevronRight aria-hidden className='size-3.5' />

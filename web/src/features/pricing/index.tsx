@@ -151,7 +151,7 @@ export function Pricing() {
   if (isLoading) {
     return (
       <PublicLayout showMainContainer={false}>
-        <div className='mx-auto w-full max-w-[1800px] px-3 pt-10 pb-8 sm:px-6 sm:pt-14 sm:pb-10 xl:px-8'>
+        <div className='mx-auto w-full max-w-[1800px] px-4 pt-20 pb-8 sm:px-6 sm:pt-14 sm:pb-10 xl:px-8'>
           <LoadingSkeleton viewMode={viewMode} />
         </div>
       </PublicLayout>
@@ -163,12 +163,12 @@ export function Pricing() {
       <div className='relative'>
         <div
           aria-hidden
-          className='pointer-events-none absolute inset-x-0 top-0 h-[600px] opacity-20 dark:opacity-[0.10]'
+          className='pointer-events-none absolute inset-x-0 top-0 h-[600px] opacity-30 dark:opacity-[0.12]'
           style={{
             background: [
-              'radial-gradient(ellipse 60% 50% at 20% 20%, oklch(0.72 0.18 250 / 80%) 0%, transparent 70%)',
-              'radial-gradient(ellipse 50% 40% at 80% 15%, oklch(0.65 0.15 200 / 60%) 0%, transparent 70%)',
-              'radial-gradient(ellipse 40% 35% at 50% 70%, oklch(0.70 0.12 280 / 40%) 0%, transparent 70%)',
+              'radial-gradient(ellipse 60% 50% at 20% 20%, color-mix(in oklch, var(--secondary) 80%, transparent) 0%, transparent 70%)',
+              'radial-gradient(ellipse 50% 40% at 80% 15%, color-mix(in oklch, var(--accent) 75%, transparent) 0%, transparent 70%)',
+              'radial-gradient(ellipse 40% 35% at 50% 70%, color-mix(in oklch, var(--primary) 28%, transparent) 0%, transparent 70%)',
             ].join(', '),
             maskImage:
               'linear-gradient(to bottom, black 40%, transparent 100%)',
@@ -176,7 +176,7 @@ export function Pricing() {
               'linear-gradient(to bottom, black 40%, transparent 100%)',
           }}
         />
-        <PageTransition className='relative mx-auto w-full max-w-[1800px] px-3 pt-10 pb-8 sm:px-6 sm:pt-14 sm:pb-10 xl:px-8'>
+        <PageTransition className='relative mx-auto w-full max-w-[1800px] px-4 pt-20 pb-8 sm:px-6 sm:pt-14 sm:pb-10 xl:px-8'>
           <header className='mx-auto mb-4 max-w-3xl pt-2 text-center sm:mb-7 sm:pt-4'>
             <h1 className='text-[clamp(2rem,5.5vw,3.5rem)] leading-[1.15] font-bold tracking-tight'>
               {t('Model Square')}

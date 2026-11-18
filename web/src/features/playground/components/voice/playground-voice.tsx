@@ -684,7 +684,10 @@ export function PlaygroundVoice({
                 value={group}
                 onValueChange={(value) => value && onGroupChange(value)}
               >
-                <SelectTrigger size='sm' className='w-28'>
+                <SelectTrigger
+                  size='sm'
+                  className='min-w-0 flex-1 sm:w-28 sm:flex-none'
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -712,7 +715,7 @@ export function PlaygroundVoice({
                 <SelectTrigger
                   aria-label={t('Speech provider')}
                   size='sm'
-                  className='w-32'
+                  className='min-w-0 flex-1 sm:w-32 sm:flex-none'
                 >
                   <SelectValue placeholder={t('Provider')} />
                 </SelectTrigger>
@@ -731,7 +734,7 @@ export function PlaygroundVoice({
               value={config.model}
               onValueChange={(value) => value && updateConfig('model', value)}
             >
-              <SelectTrigger size='sm' className='w-60'>
+              <SelectTrigger size='sm' className='w-full sm:w-60'>
                 <SelectValue placeholder={t('Speech model')} />
               </SelectTrigger>
               <SelectContent className='min-w-80'>
@@ -769,7 +772,7 @@ export function PlaygroundVoice({
               value={config.voiceId}
               onValueChange={(value) => value && updateConfig('voiceId', value)}
             >
-              <SelectTrigger size='sm' className='w-52'>
+              <SelectTrigger size='sm' className='w-full sm:w-52'>
                 <SelectValue placeholder={t('Voice')} />
               </SelectTrigger>
               <SelectContent>
@@ -883,6 +886,7 @@ export function PlaygroundVoice({
             <Button
               size='sm'
               disabled={!canGenerate}
+              className='w-full sm:w-auto'
               onClick={() => {
                 if (segments.length > 1) void generateBatch(segments)
                 else void generate(text)

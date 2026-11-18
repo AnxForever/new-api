@@ -38,21 +38,21 @@ export function SignUp() {
             <span className='bg-foreground text-background flex h-8 w-8 items-center justify-center font-serif text-xs font-bold shadow-[4px_4px_0_var(--accent)]'>
               ANX
             </span>
-            <span className='text-muted font-mono text-[11px] tracking-[0.22em] uppercase'>
+            <span className='text-muted-foreground font-mono text-[11px] tracking-[0.22em] uppercase'>
               Anx
             </span>
           </span>
-          <span className='text-muted font-mono text-[10px] tracking-[0.18em] uppercase'>
+          <span className='text-muted-foreground font-mono text-[10px] tracking-[0.18em] uppercase'>
             {t('Sign up')}
           </span>
         </div>
-        <h1 className='mb-2 font-serif text-4xl leading-[1.05] md:text-[2.75rem]'>
+        <h1 className='mb-2 font-serif text-3xl leading-[1.05] sm:text-4xl md:text-[2.75rem]'>
           {t('Create an account')}
         </h1>
-        <p className='text-muted max-w-sm text-sm leading-relaxed'>
+        <p className='text-muted-foreground max-w-sm text-sm leading-relaxed'>
           {t('Register with an email address.')}
         </p>
-        <p className='text-muted mt-3 text-xs leading-relaxed'>
+        <p className='text-muted-foreground mt-3 text-xs leading-relaxed'>
           {t('Already have an account?')}{' '}
           <Link
             to='/sign-in'

@@ -32,6 +32,136 @@ For commercial licensing, please contact support@quantumnous.com
  *   blocks so an explicit user choice overrides the preset's default radius.
  */
 
+/* ── Berry Cream (莓果奶油 · 手账贴纸风) ───────────────────────────────── */
+[data-theme-preset='berry-cream'] {
+  /* Warm cream canvas (#FFFAF0) + deep berry-espresso body ink (#5B2032) */
+  --background: #fffaf0;
+  --foreground: #5b2032;
+
+  /* Ivory white cards & popovers (#FFFDF7) */
+  --card: #fffdf7;
+  --card-foreground: #5b2032;
+  --popover: #fffdf7;
+  --popover-foreground: #5b2032;
+
+  /* Signature Berry Wine (#87324A) + Misty Pink (#F2C7D1) */
+  --primary: #87324a;
+  --primary-foreground: #fffdf7;
+  --secondary: #f2c7d1;
+  --secondary-foreground: #6e2238;
+
+  /* Soft almond-cream muted fill + dusty rose-taupe secondary ink (#9E5E6C) */
+  --muted: #f8eee4;
+  --muted-foreground: #9e5e6c;
+  --accent: #f6dce3;
+  --accent-foreground: #6e2238;
+
+  /* Semantic feedback harmonized with warm cream */
+  --destructive: #c0354d;
+  --destructive-foreground: #fffdf7;
+  --success: #4d7c5b;
+  --success-foreground: #fffdf7;
+  --warning: #b87c24;
+  --warning-foreground: #4a2c09;
+  --info: #7d4e6d;
+  --info-foreground: #fffdf7;
+  --neutral: #9e5e6c;
+  --neutral-foreground: #5b2032;
+
+  /* Crisp berry outlines & focus ring */
+  --border: rgba(135, 50, 74, 0.28);
+  --input: rgba(135, 50, 74, 0.55);
+  --ring: #87324a;
+
+  /* Chart & overview accents: berry, custard, misty rose, sage, plum */
+  --chart-1: #87324a;
+  --chart-2: #d99b38;
+  --chart-3: #d97c93;
+  --chart-4: #6a9276;
+  --chart-5: #9d6381;
+  --overview-accent-1: #87324a;
+  --overview-accent-2: #d99b38;
+  --overview-accent-3: #d97c93;
+
+  /* Sidebar: warm biscuit cream (#FAF1E4) with misty-pink active pill */
+  --sidebar: #faf1e4;
+  --sidebar-foreground: #5b2032;
+  --sidebar-primary: #87324a;
+  --sidebar-primary-foreground: #fffdf7;
+  --sidebar-accent: #f2c7d1;
+  --sidebar-accent-foreground: #6e2238;
+  --sidebar-border: rgba(135, 50, 74, 0.24);
+  --sidebar-ring: #87324a;
+
+  --skeleton-base: #f5e9dc;
+  --skeleton-highlight: #fffaf0;
+  --table-row: #fffdf7;
+  --table-header: #faefe3;
+  --table-header-hover: #f5e4d6;
+
+  --radius: 1.125rem;
+}
+
+.dark [data-theme-preset='berry-cream'] {
+  /* Velvet plum-cocoa dark mode so toggling Dark stays warm & cohesive */
+  --background: #1e1317;
+  --foreground: #f7e6eb;
+
+  --card: #281a20;
+  --card-foreground: #f7e6eb;
+  --popover: #2e1e25;
+  --popover-foreground: #f7e6eb;
+
+  --primary: #e0829b;
+  --primary-foreground: #241218;
+  --secondary: #3c252e;
+  --secondary-foreground: #f7dce3;
+
+  --muted: #332028;
+  --muted-foreground: #c79ca8;
+  --accent: #422833;
+  --accent-foreground: #fbe9ee;
+
+  --destructive: #e86b7e;
+  --destructive-foreground: #241218;
+  --success: #79b48a;
+  --success-foreground: #17241b;
+  --warning: #ecc46f;
+  --warning-foreground: #291e08;
+  --info: #c595b6;
+  --info-foreground: #241520;
+  --neutral: #c79ca8;
+  --neutral-foreground: #241218;
+
+  --border: rgba(224, 130, 155, 0.24);
+  --input: rgba(224, 130, 155, 0.38);
+  --ring: #e0829b;
+
+  --chart-1: #e0829b;
+  --chart-2: #ecc46f;
+  --chart-3: #f0adc0;
+  --chart-4: #85bc95;
+  --chart-5: #c992b2;
+  --overview-accent-1: #e0829b;
+  --overview-accent-2: #ecc46f;
+  --overview-accent-3: #f0adc0;
+
+  --sidebar: #1a1014;
+  --sidebar-foreground: #f5dfe6;
+  --sidebar-primary: #e0829b;
+  --sidebar-primary-foreground: #241218;
+  --sidebar-accent: #3a232c;
+  --sidebar-accent-foreground: #fbe9ee;
+  --sidebar-border: rgba(224, 130, 155, 0.2);
+  --sidebar-ring: #e0829b;
+
+  --skeleton-base: #311f27;
+  --skeleton-highlight: #412933;
+  --table-row: #25171d;
+  --table-header: #2f1d25;
+  --table-header-hover: #38232c;
+}
+
 /* ── Underground ──────────────────────────────────────────────────────── */
 [data-theme-preset='underground'] {
   --primary: oklch(0.5315 0.0694 156.19);
@@ -422,14 +552,18 @@ For commercial licensing, please contact support@quantumnous.com
  * either match that specificity or opt out here — the latter is cleaner.
  *
  * Opt-outs:
+ *   - `berry-cream`: bespoke warm cream canvas (#FFFAF0), ivory cards (#FFFDF7),
+ *     berry-wine outlines (#87324A), misty-pink fills (#F2C7D1), and custard accents (#F5DE99).
  *   - `default`: keeps neutral surfaces from :root.
  *   - `anthropic`: warm cream surfaces are a brand choice, NOT a primary-mix
  *     derivation (the Anthropic system deliberately uses warm neutrals for
  *     cards/borders rather than tinting them with the clay accent).
  *   - `simple-large`: keeps intentionally neutral, high-contrast surfaces. */
 [data-theme-preset]:not([data-theme-preset='default']):not(
-    [data-theme-preset='anthropic']
-  ):not([data-theme-preset='simple-large']) {
+    [data-theme-preset='berry-cream']
+  ):not([data-theme-preset='anthropic']):not(
+    [data-theme-preset='simple-large']
+  ) {
   --card: color-mix(in oklch, var(--primary) 3%, var(--background));
   --popover: color-mix(in oklch, var(--primary) 5%, var(--background));
   --muted: color-mix(in oklch, var(--primary) 7%, var(--background));
@@ -453,8 +587,10 @@ For commercial licensing, please contact support@quantumnous.com
 }
 .dark
   [data-theme-preset]:not([data-theme-preset='default']):not(
-    [data-theme-preset='anthropic']
-  ):not([data-theme-preset='simple-large']) {
+    [data-theme-preset='berry-cream']
+  ):not([data-theme-preset='anthropic']):not(
+    [data-theme-preset='simple-large']
+  ) {
   --card: color-mix(in oklch, var(--primary) 8%, var(--background));
   --popover: color-mix(in oklch, var(--primary) 12%, var(--background));
   --muted: color-mix(in oklch, var(--primary) 12%, var(--background));

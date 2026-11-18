@@ -213,6 +213,13 @@
   color: hsl(var(--ocean-ink));
 }
 
+/* Phones: taller fields so the input and its eye toggle are easy to hit. */
+@media (max-width: 639px) {
+  .anx-auth [data-slot='input'] {
+    height: 2.75rem;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ocean-drift-a,
   .ocean-drift-b,

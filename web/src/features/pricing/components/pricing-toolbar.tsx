@@ -86,15 +86,15 @@ export function PricingToolbar(props: PricingToolbarProps) {
   const sortLabels = getSortLabels(t)
 
   return (
-    <div className='bg-card rounded-xl border p-3'>
-      <div className='flex flex-wrap items-center justify-between gap-3'>
-        <div className='flex items-center gap-2'>
+    <div className='berry-panel bg-card rounded-xl border p-3'>
+      <div className='flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3'>
+        <div className='flex items-center justify-between gap-2 sm:justify-start'>
           <Button
             type='button'
             variant='outline'
             size='sm'
             onClick={() => setMobileFiltersOpen(true)}
-            className='gap-1.5 xl:hidden'
+            className='h-9 gap-1.5 px-3 sm:h-7 xl:hidden'
           >
             <Filter className='size-4' />
             {t('Filter')}
@@ -119,7 +119,7 @@ export function PricingToolbar(props: PricingToolbarProps) {
           </div>
         </div>
 
-        <div className='flex min-w-0 flex-wrap items-center gap-2'>
+        <div className='flex min-w-0 flex-wrap items-center justify-between gap-1.5 sm:justify-end sm:gap-2'>
           <ToggleGroup
             value={[props.showRechargePrice ? 'recharge' : 'standard']}
             onValueChange={(values) => {
@@ -131,8 +131,12 @@ export function PricingToolbar(props: PricingToolbarProps) {
             size='sm'
             aria-label={t('Price display mode')}
           >
-            <ToggleGroupItem value='standard'>{t('Standard')}</ToggleGroupItem>
-            <ToggleGroupItem value='recharge'>{t('Recharge')}</ToggleGroupItem>
+            <ToggleGroupItem value='standard' className='h-9 px-2.5 sm:h-7'>
+              {t('Standard')}
+            </ToggleGroupItem>
+            <ToggleGroupItem value='recharge' className='h-9 px-2.5 sm:h-7'>
+              {t('Recharge')}
+            </ToggleGroupItem>
           </ToggleGroup>
           <ToggleGroup
             value={[props.tokenUnit]}
@@ -145,8 +149,12 @@ export function PricingToolbar(props: PricingToolbarProps) {
             size='sm'
             aria-label={t('Token unit')}
           >
-            <ToggleGroupItem value='M'>/1M</ToggleGroupItem>
-            <ToggleGroupItem value='K'>/1K</ToggleGroupItem>
+            <ToggleGroupItem value='M' className='h-9 px-2.5 sm:h-7'>
+              /1M
+            </ToggleGroupItem>
+            <ToggleGroupItem value='K' className='h-9 px-2.5 sm:h-7'>
+              /1K
+            </ToggleGroupItem>
           </ToggleGroup>
 
           <DropdownMenu modal={false}>
@@ -156,7 +164,7 @@ export function PricingToolbar(props: PricingToolbarProps) {
                   type='button'
                   variant='outline'
                   size='sm'
-                  className='h-8 gap-1.5 px-3 text-xs'
+                  className='h-9 gap-1.5 px-3 text-xs sm:h-8'
                 />
               }
             >

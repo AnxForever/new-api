@@ -53,9 +53,13 @@ export function Hero(props: HeroProps) {
       aria-label={t('Choose what you want to do')}
       className='relative px-4 pt-16 pb-10 sm:px-6 md:pt-24 md:pb-16'
     >
+      <div
+        aria-hidden='true'
+        className='berry-paper-dots fade-bottom pointer-events-none absolute inset-0 -z-10'
+      />
       <div className='mx-auto max-w-6xl'>
         <AnimateInView className='mx-auto mb-10 max-w-3xl text-center'>
-          <p className='text-primary mb-3 text-xs font-medium tracking-wider'>
+          <p className='berry-stamp-pill text-primary mb-4 inline-flex items-center px-3.5 py-1 text-xs font-semibold tracking-wider'>
             {t('Choose what you want to do')}
           </p>
           <h1 className='text-3xl leading-tight font-semibold tracking-tight text-balance sm:text-4xl md:text-5xl'>
@@ -67,10 +71,19 @@ export function Hero(props: HeroProps) {
             )}
           </p>
         </AnimateInView>
-        <div className='grid items-stretch gap-4 md:grid-cols-3'>
-          <Card role='article' aria-labelledby='home-image-title'>
+        <div className='grid items-stretch gap-5 md:grid-cols-3'>
+          <Card
+            role='article'
+            aria-labelledby='home-image-title'
+            className='berry-ticket-card'
+          >
             <CardHeader>
-              <Image className='text-primary mb-2 size-6' aria-hidden='true' />
+              <div
+                aria-hidden='true'
+                className='berry-icon-stamp bg-primary/10 text-primary mb-2 flex size-11 items-center justify-center rounded-2xl'
+              >
+                <Image className='size-5' />
+              </div>
               <CardTitle>
                 <h2 id='home-image-title'>{t('Generate an image')}</h2>
               </CardTitle>
@@ -88,12 +101,18 @@ export function Hero(props: HeroProps) {
               </Button>
             </CardFooter>
           </Card>
-          <Card role='article' aria-labelledby='home-voice-title'>
+          <Card
+            role='article'
+            aria-labelledby='home-voice-title'
+            className='berry-ticket-card'
+          >
             <CardHeader>
-              <AudioLines
-                className='text-primary mb-2 size-6'
+              <div
                 aria-hidden='true'
-              />
+                className='berry-icon-stamp-custard bg-primary/10 text-primary mb-2 flex size-11 items-center justify-center rounded-2xl'
+              >
+                <AudioLines className='size-5' />
+              </div>
               <CardTitle>
                 <h2 id='home-voice-title'>{t('Generate speech')}</h2>
               </CardTitle>
@@ -121,9 +140,18 @@ export function Hero(props: HeroProps) {
               </Button>
             </CardFooter>
           </Card>
-          <Card role='article' aria-labelledby='home-client-title'>
+          <Card
+            role='article'
+            aria-labelledby='home-client-title'
+            className='berry-ticket-card'
+          >
             <CardHeader>
-              <Plug className='text-primary mb-2 size-6' aria-hidden='true' />
+              <div
+                aria-hidden='true'
+                className='berry-icon-stamp bg-primary/10 text-primary mb-2 flex size-11 items-center justify-center rounded-2xl'
+              >
+                <Plug className='size-5' />
+              </div>
               <CardTitle>
                 <h2 id='home-client-title'>{t('Connect a client')}</h2>
               </CardTitle>

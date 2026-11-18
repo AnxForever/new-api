@@ -45,6 +45,7 @@ export function PasswordInput({
         type={showPassword ? 'text' : 'password'}
         ref={ref}
         disabled={disabled}
+        className='pr-10'
         {...props}
       />
       <Button
@@ -52,7 +53,7 @@ export function PasswordInput({
         size='icon'
         variant='ghost'
         disabled={disabled}
-        className='text-foreground/70 hover:text-foreground absolute end-1 top-1/2 h-6 w-6 -translate-y-1/2 rounded-md'
+        className='text-foreground/70 hover:text-foreground absolute end-1 top-1/2 size-8 -translate-y-1/2 rounded-md sm:h-6 sm:w-6'
         onClick={() => setShowPassword((prev) => !prev)}
         aria-label='Toggle password visibility'
       >

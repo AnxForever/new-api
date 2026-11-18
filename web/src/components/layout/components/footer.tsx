@@ -59,7 +59,7 @@ function FooterLinkItem(props: { link: FooterLink }) {
         href={props.link.href}
         target='_blank'
         rel='noopener noreferrer'
-        className='text-muted-foreground hover:text-foreground text-sm transition-colors duration-200'
+        className='text-muted-foreground hover:text-foreground inline-flex min-h-8 items-center text-sm transition-colors duration-200 sm:min-h-0'
       >
         {label}
       </a>
@@ -69,7 +69,7 @@ function FooterLinkItem(props: { link: FooterLink }) {
   return (
     <Link
       to={props.link.href}
-      className='text-muted-foreground hover:text-foreground text-sm transition-colors duration-200'
+      className='text-muted-foreground hover:text-foreground inline-flex min-h-8 items-center text-sm transition-colors duration-200 sm:min-h-0'
     >
       {label}
     </Link>

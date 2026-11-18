@@ -72,7 +72,7 @@ export function VoiceStudio() {
   }
 
   return (
-    <>
+    <div className='berry-voice-studio flex flex-1 flex-col'>
       <VoiceStudioGuide />
       <PlaygroundVoice
         voice={voice}
@@ -80,6 +80,6 @@ export function VoiceStudio() {
         group={group}
         onGroupChange={setGroup}
       />
-    </>
+    </div>
   )
 }

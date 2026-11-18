@@ -211,7 +211,7 @@ export function HeroTerminalDemo(props: HeroTerminalDemoProps) {
       </p>
       <div
         className={cn(
-          'border-border bg-card text-card-foreground overflow-hidden rounded-2xl border shadow-sm'
+          'berry-studio-frame border-border bg-card text-card-foreground overflow-hidden rounded-2xl border shadow-sm'
         )}
       >
         {/* Tab strip */}
@@ -233,7 +233,7 @@ export function HeroTerminalDemo(props: HeroTerminalDemoProps) {
                 aria-pressed={isActive}
                 onClick={() => handleSelect(index)}
                 className={cn(
-                  'relative -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-2.5 text-[11px] font-medium tracking-wide transition-colors sm:px-3 sm:text-xs',
+                  'relative -mb-px flex h-9 items-center gap-1.5 border-b-2 px-2.5 py-2 text-[11px] font-medium tracking-wide transition-colors sm:h-7 sm:px-3 sm:py-2.5 sm:text-xs',
                   isActive
                     ? `${tone.activeBorder} ${tone.activeText}`
                     : 'text-foreground/40 hover:text-foreground/70 border-transparent'
@@ -243,7 +243,7 @@ export function HeroTerminalDemo(props: HeroTerminalDemoProps) {
               </Button>
             )
           })}
-          <div className='ml-auto flex items-center gap-2 pr-2 sm:pr-3'>
+          <div className='ml-auto hidden items-center gap-2 pr-2 sm:flex sm:pr-3'>
             <span className='text-foreground/40 font-mono text-[10px] tracking-wider uppercase'>
               {t('Example')}
             </span>
@@ -253,7 +253,7 @@ export function HeroTerminalDemo(props: HeroTerminalDemoProps) {
         {/* Endpoint row */}
         <div
           className={cn(
-            'flex items-center gap-2.5 border-b px-5 py-3',
+            'flex items-center gap-2.5 border-b px-4 py-3 sm:px-5',
             'border-border/40 dark:border-white/[0.04]'
           )}
         >
@@ -276,7 +276,7 @@ export function HeroTerminalDemo(props: HeroTerminalDemoProps) {
         </div>
 
         {/* Body — fixed rows so neither block shifts when switching demos */}
-        <div className='grid h-[400px] grid-rows-[235px_minmax(0,1fr)] font-mono text-[12.5px] leading-[1.55]'>
+        <div className='grid auto-rows-min font-mono text-xs leading-[1.55] sm:h-[400px] sm:auto-rows-auto sm:grid-rows-[235px_minmax(0,1fr)] sm:text-[12.5px]'>
           {/* Request */}
           <RequestBlock demo={demo} transitioning={transitioning} />
 
@@ -287,7 +287,7 @@ export function HeroTerminalDemo(props: HeroTerminalDemoProps) {
         {/* Footer metrics */}
         <div
           className={cn(
-            'flex items-center justify-between border-t px-5 py-2.5',
+            'flex items-center justify-between border-t px-4 py-2.5 sm:px-5',
             'border-border/40 bg-muted/30 dark:border-white/[0.05] dark:bg-white/[0.02]'
           )}
         >
@@ -306,7 +306,7 @@ function RequestBlock(props: { demo: ApiDemoConfig; transitioning: boolean }) {
   const { demo, transitioning } = props
 
   return (
-    <div className='relative px-5 py-4'>
+    <div className='relative px-4 py-3.5 sm:px-5 sm:py-4'>
       <SectionLabel>Request</SectionLabel>
       <div
         className={cn(
@@ -347,7 +347,7 @@ function ResponseBlock(props: { demo: ApiDemoConfig; transitioning: boolean }) {
   return (
     <div
       className={cn(
-        'relative border-t px-5 py-4',
+        'relative border-t px-4 py-3.5 sm:px-5 sm:py-4',
         'border-border/40 bg-muted/20 dark:border-white/[0.05] dark:bg-white/[0.015]'
       )}
     >

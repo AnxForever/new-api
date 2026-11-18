@@ -1,0 +1,519 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+/*
+ * Berry Cream (莓果奶油 · 手账贴纸风) — component tactile layer.
+ *
+ * Visual DNA:
+ *   - Warm cream canvas (#FFFAF0) + ivory card surfaces (#FFFDF7)
+ *   - 1.5px solid Berry Wine (#87324A) outlines instead of cold gray hairlines
+ *   - Offset misty-pink sticker shadow (3px 4px 0 #E8C5CE) instead of black blur
+ *   - Full-capsule controls (buttons, inputs, selects, pills, tabs)
+ *   - Ticket-perforation dashed dividers, custard-yellow (#F5DE99) stamps,
+ *     and editorial serif display headings.
+ */
+
+[data-theme-preset='berry-cream'] {
+  --berry-stroke: #87324a;
+  --berry-primary-stroke: #681f34;
+  --berry-input-stroke: rgba(135, 50, 74, 0.62);
+  --berry-dashed: rgba(135, 50, 74, 0.34);
+  --berry-heading: #7c2840;
+  --berry-pink: #f2c7d1;
+  --berry-pink-soft: #f9e4ea;
+  --berry-custard: #f5de99;
+  --berry-custard-ink: #6e2238;
+  --berry-sage: #dcead9;
+  --berry-footer-tint: rgba(242, 199, 209, 0.2);
+  --berry-shadow-color: #e8c5ce;
+  --berry-shadow: 3px 4px 0 #e8c5ce;
+  --berry-shadow-lg: 4px 5px 0 #e4bac5;
+  --berry-shadow-btn: 2px 3px 0 #e3b5c1;
+  --berry-shadow-sm: 2px 2.5px 0 #ead0d7;
+  --berry-shadow-xs: 1.5px 2px 0 rgba(232, 197, 206, 0.8);
+  --berry-focus-ring: rgba(242, 199, 209, 0.72);
+  --font-berry-display:
+    'Lora Variable', 'Lora', 'Noto Serif SC', 'Source Han Serif SC',
+    'STZhongsong', 'Songti SC', 'PingFang SC', 'Microsoft YaHei UI', serif;
+}
+
+.dark [data-theme-preset='berry-cream'] {
+  --berry-stroke: rgba(224, 130, 155, 0.58);
+  --berry-primary-stroke: #f3a9bd;
+  --berry-input-stroke: rgba(224, 130, 155, 0.45);
+  --berry-dashed: rgba(224, 130, 155, 0.32);
+  --berry-heading: #fbe7ed;
+  --berry-pink: #4a2c38;
+  --berry-pink-soft: #372029;
+  --berry-custard: #614b22;
+  --berry-custard-ink: #f8dfa0;
+  --berry-sage: #273c2e;
+  --berry-footer-tint: rgba(224, 130, 155, 0.08);
+  --berry-shadow-color: rgba(12, 6, 9, 0.65);
+  --berry-shadow: 3px 4px 0 rgba(12, 6, 9, 0.65);
+  --berry-shadow-lg: 4px 5px 0 rgba(12, 6, 9, 0.75);
+  --berry-shadow-btn: 2px 3px 0 rgba(12, 6, 9, 0.65);
+  --berry-shadow-sm: 2px 2.5px 0 rgba(12, 6, 9, 0.55);
+  --berry-shadow-xs: 1.5px 2px 0 rgba(12, 6, 9, 0.45);
+  --berry-focus-ring: rgba(224, 130, 155, 0.3);
+}
+
+/* Warm cream paper backdrop with soft blush + custard ambient wash */
+body[data-theme-preset='berry-cream'] {
+  background-image:
+    radial-gradient(
+      65rem 36rem at 12% -6%,
+      rgba(242, 199, 209, 0.36) 0%,
+      transparent 65%
+    ),
+    radial-gradient(
+      52rem 30rem at 90% 4%,
+      rgba(245, 222, 153, 0.32) 0%,
+      transparent 62%
+    );
+  background-attachment: fixed;
+}
+
+.dark body[data-theme-preset='berry-cream'] {
+  background-image:
+    radial-gradient(
+      65rem 36rem at 12% -6%,
+      rgba(224, 130, 155, 0.1) 0%,
+      transparent 65%
+    ),
+    radial-gradient(
+      52rem 30rem at 90% 4%,
+      rgba(236, 196, 111, 0.07) 0%,
+      transparent 62%
+    );
+}
+
+/* Editorial serif headings paired with crisp sans UI body */
+[data-theme-preset='berry-cream'] :is(h1, h2),
+[data-theme-preset='berry-cream'] [data-slot='dialog-title'],
+[data-theme-preset='berry-cream'] [data-slot='sheet-title'],
+[data-theme-preset='berry-cream'] [data-slot='alert-dialog-title'] {
+  font-family: var(--font-berry-display);
+  color: var(--berry-heading);
+  letter-spacing: -0.01em;
+}
+
+/* ── Sticker Cards ──────────────────────────────────────────────────────── */
+[data-theme-preset='berry-cream'] [data-slot='card'] {
+  --tw-ring-shadow: 0 0 #0000;
+  border: 1.5px solid var(--berry-stroke);
+  border-radius: 1.5rem;
+  box-shadow: var(--berry-shadow);
+}
+
+@media (prefers-reduced-motion: no-preference) and (min-width: 641px) {
+  [data-theme-preset='berry-cream']
+    [data-slot='card']:not([data-card-hover='false']):hover,
+  .dark
+    [data-theme-preset='berry-cream']
+    [data-slot='card']:not([data-card-hover='false']):hover {
+    transform: translate(-1px, -1.5px);
+    box-shadow: var(--berry-shadow-lg);
+  }
+}
+
+[data-theme-preset='berry-cream'] [data-slot='card-footer']:not(.border-0) {
+  background-color: var(--berry-footer-tint);
+  border-top: 1.5px dashed var(--berry-dashed);
+  border-bottom-left-radius: calc(1.5rem - 2px);
+  border-bottom-right-radius: calc(1.5rem - 2px);
+}
+
+[data-theme-preset='berry-cream']
+  [data-slot='card-footer'].border-0
+  > .border-t {
+  border-top: 1.5px dashed var(--berry-dashed);
+}
+
+/* Ticket-notch card variant (semicircular punches anchored to card-footer's
+ * dashed perforation line so wrapped buttons never desync notch height) */
+[data-theme-preset='berry-cream'] .berry-ticket-card {
+  position: relative;
+  overflow: visible;
+}
+
+[data-theme-preset='berry-cream']
+  .berry-ticket-card
+  [data-slot='card-footer'] {
+  position: relative;
+}
+
+[data-theme-preset='berry-cream']
+  .berry-ticket-card
+  [data-slot='card-footer']::before,
+[data-theme-preset='berry-cream']
+  .berry-ticket-card
+  [data-slot='card-footer']::after {
+  content: '';
+  position: absolute;
+  top: -8.25px;
+  width: 15px;
+  height: 15px;
+  border-radius: 9999px;
+  background-color: var(--background);
+  border: 1.5px solid transparent;
+  z-index: 2;
+  pointer-events: none;
+}
+
+[data-theme-preset='berry-cream']
+  .berry-ticket-card
+  [data-slot='card-footer']::before {
+  left: -8.5px;
+  border-top-color: var(--berry-stroke);
+  border-right-color: var(--berry-stroke);
+  transform: rotate(45deg);
+}
+
+[data-theme-preset='berry-cream']
+  .berry-ticket-card
+  [data-slot='card-footer']::after {
+  right: -8.5px;
+  border-bottom-color: var(--berry-stroke);
+  border-left-color: var(--berry-stroke);
+  transform: rotate(45deg);
+}
+
+/* ── Capsule Buttons ────────────────────────────────────────────────────── */
+[data-theme-preset='berry-cream']
+  [data-slot='button']:not(.underline-offset-4) {
+  border-radius: 9999px;
+}
+
+[data-theme-preset='berry-cream'] [data-slot='button'].bg-primary {
+  border-width: 1.5px;
+  border-color: var(--berry-primary-stroke);
+  box-shadow: var(--berry-shadow-btn);
+}
+
+[data-theme-preset='berry-cream']
+  [data-slot='button'].bg-primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+}
+
+[data-theme-preset='berry-cream']
+  [data-slot='button'].bg-primary:active:not(:disabled) {
+  transform: translate(1px, 1.5px);
+  box-shadow: 1px 1px 0 var(--berry-shadow-color);
+}
+
+[data-theme-preset='berry-cream'] [data-slot='button'].border-border {
+  background-color: var(--card);
+  color: var(--berry-heading);
+  border-width: 1.5px;
+  border-color: var(--berry-stroke);
+  box-shadow: var(--berry-shadow-sm);
+}
+
+[data-theme-preset='berry-cream']
+  [data-slot='button'].border-border:hover:not(:disabled) {
+  background-color: var(--berry-pink-soft);
+  color: var(--berry-heading);
+}
+
+[data-theme-preset='berry-cream'] [data-slot='button'].bg-secondary {
+  border-width: 1.5px;
+  border-color: var(--berry-stroke);
+  box-shadow: var(--berry-shadow-sm);
+}
+
+/* ── Capsule Inputs, Selects & Textareas ────────────────────────────────── */
+[data-theme-preset='berry-cream'] [data-slot='input'],
+[data-theme-preset='berry-cream'] [data-slot='select-trigger'] {
+  border-radius: 9999px;
+  background-color: var(--card);
+  border: 1.5px solid var(--berry-input-stroke);
+  box-shadow: var(--berry-shadow-xs);
+  padding-inline: 0.85rem;
+}
+
+[data-theme-preset='berry-cream'] [data-slot='input']:focus-visible,
+[data-theme-preset='berry-cream'] [data-slot='select-trigger']:focus-visible {
+  border-color: var(--berry-stroke);
+  box-shadow: 0 0 0 3px var(--berry-focus-ring);
+}
+
+[data-theme-preset='berry-cream'] [data-slot='textarea']:not(.border-0) {
+  border-radius: 1.25rem;
+  background-color: var(--card);
+  border: 1.5px solid var(--berry-input-stroke);
+  box-shadow: var(--berry-shadow-xs);
+}
+
+[data-theme-preset='berry-cream']
+  [data-slot='textarea']:not(.border-0):focus-visible {
+  border-color: var(--berry-stroke);
+  box-shadow: 0 0 0 3px var(--berry-focus-ring);
+}
+
+/* ── Popovers, Menus, Dialogs & Drawers ─────────────────────────────────── */
+[data-theme-preset='berry-cream'] [data-slot='select-content'],
+[data-theme-preset='berry-cream'] [data-slot='popover-content'],
+[data-theme-preset='berry-cream'] [data-slot='dropdown-menu-content'],
+[data-theme-preset='berry-cream'] [data-slot='dialog-content'],
+[data-theme-preset='berry-cream'] [data-slot='alert-dialog-content'] {
+  --tw-ring-shadow: 0 0 #0000;
+  border: 1.5px solid var(--berry-stroke);
+  border-radius: 1.35rem;
+  box-shadow: var(--berry-shadow-lg);
+}
+
+[data-theme-preset='berry-cream'] [data-slot='sheet-content'] {
+  --tw-ring-shadow: 0 0 #0000;
+  border-color: var(--berry-stroke);
+}
+
+/* ── Capsule Segmented Tabs ─────────────────────────────────────────────── */
+[data-theme-preset='berry-cream']
+  [data-slot='tabs-list'][data-variant='default'] {
+  border-radius: 9999px;
+  border: 1.5px solid var(--berry-stroke);
+  background-color: var(--berry-pink-soft);
+  padding: 3px;
+  height: 2.25rem;
+  box-shadow: var(--berry-shadow-xs);
+}
+
+[data-theme-preset='berry-cream']
+  [data-slot='tabs-list'][data-variant='default']
+  [data-slot='tabs-trigger'] {
+  border-radius: 9999px;
+  padding-inline: 0.85rem;
+}
+
+[data-theme-preset='berry-cream']
+  [data-slot='tabs-list'][data-variant='default']
+  [data-slot='tabs-trigger'][data-active] {
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+  box-shadow: none;
+}
+
+/* ── Audio & Tuning Sliders (Berry Wine + Misty Pink) ───────────────────── */
+[data-theme-preset='berry-cream'] [data-slot='slider-track'] {
+  background-color: var(--berry-pink);
+  border: 1px solid var(--berry-input-stroke);
+}
+
+[data-theme-preset='berry-cream'] [data-slot='slider-track'][data-horizontal] {
+  height: 0.5rem;
+}
+
+[data-theme-preset='berry-cream'] [data-slot='slider-thumb'] {
+  width: 1rem;
+  height: 1rem;
+  background-color: var(--card);
+  border: 2px solid var(--berry-stroke);
+  box-shadow: 1px 2px 0 var(--berry-shadow-color);
+}
+
+/* ── Badges & Stamps ────────────────────────────────────────────────────── */
+[data-theme-preset='berry-cream'] [data-slot='badge'] {
+  border-radius: 9999px;
+}
+
+[data-theme-preset='berry-cream']
+  [data-slot='badge'][data-variant='secondary'] {
+  border-color: var(--berry-input-stroke);
+}
+
+[data-theme-preset='berry-cream'] [data-slot='badge'][data-variant='outline'] {
+  background-color: var(--card);
+  border-color: var(--berry-input-stroke);
+}
+
+/* ── Sidebar & Authenticated Shell Polish ───────────────────────────────── */
+[data-theme-preset='berry-cream']
+  [data-slot='sidebar-menu-button'][data-active='true'] {
+  border-radius: 9999px;
+  border: 1.5px solid var(--berry-stroke);
+  background-color: var(--berry-pink);
+  color: var(--berry-custard-ink);
+  font-weight: 600;
+  box-shadow: 1.5px 2px 0 var(--berry-shadow-color);
+}
+
+[data-theme-preset='berry-cream']
+  [data-slot='sidebar-menu-button']:not([data-active='true']) {
+  border-radius: 9999px;
+}
+
+/* ── Voice Studio Workspace Frame ───────────────────────────────────────── */
+[data-theme-preset='berry-cream']
+  .berry-voice-studio
+  .rounded-2xl.border.p-4 {
+  background-color: var(--card);
+  border: 1.5px solid var(--berry-stroke);
+  border-radius: 1.5rem;
+  box-shadow: var(--berry-shadow-lg);
+}
+
+[data-theme-preset='berry-cream']
+  .berry-voice-studio
+  .rounded-2xl.border-dashed {
+  background-color: color-mix(in srgb, var(--card) 75%, transparent);
+  border: 1.5px dashed var(--berry-dashed);
+}
+
+[data-theme-preset='berry-cream']
+  .berry-voice-studio
+  .rounded-xl.border:not(.border-dashed) {
+  background-color: var(--card);
+  border: 1.5px solid var(--berry-input-stroke);
+  box-shadow: var(--berry-shadow-xs);
+}
+
+/* ── Auth Shell (Warm Berry Stationery Postcard instead of cold ocean) ──── */
+[data-theme-preset='berry-cream'] .anx-auth {
+  --ocean-ink: 342 48% 24%;
+  --ocean-ink-soft: 347 26% 46%;
+  --ocean-mist: 40 100% 97%;
+  --ocean-foam: 346 67% 94%;
+  --ocean-sky: 346 63% 86%;
+  --ocean-aqua: 45 81% 78%;
+  --ocean-lagoon: 344 52% 68%;
+  --ocean-marine: 343 46% 36%;
+  --ocean-accent: 343 46% 36%;
+  --ocean-line: 343 46% 36%;
+}
+
+[data-theme-preset='berry-cream'] .anx-auth canvas {
+  display: none;
+}
+
+[data-theme-preset='berry-cream'] .anx-auth > main > div {
+  border: 1.5px solid var(--berry-stroke);
+  box-shadow: 6px 8px 0 var(--berry-shadow-color);
+  background-color: var(--card);
+}
+
+[data-theme-preset='berry-cream'] .anx-auth-form-card {
+  background-color: #fffdf7;
+  border: 1.5px solid var(--berry-stroke);
+  box-shadow: var(--berry-shadow);
+}
+
+/* ── Reusable Berry Cream Decorative Helpers ────────────────────────────── */
+[data-theme-preset='berry-cream'] .berry-paper-dots {
+  background-image: radial-gradient(
+    rgba(135, 50, 74, 0.14) 1.15px,
+    transparent 1.15px
+  );
+  background-size: 20px 20px;
+}
+
+.dark [data-theme-preset='berry-cream'] .berry-paper-dots {
+  background-image: radial-gradient(
+    rgba(224, 130, 155, 0.13) 1.15px,
+    transparent 1.15px
+  );
+  background-size: 20px 20px;
+}
+
+[data-theme-preset='berry-cream'] .berry-stamp-pill {
+  background-color: var(--berry-custard);
+  color: var(--berry-custard-ink);
+  border: 1.5px solid var(--berry-stroke);
+  border-radius: 9999px;
+  box-shadow: var(--berry-shadow-sm);
+}
+
+[data-theme-preset='berry-cream'] .berry-icon-stamp {
+  background-color: var(--berry-pink-soft);
+  color: var(--berry-heading);
+  border: 1.5px solid var(--berry-stroke);
+  box-shadow: var(--berry-shadow-sm);
+}
+
+[data-theme-preset='berry-cream'] .berry-icon-stamp-custard {
+  background-color: var(--berry-custard);
+  color: var(--berry-custard-ink);
+  border: 1.5px solid var(--berry-stroke);
+  box-shadow: var(--berry-shadow-sm);
+}
+
+[data-theme-preset='berry-cream'] .berry-studio-frame {
+  background-color: var(--card);
+  border: 1.5px solid var(--berry-stroke);
+  border-radius: 1.5rem;
+  box-shadow: var(--berry-shadow-lg);
+}
+
+[data-theme-preset='berry-cream'] .berry-panel {
+  background-color: var(--card);
+  border: 1.5px solid var(--berry-stroke);
+  border-radius: 1.35rem;
+  box-shadow: var(--berry-shadow);
+}
+
+[data-theme-preset='berry-cream'] .berry-nav-pill {
+  background-color: color-mix(in srgb, var(--card) 92%, transparent);
+  border: 1.5px solid var(--berry-stroke);
+  border-radius: 9999px;
+  box-shadow: var(--berry-shadow);
+}
+
+[data-theme-preset='berry-cream'] .berry-search-pill {
+  background-color: var(--card);
+  border: 1.5px solid var(--berry-stroke);
+  border-radius: 9999px;
+  box-shadow: var(--berry-shadow);
+}
+
+[data-theme-preset='berry-cream'] .berry-search-pill:focus {
+  border-color: var(--berry-stroke);
+  box-shadow:
+    0 0 0 3px var(--berry-focus-ring),
+    var(--berry-shadow);
+}
+
+/* Phones: full-size sticker shadows and radii crowd a 375px canvas, so the
+   tactile layer steps down while keeping the same paper-doll silhouette. */
+@media (max-width: 639px) {
+  [data-theme-preset='berry-cream'] {
+    --berry-shadow: 2px 3px 0 #e8c5ce;
+    --berry-shadow-lg: 3px 4px 0 #e4bac5;
+    --berry-shadow-btn: 1.5px 2px 0 #e3b5c1;
+    --berry-shadow-sm: 1.5px 2px 0 #ead0d7;
+  }
+
+  .dark [data-theme-preset='berry-cream'] {
+    --berry-shadow: 2px 3px 0 rgba(12, 6, 9, 0.65);
+    --berry-shadow-lg: 3px 4px 0 rgba(12, 6, 9, 0.75);
+    --berry-shadow-btn: 1.5px 2px 0 rgba(12, 6, 9, 0.65);
+    --berry-shadow-sm: 1.5px 2px 0 rgba(12, 6, 9, 0.55);
+  }
+
+  [data-theme-preset='berry-cream'] [data-slot='card'] {
+    border-radius: 1.25rem;
+  }
+
+  [data-theme-preset='berry-cream'] .berry-studio-frame {
+    border-radius: 1.25rem;
+  }
+
+  [data-theme-preset='berry-cream'] .berry-panel {
+    border-radius: 1.1rem;
+  }
+}

@@ -173,7 +173,7 @@ function RingProgress(props: RingProgressProps) {
         fill='none'
         strokeWidth={stroke}
         stroke='currentColor'
-        className='text-muted'
+        className='text-muted-foreground'
       />
       <circle
         cx={size / 2}

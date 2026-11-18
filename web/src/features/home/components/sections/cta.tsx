@@ -36,15 +36,15 @@ export function CTA(props: CTAProps) {
   }
 
   return (
-    <section className='relative z-10 overflow-hidden px-6 py-24 md:py-32'>
+    <section className='relative z-10 overflow-hidden px-5 py-14 sm:px-6 sm:py-24 md:py-32'>
       {/* Gradient mesh background */}
       <div
         aria-hidden
-        className='absolute inset-0 -z-10 opacity-20 dark:opacity-[0.08]'
+        className='absolute inset-0 -z-10 opacity-30 dark:opacity-[0.12]'
         style={{
           background: [
-            'radial-gradient(ellipse 50% 50% at 30% 50%, oklch(0.7 0.15 250 / 70%) 0%, transparent 70%)',
-            'radial-gradient(ellipse 40% 40% at 70% 40%, oklch(0.65 0.12 200 / 50%) 0%, transparent 70%)',
+            'radial-gradient(ellipse 50% 50% at 30% 50%, color-mix(in oklch, var(--secondary) 75%, transparent) 0%, transparent 70%)',
+            'radial-gradient(ellipse 40% 40% at 70% 40%, color-mix(in oklch, var(--primary) 35%, transparent) 0%, transparent 70%)',
           ].join(', '),
         }}
       />
@@ -62,16 +62,13 @@ export function CTA(props: CTAProps) {
           )}
         </p>
         <div className='mt-8 flex items-center justify-center gap-3'>
-          <Button
-            className='group rounded-lg'
-            render={<a href='#get-started' />}
-          >
+          <Button className='group' render={<a href='#get-started' />}>
             {t('Choose a task')}
             <ArrowRight className='ml-1 size-3.5 transition-transform duration-200 group-hover:translate-x-0.5' />
           </Button>
           <Button
             variant='outline'
-            className='border-border/50 hover:border-border hover:bg-muted/50 rounded-lg'
+            className='border-border/50 hover:border-border hover:bg-muted/50'
             render={<Link to='/pricing' />}
           >
             {t('View Pricing')}
