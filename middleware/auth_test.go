@@ -100,7 +100,8 @@ func TestTokenAuthReadOnlyTranslatesErrors(t *testing.T) {
 		acceptLanguage string
 		want           string
 	}{
-		{"zh-CN", "未提供令牌"},
+		// d8b0b98ca replaced the terse Chinese copy with the next step to take.
+		{"zh-CN", "请求里没有带 API 密钥：请检查 Authorization: Bearer <你的 API 密钥>；在网页上使用请先登录"},
 		{"en-US", "Token not provided"},
 	} {
 		recorder := httptest.NewRecorder()

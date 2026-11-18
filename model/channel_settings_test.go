@@ -184,7 +184,10 @@ func TestInferencePresetSettingsAndDatabaseRoundTrip(t *testing.T) {
 							assert.Equal(t, tc.allowed, ok)
 						}
 						endpoints := getPricingEndpointTypesForAbility(AbilityWithChannel{ChannelType: channelType, Ability: Ability{Model: "allowed", ChannelId: loaded.Id}}, map[int]*dto.AdvancedCustomConfig{loaded.Id: actual})
-						expectedEndpoints := []constant.EndpointType{constant.EndpointTypeOpenAI, constant.EndpointTypeOpenAIResponse, constant.EndpointTypeAnthropic, constant.EndpointTypeEmbeddings}
+						// 056f07c18 declares every LLM chat model on the OpenAI,
+						// Anthropic and Gemini relay formats, whichever channel
+						// serves it, so the Gemini protocol is expected here too.
+						expectedEndpoints := []constant.EndpointType{constant.EndpointTypeOpenAI, constant.EndpointTypeOpenAIResponse, constant.EndpointTypeAnthropic, constant.EndpointTypeEmbeddings, constant.EndpointTypeGemini}
 						if channelType == constant.ChannelTypeSGLang {
 							expectedEndpoints = append(expectedEndpoints, constant.EndpointTypeJinaRerank)
 						}
