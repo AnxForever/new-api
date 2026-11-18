@@ -834,6 +834,15 @@ func newAuditTestDatabase(t *testing.T, kind, dsn string) (*gorm.DB, string) {
 		path := t.TempDir() + "/audit.db"
 		db, err := gorm.Open(sqlite.Open(path), &gorm.Config{})
 		require.NoError(t, err)
+		// Close the handle before TempDir tries to delete the file: on Windows
+		// an open connection makes RemoveAll fail, which fails the test even
+		// when every assertion passed.
+		t.Cleanup(func() {
+			connection, err := db.DB()
+			if err == nil {
+				_ = connection.Close()
+			}
+		})
 		return db, path
 	}
 	require.NotEmpty(t, dsn)
@@ -1060,6 +1069,18 @@ func TestAuditDatabaseMatrix(t *testing.T) {
 						t.Setenv("SQL_DSN", isolatedDSN)
 					}
 					model.DB, model.LOG_DB = db, db
+					// Every InitDB/InitLogDB call opens a fresh pool and drops the
+					// previous one without closing it. Collect them so TempDir can
+					// delete the file: Windows refuses to unlink an open file, and
+					// the cleanup error would fail a test whose assertions passed.
+					opened := []*gorm.DB{db}
+					t.Cleanup(func() {
+						for i := len(opened) - 1; i >= 0; i-- {
+							if connection, err := opened[i].DB(); err == nil {
+								_ = connection.Close()
+							}
+						}
+					})
 					common.SetDatabaseTypes(tc.typ, tc.typ)
 					versionSQL := "SELECT version()"
 					if tc.name == "sqlite" {
@@ -1077,6 +1098,7 @@ func TestAuditDatabaseMatrix(t *testing.T) {
 					for range 2 {
 						require.NoError(t, model.InitDB())
 						require.NoError(t, model.InitLogDB())
+						opened = append(opened, model.DB)
 					}
 					if !upgrade {
 						require.NoError(t, db.Create(&model.User{Username: "fresh-owner", Password: "placeholder", AffCode: "fresh-aff"}).Error)

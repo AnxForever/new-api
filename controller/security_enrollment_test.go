@@ -50,6 +50,11 @@ func setupSecurityEnrollmentTest(t *testing.T) (*model.User, service.AuthIdentit
 	previousRedis, previousSecret := common.RedisEnabled, common.SessionSecret
 	previousEncryption := common.PasswordLoginEncryptionEnabled
 	previousSettings := *system_setting.GetPasskeySettings()
+	// 6b313e934 turned on the qq.com-only registration policy by default.
+	// These cases exercise account security flows with example.com mailboxes,
+	// so lift the domain policy here; its own tests cover the policy itself.
+	previousDomainRestriction, previousDomains := common.EmailDomainRestrictionEnabled, common.EmailDomainWhitelist
+	common.EmailDomainRestrictionEnabled = false
 	dialect := os.Getenv("TEST_SECURITY_DIALECT")
 	if dialect == "" {
 		dialect = "sqlite"
@@ -98,6 +103,7 @@ func setupSecurityEnrollmentTest(t *testing.T) (*model.User, service.AuthIdentit
 		common.RedisEnabled, common.SessionSecret = previousRedis, previousSecret
 		common.PasswordLoginEncryptionEnabled = previousEncryption
 		*system_setting.GetPasskeySettings() = previousSettings
+		common.EmailDomainRestrictionEnabled, common.EmailDomainWhitelist = previousDomainRestriction, previousDomains
 		connection, err := db.DB()
 		if err == nil {
 			_ = connection.Close()

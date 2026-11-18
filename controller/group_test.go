@@ -33,6 +33,13 @@ func setupGetUserGroupsDB(t *testing.T) *gorm.DB {
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
 
+	// These cases rewrite the process-wide group tables (a "default" group is
+	// removed on purpose), so snapshot them: leaving the rewrite behind makes
+	// later tests in the same package see a site without a default group.
+	savedGroups := setting.UserUsableGroups2JSONString()
+	savedRatios, savedSpecial := ratio_setting.GroupRatio2JSONString(), ratio_setting.GroupGroupRatio2JSONString()
+	savedSpecialGroups := ratio_setting.GetGroupRatioSetting().GroupSpecialUsableGroup.ReadAll()
+
 	model.DB = db
 	model.LOG_DB = db
 	common.SetDatabaseTypes(common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
@@ -46,6 +53,12 @@ func setupGetUserGroupsDB(t *testing.T) *gorm.DB {
 		model.LOG_DB = previousLogDB
 		common.RedisEnabled = previousRedis
 		common.IsMasterNode = previousMaster
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(savedGroups))
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(savedRatios))
+		require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(savedSpecial))
+		special := ratio_setting.GetGroupRatioSetting().GroupSpecialUsableGroup
+		special.Clear()
+		special.AddAll(savedSpecialGroups)
 		assert.NoError(t, sqlDB.Close())
 	})
 	return db

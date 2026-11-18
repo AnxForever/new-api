@@ -930,7 +930,16 @@ func TestOAuthLoginLegacyGitHubBindingRequiresAccountEvidence(t *testing.T) {
 			setupSecurityEnrollmentTest(t)
 			previousRegister := common.RegisterEnabled
 			common.RegisterEnabled = test.registerEnabled
-			t.Cleanup(func() { common.RegisterEnabled = previousRegister })
+			// 6b313e934 also blocks OAuth account creation while email
+			// verification or a domain whitelist is on. That policy has its
+			// own tests; this one is about which legacy binding counts as
+			// evidence, so lift the policy for the duration of the case.
+			previousVerify, previousDomains := common.EmailVerificationEnabled, common.EmailDomainRestrictionEnabled
+			common.EmailVerificationEnabled, common.EmailDomainRestrictionEnabled = false, false
+			t.Cleanup(func() {
+				common.RegisterEnabled = previousRegister
+				common.EmailVerificationEnabled, common.EmailDomainRestrictionEnabled = previousVerify, previousDomains
+			})
 			existing := &model.User{Username: "legacy-github", Email: "legacy-github@example.com", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AffCode: "legacy-github", AuthVersion: 1, GitHubId: test.existingGitHubID}
 			if test.withoutEmail {
 				existing.Email = ""
