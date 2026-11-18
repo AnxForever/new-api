@@ -175,9 +175,15 @@ export function VoiceCloneDialog({
   if (quotaQuery.isPending || (quotaQuery.isFetching && !quota)) {
     officialBlockedReason = t('Checking official slots...')
   } else if (!quota || !quotaLeft) {
-    officialBlockedReason = t(
-      'The official slots could not be read right now — the voice provider is slow to answer, not a mistake on your side. Wait a minute and click Check the slots again, or use the free Standard route shown under the other engine.'
-    )
+    // 换到「语音-第三方」之后那个切分组的按钮就没了，文案也别再指着它。
+    officialBlockedReason =
+      group === OFFICIAL_VOICE_GROUP && onSwitchGroup
+        ? t(
+            'The official slots could not be read right now — the voice provider is slow to answer, not a mistake on your side. Wait a minute and click Check the slots again, or use the free Standard route shown under the other engine.'
+          )
+        : t(
+            'The official slots could not be read right now — the voice provider is slow to answer, not a mistake on your side. Wait a minute and click Check the slots again.'
+          )
   } else if (quotaLeft.edits === 0) {
     officialBlockedReason = resetDate
       ? t(

@@ -8159,6 +8159,7 @@
     "Slots are full: a voice unused for 7 days will be put away to make room.": "名额满了，会自动收起一个 7 天没用的音色腾出位置",
     "Checking official slots...": "正在查询官方名额...",
     "Official slots could not be loaded. Try again later.": "官方名额暂时查不到，请稍后再试",
+    "The official slots could not be read right now — the voice provider is slow to answer, not a mistake on your side. Wait a minute and click Check the slots again.": "官方名额这会儿读不出来，是官方那边响应慢，不是你操作错了。等一分钟点「重查名额」再试。",
     "The official slots could not be read right now — the voice provider is slow to answer, not a mistake on your side. Wait a minute and click Check the slots again, or use the free Standard route shown under the other engine.": "官方名额这会儿读不出来，是官方那边响应慢，不是你操作错了。等一分钟点「重查名额」；也可以点下面那个「切到「语音-第三方」免费克隆」，先用标准引擎做一个。",
     "The official slots could not be read just now (the voice provider is slow). If this step fails, wait a minute and try it again.": "官方名额这会儿读不出来（官方那边响应慢）。这一步如果失败，等一分钟再试一次。",
     "Check the slots again": "重查名额",

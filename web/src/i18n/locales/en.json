@@ -8101,6 +8101,7 @@
     "Slots are full: a voice unused for 7 days will be put away to make room.": "Slots are full: a voice unused for 7 days will be put away to make room.",
     "Checking official slots...": "Checking official slots...",
     "Official slots could not be loaded. Try again later.": "Official slots could not be loaded. Try again later.",
+    "The official slots could not be read right now — the voice provider is slow to answer, not a mistake on your side. Wait a minute and click Check the slots again.": "The official slots could not be read right now — the voice provider is slow to answer, not a mistake on your side. Wait a minute and click Check the slots again.",
     "The official slots could not be read right now — the voice provider is slow to answer, not a mistake on your side. Wait a minute and click Check the slots again, or use the free Standard route shown under the other engine.": "The official slots could not be read right now — the voice provider is slow to answer, not a mistake on your side. Wait a minute and click Check the slots again, or use the free Standard route shown under the other engine.",
     "The official slots could not be read just now (the voice provider is slow). If this step fails, wait a minute and try it again.": "The official slots could not be read just now (the voice provider is slow). If this step fails, wait a minute and try it again.",
     "Check the slots again": "Check the slots again",
