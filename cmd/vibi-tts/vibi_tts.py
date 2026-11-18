@@ -92,6 +92,11 @@ OFFICIAL_ELEVENLABS_MODEL_LIST_TTL = 300
 OFFICIAL_ELEVENLABS_VOICE_TTL = 300
 OFFICIAL_ELEVENLABS_VOICE_TIMEOUT = 5
 OFFICIAL_ELEVENLABS_VOICE_ERROR_TTL = 30
+# The catalog tops up the account listing with one detail request per known id.
+# When the official API stalls, those requests stop returning at all, and the
+# sweep would hold /v1/voices past every caller's timeout. Cap the whole sweep
+# and answer with what arrived; the rest is filled in on a later page view.
+OFFICIAL_VOICE_SWEEP_DEADLINE = 3.0
 OFFICIAL_ACCOUNT_TTL = 20
 DEFAULT_OFFICIAL_CREDITS_PER_CHAR = 0.5
 DEFAULT_OFFICIAL_CREDIT_RESERVE = 2000
@@ -1146,7 +1151,9 @@ class Client:
 
     def official_voice(self, voice_id: str) -> dict:
         payload = self._official_json(
-            "GET", f"/v1/voices/{urllib.parse.quote(voice_id, safe='')}"
+            "GET",
+            f"/v1/voices/{urllib.parse.quote(voice_id, safe='')}",
+            timeout=OFFICIAL_ELEVENLABS_VOICE_TIMEOUT,
         )
         # The old shared-library ids are answered with the voice they were
         # migrated to, so `voice_id` here is legitimately NOT the id we asked
@@ -1506,6 +1513,7 @@ class Server:
         self.official_voice_cache: dict[str, tuple[float, dict]] = {}
         self.official_voice_index_at = 0.0
         self.official_voice_index: dict[str, dict] = {}
+        self.official_voice_detail_at = 0.0
         self.official_usage_lock = threading.Lock()
         self.official_account_lock = threading.Lock()
         self.official_account_at = 0.0
@@ -1560,22 +1568,33 @@ class Server:
         return voice
 
     def official_voices_fetch(
-        self, voice_ids: list[str], workers: int = 4
-    ) -> list[tuple[str, dict | None, int | None]]:
+        self,
+        voice_ids: list[str],
+        workers: int = 4,
+        deadline: float = OFFICIAL_VOICE_SWEEP_DEADLINE,
+    ) -> tuple[list[tuple[str, dict | None, int | None]], bool]:
         """Fetch several voice details at once, capped at `workers` in flight.
 
         Only used by the catalog, which needs details the account listing omits.
         A failure is reported per id instead of aborting the batch: one deleted
         voice must not blank the whole picker.
+
+        The whole sweep is capped at `deadline` seconds. An upstream that stops
+        answering mid-batch used to leave the workers blocked on their own
+        socket timeouts for minutes, and the catalog call went with them; the
+        second return value says whether the sweep ran out of time so the
+        caller can skip it for a while.
         """
         results: list[tuple[str, dict | None, int | None]] = []
         lock = threading.Lock()
         queue = list(voice_ids)
+        stop = time.monotonic() + deadline
+        truncated = False
 
         def worker() -> None:
             while True:
                 with lock:
-                    if not queue:
+                    if not queue or time.monotonic() >= stop:
                         return
                     voice_id = queue.pop(0)
                 try:
@@ -1587,6 +1606,8 @@ class Server:
                 with lock:
                     results.append((voice_id, voice, None))
 
+        # Leftover workers are daemons: they finish their one request, drop the
+        # answer (the queue is empty by then) and exit.
         threads = [
             threading.Thread(target=worker, daemon=True)
             for _ in range(min(workers, len(voice_ids)) or 0)
@@ -1594,8 +1615,10 @@ class Server:
         for thread in threads:
             thread.start()
         for thread in threads:
-            thread.join()
-        return results
+            thread.join(max(0.0, stop - time.monotonic()))
+        with lock:
+            truncated = bool(queue) or any(thread.is_alive() for thread in threads)
+        return results, truncated
 
     def official_voice_map(self) -> tuple[dict[str, dict], int | None]:
         """Return the account's whole voice list in one upstream call.
@@ -2001,6 +2024,9 @@ class Server:
     def invalidate_official_voices(self, *voice_ids: str) -> None:
         with self.official_voice_lock:
             self.official_voice_index_at = 0.0
+            # A parked detail sweep must not outlive the voice it was parked
+            # for: resuming after an add or delete has to see the new state.
+            self.official_voice_detail_at = 0.0
             # A deleted clone's cached detail would otherwise keep answering
             # the single-id probe for another TTL.
             for voice_id in voice_ids:
@@ -2493,7 +2519,18 @@ class Server:
         ] if official_index else []
         # When the listing itself failed, every detail request would just sit on
         # the same timeout; the catalog then carries only what is cached.
-        for voice_id, voice, error_status in self.official_voices_fetch(missing):
+        # A sweep that ran out of time is parked for the same short TTL as a
+        # failed listing, otherwise every page view pays the deadline again.
+        sweep = []
+        if missing and self.official_voice_detail_at <= time.time():
+            sweep, truncated = self.official_voices_fetch(missing)
+            with self.official_voice_lock:
+                self.official_voice_detail_at = (
+                    time.time() + OFFICIAL_ELEVENLABS_VOICE_ERROR_TTL
+                    if truncated and not any(voice for _, voice, _ in sweep)
+                    else 0.0
+                )
+        for voice_id, voice, error_status in sweep:
             if voice is None:
                 if error_status is not None:
                     official_error = error_status
@@ -2512,6 +2549,22 @@ class Server:
                         published, published
                     )
             official_voices[voice_id] = item
+        # A failed account listing used to blank every official voice out of the
+        # picker, even though the documented ids keep synthesizing fine (only
+        # the listing endpoint stalls). Fall back to the ids compiled into this
+        # file so the list stays usable; a later listing or sweep replaces these
+        # entries with the account's own details.
+        if official_error is not None or not official_voices:
+            for voice_id in sorted(OFFICIAL_LIBRARY_VOICE_IDS):
+                if voice_id in official_voices:
+                    continue
+                official_voices[voice_id] = self.official_voice_item(
+                    {
+                        "voice_id": voice_id,
+                        "name": OFFICIAL_VOICE_ID_NAMES.get(voice_id, voice_id),
+                    },
+                    "preset",
+                )
         presets = [
             item
             for item in self.cfg.voice_catalog()
