@@ -30,8 +30,8 @@
     background: var(--card); border: 1px solid var(--border); border-radius: 12px;
     padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;
   }
-  .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-  .name { font-weight: 600; }
+  .row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .name { font-weight: 600; flex: 1 1 auto; }
   .tag { color: var(--muted); font-size: 12px; }
   .tag.official { color: #f0b429; }
   .tag.tags {
@@ -60,7 +60,7 @@
     <h1>音色试听</h1>
     <a href="https://anxforever.shop">← 返回主站</a>
   </header>
-  <p class="sub">共 59 个：48 个官方音色 + 11 个「语音-第三方」专属预置。标「官方」的音色能在「语音-官方」分组使用，其中标 <b style="color:#7ee0a4">情绪标签</b> 的还能念出 <code>[laughs]</code>、<code>【低语】</code> 这类指令；标「第三方专属」的只能在「语音-第三方」分组用（详见下方）。示例音频使用 <code>eleven-v4-turbo</code> 生成，可直接用表中别名调用。</p>
+  <p class="sub">共 57 个：48 个官方音色 + 9 个「语音-第三方」专属预置，另有 Nina、珊珊 两边通用。标「官方」的音色能在「语音-官方」分组使用，其中标 <b style="color:#7ee0a4">情绪标签</b> 的还能念出 <code>[laughs]</code>、<code>【低语】</code> 这类指令；标「第三方专属」的只能在「语音-第三方」分组用（详见下方）。示例音频使用 <code>eleven-v4-turbo</code> 生成，可直接用表中别名调用。</p>
 
   <div id="grid" class="grid"><div class="loading">正在加载音色…</div></div>
 
@@ -94,9 +94,29 @@ Voice   : Sarah / Nina / Rachel / alloy …（第三方专属音色见卡片标�
     const res = await fetch('/v1/voices', { headers: { Accept: 'application/json' } });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
-    const voices = (data.voices || []).filter((v) => v.voice_id !== data.default_voice_id);
-    grid.innerHTML = '';
+    // Keep the default voice on the page: it is a normal preset (Nina), not a
+    // placeholder, and hiding both of its entries made the count and the
+    // 57-voice list disagree.
+    const voices = data.voices || [];
+    // Nina and 珊珊 are the same id on both routes, so the unfiltered catalog
+    // lists each twice with a different badge. Merge them into one card.
+    const merged = new Map();
     for (const v of voices) {
+      const key = v.voice_id;
+      const prev = merged.get(key);
+      if (!prev) {
+        merged.set(key, { ...v, shared: false });
+        continue;
+      }
+      prev.shared = true;
+      prev.official = Boolean(prev.official || v.official);
+      const aliases = new Set([...(prev.aliases || []), ...(v.aliases || [])]);
+      prev.aliases = [...aliases];
+      if (!prev.preview_url && v.preview_url) prev.preview_url = v.preview_url;
+    }
+    const catalog = [...merged.values()];
+    grid.innerHTML = '';
+    for (const v of catalog) {
       const card = document.createElement('div');
       card.className = 'card';
       const labels = v.labels || {};
@@ -118,6 +138,13 @@ Voice   : Sarah / Nina / Rachel / alloy …（第三方专属音色见卡片标�
         tagBadge.textContent = '情绪标签';
         tagBadge.title = '可用 [laughs]、[whispers]、【大笑】、【低语】 这类方括号指令（需「语音-官方」分组）';
         badges.appendChild(tagBadge);
+        if (v.shared) {
+          const shared = document.createElement('span');
+          shared.className = 'tag third';
+          shared.textContent = '两边通用';
+          shared.title = '「语音-官方」和「语音-第三方」两个分组的令牌都能用';
+          badges.appendChild(shared);
+        }
       } else {
         const exclusive = document.createElement('span');
         exclusive.className = 'tag third';
