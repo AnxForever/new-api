@@ -1230,7 +1230,12 @@ class Client:
         return data
 
     def official_models(self) -> frozenset[str]:
-        payload = self._official_json("GET", "/v1/models")
+        # The listing is a small JSON document; a stalled connection answers
+        # with nothing at all, so the request timeout of 20 s only bought the
+        # caller wait time before the same failure.
+        payload = self._official_json(
+            "GET", "/v1/models", timeout=OFFICIAL_ELEVENLABS_VOICE_TIMEOUT
+        )
         if not isinstance(payload, list):
             raise OfficialAPIError(502)
         return frozenset(
