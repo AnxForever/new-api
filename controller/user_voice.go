@@ -30,15 +30,22 @@ var voiceProxyClient = &http.Client{
 }
 
 type voiceCatalogItem struct {
-	VoiceId    string            `json:"voice_id"`
-	Name       string            `json:"name"`
-	Labels     map[string]string `json:"labels"`
-	Aliases    []string          `json:"aliases"`
-	Source     string            `json:"source"`
-	Status     string            `json:"status"`
-	Visibility string            `json:"visibility,omitempty"`
-	OwnedByMe  bool              `json:"owned_by_me"`
-	CanDelete  bool              `json:"can_delete"`
+	VoiceId     string            `json:"voice_id"`
+	Name        string            `json:"name"`
+	Description string            `json:"description,omitempty"`
+	PreviewUrl  string            `json:"preview_url,omitempty"`
+	Labels      map[string]string `json:"labels"`
+	Aliases     []string          `json:"aliases"`
+	Source      string            `json:"source"`
+	Status      string            `json:"status"`
+	Visibility  string            `json:"visibility,omitempty"`
+	OwnedByMe   bool              `json:"owned_by_me"`
+	CanDelete   bool              `json:"can_delete"`
+	// Provider and Official come from the voice adapter: allowlisted
+	// ElevenLabs premade voices synthesize on the official engine and
+	// support audio tags, so the studio can badge them.
+	Provider string `json:"provider,omitempty"`
+	Official bool   `json:"official,omitempty"`
 }
 
 type voiceCatalogPayload struct {
