@@ -294,7 +294,8 @@
     <tr><td><code>对话</code></td><td>文字对话、通用（按 token 计费）</td><td><code>gpt-5.6-sol</code>、<code>grok-4.7</code>、<code>deepseek-v4.1</code></td></tr>
     <tr><td><code>Claude</code></td><td>Claude 系列（按 token 计费）</td><td><code>claude-sonnet-4-6</code></td></tr>
     <tr><td><code>生图</code></td><td>图片生成与编辑（按次 ¥0.02/张）</td><td><code>gpt-image-2.6-sunburst</code>、<code>gpt-image-2-4k</code></td></tr>
-    <tr><td><code>语音</code></td><td>语音合成 / 克隆音色（按输入字符计费）</td><td><code>eleven-v4-turbo</code>、<code>tts-1</code></td></tr>
+    <tr><td><code>语音-智能</code> / <code>语音-官方</code></td><td>语音合成（官方通道，¥0.11/千字起，支持音频标签）</td><td><code>eleven-v4-turbo</code>、<code>tts-1</code></td></tr>
+    <tr><td><code>语音-第三方</code></td><td>清仓免费：中文预置音色、克隆音色、MiniMax / CapCut 音色</td><td><code>eleven-v4-turbo</code>、<code>tts-1</code></td></tr>
     <tr><td><code>Gemini按次</code></td><td>Gemini 正式模型（按次 ¥0.01/次）</td><td><code>gemini-3.8-flash</code></td></tr>
     <tr><td><code>Gemini按量</code></td><td>同一批 Gemini 模型（按 token，0.16x）</td><td><code>gemini-3.8-flash</code></td></tr>
   </table>
@@ -349,7 +350,7 @@
   <div class="note">
     <b>三个入口，别走错：</b><br>
     ・只想把一段文字读出来、下载 MP3 —— 用网页的<a href="/voice-studio">音色工坊</a>，登录就能用，不用 Key。<br>
-    ・想接到自己的软件、聊天客户端里 —— 用「语音」分组的 Key，填法见第 5 节。<br>
+    ・想接到自己的软件、聊天客户端里 —— 用「语音-智能」分组的 Key，填法见第 5 节。<br>
     ・几万字的长文、多人对白、转写、配音、变声 —— 用<a href="/voice-tools">语音工具</a>，网页上点就行。
   </div>
 
@@ -401,7 +402,7 @@
   <ol class="steps">
     <li>TTS 类型选「<b>OpenAI 兼容</b>」。</li>
     <li>接口地址填：<b>https://anxforever.shop/v1/audio/speech</b></li>
-    <li>Key 填你「语音」分组的密钥（在控制台「API 密钥」页新建）。</li>
+    <li>Key 填你「语音-智能」分组的密钥（在控制台「API 密钥」页新建；要克隆音色或第三方专属音色就换成「语音-第三方」，清仓免费）。</li>
     <li>模型填 <b>eleven-v4-turbo</b>（便宜、够用，先用这个）。</li>
     <li>音色那一栏填 <b>my-clone</b>，会自动用你最新克隆好的那个音色；也可以填某个预置音色的英文代号，见下面的表。</li>
   </ol>
