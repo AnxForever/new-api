@@ -3575,7 +3575,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error_json(exc.client_status, str(exc))
             return
         except TaskFailed as exc:
-            LOG.warning("task failed model=%s err=%s", model, exc)
+            # The voice id is what support needs to answer "voice not found":
+            # the upstream message never says which voice it could not find.
+            LOG.warning("task failed model=%s voice=%s err=%s", model, voice[:64], exc)
             if str(exc).strip().rstrip(".").casefold() == "the selected voice was not found":
                 # Keep the upstream wording so clients matching on it still
                 # work, and add what to do next: the id is not in this

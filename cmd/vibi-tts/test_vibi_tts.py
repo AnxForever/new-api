@@ -304,18 +304,23 @@ class SpeechHttpContractTests(unittest.TestCase):
 
     def test_http_missing_voice_is_a_nonretryable_400(self):
         adapter_url, upstream = self.make_adapter("missing_voice")
-        status, _headers, body = self.request_speech(
-            adapter_url,
-            {
-                "model": "eleven-v4",
-                "input": "hello",
-                "voice": "syntheticvoiceid",
-            },
-        )
+        with self.assertLogs(mod.LOG, level="WARNING") as logs:
+            status, _headers, body = self.request_speech(
+                adapter_url,
+                {
+                    "model": "eleven-v4",
+                    "input": "hello",
+                    "voice": "syntheticvoiceid",
+                },
+            )
 
         self.assertEqual(status, 400)
         self.assertIn(b"The selected voice was not found.", body)
         self.assertEqual(len(upstream.submissions), 1)
+        self.assertTrue(
+            any("voice=syntheticvoiceid" in line for line in logs.output),
+            logs.output,
+        )
 
     def test_chinese_brackets_are_text_not_tags(self):
         # A Chinese script labels speakers with brackets; those are words to
