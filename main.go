@@ -138,6 +138,10 @@ func main() {
 	// Subscription quota reset task (daily/weekly/monthly/custom)
 	service.StartSubscriptionQuotaResetTask()
 
+	// Promote users whose cumulative spend reached the member threshold so they
+	// land on the 会员 group, which carries the voice 9折 rate.
+	service.StartMembershipUpgradeTask()
+
 	// Report this process as a system instance so the System Info page can show
 	// all currently alive nodes in multi-instance deployments.
 	service.StartSystemInstanceReporter()
