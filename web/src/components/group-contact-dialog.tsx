@@ -33,8 +33,8 @@ import {
 } from '@/components/ui/dialog'
 
 // The QQ group newcomers are pointed at. The dialog opens once after the page
-// settles. Closing it (the X, "got it", Esc, clicking outside) keeps it away for
-// the rest of the browser session; "don't show again" keeps it away for good.
+// settles. "Got it" keeps it away for good, which is what most people mean by
+// dismissing it; the X, Esc and clicking outside only close it for this visit.
 const GROUP_ID = '1061510738'
 const GROUP_QR =
   'https://img.anxforever.cn/announcements/qq-group-1061510738-v3.webp'
@@ -75,8 +75,8 @@ export function GroupContactDialog() {
     return () => window.clearTimeout(timer)
   }, [])
 
-  // Any way of closing the dialog counts as "not now", except "don't show
-  // again", which the button below records before it closes itself.
+  // Dismissing with the X, Esc or a click outside is "not now"; the single
+  // "got it" button below records the permanent opt-out before closing.
   const closeForVisit = () => {
     writeFlag('session', CLOSED_KEY)
     setOpen(false)
@@ -137,10 +137,7 @@ export function GroupContactDialog() {
             <HugeiconsIcon icon={Copy01Icon} strokeWidth={2} />
             {t('Copy group number')}
           </Button>
-          <Button variant='ghost' onClick={hideForGood}>
-            {t("Don't show again")}
-          </Button>
-          <Button onClick={closeForVisit}>{t('Got it')}</Button>
+          <Button onClick={hideForGood}>{t('Got it')}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
