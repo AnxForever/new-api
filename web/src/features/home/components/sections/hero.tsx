@@ -91,10 +91,10 @@ export function Hero(props: HeroProps) {
             <CardContent className='text-muted-foreground flex-1 leading-relaxed'>
               {t('Describe an image, then follow the studio steps.')}
             </CardContent>
-            <CardFooter className='flex-wrap gap-2'>
+            <CardFooter className='flex-col gap-2 sm:flex-row sm:flex-wrap'>
               <Button
                 size='lg'
-                className='h-auto min-h-10 py-2 whitespace-normal'
+                className='h-auto min-h-10 w-full justify-center py-2 whitespace-normal sm:w-auto'
                 render={<a href='/studio/' />}
               >
                 {t('Open image studio')}
@@ -122,10 +122,10 @@ export function Hero(props: HeroProps) {
                 'Choose a voice, enter your text, and generate an audio clip.'
               )}
             </CardContent>
-            <CardFooter className='flex-wrap gap-2'>
+            <CardFooter className='flex-col gap-2 sm:flex-row sm:flex-wrap'>
               <Button
                 size='lg'
-                className='h-auto min-h-10 py-2 whitespace-normal'
+                className='h-auto min-h-10 w-full justify-center py-2 whitespace-normal sm:w-auto'
                 render={voiceTarget}
               >
                 {t('Open voice studio')}
@@ -133,7 +133,7 @@ export function Hero(props: HeroProps) {
               <Button
                 size='lg'
                 variant='outline'
-                className='h-auto min-h-10 py-2 whitespace-normal'
+                className='h-auto min-h-10 w-full justify-center py-2 whitespace-normal sm:w-auto'
                 render={<a href='/voices' />}
               >
                 {t('Preview voices')}
@@ -161,10 +161,10 @@ export function Hero(props: HeroProps) {
                 'Read your client’s setup guide, then create a key for the matching group.'
               )}
             </CardContent>
-            <CardFooter className='flex-wrap gap-2'>
+            <CardFooter className='flex-col gap-2 sm:flex-row sm:flex-wrap'>
               <Button
                 size='lg'
-                className='h-auto min-h-10 py-2 whitespace-normal'
+                className='h-auto min-h-10 w-full justify-center py-2 whitespace-normal sm:w-auto'
                 render={<a href='/docs/' />}
               >
                 {t('View client setup')}
@@ -172,7 +172,7 @@ export function Hero(props: HeroProps) {
               <Button
                 size='lg'
                 variant='outline'
-                className='h-auto min-h-10 py-2 whitespace-normal'
+                className='h-auto min-h-10 w-full justify-center py-2 whitespace-normal sm:w-auto'
                 render={keysTarget}
               >
                 {t('Create API Key')}

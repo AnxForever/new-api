@@ -24,7 +24,10 @@
   header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
   h1 { font-size: 22px; margin: 0; font-weight: 650; }
   a { color: var(--accent); text-decoration: none; }
-  .sub { color: var(--muted); margin: 6px 0 24px; font-size: 13px; }
+  .sub { color: var(--muted); margin: 6px 0 16px; font-size: 14px; line-height: 1.7; }
+  .facts { margin: 0 0 24px; padding-left: 18px; color: var(--muted); font-size: 14px; line-height: 1.75; }
+  .facts li { margin: 4px 0; }
+  .hl { color: #7ee0a4; }
   .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
   .card {
     background: var(--card); border: 1px solid var(--border); border-radius: 12px;
@@ -48,10 +51,16 @@
   audio { width: 100%; height: 34px; }
   .note { margin-top: 28px; padding: 18px 20px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
   .note h2 { font-size: 15px; margin: 0 0 10px; }
+  .note p { line-height: 1.75; }
   code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
   pre { background: #0f1117; border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; overflow-x: auto; }
   .muted { color: var(--muted); }
   .loading { color: var(--muted); padding: 24px 0; }
+  @media (max-width: 560px) {
+    body { padding: 20px 16px 48px; }
+    .note { padding: 16px; margin-top: 20px; }
+    .note p { font-size: 14px; }
+  }
 </style>
 </head>
 <body>
@@ -60,7 +69,12 @@
     <h1>音色试听</h1>
     <a href="https://anxforever.shop">← 返回主站</a>
   </header>
-  <p class="sub">共 57 个：48 个官方音色 + 9 个「语音-第三方」专属预置，另有 Nina、珊珊 两边通用。标「官方」的音色能在「语音-官方」分组使用，其中标 <b style="color:#7ee0a4">情绪标签</b> 的还能念出 <code>[laughs]</code>、<code>【低语】</code> 这类指令；标「第三方专属」的只能在「语音-第三方」分组用（详见下方）。示例音频使用 <code>eleven-v4-turbo</code> 生成，可直接用表中别名调用。</p>
+  <p class="sub">共 57 个音色：48 个官方 + 9 个「语音-第三方」专属，Nina、珊珊 两边通用。</p>
+  <ul class="facts">
+    <li><b>官方</b>：能用「语音-官方」分组；标了 <span class="hl">情绪标签</span> 的还能念出 <code>[laughs]</code>、<code>【低语】</code> 这类指令。</li>
+    <li><b>第三方专属</b>：只能在「语音-第三方」分组使用。</li>
+    <li>示例音频用 <code>eleven-v4-turbo</code> 生成，可直接用卡片里的别名调用。</li>
+  </ul>
 
   <div id="grid" class="grid"><div class="loading">正在加载音色…</div></div>
 

@@ -46,7 +46,7 @@ export function Features(_props: FeaturesProps) {
       span: 'md:col-span-2',
       icon: <Zap className='text-primary size-4' />,
       visual: (
-        <div className='mt-4 grid grid-cols-3 gap-2'>
+        <div className='mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3'>
           {['OpenAI', 'Claude', 'Gemini', 'DeepSeek', 'Qwen', 'Llama'].map(
             (name) => (
               <div
@@ -107,7 +107,7 @@ export function Features(_props: FeaturesProps) {
             (step, i) => (
               <div key={step} className='flex items-center gap-2'>
                 <div
-                  className={`flex size-6 items-center justify-center rounded-full text-[10px] font-bold ${
+                  className={`flex size-6 items-center justify-center rounded-full text-[11px] font-bold ${
                     i === 1
                       ? 'berry-stamp-pill border-primary/30 bg-primary/15 text-primary border'
                       : 'border-border/40 bg-muted text-muted-foreground border'
@@ -136,7 +136,7 @@ export function Features(_props: FeaturesProps) {
             {['API', 'SDK', 'CLI', 'Docs'].map((n) => (
               <div
                 key={n}
-                className='border-background from-muted to-muted/60 text-muted-foreground flex size-8 items-center justify-center rounded-full border-2 bg-gradient-to-br text-[9px] font-bold'
+                className='border-background from-muted to-muted/60 text-muted-foreground flex size-9 items-center justify-center rounded-full border-2 bg-gradient-to-br text-[11px] font-bold sm:size-8 sm:text-[10px]'
               >
                 {n}
               </div>
@@ -198,7 +198,7 @@ export function Features(_props: FeaturesProps) {
               className={`bg-card group hover:bg-muted/20 p-5 transition-colors duration-300 sm:p-7 md:p-8 ${f.span}`}
             >
               <div className='mb-3 flex items-center gap-3'>
-                <span className='berry-stamp-pill border-border/40 bg-muted text-muted-foreground flex size-7 items-center justify-center rounded-md border text-[10px] font-semibold tabular-nums'>
+                <span className='berry-stamp-pill border-border/40 bg-muted text-muted-foreground flex size-7 items-center justify-center rounded-md border text-[11px] font-semibold tabular-nums sm:text-[10px]'>
                   {f.num}
                 </span>
                 <h3 className='text-sm font-semibold'>{f.title}</h3>
@@ -212,21 +212,25 @@ export function Features(_props: FeaturesProps) {
         </div>
 
         {/* Additional features row */}
-        <div className='mt-10 grid grid-cols-2 gap-6 sm:mt-12 sm:gap-8 md:grid-cols-4 md:gap-12'>
+        <div className='mt-10 grid grid-cols-1 gap-4 sm:mt-12 sm:grid-cols-2 sm:gap-8 md:grid-cols-4 md:gap-12'>
           {additionalFeatures.map((f, i) => (
             <AnimateInView
               key={f.title}
               delay={i * 100}
               animation='fade-up'
-              className='flex flex-col items-center text-center'
+              className='flex items-start gap-3 text-left sm:flex-col sm:items-center sm:gap-0 sm:text-center'
             >
-              <div className='berry-icon-stamp text-muted-foreground border-border/50 bg-muted/30 group-hover:text-foreground mb-3 flex size-12 items-center justify-center rounded-xl border transition-colors'>
+              <div className='berry-icon-stamp text-muted-foreground border-border/50 bg-muted/30 group-hover:text-foreground flex size-10 shrink-0 items-center justify-center rounded-xl border transition-colors sm:mb-3 sm:size-12'>
                 {f.icon}
               </div>
-              <h3 className='mb-1.5 text-sm font-semibold'>{f.title}</h3>
-              <p className='text-muted-foreground max-w-[200px] text-xs leading-relaxed'>
-                {f.desc}
-              </p>
+              <div className='min-w-0'>
+                <h3 className='mb-1 text-[15px] font-semibold sm:mb-1.5 sm:text-sm'>
+                  {f.title}
+                </h3>
+                <p className='text-muted-foreground text-sm leading-relaxed sm:max-w-[200px] sm:text-xs'>
+                  {f.desc}
+                </p>
+              </div>
             </AnimateInView>
           ))}
         </div>

@@ -329,28 +329,9 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         />
       </CardHeader>
       <CardContent className='flex flex-1 flex-col gap-3'>
-        <div className='flex min-w-0 flex-col gap-1.5'>
-          <p className='text-muted-foreground line-clamp-2 text-[13px] leading-5 break-words'>
-            {props.model.description || t('No description available.')}
-          </p>
-          {tags.length > 0 && (
-            <div
-              role='group'
-              aria-label={t('Tags')}
-              className='text-muted-foreground flex min-w-0 items-baseline gap-1.5 text-xs'
-            >
-              <span className='shrink-0'>{t('Tags')}</span>
-              <span className='truncate' title={tags.join(', ')}>
-                {tags.slice(0, 2).join(', ')}
-              </span>
-              {tags.length > 2 && (
-                <span className='shrink-0' title={tags.slice(2).join(', ')}>
-                  +{tags.length - 2}
-                </span>
-              )}
-            </div>
-          )}
-        </div>
+        <p className='text-muted-foreground line-clamp-2 text-[13px] leading-5 break-words'>
+          {props.model.description || t('No description available.')}
+        </p>
         <div
           role='group'
           aria-label={t('Pricing')}
@@ -373,27 +354,40 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
             {priceSummary}
           </div>
         </div>
-        {(groups.length > 0 || endpoints.length > 0) && (
-          <dl
-            className={cn(
-              'grid min-w-0 grid-cols-2 gap-3 text-xs',
-              (groups.length === 0 || endpoints.length === 0) && 'grid-cols-1'
+        {(tags.length > 0 || groups.length > 0 || endpoints.length > 0) && (
+          <dl className='grid min-w-0 grid-cols-1 gap-x-4 gap-y-1.5 text-xs sm:grid-cols-2'>
+            {tags.length > 0 && (
+              <div className='flex min-w-0 items-baseline gap-1.5'>
+                <dt className='text-muted-foreground shrink-0'>
+                  {t('Tags')}
+                </dt>
+                <dd
+                  className='min-w-0 [overflow-wrap:anywhere]'
+                  title={tags.join(', ')}
+                >
+                  {tags.slice(0, 3).join(' · ')}
+                  {tags.length > 3 && (
+                    <span className='text-muted-foreground'>
+                      {' '}
+                      +{tags.length - 3}
+                    </span>
+                  )}
+                </dd>
+              </div>
             )}
-          >
             {groups.length > 0 && (
               <div className='flex min-w-0 items-baseline gap-1.5'>
                 <dt className='text-muted-foreground shrink-0'>
                   {t('Groups')}
                 </dt>
-                <dd className='flex min-w-0 items-baseline gap-1'>
-                  <span className='truncate' title={groups.join(', ')}>
-                    {groups[0]}
-                  </span>
+                <dd
+                  className='min-w-0 [overflow-wrap:anywhere]'
+                  title={groups.join(', ')}
+                >
+                  {groups[0]}
                   {groups.length > 1 && (
-                    <span
-                      className='text-muted-foreground shrink-0'
-                      title={groups.slice(1).join(', ')}
-                    >
+                    <span className='text-muted-foreground'>
+                      {' '}
                       +{groups.length - 1}
                     </span>
                   )}
@@ -405,16 +399,15 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                 <dt className='text-muted-foreground shrink-0'>
                   {t('Endpoints')}
                 </dt>
-                <dd className='flex min-w-0 items-baseline gap-1'>
-                  <span className='truncate' title={endpoints.join(', ')}>
-                    {endpoints.slice(0, 2).join(', ')}
-                  </span>
-                  {endpoints.length > 2 && (
-                    <span
-                      className='text-muted-foreground shrink-0'
-                      title={endpoints.slice(2).join(', ')}
-                    >
-                      +{endpoints.length - 2}
+                <dd
+                  className='min-w-0 [overflow-wrap:anywhere]'
+                  title={endpoints.join(', ')}
+                >
+                  {endpoints.slice(0, 3).join(' · ')}
+                  {endpoints.length > 3 && (
+                    <span className='text-muted-foreground'>
+                      {' '}
+                      +{endpoints.length - 3}
                     </span>
                   )}
                 </dd>

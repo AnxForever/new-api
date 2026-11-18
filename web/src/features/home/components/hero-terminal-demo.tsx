@@ -233,7 +233,7 @@ export function HeroTerminalDemo(props: HeroTerminalDemoProps) {
                 aria-pressed={isActive}
                 onClick={() => handleSelect(index)}
                 className={cn(
-                  'relative -mb-px flex h-9 items-center gap-1.5 border-b-2 px-2.5 py-2 text-[11px] font-medium tracking-wide transition-colors sm:h-7 sm:px-3 sm:py-2.5 sm:text-xs',
+                  'relative -mb-px flex h-9 items-center gap-1.5 border-b-2 px-2.5 py-2 text-xs font-medium tracking-wide transition-colors sm:h-7 sm:px-3 sm:py-2.5',
                   isActive
                     ? `${tone.activeBorder} ${tone.activeText}`
                     : 'text-foreground/40 hover:text-foreground/70 border-transparent'
@@ -259,7 +259,7 @@ export function HeroTerminalDemo(props: HeroTerminalDemoProps) {
         >
           <span
             className={cn(
-              'rounded-md px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider',
+              'rounded-md px-1.5 py-0.5 font-mono text-[11px] font-semibold tracking-wider sm:text-[10px]',
               accent.badge
             )}
           >
@@ -267,7 +267,7 @@ export function HeroTerminalDemo(props: HeroTerminalDemoProps) {
           </span>
           <code
             className={cn(
-              'text-foreground/75 truncate font-mono text-[12.5px] transition-opacity duration-200',
+              'text-foreground/75 min-w-0 font-mono text-[12.5px] transition-opacity duration-200 [overflow-wrap:anywhere]',
               transitioning ? 'opacity-0' : 'opacity-100'
             )}
           >
@@ -276,7 +276,7 @@ export function HeroTerminalDemo(props: HeroTerminalDemoProps) {
         </div>
 
         {/* Body — fixed rows so neither block shifts when switching demos */}
-        <div className='grid auto-rows-min font-mono text-xs leading-[1.55] sm:h-[400px] sm:auto-rows-auto sm:grid-rows-[235px_minmax(0,1fr)] sm:text-[12.5px]'>
+        <div className='grid auto-rows-min font-mono text-[13px] leading-[1.6] sm:h-[400px] sm:auto-rows-auto sm:grid-rows-[235px_minmax(0,1fr)] sm:text-[12.5px] sm:leading-[1.55]'>
           {/* Request */}
           <RequestBlock demo={demo} transitioning={transitioning} />
 
@@ -368,7 +368,7 @@ function ResponseBlock(props: { demo: ApiDemoConfig; transitioning: boolean }) {
 
 function SectionLabel(props: { children: ReactNode }) {
   return (
-    <span className='text-foreground/30 font-sans text-[10px] font-semibold tracking-[0.18em] uppercase'>
+    <span className='text-foreground/30 font-sans text-[11px] font-semibold tracking-[0.18em] uppercase sm:text-[10px]'>
       {props.children}
     </span>
   )

@@ -67,7 +67,7 @@ export function Integration() {
             <p className='text-foreground text-sm font-medium'>
               {t('Supported Applications')}
             </p>
-            <p className='text-muted-foreground mt-2 text-xs leading-relaxed'>
+            <p className='text-muted-foreground mt-2 text-sm leading-relaxed'>
               {t(
                 'Supports one-click configuration and perfectly adapts to NewAPI multi-protocol configuration.'
               )}
@@ -100,7 +100,7 @@ export function Integration() {
               >
                 CC Switch
               </Button>
-              <span className='text-muted-foreground self-center text-xs'>
+              <span className='text-muted-foreground self-center text-sm sm:text-xs'>
                 {t('More Apps')}
               </span>
             </div>
