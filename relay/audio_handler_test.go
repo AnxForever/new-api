@@ -27,35 +27,80 @@ func TestResolveOwnVoice(t *testing.T) {
 
 	t.Run("real voice ids pass through", func(t *testing.T) {
 		for _, voice := range []string{"d66c92f7-4876-4414-a2e4-73ef383648f0", "alloy", "my-clone-2", ""} {
-			got, apiErr := resolveOwnVoice(caller(5), voice)
+			got, _, apiErr := resolveOwnVoice(caller(5), "", voice)
 			require.Nil(t, apiErr)
 			assert.Equal(t, voice, got)
 		}
 	})
 
 	t.Run("alias resolves to the caller's newest finished clone", func(t *testing.T) {
-		got, apiErr := resolveOwnVoice(caller(5), " MY-CLONE ")
+		got, _, apiErr := resolveOwnVoice(caller(5), "", " MY-CLONE ")
 		require.Nil(t, apiErr)
 		assert.Equal(t, "voice-new", got)
 	})
 
 	t.Run("legacy tuning preserves authorized alias resolution", func(t *testing.T) {
-		got, apiErr := resolveOwnVoice(caller(5), "my-clone~s~legacy-tuning")
+		got, _, apiErr := resolveOwnVoice(caller(5), "", "my-clone~s~legacy-tuning")
 		require.Nil(t, apiErr)
 		assert.Equal(t, "voice-new~s~legacy-tuning", got)
 	})
 
 	t.Run("legacy tuning cannot bypass private clone ownership", func(t *testing.T) {
 		require.NoError(t, database.Create(&model.UserVoice{UserId: 5, VoiceId: "voice-private", Status: "done", Visibility: model.VoiceVisibilityPrivate}).Error)
-		_, apiErr := resolveOwnVoice(caller(6), "voice-private~s~legacy-tuning")
+		_, _, apiErr := resolveOwnVoice(caller(6), "", "voice-private~s~legacy-tuning")
 		require.NotNil(t, apiErr)
 		assert.Equal(t, http.StatusForbidden, apiErr.StatusCode)
 	})
 
 	t.Run("alias rejects a caller without clones", func(t *testing.T) {
-		_, apiErr := resolveOwnVoice(caller(6), "my-clone")
+		_, _, apiErr := resolveOwnVoice(caller(6), "", "my-clone")
 		require.NotNil(t, apiErr)
 		assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
+	})
+}
+
+func TestResolveOwnVoiceOfficialClone(t *testing.T) {
+	database := setupRelayChannelDB(t)
+	require.NoError(t, database.AutoMigrate(&model.UserVoice{}))
+	require.NoError(t, database.Create(&model.UserVoice{UserId: 5, VoiceId: "site-id", UpstreamVoiceId: "upstream-2", Engine: model.VoiceEngineOfficial, Status: model.VoiceStatusDone, Visibility: model.VoiceVisibilityPrivate}).Error)
+	require.NoError(t, database.Create(&model.UserVoice{UserId: 5, VoiceId: "site-stowed", Engine: model.VoiceEngineOfficial, Status: model.VoiceStatusStowed, Visibility: model.VoiceVisibilityPublic, VoiceName: "旧"}).Error)
+
+	caller := func(userId int) *gin.Context {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Set("id", userId)
+		return c
+	}
+
+	t.Run("upstream id goes upstream, site id stays in error text", func(t *testing.T) {
+		voice, display, apiErr := resolveOwnVoice(caller(5), model.OfficialCloneGroup, "site-id~s~legacy")
+		require.Nil(t, apiErr)
+		assert.Equal(t, "upstream-2~s~legacy", voice)
+		assert.Equal(t, "site-id~s~legacy", display)
+	})
+
+	t.Run("another user cannot use the raw upstream id", func(t *testing.T) {
+		_, _, apiErr := resolveOwnVoice(caller(6), model.OfficialCloneGroup, "upstream-2")
+		require.NotNil(t, apiErr)
+		assert.Equal(t, http.StatusForbidden, apiErr.StatusCode)
+	})
+
+	t.Run("wrong group and stowed clones are caller errors", func(t *testing.T) {
+		_, _, apiErr := resolveOwnVoice(caller(5), "语音-第三方", "site-id")
+		require.NotNil(t, apiErr)
+		assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
+		assert.Contains(t, apiErr.Error(), "语音-官方")
+
+		_, _, apiErr = resolveOwnVoice(caller(6), model.OfficialCloneGroup, "site-stowed")
+		require.NotNil(t, apiErr)
+		assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
+		assert.Contains(t, apiErr.Error(), "暂时收起")
+	})
+
+	t.Run("visibility check accepts the rewritten id for the owner only", func(t *testing.T) {
+		assert.Nil(t, ensureVoiceUsable(caller(5), "upstream-2"))
+		apiErr := ensureVoiceUsable(caller(6), "upstream-2")
+		require.NotNil(t, apiErr)
+		assert.Equal(t, http.StatusForbidden, apiErr.StatusCode)
 	})
 }
 

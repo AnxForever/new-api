@@ -23,9 +23,11 @@ import logging
 import math
 import os
 import re
+import shutil
 import socket
 import sqlite3
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -109,6 +111,9 @@ OFFICIAL_VOICE_DESIGN_MAX_BYTES = 4 << 20
 OFFICIAL_SOUND_TIMEOUT = 120
 OFFICIAL_MUSIC_TIMEOUT = 300
 OFFICIAL_VOICE_DESIGN_TIMEOUT = 120
+# Instant Voice Clone uploads a sample of up to MAX_VOICE_UPLOAD through the
+# egress proxy, so it needs far longer than the JSON default.
+OFFICIAL_CLONE_TIMEOUT = 120
 OFFICIAL_ELEVENLABS_VOICE_SETTINGS = frozenset(
     {
         "stability",
@@ -768,6 +773,15 @@ class OfficialQuotaError(RuntimeError):
     """The local official-API character budget for this month is exhausted."""
 
 
+class OfficialCloneError(RuntimeError):
+    """An official-clone refusal the gateway branches on by `code`."""
+
+    def __init__(self, status: int, code: str, message: str):
+        self.status = status
+        self.code = code
+        super().__init__(message)
+
+
 class OfficialAPIError(RuntimeError):
     """A sanitized error from the optional official ElevenLabs source."""
 
@@ -918,6 +932,11 @@ class Config:
                 "when ELEVENLABS_DIRECT_VOICE_IDS is configured"
             )
         self.official_cache_revision = env("ELEVENLABS_CACHE_REVISION", "1")
+        # Stowed official clones are deleted upstream to free a slot; the
+        # sample kept here is the only way to rebuild them later.
+        self.official_clone_dir = Path(
+            env("OFFICIAL_CLONE_DIR", "/opt/vibi-tts/official-clones")
+        )
         # Route an allowlisted voice to the official API only when the text
         # actually contains audio tags; untagged text stays on Vibi so plain
         # speech keeps the cheaper cost and the existing voice behaviour.
@@ -1069,6 +1088,7 @@ class Client:
         body: dict | None = None,
         timeout: float | None = None,
         max_bytes: int = MAX_BODY,
+        form: tuple[bytes, str] | None = None,
     ) -> dict | list:
         if not self.cfg.official.api_key:
             raise OfficialAPIError(503)
@@ -1081,6 +1101,8 @@ class Client:
         if body is not None:
             data = json.dumps(body, separators=(",", ":")).encode()
             headers["Content-Type"] = "application/json"
+        elif form is not None:
+            data, headers["Content-Type"] = form
         request = urllib.request.Request(
             self.cfg.official.base_url + path,
             data=data,
@@ -1167,6 +1189,47 @@ class Client:
         if not isinstance(payload, dict):
             raise OfficialAPIError(502)
         return payload
+
+    def official_subscription(self) -> dict:
+        payload = self._official_json("GET", "/v1/user/subscription")
+        if not isinstance(payload, dict):
+            raise OfficialAPIError(502)
+        return payload
+
+    def official_voice_add(
+        self, name: str, filename: str, content_type: str, sample: bytes
+    ) -> str:
+        """Create an Instant Voice Clone from one sample; return its voice id."""
+        boundary = "vibi-" + os.urandom(16).hex()
+        # The filename only tells the provider the container; a user's
+        # non-ASCII or quoted name must not break the part header.
+        _, dot, extension = filename.rpartition(".")
+        safe_extension = re.sub(r"[^A-Za-z0-9]", "", extension)[:8] if dot else ""
+        safe_name = "sample." + safe_extension if safe_extension else "sample"
+        head = (
+            f"--{boundary}\r\n"
+            'Content-Disposition: form-data; name="name"\r\n\r\n'
+            f"{name}\r\n"
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="files"; filename="{safe_name}"\r\n'
+            f"Content-Type: {content_type}\r\n\r\n"
+        ).encode()
+        body = head + sample + f"\r\n--{boundary}--\r\n".encode()
+        payload = self._official_json(
+            "POST",
+            "/v1/voices/add",
+            timeout=OFFICIAL_CLONE_TIMEOUT,
+            form=(body, f"multipart/form-data; boundary={boundary}"),
+        )
+        voice_id = payload.get("voice_id") if isinstance(payload, dict) else None
+        if not isinstance(voice_id, str) or not VOICE_ID_RE.fullmatch(voice_id):
+            raise OfficialAPIError(502)
+        return voice_id
+
+    def official_voice_delete(self, voice_id: str) -> None:
+        self._official_json(
+            "DELETE", f"/v1/voices/{urllib.parse.quote(voice_id, safe='')}"
+        )
 
     def official_audio(self, path: str, body: dict, timeout: float) -> bytes:
         """POST a JSON body to an official audio endpoint and return the file.
@@ -1724,7 +1787,7 @@ class Server:
             known = {str(item.get("voice_id") or "") for item in voices}
             needle = (search or "").strip().lower()
             for voice_id, voice in official_index.items():
-                if voice_id in known:
+                if voice_id in known or voice.get("category") == "cloned":
                     continue
                 if needle:
                     haystack = (
@@ -1935,9 +1998,13 @@ class Server:
         with self.official_account_lock:
             self.official_account_at = 0.0
 
-    def invalidate_official_voices(self) -> None:
+    def invalidate_official_voices(self, *voice_ids: str) -> None:
         with self.official_voice_lock:
             self.official_voice_index_at = 0.0
+            # A deleted clone's cached detail would otherwise keep answering
+            # the single-id probe for another TTL.
+            for voice_id in voice_ids:
+                self.official_voice_cache.pop(voice_id, None)
 
     def resolve_voice(self, raw: str) -> str:
         """Resolve an id, an alias or a display name to a voice id.
@@ -1963,6 +2030,10 @@ class Server:
         if key not in OFFICIAL_VOICE_ALIAS_LOWER and name.capitalize() not in OFFICIAL_VOICE_UNAVAILABLE:
             index, _error = self.official_voice_map()
             for voice in index.values():
+                # A user's private clone must not capture a name another
+                # caller types; it is only reachable by its id.
+                if voice.get("category") == "cloned":
+                    continue
                 display = str(voice.get("name") or "")
                 base = display.split(" - ")[0].strip()
                 short = OFFICIAL_VOICE_DISPLAY_NAMES.get(base, "")
@@ -2167,6 +2238,222 @@ class Server:
         self.invalidate_official_voices()
         return payload
 
+    # ---- official clones (internal endpoints, the gateway owns users) ----
+    def official_clone_quota(self) -> dict:
+        payload = self.client.official_subscription()
+        try:
+            return {
+                "slots_used": int(payload["voice_slots_used"]),
+                "slot_limit": int(payload["voice_limit"]),
+                "edits_used": int(payload["voice_add_edit_counter"]),
+                "edit_limit": int(payload["max_voice_add_edits"]),
+                "reset_unix": int(payload.get("next_character_count_reset_unix") or 0),
+            }
+        except (KeyError, TypeError, ValueError):
+            raise OfficialAPIError(502) from None
+
+    def official_clone_admit(self) -> None:
+        """Refuse before uploading: a rejected add can still burn an edit.
+
+        The gateway already checked and stowed under its own lock; this is the
+        last word from the account itself in case the two disagree.
+        """
+        quota = self.official_clone_quota()
+        if quota["edits_used"] >= quota["edit_limit"]:
+            raise OfficialCloneError(
+                429, "edits_exhausted", "本月官方克隆次数已用完"
+            )
+        if quota["slots_used"] >= quota["slot_limit"]:
+            raise OfficialCloneError(409, "slots_full", "官方克隆名额已满")
+
+    def official_clone_path(self, site_id: str) -> Path:
+        # VOICE_ID_RE starts with an alphanumeric, so neither ".." nor the
+        # ".tmp-" staging directories can be addressed through a site id.
+        if not VOICE_ID_RE.fullmatch(site_id or ""):
+            raise OfficialCloneError(400, "bad_request", "invalid voice id")
+        return self.cfg.official_clone_dir / site_id
+
+    @staticmethod
+    def official_clone_name(raw) -> str:
+        name = str(raw or "").strip()
+        if not 1 <= len(name) <= 100 or any(
+            ord(char) < 32 or ord(char) == 127 for char in name
+        ):
+            raise OfficialCloneError(400, "bad_request", "name must be 1-100 characters")
+        return name
+
+    def official_clone_create(
+        self, name, filename: str, content_type: str, sample: bytes
+    ) -> dict:
+        name = self.official_clone_name(name)
+        if not sample:
+            raise OfficialCloneError(400, "bad_request", "audio body is required")
+        filename = "".join(
+            char for char in str(filename or "") if ord(char) >= 32
+        )[:200] or "sample"
+        media_type = (content_type or "").split(";", 1)[0].strip().lower()
+        if not re.fullmatch(r"(audio|video)/[a-z0-9.+-]{1,64}", media_type):
+            media_type = "application/octet-stream"
+        self.official_clone_admit()
+        root = self.cfg.official_clone_dir
+        # Write the sample before spending an edit: a full disk discovered
+        # after the upload would leave a clone that can never be restored.
+        try:
+            root.mkdir(parents=True, exist_ok=True)
+            staging = Path(tempfile.mkdtemp(prefix=".tmp-", dir=root))
+        except OSError as exc:
+            LOG.warning("official clone staging failed: %s", exc)
+            raise OfficialCloneError(
+                502, "upstream_error", "official clone sample could not be stored"
+            ) from None
+        try:
+            (staging / "sample.bin").write_bytes(sample)
+            (staging / "meta.json").write_text(
+                json.dumps(
+                    {
+                        "name": name,
+                        "filename": filename,
+                        "content_type": media_type,
+                        "created_unix": int(time.time()),
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+        except OSError as exc:
+            shutil.rmtree(staging, ignore_errors=True)
+            LOG.warning("official clone sample write failed: %s", exc)
+            raise OfficialCloneError(
+                502, "upstream_error", "official clone sample could not be stored"
+            ) from None
+        try:
+            voice_id = self.client.official_voice_add(
+                name, filename, media_type, sample
+            )
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+        target = root / voice_id
+        try:
+            if target.exists():
+                shutil.rmtree(target)
+            staging.rename(target)
+        except OSError as exc:
+            shutil.rmtree(staging, ignore_errors=True)
+            LOG.warning("official clone sample rename failed voice=%s: %s", voice_id, exc)
+            # Without its sample the clone could never come back after a stow,
+            # so take it back instead of handing out a half-kept voice.
+            try:
+                self.client.official_voice_delete(voice_id)
+            except OfficialAPIError as delete_exc:
+                LOG.warning(
+                    "official clone rollback failed voice=%s status=%s",
+                    voice_id,
+                    delete_exc.status or "transport",
+                )
+            self.invalidate_official_voices(voice_id)
+            raise OfficialCloneError(
+                502, "upstream_error", "official clone sample could not be stored"
+            ) from None
+        self.invalidate_official_voices()
+        LOG.info("official clone created voice=%s bytes=%d", voice_id, len(sample))
+        return {"voice_id": voice_id, "name": name}
+
+    def official_clone_restore(self, site_id: str, name="") -> dict:
+        directory = self.official_clone_path(site_id)
+        try:
+            sample = (directory / "sample.bin").read_bytes()
+        except FileNotFoundError:
+            sample = b""
+        except OSError as exc:
+            LOG.warning("official clone sample unreadable voice=%s: %s", site_id, exc)
+            raise OfficialCloneError(
+                502, "upstream_error", "official clone sample could not be read"
+            ) from None
+        if not sample:
+            raise OfficialCloneError(404, "sample_missing", "录音不在了，无法重建")
+        try:
+            meta = json.loads((directory / "meta.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            # The sample alone is enough to rebuild; metadata only refines it.
+            meta = {}
+        if not isinstance(meta, dict):
+            meta = {}
+        name = self.official_clone_name(name or meta.get("name"))
+        self.official_clone_admit()
+        voice_id = self.client.official_voice_add(
+            name,
+            str(meta.get("filename") or "sample"),
+            str(meta.get("content_type") or "application/octet-stream"),
+            sample,
+        )
+        self.invalidate_official_voices()
+        LOG.info("official clone restored site=%s voice=%s", site_id, voice_id)
+        return {"voice_id": voice_id}
+
+    def official_clone_remove_upstream(self, voice_id: str) -> None:
+        """Delete an instant clone upstream; an already missing one is fine.
+
+        The id comes from the gateway, and this account also holds premade,
+        professional and Voice Design voices every user relies on. Look first
+        and refuse anything that is not an instant clone, so a wrong id in the
+        gateway can never delete a shared voice.
+        """
+        if not VOICE_ID_RE.fullmatch(voice_id or ""):
+            raise OfficialCloneError(400, "bad_request", "invalid upstream_voice_id")
+        try:
+            voice = self.client.official_voice(voice_id)
+        except OfficialAPIError as exc:
+            if exc.status != 404:
+                raise
+            voice = None
+        if voice is not None:
+            if voice.get("voice_id") != voice_id or voice.get("category") != "cloned":
+                LOG.warning(
+                    "official clone refused to delete voice=%s category=%s",
+                    voice_id,
+                    voice.get("category"),
+                )
+                raise OfficialCloneError(
+                    400, "bad_request", "only instant clones can be removed"
+                )
+            try:
+                self.client.official_voice_delete(voice_id)
+            except OfficialAPIError as exc:
+                if exc.status != 404:
+                    raise
+        self.invalidate_official_voices(voice_id)
+
+    def official_clone_stow(self, site_id: str, upstream_voice_id: str) -> dict:
+        directory = self.official_clone_path(site_id)
+        # Stowing is only reversible through the stored sample; without it the
+        # voice would be gone for good, so refuse and let the gateway pick
+        # another one.
+        if not (directory / "sample.bin").is_file():
+            raise OfficialCloneError(404, "sample_missing", "录音不在了，不能收起")
+        self.official_clone_remove_upstream(upstream_voice_id)
+        LOG.info("official clone stowed site=%s voice=%s", site_id, upstream_voice_id)
+        return {"ok": True}
+
+    def official_clone_delete(self, site_id: str, upstream_voice_id: str) -> dict:
+        directory = self.official_clone_path(site_id)
+        # A stowed clone has nothing upstream; the gateway may omit the id.
+        if upstream_voice_id:
+            self.official_clone_remove_upstream(upstream_voice_id)
+        else:
+            self.invalidate_official_voices()
+        try:
+            shutil.rmtree(directory)
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            LOG.warning("official clone sample removal failed site=%s: %s", site_id, exc)
+            raise OfficialCloneError(
+                502, "upstream_error", "official clone sample could not be removed"
+            ) from None
+        LOG.info("official clone deleted site=%s voice=%s", site_id, upstream_voice_id or "-")
+        return {"ok": True}
+
     def official_budget_add(self, chars: int) -> None:
         budget = self.cfg.official_monthly_char_budget
         if budget > 0:
@@ -2183,8 +2470,13 @@ class Server:
         official_voices = {}
         official_index, official_error = self.official_voice_map()
         # Every voice in the official account (premade, professional and any
-        # Voice Design creation) can be synthesized officially.
+        # Voice Design creation) can be synthesized officially. Instant clones
+        # belong to one site user each, so the gateway lists them per owner;
+        # they stay official for routing (official_voice_state) but are not
+        # published to every caller here.
         for voice_id, voice in sorted(official_index.items()):
+            if voice.get("category") == "cloned":
+                continue
             official_voices[voice_id] = self.official_voice_item(voice, "preset")
         listed = set(official_index)
         # The listing is incomplete for this account (25 voices while dozens
@@ -2948,6 +3240,92 @@ class Handler(BaseHTTPRequestHandler):
     def send_error_json(self, status: int, message: str) -> None:
         self.send_json(status, {"error": {"message": message, "type": "upstream_error"}})
 
+    def send_error_code(self, status: int, code: str, message: str) -> None:
+        # The official-clone routes carry a machine code the gateway branches
+        # on; every other route keeps the original error body.
+        self.send_json(status, {"error": {"message": message, "code": code}})
+
+    def handle_official_clone(self, route: str) -> bool:
+        """Internal-only official clone routes; the gateway owns the users."""
+        prefix = "/v1/official-clones"
+        if route != prefix and not route.startswith(prefix + "/"):
+            return False
+        tail = route[len(prefix):].strip("/")
+        parts = tail.split("/") if tail else []
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+
+        def one(name: str) -> str:
+            return ((query.get(name) or [""])[0]).strip()
+
+        try:
+            if self.command in ("GET", "HEAD") and parts == ["quota"]:
+                self.send_json(200, self.app.official_clone_quota())
+            elif self.command == "POST" and not parts:
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    length = 0
+                if length > MAX_VOICE_UPLOAD:
+                    raise OfficialCloneError(
+                        413,
+                        "bad_request",
+                        f"voice sample must be smaller than {MAX_VOICE_UPLOAD // (1 << 20)}MB",
+                    )
+                if length <= 0:
+                    raise OfficialCloneError(400, "bad_request", "audio body is required")
+                sample = self.rfile.read(length)
+                self.send_json(
+                    200,
+                    self.app.official_clone_create(
+                        one("name"),
+                        one("filename"),
+                        self.headers.get("Content-Type") or "",
+                        sample,
+                    ),
+                )
+            elif self.command == "POST" and len(parts) == 2 and parts[1] in ("restore", "stow"):
+                payload = {}
+                if int(self.headers.get("Content-Length") or 0) > 0:
+                    body = self.body_bytes(MAX_BODY)
+                    if body is None:
+                        raise OfficialCloneError(400, "bad_request", "invalid request body")
+                    payload = json.loads(body)
+                    if not isinstance(payload, dict):
+                        raise OfficialCloneError(
+                            400, "bad_request", "request body must be a JSON object"
+                        )
+                if parts[1] == "restore":
+                    result = self.app.official_clone_restore(
+                        parts[0], payload.get("name") or ""
+                    )
+                else:
+                    result = self.app.official_clone_stow(
+                        parts[0], str(payload.get("upstream_voice_id") or "")
+                    )
+                self.send_json(200, result)
+            elif self.command == "DELETE" and len(parts) == 1:
+                self.send_json(
+                    200,
+                    self.app.official_clone_delete(parts[0], one("upstream_voice_id")),
+                )
+            else:
+                self.send_error_code(404, "not_found", "not found")
+        except OfficialCloneError as exc:
+            self.send_error_code(exc.status, exc.code, str(exc))
+        except OfficialAPIError as exc:
+            LOG.warning(
+                "official clone %s failed: status=%s", route, exc.status or "transport"
+            )
+            if exc.status in (400, 422):
+                # The provider rejected the sample itself (too short, bad
+                # format); that is the caller's to fix, not an outage.
+                self.send_error_code(400, "bad_request", str(exc))
+            else:
+                self.send_error_code(502, "upstream_error", str(exc))
+        except (ValueError, UnicodeDecodeError):
+            self.send_error_code(400, "bad_request", "invalid JSON body")
+        return True
+
     def send_bytes(self, status: int, content_type: str, data: bytes, filename: str | None = None) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type or "application/octet-stream")
@@ -3218,6 +3596,8 @@ class Handler(BaseHTTPRequestHandler):
         route = self.path.split("?")[0].rstrip("/")
         if self.handle_owned_dubbing(route):
             return
+        if self.handle_official_clone(route):
+            return
         stt_prefix = "/v1/voice-jobs/stt/"
         if route.startswith(stt_prefix):
             parts = route[len(stt_prefix):].split("/")
@@ -3368,6 +3748,8 @@ class Handler(BaseHTTPRequestHandler):
         route = self.path.split("?")[0].rstrip("/")
         if self.handle_owned_dubbing(route):
             return
+        if self.handle_official_clone(route):
+            return
         task = self.task_route(route)
         if task and task[2] == "detail":
             kind, task_id, _ = task
@@ -3404,6 +3786,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         route = self.path.split("?")[0].rstrip("/")
         if self.handle_owned_dubbing(route):
+            return
+        if self.handle_official_clone(route):
             return
         if route == "/v1/voice-jobs/tts":
             body = self.body_bytes(MAX_BODY)

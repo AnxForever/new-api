@@ -119,9 +119,12 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/user/voices":                         accessTokenScopeRule("profile:read"),
 	"GET /api/user/voices/library":                 accessTokenScopeRule("profile:read"),
 	"POST /api/user/voices/clone":                  accessTokenScopeRule("profile:write"),
+	"POST /api/user/voices/official":               accessTokenScopeRule("profile:write"),
+	"GET /api/user/voices/official/quota":          accessTokenScopeRule("profile:read"),
 	"DELETE /api/user/voices/:id":                  accessTokenScopeRule("profile:write"),
 	"POST /api/user/voices/:id/visibility":         accessTokenScopeRule("profile:write"),
 	"POST /api/user/voices/:id/retry":              accessTokenScopeRule("profile:write"),
+	"POST /api/user/voices/:id/restore":            accessTokenScopeRule("profile:write"),
 	"POST /pg/audio/speech":                        accessTokenSessionRule,
 
 	// router/api-router.go: /api/user (admin)

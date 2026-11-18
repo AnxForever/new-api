@@ -23,6 +23,7 @@ import { toast } from 'sonner'
 import { useAudioPlayback } from '@/hooks/use-audio-playback'
 
 import {
+  cloneOfficialVoice,
   cloneUserVoice,
   deleteUserVoice,
   deleteVoiceGeneration,
@@ -31,6 +32,7 @@ import {
   getUserModels,
   getUserVoices,
   listVoiceGenerations,
+  restoreUserVoice,
   saveVoiceGeneration,
   shareVoiceGeneration,
   synthesizeSpeech,
@@ -991,6 +993,35 @@ export function usePlaygroundVoice({
     [config.model, config.voiceId, group, loadCatalog, t, updateConfig]
   )
 
+  // 提交成功就直接切到刚克隆的音色：它会以处理中的状态出现在目录里，
+  // 处理完成后同一条目自动可用，用户不用再回列表里翻找。
+  // 克隆音色挂在实际选中的模型上：这个站点的语音分组只有 ElevenLabs 系
+  // 模型，强行切到 MiniMax 会让新音色直接不可用。只有在用户还没选模型
+  // 时才回退到站点上第一个可用的语音模型。
+  const adoptClonedVoice = useCallback(
+    (voiceId: string) => {
+      if (!voiceId) return
+      setConfigState((prev) => {
+        const model = prev.model || models[0]?.value
+        const next = {
+          ...prev,
+          model: model ?? prev.model,
+          provider: model
+            ? (getVoiceProviderForModel(model) ?? prev.provider)
+            : prev.provider,
+          voiceId,
+          voiceProvider: model
+            ? getVoiceProviderForModel(model)
+            : prev.voiceProvider,
+          libraryVoice: undefined,
+        }
+        saveVoiceConfig(next)
+        return next
+      })
+    },
+    [models]
+  )
+
   const cloneVoice = useCallback(
     async (
       form: FormData,
@@ -1004,30 +1035,7 @@ export function usePlaygroundVoice({
           visibility
         )
         await loadCatalog()
-        // 提交成功就直接切到刚克隆的音色：它会以处理中的状态出现在目录里，
-        // 处理完成后同一条目自动可用，用户不用再回列表里翻找。
-        // 克隆音色挂在实际选中的模型上：这个站点的语音分组只有 ElevenLabs 系
-        // 模型，强行切到 MiniMax 会让新音色直接不可用。只有在用户还没选模型
-        // 时才回退到站点上第一个可用的语音模型。
-        if (created.id) {
-          setConfigState((prev) => {
-            const model = prev.model || models[0]?.value
-            const next = {
-              ...prev,
-              model: model ?? prev.model,
-              provider: model
-                ? (getVoiceProviderForModel(model) ?? prev.provider)
-                : prev.provider,
-              voiceId: created.id,
-              voiceProvider: model
-                ? getVoiceProviderForModel(model)
-                : prev.voiceProvider,
-              libraryVoice: undefined,
-            }
-            saveVoiceConfig(next)
-            return next
-          })
-        }
+        adoptClonedVoice(created.id)
         toast.success(t('Voice cloning started'), {
           description: t('The voice appears here once processing finishes.'),
         })
@@ -1037,7 +1045,44 @@ export function usePlaygroundVoice({
         return false
       }
     },
-    [config.model, group, loadCatalog, models, t]
+    [adoptClonedVoice, config.model, group, loadCatalog, t]
+  )
+
+  // 官方克隆是同步完成的：接口返回时音色已经能用了。
+  const cloneOfficialVoiceAndSelect = useCallback(
+    async (form: FormData): Promise<boolean> => {
+      try {
+        const created = await cloneOfficialVoice(config.model, group, form)
+        await loadCatalog()
+        adoptClonedVoice(created.id)
+        toast.success(t('Official voice is ready to use'), {
+          description: t(
+            'It only works in the 语音-官方 group. Unused for 7 days, it is put away; click Enable to bring it back.'
+          ),
+        })
+        return true
+      } catch (error) {
+        toast.error(await describeSpeechError(error))
+        return false
+      }
+    },
+    [adoptClonedVoice, config.model, group, loadCatalog, t]
+  )
+
+  // 启用会用存下的录音重建音色，占一次每月次数，所以只在用户点按钮时做。
+  const restoreVoice = useCallback(
+    async (voiceId: string): Promise<boolean> => {
+      try {
+        await restoreUserVoice(config.model, group, voiceId)
+        toast.success(t('Enabled. Ready to use.'))
+        await loadCatalog()
+        return true
+      } catch (error) {
+        toast.error(await describeSpeechError(error))
+        return false
+      }
+    },
+    [config.model, group, loadCatalog, t]
   )
 
   // 切换私有/公开只改本站的记录，不打断上游音色本身。
@@ -1117,6 +1162,8 @@ export function usePlaygroundVoice({
     stopAudio,
     removeVoice,
     cloneVoice,
+    cloneOfficialVoice: cloneOfficialVoiceAndSelect,
+    restoreVoice,
     setVoiceVisibility,
     reloadCatalog: loadCatalog,
   }

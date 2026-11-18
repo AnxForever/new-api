@@ -1,0 +1,370 @@
+package controller
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"net/textproto"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
+	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+)
+
+// fakeOfficialAdapter stands in for the speech adapter's official-clone API.
+type fakeOfficialAdapter struct {
+	mu           sync.Mutex
+	quota        officialCloneQuota
+	calls        []string
+	createBody   []byte
+	createType   string
+	restoreName  string
+	restoreReply string
+	restoreCode  int
+	nextId       int
+}
+
+func (f *fakeOfficialAdapter) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	body, _ := io.ReadAll(r.Body)
+	f.calls = append(f.calls, r.Method+" "+r.URL.RequestURI())
+	w.Header().Set("Content-Type", "application/json")
+	path := r.URL.Path
+	switch {
+	case r.Method == http.MethodGet && path == "/v1/official-clones/quota":
+		payload, _ := common.Marshal(f.quota)
+		_, _ = w.Write(payload)
+	case r.Method == http.MethodPost && path == "/v1/official-clones":
+		f.createBody = body
+		f.createType = r.Header.Get("Content-Type")
+		f.nextId++
+		f.quota.SlotsUsed++
+		f.quota.EditsUsed++
+		_, _ = w.Write([]byte(`{"voice_id":"created-` + string(rune('0'+f.nextId)) + `","name":"x"}`))
+	case r.Method == http.MethodPost && strings.HasSuffix(path, "/restore"):
+		var req struct {
+			Name string `json:"name"`
+		}
+		_ = common.Unmarshal(body, &req)
+		f.restoreName = req.Name
+		if f.restoreCode != 0 {
+			w.WriteHeader(f.restoreCode)
+			_, _ = w.Write([]byte(f.restoreReply))
+			return
+		}
+		f.quota.SlotsUsed++
+		f.quota.EditsUsed++
+		_, _ = w.Write([]byte(`{"voice_id":"restored-upstream"}`))
+	case r.Method == http.MethodPost && strings.HasSuffix(path, "/stow"):
+		f.quota.SlotsUsed--
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	case r.Method == http.MethodDelete && strings.HasPrefix(path, "/v1/official-clones/"):
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	default:
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":{"message":"not found","code":"bad_request"}}`))
+	}
+}
+
+func (f *fakeOfficialAdapter) callsWith(prefix string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	matched := []string{}
+	for _, call := range f.calls {
+		if strings.HasPrefix(call, prefix) {
+			matched = append(matched, call)
+		}
+	}
+	return matched
+}
+
+type officialCloneNotice struct {
+	userId  int
+	kind    string
+	content string
+}
+
+func setupOfficialCloneTest(t *testing.T, quota officialCloneQuota) (*gorm.DB, *fakeOfficialAdapter, *model.Channel, *[]officialCloneNotice) {
+	t.Helper()
+	db := setupVoiceCatalogDB(t)
+	require.NoError(t, db.AutoMigrate(&model.VoiceCloneOp{}))
+	adapter := &fakeOfficialAdapter{quota: quota}
+	server := httptest.NewServer(http.HandlerFunc(adapter.serve))
+	t.Cleanup(server.Close)
+	baseURL := server.URL
+	channel := &model.Channel{Key: "adapter-key", BaseURL: &baseURL}
+
+	var mu sync.Mutex
+	notices := &[]officialCloneNotice{}
+	previous := notifyOfficialCloneOwner
+	notifyOfficialCloneOwner = func(userId int, notifyType string, _ string, content string) {
+		mu.Lock()
+		defer mu.Unlock()
+		*notices = append(*notices, officialCloneNotice{userId: userId, kind: notifyType, content: content})
+	}
+	t.Cleanup(func() { notifyOfficialCloneOwner = previous })
+	return db, adapter, channel, notices
+}
+
+func testUpload() *officialCloneUpload {
+	return &officialCloneUpload{Name: "我的声音", Filename: "me.mp3", ContentType: "audio/mpeg", Visibility: model.VoiceVisibilityPrivate, Audio: []byte("ID3-audio")}
+}
+
+const testDay = int64(24 * 60 * 60)
+
+func TestCreateOfficialCloneStowsTheLongestIdleVoice(t *testing.T) {
+	db, adapter, channel, notices := setupOfficialCloneTest(t, officialCloneQuota{SlotsUsed: 30, SlotLimit: 30, EditsUsed: 3, EditLimit: 95})
+	now := common.GetTimestamp()
+	for _, voice := range []model.UserVoice{
+		{UserId: 1, VoiceId: "idle-10d", UpstreamVoiceId: "idle-10d-up", VoiceName: "十天", Engine: model.VoiceEngineOfficial, Status: model.VoiceStatusDone, CreatedAt: now - 40*testDay, LastUsedAt: now - 10*testDay},
+		{UserId: 2, VoiceId: "never-used", UpstreamVoiceId: "never-used-up", VoiceName: "没用过", Engine: model.VoiceEngineOfficial, Status: model.VoiceStatusDone, CreatedAt: now - 30*testDay},
+		{UserId: 3, VoiceId: "recent", UpstreamVoiceId: "recent-up", Engine: model.VoiceEngineOfficial, Status: model.VoiceStatusDone, CreatedAt: now - 60*testDay, LastUsedAt: now - testDay},
+	} {
+		require.NoError(t, db.Create(&voice).Error)
+	}
+
+	record, err := createOfficialClone(context.Background(), channel, 4, false, testUpload())
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"POST /v1/official-clones/never-used/stow"}, adapter.callsWith("POST /v1/official-clones/never-used"))
+	assert.Empty(t, adapter.callsWith("POST /v1/official-clones/idle-10d"))
+	stowed, err := model.GetUserVoiceByVoiceId("never-used")
+	require.NoError(t, err)
+	assert.Equal(t, model.VoiceStatusStowed, stowed.Status)
+	assert.NotZero(t, stowed.StowedAt)
+	require.Len(t, *notices, 1)
+	assert.Equal(t, 2, (*notices)[0].userId)
+	assert.Equal(t, kitdto.NotifyTypeVoiceCloneStowed, (*notices)[0].kind)
+	assert.Contains(t, (*notices)[0].content, "没用过")
+	assert.Contains(t, (*notices)[0].content, "/voice-studio")
+
+	// The sample goes to the adapter as raw bytes with its audio type.
+	require.Len(t, adapter.callsWith("POST /v1/official-clones?"), 1)
+	assert.Contains(t, adapter.callsWith("POST /v1/official-clones?")[0], "filename=me.mp3")
+	assert.Equal(t, []byte("ID3-audio"), adapter.createBody)
+	assert.Equal(t, "audio/mpeg", adapter.createType)
+
+	assert.Equal(t, model.VoiceEngineOfficial, record.Engine)
+	assert.Equal(t, record.VoiceId, record.UpstreamVoiceId)
+	ops, err := model.CountVoiceCloneOpsSince(4, 0)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), ops)
+}
+
+func TestCreateOfficialCloneRefusesWhenNothingIsIdle(t *testing.T) {
+	db, adapter, channel, notices := setupOfficialCloneTest(t, officialCloneQuota{SlotsUsed: 30, SlotLimit: 30, EditsUsed: 3, EditLimit: 95})
+	now := common.GetTimestamp()
+	require.NoError(t, db.Create(&model.UserVoice{UserId: 1, VoiceId: "recent", Engine: model.VoiceEngineOfficial, Status: model.VoiceStatusDone, CreatedAt: now - 60*testDay, LastUsedAt: now - 6*testDay}).Error)
+
+	_, err := createOfficialClone(context.Background(), channel, 4, false, testUpload())
+	require.Error(t, err)
+	assert.Equal(t, officialCloneSlotsFullMessage, err.Error())
+	assert.Empty(t, adapter.callsWith("POST "), "nothing is stowed or created")
+	assert.Empty(t, *notices)
+}
+
+func TestCreateOfficialCloneRefusesWhenEditsAreExhausted(t *testing.T) {
+	_, adapter, channel, _ := setupOfficialCloneTest(t, officialCloneQuota{SlotsUsed: 1, SlotLimit: 30, EditsUsed: 95, EditLimit: 95, ResetUnix: 1797243291})
+	_, err := createOfficialClone(context.Background(), channel, 4, false, testUpload())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "本月官方克隆次数已用完")
+	assert.Contains(t, err.Error(), "恢复，可以先用标准引擎克隆")
+	assert.Empty(t, adapter.callsWith("POST "))
+}
+
+func TestCreateOfficialClonePerUserLimits(t *testing.T) {
+	db, adapter, channel, _ := setupOfficialCloneTest(t, officialCloneQuota{SlotsUsed: 1, SlotLimit: 30, EditsUsed: 1, EditLimit: 95})
+	now := common.GetTimestamp()
+
+	// 两个官方克隆（已收起的也算）就到上限了。
+	require.NoError(t, db.Create(&model.UserVoice{UserId: 7, VoiceId: "a", Engine: model.VoiceEngineOfficial, Status: model.VoiceStatusDone}).Error)
+	require.NoError(t, db.Create(&model.UserVoice{UserId: 7, VoiceId: "b", Engine: model.VoiceEngineOfficial, Status: model.VoiceStatusStowed}).Error)
+	require.NoError(t, db.Create(&model.UserVoice{UserId: 7, VoiceId: "minimax", Status: "done"}).Error)
+	_, err := createOfficialClone(context.Background(), channel, 7, false, testUpload())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "每人最多 2 个官方克隆")
+
+	// 30 天内 5 次新建/启用；更早的不算。
+	for i := 0; i < model.OfficialCloneMaxOps; i++ {
+		require.NoError(t, db.Create(&model.VoiceCloneOp{UserId: 8, Kind: model.VoiceCloneOpCreate, CreatedAt: now - testDay}).Error)
+	}
+	_, err = createOfficialClone(context.Background(), channel, 8, false, testUpload())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "30 天内最多新建或启用 5 次")
+
+	for i := 0; i < 10; i++ {
+		require.NoError(t, db.Create(&model.VoiceCloneOp{UserId: 9, Kind: model.VoiceCloneOpRestore, CreatedAt: now - 31*testDay}).Error)
+	}
+	assert.Empty(t, adapter.calls, "per-user limits are checked before the adapter")
+	_, err = createOfficialClone(context.Background(), channel, 9, false, testUpload())
+	require.NoError(t, err)
+}
+
+func TestRestoreOfficialClone(t *testing.T) {
+	db, adapter, channel, notices := setupOfficialCloneTest(t, officialCloneQuota{SlotsUsed: 1, SlotLimit: 30, EditsUsed: 1, EditLimit: 95})
+	require.NoError(t, db.Create(&model.UserVoice{UserId: 7, VoiceId: "site", UpstreamVoiceId: "old-up", VoiceName: "旧音色", Engine: model.VoiceEngineOfficial, Status: model.VoiceStatusStowed, StowedAt: 100}).Error)
+	require.NoError(t, db.Create(&model.UserVoice{UserId: 7, VoiceId: "live", Engine: model.VoiceEngineOfficial, Status: model.VoiceStatusDone}).Error)
+
+	record, err := restoreOfficialClone(context.Background(), channel, "site", false)
+	require.NoError(t, err)
+	assert.Equal(t, "旧音色", adapter.restoreName)
+	assert.Equal(t, model.VoiceStatusDone, record.Status)
+	stored, err := model.GetUserVoiceByVoiceId("site")
+	require.NoError(t, err)
+	assert.Equal(t, model.VoiceStatusDone, stored.Status)
+	assert.Equal(t, "restored-upstream", stored.UpstreamVoiceId)
+	assert.NotZero(t, stored.LastUsedAt)
+	assert.Zero(t, stored.StowedAt)
+	ops, err := model.CountVoiceCloneOpsSince(7, 0)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), ops)
+	require.Len(t, *notices, 1)
+	assert.Equal(t, kitdto.NotifyTypeVoiceCloneRestored, (*notices)[0].kind)
+	assert.Contains(t, (*notices)[0].content, "已启用，可以用了")
+
+	_, err = restoreOfficialClone(context.Background(), channel, "live", false)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "已经启用")
+}
+
+func TestRestoreOfficialCloneSampleMissing(t *testing.T) {
+	db, adapter, channel, notices := setupOfficialCloneTest(t, officialCloneQuota{SlotsUsed: 1, SlotLimit: 30, EditsUsed: 1, EditLimit: 95})
+	adapter.restoreCode = http.StatusNotFound
+	adapter.restoreReply = `{"error":{"message":"sample gone","code":"sample_missing"}}`
+	require.NoError(t, db.Create(&model.UserVoice{UserId: 7, VoiceId: "site", VoiceName: "x", Engine: model.VoiceEngineOfficial, Status: model.VoiceStatusStowed}).Error)
+
+	_, err := restoreOfficialClone(context.Background(), channel, "site", false)
+	require.Error(t, err)
+	assert.Equal(t, officialCloneSampleMissingMessage, err.Error())
+	stored, err := model.GetUserVoiceByVoiceId("site")
+	require.NoError(t, err)
+	assert.Equal(t, model.VoiceStatusStowed, stored.Status)
+	assert.Empty(t, *notices)
+}
+
+func callVisibility(t *testing.T, userId int, voiceId string, body string) map[string]any {
+	t.Helper()
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/user/voices/"+voiceId+"/visibility", strings.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Params = gin.Params{{Key: "id", Value: voiceId}}
+	c.Set("id", userId)
+	c.Set("role", common.RoleCommonUser)
+	UpdateUserVoiceVisibility(c)
+	var response map[string]any
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+	return response
+}
+
+func TestOfficialCloneVisibilityNeedsConsent(t *testing.T) {
+	db := setupVoiceCatalogDB(t)
+	require.NoError(t, db.Create(&model.UserVoice{UserId: 7, VoiceId: "official", Engine: model.VoiceEngineOfficial, Status: model.VoiceStatusDone, Visibility: model.VoiceVisibilityPrivate}).Error)
+	require.NoError(t, db.Create(&model.UserVoice{UserId: 7, VoiceId: "minimax", Status: "done", Visibility: model.VoiceVisibilityPrivate}).Error)
+
+	response := callVisibility(t, 7, "official", `{"visibility":"public"}`)
+	assert.Equal(t, false, response["success"])
+	assert.Equal(t, officialCloneConsentMessage, response["message"])
+	stored, _ := model.GetUserVoiceByVoiceId("official")
+	assert.Equal(t, model.VoiceVisibilityPrivate, stored.Visibility)
+
+	response = callVisibility(t, 7, "official", `{"visibility":"public","consent":true}`)
+	assert.Equal(t, true, response["success"])
+
+	// 标准引擎（MiniMax）的行为不变：不要求 consent。
+	response = callVisibility(t, 7, "minimax", `{"visibility":"public"}`)
+	assert.Equal(t, true, response["success"])
+}
+
+func TestOfficialCloneUploadConsentAndName(t *testing.T) {
+	build := func(fields map[string]string) *gin.Context {
+		var buf bytes.Buffer
+		writer := multipart.NewWriter(&buf)
+		for key, value := range fields {
+			require.NoError(t, writer.WriteField(key, value))
+		}
+		header := textproto.MIMEHeader{}
+		header.Set("Content-Disposition", `form-data; name="file"; filename="clip.wav"`)
+		header.Set("Content-Type", "application/octet-stream")
+		part, err := writer.CreatePart(header)
+		require.NoError(t, err)
+		_, _ = part.Write([]byte("RIFF"))
+		require.NoError(t, writer.Close())
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/user/voices/official", &buf)
+		c.Request.Header.Set("Content-Type", writer.FormDataContentType())
+		return c
+	}
+
+	_, err := readOfficialCloneUpload(build(map[string]string{"name": "公开", "visibility": "public"}))
+	require.Error(t, err)
+	assert.Equal(t, officialCloneConsentMessage, err.Error())
+
+	_, err = readOfficialCloneUpload(build(map[string]string{"name": strings.Repeat("名", 41)}))
+	require.Error(t, err)
+
+	upload, err := readOfficialCloneUpload(build(map[string]string{"name": "公开", "visibility": "public", "consent": "true"}))
+	require.NoError(t, err)
+	assert.Equal(t, model.VoiceVisibilityPublic, upload.Visibility)
+	assert.Equal(t, "clip.wav", upload.Filename)
+	assert.Equal(t, "audio/wav", upload.ContentType, "the extension refines a generic browser type")
+
+	upload, err = readOfficialCloneUpload(build(map[string]string{"name": "默认"}))
+	require.NoError(t, err)
+	assert.Equal(t, model.VoiceVisibilityPrivate, upload.Visibility)
+}
+
+func TestOfficialClonesInCatalogNeverExposeUpstreamIds(t *testing.T) {
+	db := setupVoiceCatalogDB(t)
+	for _, voice := range []model.UserVoice{
+		{UserId: 7, VoiceId: "mine", UpstreamVoiceId: "mine-up-secret", VoiceName: "我的", Engine: model.VoiceEngineOfficial, Status: model.VoiceStatusDone, Visibility: model.VoiceVisibilityPrivate},
+		{UserId: 8, VoiceId: "theirs-private", UpstreamVoiceId: "theirs-up-secret", Engine: model.VoiceEngineOfficial, Status: model.VoiceStatusDone, Visibility: model.VoiceVisibilityPrivate},
+		{UserId: 8, VoiceId: "theirs-public", UpstreamVoiceId: "public-up-secret", Engine: model.VoiceEngineOfficial, Status: model.VoiceStatusStowed, Visibility: model.VoiceVisibilityPublic},
+	} {
+		require.NoError(t, db.Create(&voice).Error)
+	}
+	// An older adapter may still list the account's clones by upstream id.
+	catalog := voiceCatalogPayload{Voices: []voiceCatalogItem{
+		{VoiceId: "Sarah", Source: "premade"},
+		{VoiceId: "mine-up-secret", Source: "cloned"},
+		{VoiceId: "theirs-up-secret", Source: "cloned"},
+	}}
+	result := appendOfficialClones(filterVisibleVoices(catalog, 7, false), 7, false)
+
+	payload, err := common.Marshal(result)
+	require.NoError(t, err)
+	assert.NotContains(t, string(payload), "up-secret")
+	ids := []string{}
+	for _, item := range result.Voices {
+		ids = append(ids, item.VoiceId)
+	}
+	assert.ElementsMatch(t, []string{"Sarah", "mine", "theirs-public"}, ids)
+	for _, item := range result.Voices {
+		if item.VoiceId == "theirs-public" {
+			assert.Equal(t, "official", item.Engine)
+			assert.True(t, item.Official)
+			assert.Equal(t, "cloned", item.Source)
+			assert.Equal(t, model.VoiceStatusStowed, item.Status)
+			assert.False(t, item.CanDelete)
+		}
+	}
+
+	admin := appendOfficialClones(voiceCatalogPayload{}, 1, true)
+	assert.Len(t, admin.Voices, 3)
+
+	view, err := common.Marshal(officialCloneView(&model.UserVoice{VoiceId: "mine", UpstreamVoiceId: "mine-up-secret"}))
+	require.NoError(t, err)
+	assert.NotContains(t, string(view), "up-secret")
+	assert.Contains(t, string(view), `"engine":"official"`)
+}

@@ -25,6 +25,7 @@ import type {
   ChatCompletionResponse,
   ModelOption,
   GroupOption,
+  OfficialCloneQuota,
   VoiceCatalog,
   VoiceGenerationRecord,
   VoiceLibraryPage,
@@ -149,23 +150,78 @@ export async function cloneUserVoice(
     params: { model, group, visibility },
     timeout: 120_000,
   })
+  requireServerSuccess(res.data)
   // 上游有的实现返回 id，有的返回 voice_id；统一成一个字段给调用方。
   const data = (res.data?.data ?? {}) as { id?: string; voice_id?: string }
   return { id: data.id || data.voice_id || '' }
 }
 
-/** Toggle a cloned voice between public and private. */
+/**
+ * Clone a voice through the official ElevenLabs account. The voice is ready
+ * when this returns; `consent` must be true when the voice is public.
+ */
+export async function cloneOfficialVoice(
+  model: string,
+  group: string,
+  form: FormData
+): Promise<{ id: string }> {
+  const res = await api.post(API_ENDPOINTS.USER_VOICE_OFFICIAL, form, {
+    params: { model, group },
+    timeout: 120_000,
+  })
+  requireServerSuccess(res.data)
+  const data = (res.data?.data ?? {}) as { id?: string; voice_id?: string }
+  return { id: data.voice_id || data.id || '' }
+}
+
+/** Site-wide official slots and the caller's own limits. */
+export async function getOfficialCloneQuota(
+  model: string,
+  group: string
+): Promise<OfficialCloneQuota> {
+  const res = await api.get(API_ENDPOINTS.USER_VOICE_OFFICIAL_QUOTA, {
+    params: { model, group },
+    skipErrorHandler: true,
+  })
+  const body = requireServerSuccess(res.data)
+  // 兼容带 success/data 外壳和直接返回两种写法。
+  const data = (body?.data ?? body) as Partial<OfficialCloneQuota> | undefined
+  if (!data?.account || !data?.user) {
+    throw new Error('Unable to load official clone quota')
+  }
+  return data as OfficialCloneQuota
+}
+
+/** Rebuild a stowed official clone from its saved recording. */
+export async function restoreUserVoice(
+  model: string,
+  group: string,
+  voiceId: string
+): Promise<void> {
+  const res = await api.post(
+    `${API_ENDPOINTS.USER_VOICES}/${encodeURIComponent(voiceId)}/restore`,
+    undefined,
+    { params: { model, group }, timeout: 120_000 }
+  )
+  requireServerSuccess(res.data)
+}
+
+/**
+ * Toggle a cloned voice between public and private. Going public carries the
+ * owner's consent, which the UI collects before calling this.
+ */
 export async function updateUserVoiceVisibility(
   model: string,
   group: string,
   voiceId: string,
   visibility: 'public' | 'private'
 ): Promise<void> {
-  await api.post(
+  const res = await api.post(
     `${API_ENDPOINTS.USER_VOICES}/${encodeURIComponent(voiceId)}/visibility`,
-    { visibility },
+    visibility === 'public' ? { visibility, consent: true } : { visibility },
     { params: { model, group } }
   )
+  requireServerSuccess(res.data)
 }
 
 export async function deleteUserVoice(
@@ -173,12 +229,13 @@ export async function deleteUserVoice(
   group: string,
   voiceId: string
 ): Promise<void> {
-  await api.delete(
+  const res = await api.delete(
     `${API_ENDPOINTS.USER_VOICES}/${encodeURIComponent(voiceId)}`,
     {
       params: { model, group },
     }
   )
+  requireServerSuccess(res.data)
 }
 
 /** Generate speech through the dashboard session. Returns the audio blob. */

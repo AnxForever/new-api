@@ -181,6 +181,26 @@ export interface VoiceOption {
   visibility?: 'public' | 'private'
   owned_by_me?: boolean
   can_delete?: boolean
+  /** "official" for ElevenLabs instant clones; absent for standard clones.
+   * Official clones can be stowed (status "stowed") and restored on demand. */
+  engine?: 'official' | string
+}
+
+/** Site-wide ElevenLabs slots plus the caller's own official clone limits. */
+export interface OfficialCloneQuota {
+  account: {
+    slots_used: number
+    slot_limit: number
+    edits_used: number
+    edit_limit: number
+    reset_unix: number
+  }
+  user: {
+    clones: number
+    max_clones: number
+    ops_30d: number
+    max_ops: number
+  }
 }
 
 export interface VoiceCatalog {

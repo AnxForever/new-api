@@ -46,6 +46,9 @@ type voiceCatalogItem struct {
 	// support audio tags, so the studio can badge them.
 	Provider string `json:"provider,omitempty"`
 	Official bool   `json:"official,omitempty"`
+	// Engine is "official" for site users' clones on the official account;
+	// MiniMax clones and adapter voices leave it empty.
+	Engine string `json:"engine,omitempty"`
 	// Id, Locale and Gender are the OpenAI-shaped spellings some third-party
 	// clients read instead of voice_id/labels. Operit's picker drops every
 	// entry without an `id` and then shows the whole endpoint as empty.
@@ -349,6 +352,7 @@ func GetUserVoices(c *gin.Context) {
 	}
 
 	catalog = filterVisibleVoices(catalog, c.GetInt("id"), c.GetInt("role") >= common.RoleAdminUser)
+	catalog = appendOfficialClones(catalog, c.GetInt("id"), c.GetInt("role") >= common.RoleAdminUser)
 
 	common.ApiSuccess(c, catalog)
 }
@@ -361,8 +365,14 @@ func filterVisibleVoices(catalog voiceCatalogPayload, userId int, isAdmin bool) 
 	for i := range catalog.Voices {
 		item := catalog.Voices[i]
 		if item.Source == "cloned" {
-			owned, err := model.GetUserVoiceByVoiceId(item.VoiceId)
+			owned, err := model.GetUserVoiceBySpeechId(item.VoiceId)
 			if err != nil {
+				continue
+			}
+			// Official clones are listed from the site's own records by
+			// appendOfficialClones; an adapter entry for one would carry the
+			// upstream id, which must never reach a client.
+			if owned != nil && owned.Engine == model.VoiceEngineOfficial {
 				continue
 			}
 			if owned != nil {
@@ -450,7 +460,13 @@ func GetAPIVoiceCatalog(c *gin.Context) {
 	if catalog.Voices == nil {
 		catalog.Voices = []voiceCatalogItem{}
 	}
-	c.JSON(http.StatusOK, filterVisibleVoices(catalog, c.GetInt("id"), user.Role >= common.RoleAdminUser))
+	catalog = filterVisibleVoices(catalog, c.GetInt("id"), user.Role >= common.RoleAdminUser)
+	// Only the official group can synthesize official clones, so listing them
+	// to a third-party-group client would only produce failing requests.
+	if group == model.OfficialCloneGroup {
+		catalog = appendOfficialClones(catalog, c.GetInt("id"), user.Role >= common.RoleAdminUser)
+	}
+	c.JSON(http.StatusOK, catalog)
 }
 
 func CloneUserVoice(c *gin.Context) {
@@ -526,6 +542,10 @@ func DeleteUserVoice(c *gin.Context) {
 		common.ApiErrorMsg(c, err.Error())
 		return
 	}
+	if record, err := model.GetUserVoiceByVoiceId(voiceId); err == nil && record != nil && record.Engine == model.VoiceEngineOfficial {
+		deleteOfficialUserVoice(c, channel, record)
+		return
+	}
 	status, payload, err := voiceAdapterRequest(c.Request.Context(), channel, http.MethodDelete, "/v1/voices/"+url.PathEscape(voiceId), nil, "")
 	if err != nil {
 		common.ApiErrorMsg(c, "删除没成功，请刷新页面后再试")
@@ -556,12 +576,24 @@ func UpdateUserVoiceVisibility(c *gin.Context) {
 	}
 	var body struct {
 		Visibility string `json:"visibility"`
+		Consent    bool   `json:"consent"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		common.ApiErrorMsg(c, "请求信息不完整，请刷新页面后重试")
 		return
 	}
 	visibility := model.NormalizeVoiceVisibility(body.Visibility)
+	if visibility == model.VoiceVisibilityPublic && !body.Consent {
+		record, err := model.GetUserVoiceByVoiceId(voiceId)
+		if err != nil {
+			common.ApiErrorMsg(c, "音色记录读不出来，请刷新页面再试")
+			return
+		}
+		if record != nil && record.Engine == model.VoiceEngineOfficial {
+			common.ApiErrorMsg(c, officialCloneConsentMessage)
+			return
+		}
+	}
 	if err := model.UpdateUserVoiceVisibility(voiceId, visibility); err != nil {
 		common.ApiErrorMsg(c, "可见性没保存成功，请重试")
 		return

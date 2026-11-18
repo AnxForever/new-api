@@ -13,6 +13,10 @@ const (
 	NotifyTypeQuotaExceed   = "quota_exceed"
 	NotifyTypeChannelUpdate = "channel_update"
 	NotifyTypeChannelTest   = "channel_test"
+	// Stow and restore notices get their own types so the per-type notify
+	// limit never drops a restore notice right after a stow notice.
+	NotifyTypeVoiceCloneStowed   = "voice_clone_stowed"
+	NotifyTypeVoiceCloneRestored = "voice_clone_restored"
 )
 
 func NewNotify(t string, title string, content string, values []any) Notify {

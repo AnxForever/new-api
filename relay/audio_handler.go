@@ -19,26 +19,31 @@ import (
 )
 
 // resolveOwnVoice expands the my-clone alias using the caller's identity, so a
-// private clone can be used without copying its UUID into the client.
-func resolveOwnVoice(c *gin.Context, voice string) (string, *types.NewAPIError) {
+// private clone can be used without copying its UUID into the client. It
+// returns the voice to send upstream and the voice to name in error text; the
+// two differ only for a restored official clone, whose upstream id stays
+// inside the relay.
+func resolveOwnVoice(c *gin.Context, group string, voice string) (string, string, *types.NewAPIError) {
 	if model.DB == nil {
-		return "", types.NewError(errors.New("读取音色失败，请刷新页面后再试"), types.ErrorCodeQueryDataError, types.ErrOptionWithSkipRetry())
+		return "", "", types.NewError(errors.New("读取音色失败，请刷新页面后再试"), types.ErrorCodeQueryDataError, types.ErrOptionWithSkipRetry())
 	}
 	base, tuning, encoded := strings.Cut(voice, "~s~")
-	resolved, err := model.ResolveUserVoiceForSpeech(c.GetInt("id"), base, c.GetInt("role") >= common.RoleAdminUser)
+	visible, resolved, err := model.ResolveUserVoiceForGroup(c.GetInt("id"), base, c.GetInt("role") >= common.RoleAdminUser, group)
 	if err != nil {
 		if errors.Is(err, model.ErrUserVoiceForbidden) {
-			return "", types.NewError(err, types.ErrorCodeAccessDenied, types.ErrOptionWithStatusCode(http.StatusForbidden), types.ErrOptionWithSkipRetry())
+			return "", "", types.NewError(err, types.ErrorCodeAccessDenied, types.ErrOptionWithStatusCode(http.StatusForbidden), types.ErrOptionWithSkipRetry())
 		}
-		if errors.Is(err, model.ErrNoUsableUserClone) || errors.Is(err, model.ErrUserVoiceNotReady) {
-			return "", types.NewError(err, types.ErrorCodeInvalidRequest, types.ErrOptionWithStatusCode(http.StatusBadRequest), types.ErrOptionWithSkipRetry())
+		if errors.Is(err, model.ErrNoUsableUserClone) || errors.Is(err, model.ErrUserVoiceNotReady) ||
+			errors.Is(err, model.ErrNoUsableOfficialClone) || errors.Is(err, model.ErrOfficialCloneStowed) ||
+			errors.Is(err, model.ErrOfficialCloneWrongGroup) {
+			return "", "", types.NewError(err, types.ErrorCodeInvalidRequest, types.ErrOptionWithStatusCode(http.StatusBadRequest), types.ErrOptionWithSkipRetry())
 		}
-		return "", types.NewError(errors.New("读取音色失败"), types.ErrorCodeQueryDataError, types.ErrOptionWithSkipRetry())
+		return "", "", types.NewError(errors.New("读取音色失败"), types.ErrorCodeQueryDataError, types.ErrOptionWithSkipRetry())
 	}
 	if encoded {
-		return resolved + "~s~" + tuning, nil
+		return resolved + "~s~" + tuning, visible + "~s~" + tuning, nil
 	}
-	return resolved, nil
+	return resolved, visible, nil
 }
 
 // officialOpenAIVoiceAliases maps OpenAI's six built-in voice names to official
@@ -188,7 +193,7 @@ func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 		return types.NewError(errors.New("invalid request type"), types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
 	}
 	audioReq.Voice = mapOfficialVoiceAlias(info.UsingGroup, audioReq.Voice)
-	voice, newAPIError := resolveOwnVoice(c, audioReq.Voice)
+	voice, displayVoice, newAPIError := resolveOwnVoice(c, info.UsingGroup, audioReq.Voice)
 	if newAPIError != nil {
 		return newAPIError
 	}
@@ -231,8 +236,8 @@ func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 			newAPIError = service.RelayErrorHandler(c.Request.Context(), httpResp, false)
 			// reset status code 重置状态码
 			service.ResetStatusCode(newAPIError, statusCodeMappingStr)
-			annotateVoiceNotFound(newAPIError, audioReq.Voice, audioReq.Model)
-			annotateOfficialVoiceMismatch(newAPIError, audioReq.Voice, audioReq.Model)
+			annotateVoiceNotFound(newAPIError, displayVoice, audioReq.Model)
+			annotateOfficialVoiceMismatch(newAPIError, displayVoice, audioReq.Model)
 			return newAPIError
 		}
 	}

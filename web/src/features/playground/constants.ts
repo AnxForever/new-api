@@ -41,6 +41,8 @@ export const API_ENDPOINTS = {
   USER_VOICES: '/api/user/voices',
   USER_VOICE_LIBRARY: '/api/user/voices/library',
   USER_VOICE_CLONE: '/api/user/voices/clone',
+  USER_VOICE_OFFICIAL: '/api/user/voices/official',
+  USER_VOICE_OFFICIAL_QUOTA: '/api/user/voices/official/quota',
   USER_VOICE_GENERATIONS: '/api/user/voice-generations',
   VOICE_SHARE: '/api/voice/share',
 } as const

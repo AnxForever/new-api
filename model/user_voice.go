@@ -24,16 +24,25 @@ var (
 // the whole relay (one Vibi account), so ownership decides who may retry or
 // delete a cloned voice; visibility decides whether other users may use it at
 // all. Rows created before the Visibility column existed default to public.
+//
+// Engine is empty for MiniMax clones and VoiceEngineOfficial for clones on the
+// official account. An official clone keeps VoiceId forever while its upstream
+// id changes on every restore, so UpstreamVoiceId is never serialized: it is an
+// account-internal id and handing it out would let callers skip the site id.
 type UserVoice struct {
-	Id          int    `json:"id" gorm:"primaryKey"`
-	UserId      int    `json:"user_id" gorm:"index;not null"`
-	VoiceId     string `json:"voice_id" gorm:"type:varchar(64);uniqueIndex;not null"`
-	VoiceName   string `json:"voice_name" gorm:"type:varchar(128)"`
-	LanguageTag string `json:"language_tag" gorm:"type:varchar(64)"`
-	Gender      string `json:"gender" gorm:"type:varchar(16)"`
-	Status      string `json:"status" gorm:"type:varchar(32)"`
-	Visibility  string `json:"visibility" gorm:"type:varchar(16);not null;default:public"`
-	CreatedAt   int64  `json:"created_at" gorm:"autoCreateTime"`
+	Id              int    `json:"id" gorm:"primaryKey"`
+	UserId          int    `json:"user_id" gorm:"index;not null"`
+	VoiceId         string `json:"voice_id" gorm:"type:varchar(64);uniqueIndex;not null"`
+	VoiceName       string `json:"voice_name" gorm:"type:varchar(128)"`
+	LanguageTag     string `json:"language_tag" gorm:"type:varchar(64)"`
+	Gender          string `json:"gender" gorm:"type:varchar(16)"`
+	Status          string `json:"status" gorm:"type:varchar(32)"`
+	Visibility      string `json:"visibility" gorm:"type:varchar(16);not null;default:public"`
+	CreatedAt       int64  `json:"created_at" gorm:"autoCreateTime"`
+	Engine          string `json:"engine,omitempty" gorm:"type:varchar(16);not null;default:''"`
+	UpstreamVoiceId string `json:"-" gorm:"type:varchar(64);index"`
+	LastUsedAt      int64  `json:"last_used_at,omitempty" gorm:"not null;default:0"`
+	StowedAt        int64  `json:"stowed_at,omitempty" gorm:"not null;default:0"`
 }
 
 // NormalizeVoiceVisibility maps arbitrary client input onto a stored value.
@@ -58,7 +67,7 @@ func NormalizeNewVoiceVisibility(value string) string {
 // Voices without an ownership record (presets or clones made outside the site)
 // stay visible to everyone; private clones are limited to their owner and admins.
 func VoiceVisibleTo(userId int, voiceId string, isAdmin bool) (bool, error) {
-	record, err := GetUserVoiceByVoiceId(voiceId)
+	record, err := GetUserVoiceBySpeechId(voiceId)
 	if err != nil {
 		return false, err
 	}
@@ -93,10 +102,12 @@ func GetUserVoiceByVoiceId(voiceId string) (*UserVoice, error) {
 
 // GetPreferredUserVoice returns the user's newest finished clone, which is what
 // the "my-clone" voice alias resolves to. Voices still processing are skipped
-// so an older working clone keeps serving until the new one is ready.
+// so an older working clone keeps serving until the new one is ready. Official
+// clones are skipped too: outside the official group they cannot synthesize,
+// so the alias keeps meaning the MiniMax clone it always meant there.
 func GetPreferredUserVoice(userId int) (*UserVoice, error) {
 	var voice UserVoice
-	err := DB.Where("user_id = ? AND status = ?", userId, "done").
+	err := DB.Where("user_id = ? AND status = ? AND (engine IS NULL OR engine = '')", userId, "done").
 		Order("created_at DESC, id DESC").
 		First(&voice).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -111,34 +122,58 @@ func GetPreferredUserVoice(userId int) (*UserVoice, error) {
 // ResolveUserVoiceForSpeech applies the same alias and ownership rules to
 // synchronous audio and owned asynchronous speech jobs. It returns a bare ID;
 // transport-specific tuning must not participate in the ownership lookup.
+// Callers without a token group (asynchronous jobs) cannot reach the official
+// account, so official clones are refused there.
 func ResolveUserVoiceForSpeech(userId int, voiceId string, isAdmin bool) (string, error) {
+	_, upstream, err := ResolveUserVoiceForGroup(userId, voiceId, isAdmin, "")
+	return upstream, err
+}
+
+// ResolveUserVoiceForGroup is ResolveUserVoiceForSpeech for a caller whose
+// token group is known. It returns the id the caller may see and the id the
+// adapter must receive; they differ only for restored official clones, whose
+// upstream id must stay out of anything sent back to the caller.
+func ResolveUserVoiceForGroup(userId int, voiceId string, isAdmin bool, group string) (string, string, error) {
 	if DB == nil {
-		return "", errors.New("voice ownership storage is unavailable")
+		return "", "", errors.New("voice ownership storage is unavailable")
 	}
 	voiceId, _, _ = strings.Cut(strings.TrimSpace(voiceId), "~s~")
 	var record *UserVoice
 	var err error
 	if strings.EqualFold(voiceId, "my-clone") {
-		record, err = GetPreferredUserVoice(userId)
-		if err == nil && record == nil {
-			return "", ErrNoUsableUserClone
+		if group == OfficialCloneGroup {
+			record, err = preferredOfficialCloneForAlias(userId)
+		} else {
+			record, err = GetPreferredUserVoice(userId)
+			if err == nil && record == nil {
+				return "", "", ErrNoUsableUserClone
+			}
 		}
 	} else if voiceId != "" {
-		record, err = GetUserVoiceByVoiceId(voiceId)
+		// Look up by upstream id as well: a caller who learned an official
+		// clone's raw upstream id must still pass the private/public check.
+		record, err = GetUserVoiceBySpeechId(voiceId)
 	}
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if record == nil {
-		return voiceId, nil
+		return voiceId, voiceId, nil
 	}
 	if NormalizeVoiceVisibility(record.Visibility) == VoiceVisibilityPrivate && !isAdmin && record.UserId != userId {
-		return "", ErrUserVoiceForbidden
+		return "", "", ErrUserVoiceForbidden
+	}
+	if record.Engine == VoiceEngineOfficial {
+		upstream, err := resolveOfficialCloneForSpeech(record, userId, group)
+		if err != nil {
+			return "", "", err
+		}
+		return record.VoiceId, upstream, nil
 	}
 	if record.Status != "" && record.Status != "done" {
-		return "", ErrUserVoiceNotReady
+		return "", "", ErrUserVoiceNotReady
 	}
-	return record.VoiceId, nil
+	return record.VoiceId, record.VoiceId, nil
 }
 
 func UpdateUserVoiceStatus(voiceId string, status string) error {

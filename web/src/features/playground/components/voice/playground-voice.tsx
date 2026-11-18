@@ -120,7 +120,18 @@ function voiceStatusLabel(
 ): string | null {
   if (voice.status === 'processing') return t('Processing')
   if (voice.status === 'failed') return t('Failed')
+  if (voice.status === 'stowed') return t('Stowed')
   return null
+}
+
+/** Official clones serve through the ElevenLabs account and can be stowed. */
+function isOfficialClone(voice: VoiceOption): boolean {
+  return voice.engine === 'official'
+}
+
+/** Stowed official clones must be enabled before they can synthesize. */
+function isUnusableVoice(voice: VoiceOption): boolean {
+  return voice.status === 'failed' || voice.status === 'stowed'
 }
 
 interface TuningSliderProps {
@@ -204,6 +215,8 @@ export function PlaygroundVoice({
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<VoiceOption | null>(null)
+  const [pendingPublic, setPendingPublic] = useState<VoiceOption | null>(null)
+  const [restoringVoiceId, setRestoringVoiceId] = useState<string | null>(null)
   const [pendingGeneration, setPendingGeneration] =
     useState<VoiceGeneration | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
@@ -235,6 +248,8 @@ export function PlaygroundVoice({
     stopAudio,
     removeVoice,
     cloneVoice,
+    cloneOfficialVoice,
+    restoreVoice,
     setVoiceVisibility,
     reloadCatalog,
   } = voice
@@ -408,6 +423,7 @@ export function PlaygroundVoice({
       items.push({
         value: item.voice_id,
         label: suffix ? `${item.name} · ${suffix}` : item.name,
+        disabled: isUnusableVoice(item),
       })
     }
     for (const item of selectablePresets) {
@@ -423,6 +439,7 @@ export function PlaygroundVoice({
       items.push({
         value: item.voice_id,
         label: status ? `${item.name} · ${status}` : item.name,
+        disabled: isUnusableVoice(item),
       })
     }
     // Keep a label for a voice that is no longer in the catalog (for example
@@ -533,6 +550,21 @@ export function PlaygroundVoice({
     const ok = await removeVoice(pendingDelete.voice_id)
     setIsDeleting(false)
     if (ok) setPendingDelete(null)
+  }
+
+  const handleRestore = async (voiceId: string) => {
+    setRestoringVoiceId(voiceId)
+    await restoreVoice(voiceId)
+    setRestoringVoiceId(null)
+  }
+
+  // 公开要先确认声音授权；改回私有不用确认。
+  const toggleVisibility = (item: VoiceOption) => {
+    if (item.visibility === 'private') {
+      setPendingPublic(item)
+      return
+    }
+    void setVoiceVisibility(item.voice_id, 'private')
   }
 
   return (
@@ -759,7 +791,7 @@ export function PlaygroundVoice({
                       <SelectItem
                         key={item.voice_id}
                         value={item.voice_id}
-                        disabled={item.status === 'failed'}
+                        disabled={isUnusableVoice(item)}
                       >
                         {item.name}
                         {voiceStatusLabel(item, t)
@@ -791,7 +823,7 @@ export function PlaygroundVoice({
                       <SelectItem
                         key={item.voice_id}
                         value={item.voice_id}
-                        disabled={item.status === 'failed'}
+                        disabled={isUnusableVoice(item)}
                       >
                         {item.name}
                         {voiceStatusLabel(item, t)
@@ -1329,7 +1361,14 @@ export function PlaygroundVoice({
                     <Mic className='size-4' />
                   </div>
                   <div className='min-w-0 flex-1'>
-                    <p className='truncate text-sm font-medium'>{item.name}</p>
+                    <p className='flex items-center gap-1.5 text-sm font-medium'>
+                      <span className='truncate'>{item.name}</span>
+                      {isOfficialClone(item) ? (
+                        <span className='shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300'>
+                          {t('Official')}
+                        </span>
+                      ) : null}
+                    </p>
                     <p className='text-muted-foreground truncate text-xs'>
                       {item.labels?.language || t('Unknown language')}
                       {item.labels?.gender ? ` · ${item.labels.gender}` : ''}
@@ -1345,6 +1384,26 @@ export function PlaygroundVoice({
                   </div>
                   {item.status === 'processing' ? (
                     <Loader2 className='text-muted-foreground size-4 animate-spin' />
+                  ) : null}
+                  {item.status === 'stowed' &&
+                  (item.owned_by_me || item.can_delete) ? (
+                    <Button
+                      size='sm'
+                      variant='outline'
+                      className='h-7 shrink-0 px-2'
+                      disabled={restoringVoiceId !== null}
+                      title={t(
+                        'Rebuild this voice from its saved recording. It takes about 10 seconds.'
+                      )}
+                      onClick={() => void handleRestore(item.voice_id)}
+                    >
+                      {restoringVoiceId === item.voice_id ? (
+                        <Loader2 className='size-4 animate-spin' />
+                      ) : null}
+                      {restoringVoiceId === item.voice_id
+                        ? t('Enabling...')
+                        : t('Enable')}
+                    </Button>
                   ) : null}
                   <Button
                     size='icon'
@@ -1371,12 +1430,7 @@ export function PlaygroundVoice({
                           ? t('Make public')
                           : t('Make private')
                       }
-                      onClick={() =>
-                        void setVoiceVisibility(
-                          item.voice_id,
-                          item.visibility === 'private' ? 'public' : 'private'
-                        )
-                      }
+                      onClick={() => toggleVisibility(item)}
                     >
                       {item.visibility === 'private' ? (
                         <Lock className='size-4' />
@@ -1404,8 +1458,11 @@ export function PlaygroundVoice({
 
       <VoiceCloneDialog
         open={cloneOpen}
+        model={config.model}
+        group={group}
         onOpenChange={setCloneOpen}
         onClone={cloneVoice}
+        onCloneOfficial={cloneOfficialVoice}
       />
 
       <VoiceLibraryDialog
@@ -1462,6 +1519,23 @@ export function PlaygroundVoice({
         confirmText={t('Delete')}
         isLoading={isDeleting}
         handleConfirm={() => void handleDelete()}
+      />
+
+      <ConfirmDialog
+        open={pendingPublic !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingPublic(null)
+        }}
+        title={t('Let everyone on this site use this voice?')}
+        desc={t(
+          "Please confirm this is your own voice, or that you have the voice owner's permission. Using someone else's voice may get your account banned."
+        )}
+        confirmText={t('I confirm')}
+        handleConfirm={() => {
+          const target = pendingPublic
+          setPendingPublic(null)
+          if (target) void setVoiceVisibility(target.voice_id, 'public')
+        }}
       />
     </div>
   )

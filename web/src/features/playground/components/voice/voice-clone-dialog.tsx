@@ -16,13 +16,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQuery } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import {
   Select,
   SelectContent,
@@ -31,6 +34,11 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { toIntlLocale } from '@/i18n/languages'
+import { cn } from '@/lib/utils'
+
+import { getOfficialCloneQuota } from '../../api'
+import type { OfficialCloneQuota } from '../../types'
 
 const LANGUAGES = [
   'Chinese',
@@ -53,22 +61,53 @@ const PREVIEW_TEXT: Record<string, string> = {
   Vietnamese: 'Xin chào, đây là bản xem trước giọng nói của tôi.',
 }
 
+// 官方克隆的名字上限比标准克隆短，后端按 40 个字符校验。
+const OFFICIAL_NAME_MAX = 40
+const STANDARD_NAME_MAX = 64
+
+type CloneEngine = 'standard' | 'official'
+
 interface VoiceCloneDialogProps {
   open: boolean
+  /** The adapter channel is resolved from the model, so the quota needs it. */
+  model: string
+  group: string
   onOpenChange: (open: boolean) => void
   onClone: (
     form: FormData,
     visibility: 'public' | 'private'
   ) => Promise<boolean>
+  onCloneOfficial: (form: FormData) => Promise<boolean>
+}
+
+interface OfficialQuotaLeft {
+  slots: number
+  edits: number
+  clones: number
+  ops: number
+}
+
+function officialQuotaLeft(quota: OfficialCloneQuota): OfficialQuotaLeft {
+  const { account, user } = quota
+  return {
+    slots: Math.max(0, account.slot_limit - account.slots_used),
+    edits: Math.max(0, account.edit_limit - account.edits_used),
+    clones: Math.max(0, user.max_clones - user.clones),
+    ops: Math.max(0, user.max_ops - user.ops_30d),
+  }
 }
 
 export function VoiceCloneDialog({
   open,
+  model,
+  group,
   onOpenChange,
   onClone,
+  onCloneOfficial,
 }: VoiceCloneDialogProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const inputRef = useRef<HTMLInputElement>(null)
+  const [engine, setEngine] = useState<CloneEngine>('standard')
   const [file, setFile] = useState<File | null>(null)
   const [name, setName] = useState('')
   const [language, setLanguage] = useState('Chinese')
@@ -77,8 +116,71 @@ export function VoiceCloneDialog({
   const [visibility, setVisibility] = useState<'public' | 'private'>('private')
   const [previewText, setPreviewText] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [confirmPublic, setConfirmPublic] = useState(false)
+
+  // 每次打开都重新查：名额是全站共享的，随时在变。
+  const quotaQuery = useQuery({
+    queryKey: ['official-clone-quota', model, group],
+    queryFn: () => getOfficialCloneQuota(model, group),
+    enabled: open && !!model,
+    staleTime: 0,
+    retry: false,
+  })
+  const quota = quotaQuery.data
+  const quotaLeft = quota ? officialQuotaLeft(quota) : null
+  const resetDate = quota?.account.reset_unix
+    ? new Date(quota.account.reset_unix * 1000).toLocaleDateString(
+        toIntlLocale(i18n.resolvedLanguage || i18n.language),
+        { month: 'numeric', day: 'numeric' }
+      )
+    : ''
+  // 这些情况后端一定会拒绝，提前把官方选项关掉并说明原因。全站名额满了
+  // 不算：后端会先收起一个 7 天没用的音色腾位置。
+  let officialBlockedReason = ''
+  if (quotaQuery.isPending) {
+    officialBlockedReason = t('Checking official slots...')
+  } else if (!quota || !quotaLeft) {
+    officialBlockedReason = t(
+      'Official slots could not be loaded. Try again later.'
+    )
+  } else if (quotaLeft.edits === 0) {
+    officialBlockedReason = resetDate
+      ? t(
+          'Official clones are used up this month. They come back on {{date}}; use Standard for now.',
+          { date: resetDate }
+        )
+      : t('Official clones are used up this month. Use Standard for now.')
+  } else if (quotaLeft.clones === 0) {
+    officialBlockedReason = t(
+      'You already have {{max}} official voices. Delete one to make a new one.',
+      { max: quota.user.max_clones }
+    )
+  } else if (quotaLeft.ops === 0) {
+    officialBlockedReason = t(
+      'Official voices can be created or enabled {{max}} times in 30 days, and you have used them all. Try again in a few days, or use Standard.',
+      { max: quota.user.max_ops }
+    )
+  }
+  const isOfficial = engine === 'official'
+
+  const changeEngine = (next: CloneEngine) => {
+    setEngine(next)
+    if (next === 'official') {
+      setName((prev) => prev.slice(0, OFFICIAL_NAME_MAX))
+    }
+  }
+
+  // 公开前先让用户确认声音授权，确认后才真正切到公开。
+  const changeVisibility = (next: 'public' | 'private') => {
+    if (next === 'public') {
+      setConfirmPublic(true)
+      return
+    }
+    setVisibility('private')
+  }
 
   const reset = () => {
+    setEngine('standard')
     setFile(null)
     setName('')
     setLanguage('Chinese')
@@ -95,8 +197,28 @@ export function VoiceCloneDialog({
     onOpenChange(next)
   }
 
+  const submitOfficial = async (sample: File) => {
+    if (officialBlockedReason) return
+    const form = new FormData()
+    form.append('file', sample)
+    form.append('name', name.trim())
+    form.append('visibility', visibility)
+    if (visibility === 'public') form.append('consent', 'true')
+    setIsSubmitting(true)
+    const ok = await onCloneOfficial(form)
+    setIsSubmitting(false)
+    if (ok) {
+      reset()
+      onOpenChange(false)
+    }
+  }
+
   const handleSubmit = async () => {
     if (!file || !name.trim() || isSubmitting) return
+    if (isOfficial) {
+      await submitOfficial(file)
+      return
+    }
     const form = new FormData()
     form.append('file', file)
     form.append('voice_name', name.trim())
@@ -121,9 +243,13 @@ export function VoiceCloneDialog({
       open={open}
       onOpenChange={close}
       title={t('Clone a voice')}
-      description={t(
-        'Upload a clean recording. Cloning usually takes a few minutes.'
-      )}
+      description={
+        isOfficial
+          ? t(
+              'Upload a clean recording. An official clone is ready in about 10 seconds.'
+            )
+          : t('Upload a clean recording. Cloning usually takes a few minutes.')
+      }
       contentClassName='sm:max-w-lg'
       bodyClassName='space-y-4'
       footer={
@@ -133,13 +259,97 @@ export function VoiceCloneDialog({
           </Button>
           <Button
             onClick={handleSubmit}
-            disabled={!file || !name.trim() || isSubmitting}
+            disabled={
+              !file ||
+              !name.trim() ||
+              isSubmitting ||
+              (isOfficial && !!officialBlockedReason)
+            }
           >
             {isSubmitting ? t('Cloning...') : t('Start cloning')}
           </Button>
         </>
       }
     >
+      <div className='space-y-2'>
+        <Label>{t('Engine')}</Label>
+        <RadioGroup
+          value={engine}
+          onValueChange={(value) => changeEngine(value as CloneEngine)}
+        >
+          <label
+            htmlFor='voice-engine-standard'
+            className='has-data-checked:border-primary/40 has-data-checked:bg-primary/5 flex cursor-pointer items-start gap-3 rounded-lg border p-3'
+          >
+            <RadioGroupItem
+              value='standard'
+              id='voice-engine-standard'
+              className='mt-0.5'
+            />
+            <span className='text-sm font-medium'>
+              {t('Standard (unlimited)')}
+            </span>
+          </label>
+          <label
+            htmlFor='voice-engine-official'
+            className={cn(
+              'has-data-checked:border-primary/40 has-data-checked:bg-primary/5 flex items-start gap-3 rounded-lg border p-3',
+              officialBlockedReason ? 'cursor-not-allowed' : 'cursor-pointer'
+            )}
+          >
+            <RadioGroupItem
+              value='official'
+              id='voice-engine-official'
+              className='mt-0.5'
+              disabled={!!officialBlockedReason}
+            />
+            <span className='min-w-0 space-y-1'>
+              <span className='block text-sm font-medium'>
+                {t('Official (better quality, supports emotion tags)')}
+              </span>
+              <span className='text-muted-foreground block text-xs'>
+                {t(
+                  'Site-wide slots are limited. A voice unused for 7 days is put away; click Enable to bring it back. It only works in the 语音-官方 group and is billed at the official price.'
+                )}
+              </span>
+              {quotaLeft ? (
+                <span className='text-muted-foreground block text-xs'>
+                  {t(
+                    'Slots left: {{slots}} · Uses left this month: {{edits}}',
+                    { slots: quotaLeft.slots, edits: quotaLeft.edits }
+                  )}
+                  <br />
+                  {t(
+                    'You can create {{clones}} more, and do {{ops}} more in 30 days',
+                    { clones: quotaLeft.clones, ops: quotaLeft.ops }
+                  )}
+                  {quotaLeft.slots === 0 && !officialBlockedReason ? (
+                    <>
+                      <br />
+                      {t(
+                        'Slots are full: a voice unused for 7 days will be put away to make room.'
+                      )}
+                    </>
+                  ) : null}
+                </span>
+              ) : null}
+              {officialBlockedReason ? (
+                <span
+                  className={cn(
+                    'block text-xs',
+                    quotaQuery.isPending
+                      ? 'text-muted-foreground'
+                      : 'text-destructive'
+                  )}
+                >
+                  {officialBlockedReason}
+                </span>
+              ) : null}
+            </span>
+          </label>
+        </RadioGroup>
+      </div>
+
       <div className='space-y-2'>
         <Label htmlFor='voice-sample'>{t('Audio sample')}</Label>
         <Input
@@ -160,53 +370,56 @@ export function VoiceCloneDialog({
         <Label htmlFor='voice-name'>{t('Voice name')}</Label>
         <Input
           id='voice-name'
-          maxLength={64}
+          maxLength={isOfficial ? OFFICIAL_NAME_MAX : STANDARD_NAME_MAX}
           value={name}
           placeholder={t('e.g. My narrator')}
           onChange={(event) => setName(event.target.value)}
         />
       </div>
 
-      <div className='grid grid-cols-2 gap-3'>
-        <div className='space-y-2'>
-          <Label>{t('Language')}</Label>
-          <Select
-            items={LANGUAGES.map((item) => ({ value: item, label: item }))}
-            value={language}
-            onValueChange={(value) => value && setLanguage(value)}
-          >
-            <SelectTrigger className='w-full'>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {LANGUAGES.map((item) => (
-                <SelectItem key={item} value={item}>
-                  {item}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+      {/* 语言、性别、试听文本和降噪只有标准引擎用得上。 */}
+      {isOfficial ? null : (
+        <div className='grid grid-cols-2 gap-3'>
+          <div className='space-y-2'>
+            <Label>{t('Language')}</Label>
+            <Select
+              items={LANGUAGES.map((item) => ({ value: item, label: item }))}
+              value={language}
+              onValueChange={(value) => value && setLanguage(value)}
+            >
+              <SelectTrigger className='w-full'>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {LANGUAGES.map((item) => (
+                  <SelectItem key={item} value={item}>
+                    {item}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className='space-y-2'>
+            <Label>{t('Gender')}</Label>
+            <Select
+              items={[
+                { value: 'Female', label: t('Female') },
+                { value: 'Male', label: t('Male') },
+              ]}
+              value={gender}
+              onValueChange={(value) => value && setGender(value)}
+            >
+              <SelectTrigger className='w-full'>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value='Female'>{t('Female')}</SelectItem>
+                <SelectItem value='Male'>{t('Male')}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
         </div>
-        <div className='space-y-2'>
-          <Label>{t('Gender')}</Label>
-          <Select
-            items={[
-              { value: 'Female', label: t('Female') },
-              { value: 'Male', label: t('Male') },
-            ]}
-            value={gender}
-            onValueChange={(value) => value && setGender(value)}
-          >
-            <SelectTrigger className='w-full'>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value='Female'>{t('Female')}</SelectItem>
-              <SelectItem value='Male'>{t('Male')}</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-      </div>
+      )}
 
       <div className='space-y-2'>
         <Label>{t('Who can use this voice?')}</Label>
@@ -217,7 +430,7 @@ export function VoiceCloneDialog({
           ]}
           value={visibility}
           onValueChange={(value) =>
-            value && setVisibility(value as 'public' | 'private')
+            value && changeVisibility(value as 'public' | 'private')
           }
         >
           <SelectTrigger className='w-full'>
@@ -227,9 +440,7 @@ export function VoiceCloneDialog({
             <SelectItem value='public'>
               {t('Public — everyone on this site')}
             </SelectItem>
-            <SelectItem value='private'>
-              {t('Private — only me')}
-            </SelectItem>
+            <SelectItem value='private'>{t('Private — only me')}</SelectItem>
           </SelectContent>
         </Select>
         <p className='text-muted-foreground text-xs'>
@@ -241,26 +452,48 @@ export function VoiceCloneDialog({
         </p>
       </div>
 
-      <div className='space-y-2'>
-        <Label htmlFor='voice-preview'>{t('Preview text (optional)')}</Label>
-        <Input
-          id='voice-preview'
-          maxLength={200}
-          value={previewText}
-          placeholder={PREVIEW_TEXT[language] ?? PREVIEW_TEXT.English}
-          onChange={(event) => setPreviewText(event.target.value)}
-        />
-      </div>
+      {isOfficial ? null : (
+        <>
+          <div className='space-y-2'>
+            <Label htmlFor='voice-preview'>
+              {t('Preview text (optional)')}
+            </Label>
+            <Input
+              id='voice-preview'
+              maxLength={200}
+              value={previewText}
+              placeholder={PREVIEW_TEXT[language] ?? PREVIEW_TEXT.English}
+              onChange={(event) => setPreviewText(event.target.value)}
+            />
+          </div>
 
-      <div className='flex items-center justify-between gap-3'>
-        <div>
-          <p className='text-sm font-medium'>{t('Remove background noise')}</p>
-          <p className='text-muted-foreground text-xs'>
-            {t('Cleaner samples produce more stable voices.')}
-          </p>
-        </div>
-        <Switch checked={removeNoise} onCheckedChange={setRemoveNoise} />
-      </div>
+          <div className='flex items-center justify-between gap-3'>
+            <div>
+              <p className='text-sm font-medium'>
+                {t('Remove background noise')}
+              </p>
+              <p className='text-muted-foreground text-xs'>
+                {t('Cleaner samples produce more stable voices.')}
+              </p>
+            </div>
+            <Switch checked={removeNoise} onCheckedChange={setRemoveNoise} />
+          </div>
+        </>
+      )}
+
+      <ConfirmDialog
+        open={confirmPublic}
+        onOpenChange={setConfirmPublic}
+        title={t('Let everyone on this site use this voice?')}
+        desc={t(
+          "Please confirm this is your own voice, or that you have the voice owner's permission. Using someone else's voice may get your account banned."
+        )}
+        confirmText={t('I confirm')}
+        handleConfirm={() => {
+          setVisibility('public')
+          setConfirmPublic(false)
+        }}
+      />
     </Dialog>
   )
 }

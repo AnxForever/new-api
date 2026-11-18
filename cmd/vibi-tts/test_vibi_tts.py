@@ -5,6 +5,8 @@ import os
 import tempfile
 import threading
 import unittest
+from email import policy
+from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from unittest.mock import PropertyMock, patch
@@ -773,6 +775,268 @@ class FullProviderSelectionTests(unittest.TestCase):
         with self.assertRaisesRegex(mod.SpeechInputError, "English only"):
             server.synthesize("eleven-flash-v2", "publicvoicefixture", "hello", language="zh")
         self.assertEqual(len(client.calls), 1)
+
+
+class FakeOfficialState:
+    def __init__(self):
+        self.subscription = {
+            "voice_slots_used": 1,
+            "voice_limit": 30,
+            "voice_add_edit_counter": 2,
+            "max_voice_add_edits": 95,
+            "next_character_count_reset_unix": 1797243291,
+        }
+        self.voices = {
+            "premadevoice0001": {
+                "voice_id": "premadevoice0001",
+                "name": "Synthetic Premade",
+                "category": "premade",
+            },
+        }
+        self.adds = []
+        self.deletes = []
+        self.add_status = 200
+        self.delete_status = 0
+
+
+class FakeOfficialHandler(BaseHTTPRequestHandler):
+    def log_message(self, _format, *_args):
+        pass
+
+    def send_json(self, status, payload):
+        body = json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):  # noqa: N802
+        state = self.server.state
+        if self.path == "/v1/user/subscription":
+            self.send_json(200, state.subscription)
+        elif self.path == "/v1/voices":
+            self.send_json(200, {"voices": list(state.voices.values())})
+        elif self.path.startswith("/v1/voices/") and self.path[11:] in state.voices:
+            self.send_json(200, state.voices[self.path[11:]])
+        else:
+            self.send_json(404, {"detail": {"status": "voice_not_found"}})
+
+    def do_POST(self):  # noqa: N802
+        state = self.server.state
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        message = BytesParser(policy=policy.default).parsebytes(
+            b"Content-Type: " + self.headers["Content-Type"].encode() + b"\r\n\r\n" + body
+        )
+        fields = {}
+        for part in message.iter_parts():
+            name = part.get_param("name", header="content-disposition")
+            fields[name] = (
+                part.get_filename(),
+                part.get_content_type(),
+                part.get_payload(decode=True),
+            )
+        state.adds.append(fields)
+        if state.add_status != 200:
+            self.send_json(state.add_status, {"detail": "synthetic sample rejected"})
+            return
+        voice_id = f"ivcclone{len(state.adds):04d}"
+        state.voices[voice_id] = {
+            "voice_id": voice_id,
+            "name": fields["name"][2].decode(),
+            "category": "cloned",
+        }
+        self.send_json(200, {"voice_id": voice_id, "requires_verification": False})
+
+    def do_DELETE(self):  # noqa: N802
+        state = self.server.state
+        voice_id = self.path[len("/v1/voices/"):]
+        state.deletes.append(voice_id)
+        if state.delete_status or voice_id not in state.voices:
+            self.send_json(state.delete_status or 404, {"detail": "gone"})
+            return
+        del state.voices[voice_id]
+        self.send_json(200, {"status": "ok"})
+
+
+class OfficialCloneTests(unittest.TestCase):
+    def setUp(self):
+        upstream = start_http_server(self, FakeOfficialHandler)
+        upstream.state = FakeOfficialState()
+        self.upstream = upstream.state
+        work = tempfile.TemporaryDirectory(
+            prefix="vibi-clone-test-", dir=os.environ.get("TEMP")
+        )
+        self.addCleanup(work.cleanup)
+        self.root = os.path.join(work.name, "clones")
+        values = {
+            "VIBI_API_KEY": "synthetic-upstream-key",
+            "VIBI_CACHE_DIR": os.path.join(work.name, "cache"),
+            "ELEVENLABS_API_KEY": "synthetic-official-key",
+            "ELEVENLABS_DIRECT_VOICE_IDS": "",
+            "OFFICIAL_CLONE_DIR": self.root,
+            "VIBI_PROXY_URL": "",
+            "HTTPS_PROXY": "",
+            "https_proxy": "",
+            "HTTP_PROXY": "",
+            "http_proxy": "",
+            "NO_PROXY": "127.0.0.1,localhost",
+            "no_proxy": "127.0.0.1,localhost",
+        }
+        patcher = patch.dict(os.environ, values)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.app = mod.Server(mod.Config("127.0.0.1:0"))
+        self.app.cfg.official = mod.Upstream(
+            f"http://127.0.0.1:{upstream.server_port}", "synthetic-official-key"
+        )
+        adapter = mod.AppServer(("127.0.0.1", 0), self.app)
+        thread = threading.Thread(
+            target=lambda: adapter.serve_forever(poll_interval=0.01), daemon=True
+        )
+        thread.start()
+        self.addCleanup(adapter.server_close)
+        self.addCleanup(thread.join, 2)
+        self.addCleanup(adapter.shutdown)
+        self.base = f"http://127.0.0.1:{adapter.server_port}"
+
+    def call(self, method, path, data=None, content_type="application/json"):
+        if isinstance(data, dict):
+            data = json.dumps(data).encode()
+        headers = {"Content-Type": content_type} if data is not None else {}
+        request = Request(self.base + path, data=data, method=method, headers=headers)
+        try:
+            with urlopen(request, timeout=5) as response:
+                return response.status, json.loads(response.read())
+        except urllib.error.HTTPError as error:
+            return error.code, json.loads(error.read())
+
+    def create(self, sample=b"ID3-synthetic-sample", name="我的声音"):
+        query = mod.urllib.parse.urlencode({"name": name, "filename": "录音 \"1\".mp3"})
+        return self.call(
+            "POST", "/v1/official-clones?" + query, sample, "audio/mpeg"
+        )
+
+    def test_quota_maps_subscription_fields(self):
+        status, payload = self.call("GET", "/v1/official-clones/quota")
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            payload,
+            {
+                "slots_used": 1,
+                "slot_limit": 30,
+                "edits_used": 2,
+                "edit_limit": 95,
+                "reset_unix": 1797243291,
+            },
+        )
+
+    def test_create_is_refused_before_upload_when_the_account_is_full(self):
+        self.upstream.subscription["voice_slots_used"] = 30
+        status, payload = self.create()
+        self.assertEqual((status, payload["error"]["code"]), (409, "slots_full"))
+        self.upstream.subscription["voice_add_edit_counter"] = 95
+        status, payload = self.create()
+        self.assertEqual((status, payload["error"]["code"]), (429, "edits_exhausted"))
+        self.assertEqual(self.upstream.adds, [])
+        self.assertFalse(os.path.exists(self.root) and os.listdir(self.root))
+
+    def test_create_stores_sample_under_the_upstream_id(self):
+        # Warm the listing so the test proves create refreshes it.
+        self.app.official_voice_map()
+        status, payload = self.create()
+        self.assertEqual(status, 200)
+        self.assertEqual(payload, {"voice_id": "ivcclone0001", "name": "我的声音"})
+        sent = self.upstream.adds[0]
+        self.assertEqual(sent["name"][2].decode(), "我的声音")
+        self.assertEqual(sent["files"], ("sample.mp3", "audio/mpeg", b"ID3-synthetic-sample"))
+        self.assertEqual(os.listdir(self.root), ["ivcclone0001"])
+        directory = os.path.join(self.root, "ivcclone0001")
+        with open(os.path.join(directory, "sample.bin"), "rb") as stream:
+            self.assertEqual(stream.read(), b"ID3-synthetic-sample")
+        with open(os.path.join(directory, "meta.json"), encoding="utf-8") as stream:
+            meta = json.load(stream)
+        self.assertEqual(meta["name"], "我的声音")
+        self.assertEqual(meta["content_type"], "audio/mpeg")
+        self.assertEqual(self.app.official_voice_state("ivcclone0001"), "official")
+        self.assertTrue(self.app.official_only_voice("ivcclone0001"))
+
+    def test_rejected_sample_leaves_no_staging_directory(self):
+        self.upstream.add_status = 400
+        status, payload = self.create()
+        self.assertEqual((status, payload["error"]["code"]), (400, "bad_request"))
+        self.assertEqual(os.listdir(self.root), [])
+
+    def test_restore_reuploads_the_stored_sample(self):
+        self.create()
+        status, payload = self.call(
+            "POST", "/v1/official-clones/ivcclone0001/stow",
+            {"upstream_voice_id": "ivcclone0001"},
+        )
+        self.assertEqual((status, payload), (200, {"ok": True}))
+        self.assertNotIn("ivcclone0001", self.upstream.voices)
+        status, payload = self.call(
+            "POST", "/v1/official-clones/ivcclone0001/restore", {"name": "改个名"}
+        )
+        self.assertEqual((status, payload), (200, {"voice_id": "ivcclone0002"}))
+        resent = self.upstream.adds[1]
+        self.assertEqual(resent["name"][2].decode(), "改个名")
+        self.assertEqual(resent["files"][2], b"ID3-synthetic-sample")
+        # The site id is permanent, so the sample stays where it was.
+        self.assertEqual(os.listdir(self.root), ["ivcclone0001"])
+
+    def test_restore_without_a_sample_is_sample_missing(self):
+        status, payload = self.call("POST", "/v1/official-clones/ivcclone0009/restore")
+        self.assertEqual((status, payload["error"]["code"]), (404, "sample_missing"))
+        self.assertEqual(self.upstream.adds, [])
+
+    def test_stow_and_delete_treat_a_missing_upstream_voice_as_success(self):
+        self.create()
+        # Listed, but already gone by the time DELETE lands.
+        self.upstream.delete_status = 404
+        status, payload = self.call(
+            "POST", "/v1/official-clones/ivcclone0001/stow",
+            {"upstream_voice_id": "ivcclone0001"},
+        )
+        self.assertEqual((status, payload), (200, {"ok": True}))
+        self.assertTrue(os.path.isfile(os.path.join(self.root, "ivcclone0001", "sample.bin")))
+        # Not listed at all: no DELETE is even attempted.
+        status, payload = self.call(
+            "DELETE", "/v1/official-clones/ivcclone0001?upstream_voice_id=ivcgone00001"
+        )
+        self.assertEqual((status, payload), (200, {"ok": True}))
+        self.assertNotIn("ivcgone00001", self.upstream.deletes)
+        self.assertEqual(os.listdir(self.root), [])
+
+    def test_shared_voices_are_never_deleted(self):
+        self.create()
+        status, payload = self.call(
+            "POST", "/v1/official-clones/ivcclone0001/stow",
+            {"upstream_voice_id": "premadevoice0001"},
+        )
+        self.assertEqual((status, payload["error"]["code"]), (400, "bad_request"))
+        self.assertEqual(self.upstream.deletes, [])
+        status, payload = self.call("DELETE", "/v1/official-clones/..%2Fetc")
+        self.assertEqual((status, payload["error"]["code"]), (400, "bad_request"))
+
+    def test_catalog_hides_instant_clones_but_routes_them_officially(self):
+        # Listed first, so a name lookup that ignored the category would hit it.
+        self.upstream.voices = {
+            "ivcprivate001": {
+                "voice_id": "ivcprivate001",
+                "name": "Synthetic Premade",
+                "category": "cloned",
+            },
+            **self.upstream.voices,
+        }
+        with patch.object(self.app, "cloned_voices", return_value=([], "")):
+            ids = {item["voice_id"] for item in self.app.catalog()["voices"]}
+        self.assertIn("premadevoice0001", ids)
+        self.assertNotIn("ivcprivate001", ids)
+        self.assertEqual(self.app.official_voice_state("ivcprivate001"), "official")
+        self.assertTrue(self.app.official_only_voice("ivcprivate001"))
+        # A private clone sharing a public name must not capture that name.
+        self.assertEqual(self.app.resolve_voice("Synthetic Premade"), "premadevoice0001")
 
 
 if __name__ == "__main__":

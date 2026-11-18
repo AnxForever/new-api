@@ -245,7 +245,8 @@ func authorizeVibiVoice(c *gin.Context, value string, resolved map[string]string
 		if errors.Is(err, model.ErrUserVoiceForbidden) {
 			status = http.StatusForbidden
 			message = "This voice is not available to this account"
-		} else if !errors.Is(err, model.ErrNoUsableUserClone) && !errors.Is(err, model.ErrUserVoiceNotReady) {
+		} else if !errors.Is(err, model.ErrNoUsableUserClone) && !errors.Is(err, model.ErrUserVoiceNotReady) &&
+			!errors.Is(err, model.ErrOfficialCloneWrongGroup) && !errors.Is(err, model.ErrOfficialCloneStowed) {
 			status = http.StatusServiceUnavailable
 			message = "Unable to verify voice permissions"
 		}

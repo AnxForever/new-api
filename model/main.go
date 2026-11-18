@@ -381,6 +381,7 @@ func migrateDB() error {
 		&AuthzRole{},
 		&UserAccessToken{},
 		&UserVoice{},
+		&VoiceCloneOp{},
 		&VoiceGeneration{},
 	)
 	if err != nil {
