@@ -32,6 +32,7 @@ import {
   getUserModels,
   getUserVoices,
   listVoiceGenerations,
+  promoteVoiceToOfficial,
   restoreUserVoice,
   saveVoiceGeneration,
   shareVoiceGeneration,
@@ -632,7 +633,7 @@ export function usePlaygroundVoice({
       if (hasAudioTags(content) && voiceIsKnown && !voiceIsOfficial) {
         toast.error(
           t(
-            '音色「{{name}}」不支持 [标签]：方括号里的情绪指令只有官方音色才会生效，其他音色会把它当普通文字念出来或者直接删掉。要用标签，请在「语音-官方」分组里选一个官方音色；要保留这个音色，请把方括号标签去掉。',
+            '音色「{{name}}」不支持 [标签]：方括号里的情绪指令只有官方音色才会生效，其他音色会把它当普通文字念出来或者直接删掉。想「自己的音色 + 情绪标签」一起用，请在「语音-官方」分组里打开克隆，引擎选「官方」重新克隆一次；只想用预置音色的话，选一个官方音色即可。',
             { name: voiceName }
           )
         )
@@ -641,7 +642,7 @@ export function usePlaygroundVoice({
       if (group === OFFICIAL_VOICE_GROUP && voiceIsKnown && !voiceIsOfficial) {
         toast.error(
           t(
-            '「语音-官方」分组只合成官方音色，当前选的「{{name}}」不在其中。把分组换成「语音-第三方」就能继续用它（免费），或者换一个官方音色。',
+            '「语音-官方」分组只合成官方音色，当前选的「{{name}}」不在其中。想留在这个分组继续用自己的声音，请用「官方引擎」重新克隆一次；想马上用它，把分组换成「语音-第三方」就行（免费）。',
             { name: voiceName }
           )
         )
@@ -1069,6 +1070,32 @@ export function usePlaygroundVoice({
     [adoptClonedVoice, config.model, group, loadCatalog, t]
   )
 
+  // 把一个已有的第三方克隆搬到官方账号：样本由这个音色自己念出来，用户不用再录音。
+  // 占一个全站官方名额和一次每月操作，所以只在用户点按钮时做。
+  const promoteVoice = useCallback(
+    async (voiceId: string): Promise<boolean> => {
+      try {
+        const created = await promoteVoiceToOfficial(
+          config.model,
+          group,
+          voiceId
+        )
+        await loadCatalog()
+        if (created.id) adoptClonedVoice(created.id)
+        toast.success(t('Moved to the official account'), {
+          description: t(
+            'It works in the 语音-官方 group and takes [tags]. Unused for 7 days, it is put away; click Enable to bring it back.'
+          ),
+        })
+        return true
+      } catch (error) {
+        toast.error(await describeSpeechError(error))
+        return false
+      }
+    },
+    [adoptClonedVoice, config.model, group, loadCatalog, t]
+  )
+
   // 启用会用存下的录音重建音色，占一次每月次数，所以只在用户点按钮时做。
   const restoreVoice = useCallback(
     async (voiceId: string): Promise<boolean> => {
@@ -1163,6 +1190,7 @@ export function usePlaygroundVoice({
     removeVoice,
     cloneVoice,
     cloneOfficialVoice: cloneOfficialVoiceAndSelect,
+    promoteVoice,
     restoreVoice,
     setVoiceVisibility,
     reloadCatalog: loadCatalog,

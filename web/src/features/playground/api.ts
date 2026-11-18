@@ -192,6 +192,23 @@ export async function getOfficialCloneQuota(
   return data as OfficialCloneQuota
 }
 
+/** Rebuild a standard clone on the official account from a sample the voice
+ * itself speaks. Spends an official slot and one monthly create. */
+export async function promoteVoiceToOfficial(
+  model: string,
+  group: string,
+  voiceId: string
+): Promise<{ id: string }> {
+  const res = await api.post(
+    `/api/user/voices/${encodeURIComponent(voiceId)}/promote-official`,
+    {},
+    { params: { model, group }, timeout: 240_000 }
+  )
+  requireServerSuccess(res.data)
+  const data = (res.data?.data ?? {}) as { voice_id?: string; id?: string }
+  return { id: data.voice_id || data.id || '' }
+}
+
 /** Rebuild a stowed official clone from its saved recording. */
 export async function restoreUserVoice(
   model: string,

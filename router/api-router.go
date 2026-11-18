@@ -118,6 +118,10 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.GET("/voices/library", controller.GetUserVoiceLibrary)
 				selfRoute.GET("/voices/preview", controller.GetUserVoicePreview)
 				selfRoute.POST("/voices/clone", middleware.UserCriticalRateLimit("voice-clone"), controller.CloneUserVoice)
+				// Rebuilds a standard clone on the official account from a
+				// sample the voice itself speaks; spends an official slot and
+				// one of the monthly creates, like any official clone.
+				selfRoute.POST("/voices/:id/promote-official", middleware.UserCriticalRateLimit("voice-clone-official"), controller.PromoteUserVoiceToOfficial)
 				selfRoute.POST("/voices/official", middleware.UserCriticalRateLimit("voice-clone-official"), controller.CreateOfficialUserVoice)
 				selfRoute.GET("/voices/official/quota", controller.GetOfficialCloneQuota)
 				selfRoute.DELETE("/voices/:id", controller.DeleteUserVoice)

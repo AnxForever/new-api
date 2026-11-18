@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
@@ -39,6 +39,7 @@ import { cn } from '@/lib/utils'
 
 import { getOfficialCloneQuota } from '../../api'
 import type { OfficialCloneQuota } from '../../types'
+import { OFFICIAL_VOICE_GROUP } from '../../lib/voice/voice-model-options'
 
 const LANGUAGES = [
   'Chinese',
@@ -161,9 +162,24 @@ export function VoiceCloneDialog({
       { max: quota.user.max_ops }
     )
   }
+  // 标准引擎在本站固定做第三方音色，做出来的音色「语音-官方」分组拒绝合成：
+  // 用户会看到克隆成功，却在自己的分组里一点就报错。干脆在这个分组里不给这个选项。
+  const standardBlockedReason =
+    group === OFFICIAL_VOICE_GROUP
+      ? t(
+          'Standard clones are third-party voices, and the 语音-官方 group refuses them. To keep this group, clone with the official engine. To clone free, switch the group to 语音-第三方 first.'
+        )
+      : ''
   const isOfficial = engine === 'official'
 
+  // 每次打开按当前分组给一个能用的默认引擎，别让上次的选择留在这里。
+  useEffect(() => {
+    if (!open) return
+    setEngine(group === OFFICIAL_VOICE_GROUP ? 'official' : 'standard')
+  }, [open, group])
+
   const changeEngine = (next: CloneEngine) => {
+    if (next === 'standard' && standardBlockedReason) return
     setEngine(next)
     if (next === 'official') {
       setName((prev) => prev.slice(0, OFFICIAL_NAME_MAX))
@@ -180,7 +196,7 @@ export function VoiceCloneDialog({
   }
 
   const reset = () => {
-    setEngine('standard')
+    setEngine(group === OFFICIAL_VOICE_GROUP ? 'official' : 'standard')
     setFile(null)
     setName('')
     setLanguage('Chinese')
@@ -219,6 +235,8 @@ export function VoiceCloneDialog({
       await submitOfficial(file)
       return
     }
+    // 官方分组下标准引擎做出来的音色无法在这个分组里用，宁可不提交。
+    if (standardBlockedReason) return
     const form = new FormData()
     form.append('file', file)
     form.append('voice_name', name.trim())
@@ -263,7 +281,8 @@ export function VoiceCloneDialog({
               !file ||
               !name.trim() ||
               isSubmitting ||
-              (isOfficial && !!officialBlockedReason)
+              (isOfficial && !!officialBlockedReason) ||
+              (!isOfficial && !!standardBlockedReason)
             }
           >
             {isSubmitting ? t('Cloning...') : t('Start cloning')}
@@ -279,15 +298,26 @@ export function VoiceCloneDialog({
         >
           <label
             htmlFor='voice-engine-standard'
-            className='has-data-checked:border-primary/40 has-data-checked:bg-primary/5 flex cursor-pointer items-start gap-3 rounded-lg border p-3'
+            className={cn(
+              'has-data-checked:border-primary/40 has-data-checked:bg-primary/5 flex items-start gap-3 rounded-lg border p-3',
+              standardBlockedReason ? 'cursor-not-allowed' : 'cursor-pointer'
+            )}
           >
             <RadioGroupItem
               value='standard'
               id='voice-engine-standard'
               className='mt-0.5'
+              disabled={!!standardBlockedReason}
             />
-            <span className='text-sm font-medium'>
-              {t('Standard (unlimited)')}
+            <span className='min-w-0 space-y-1'>
+              <span className='block text-sm font-medium'>
+                {t('Standard (unlimited)')}
+              </span>
+              {standardBlockedReason ? (
+                <span className='text-muted-foreground block text-xs'>
+                  {standardBlockedReason}
+                </span>
+              ) : null}
             </span>
           </label>
           <label

@@ -249,6 +249,7 @@ export function PlaygroundVoice({
     removeVoice,
     cloneVoice,
     cloneOfficialVoice,
+    promoteVoice,
     restoreVoice,
     setVoiceVisibility,
     reloadCatalog,
@@ -276,6 +277,27 @@ export function PlaygroundVoice({
     () => [...myCloned, ...sharedCloned],
     [myCloned, sharedCloned]
   )
+
+  // 自己的第三方克隆在「语音-官方」分组里用不了。用户不用重新录音：可以让这个
+  // 音色自己念一段样本，再拿它去建一个官方克隆。
+  const selectedClonedVoice = cloned.find(
+    (item) => item.voice_id === config.voiceId
+  )
+  const promotableVoice =
+    group === OFFICIAL_VOICE_GROUP &&
+    selectedClonedVoice?.owned_by_me === true &&
+    !isOfficialVoice(selectedClonedVoice)
+      ? selectedClonedVoice
+      : undefined
+  const [promoteOpen, setPromoteOpen] = useState(false)
+  const [promoting, setPromoting] = useState(false)
+  const confirmPromote = async () => {
+    if (!promotableVoice) return
+    setPromoting(true)
+    const ok = await promoteVoice(promotableVoice.voice_id)
+    setPromoting(false)
+    if (ok) setPromoteOpen(false)
+  }
 
   const latest = generations[0]
   const segments = useMemo(
@@ -854,6 +876,22 @@ export function PlaygroundVoice({
               <LibraryBig className='size-4' />
               {t('Browse library')}
             </Button>
+
+            {promotableVoice ? (
+              <Button
+                size='sm'
+                variant='outline'
+                onClick={() => setPromoteOpen(true)}
+                disabled={promoting}
+              >
+                {promoting ? (
+                  <Loader2 className='size-4 animate-spin' />
+                ) : (
+                  <Cloud className='size-4' />
+                )}
+                {t('Move to official')}
+              </Button>
+            ) : null}
 
             {isCatalogLoading && (
               <Loader2 className='text-muted-foreground size-4 animate-spin' />
@@ -1467,6 +1505,18 @@ export function PlaygroundVoice({
         onOpenChange={setCloneOpen}
         onClone={cloneVoice}
         onCloneOfficial={cloneOfficialVoice}
+      />
+
+      <ConfirmDialog
+        open={promoteOpen}
+        onOpenChange={setPromoteOpen}
+        title={t('Move this voice to the official account?')}
+        desc={t(
+          'It speaks a sample itself, then a new official clone is built from it, so you do not need to record again. This uses 1 of your 2 official voices and 1 of the 5 monthly creates or enables. The sound is close but not identical to the original, because it is cloned from a recording of this voice.'
+        )}
+        confirmText={t('Move it')}
+        isLoading={promoting}
+        handleConfirm={confirmPromote}
       />
 
       <VoiceLibraryDialog

@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -560,4 +561,111 @@ func GetOfficialCloneQuota(c *gin.Context) {
 			"max_ops":    model.OfficialCloneMaxOps,
 		},
 	})
+}
+
+// promoteOfficialSampleText is spoken by the voice the caller already has to
+// produce the sample an official clone needs. The site never stored the
+// original recording of a standard clone, so this synthetic sample is the only
+// way to rebuild one: plain prose, no bracket tags, long enough for the
+// provider's ~30 s minimum.
+const promoteOfficialSampleText = "这段话是用来给你做音色样本的，内容不用在意，听清楚就好。" +
+	"窗外有一点风，房间里很安静，我慢慢把这几句话说完。" +
+	"声音的高低和快慢我都会稍微变一变，这样录下来的样本才够完整。" +
+	"如果听到这里，说明刚才那一段已经足够长了，接下来就可以拿它去做新的音色。"
+
+// synthesizePromoteSample speaks the sample text with an existing (third-party)
+// voice. It deliberately asks for the third-party route: the official engine
+// does not know these voices, and this step must not spend official credits.
+func synthesizePromoteSample(ctx context.Context, channel *model.Channel, voiceId string) ([]byte, error) {
+	body, err := common.Marshal(map[string]any{
+		"model": "eleven-v3",
+		"input": promoteOfficialSampleText,
+		"voice": voiceId,
+	})
+	if err != nil {
+		return nil, errors.New("样本生成失败，请稍后再试")
+	}
+	baseURL := strings.TrimRight(channel.GetBaseURL(), "/")
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/v1/audio/speech", bytes.NewReader(body))
+	if err != nil {
+		return nil, errors.New("样本生成失败，请稍后再试")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+channel.GetKeys()[0])
+	req.Header.Set("X-TTS-Route", "vibi")
+	resp, err := voiceProxyClient.Do(req)
+	if err != nil {
+		return nil, errors.New("样本生成没成功，请稍后再试")
+	}
+	defer service.CloseResponseBodyGracefully(resp)
+	audio, err := io.ReadAll(io.LimitReader(resp.Body, maxVoiceUploadBytes+1))
+	if err != nil {
+		return nil, errors.New("样本生成没成功，请稍后再试")
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, errors.New("样本生成没成功，请稍后再试：这个音色现在可能合成不了，先在工坊里试听一下")
+	}
+	if len(audio) == 0 || len(audio) > maxVoiceUploadBytes {
+		return nil, errors.New("样本生成后是空的，请稍后再试")
+	}
+	return audio, nil
+}
+
+// PromoteUserVoiceToOfficial rebuilds one of the caller's standard clones on
+// the official account, so it can be used in the 语音-官方 group and take audio
+// tags without asking the user to record again. The sample is synthesized with
+// the voice they already have, which makes this a second-generation clone: the
+// timbre carries over, fine detail does not. Slot and monthly budgets follow
+// the same rules as a normal official clone.
+func PromoteUserVoiceToOfficial(c *gin.Context) {
+	record, err := model.GetUserVoiceByVoiceId(strings.TrimSpace(c.Param("id")))
+	if err != nil {
+		common.ApiErrorMsg(c, "音色记录读不出来，请刷新页面再试")
+		return
+	}
+	if record == nil {
+		common.ApiErrorMsg(c, "没有找到这个音色，请刷新页面后再试")
+		return
+	}
+	userId := c.GetInt("id")
+	isAdmin := c.GetInt("role") >= common.RoleAdminUser
+	if record.UserId != userId && !isAdmin {
+		common.ApiErrorMsg(c, "只有音色的创建者本人可以把它搬到官方")
+		return
+	}
+	if record.Engine == model.VoiceEngineOfficial {
+		common.ApiErrorMsg(c, "这个音色已经是官方克隆了，直接在「语音-官方」分组里用就行")
+		return
+	}
+	if record.Status != "" && record.Status != "done" {
+		common.ApiErrorMsg(c, "这个音色还在处理中，等它完成后再搬到官方")
+		return
+	}
+	channel, err := resolveVoiceChannel(c, c.Query("model"))
+	if err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	audio, err := synthesizePromoteSample(c.Request.Context(), channel, record.VoiceId)
+	if err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	name := strings.TrimSpace(voiceTruncateText(record.VoiceName, maxOfficialCloneNameRunes-1))
+	if name == "" {
+		name = "我的音色"
+	}
+	created, err := createOfficialClone(c.Request.Context(), channel, record.UserId, isAdmin, &officialCloneUpload{
+		Name:        name,
+		Filename:    "sample.mp3",
+		ContentType: "audio/mpeg",
+		// 搬到官方只是换个地方用，不等于同意公开：公开要另外走带授权的流程。
+		Visibility:  model.VoiceVisibilityPrivate,
+		Audio:       audio,
+	})
+	if err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	common.ApiSuccess(c, created)
 }
