@@ -222,7 +222,7 @@ curl -X POST https://anxforever.shop/v1/text-to-speech/Sarah \
 | 提示 | 原因 | 处理 |
 |---|---|---|
 | `401 Invalid token` | Key 不完整/已删/不是本站的 | 重新复制整串 |
-| `403 无可用渠道` / 空分组 | Key 分组是 `会员` 或留空且用户组没有语音渠道 | 把 Key 分组改成 `语音-官方` 或 `语音-第三方` |
+| `404 model_not_found`：「X」分组下的模型 Y 暂时没有可用线路 | 这个分组的 Key 没有该模型的路由（语音 Key 建成了 `会员` 或 `生图` 分组时最常见） | 把 Key 分组改成 `语音-官方` 或 `语音-第三方` |
 | `400 「X」不是官方账号的音色，这个分组只合成官方音色…` | 官方组选了第三方音色/克隆 | 换官方音色，或把 Key 分组改成 `语音-第三方` |
 | `400 这个音色不是官方音色（MiniMax / CapCut 音色不能走官方通道）…` | 同上，MiniMax/CapCut 音色 | 换组 |
 | `400 The selected voice was not found.` | Voice 名/ID 不是本站上游的（常见于别的平台复制来的 ID） | 用 `GET /v1/voices` 里的 `id` |
