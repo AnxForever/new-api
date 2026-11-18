@@ -590,7 +590,7 @@ export function PlaygroundVoice({
   }
 
   return (
-    <div className='mx-auto flex w-full max-w-7xl flex-1 flex-col gap-5 overflow-y-auto px-4 py-6 md:px-8'>
+    <div className='mx-auto flex w-full max-w-7xl min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 py-6 md:px-8'>
       <div className='space-y-1'>
         <h2 className='flex items-center gap-2 text-lg font-semibold'>
           <Volume2 className='size-5' />

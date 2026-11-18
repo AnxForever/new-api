@@ -72,7 +72,7 @@ export function VoiceStudio() {
   }
 
   return (
-    <div className='berry-voice-studio flex flex-1 flex-col'>
+    <div className='berry-voice-studio flex min-h-0 flex-1 flex-col'>
       <VoiceStudioGuide />
       <PlaygroundVoice
         voice={voice}
