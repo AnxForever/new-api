@@ -46,6 +46,12 @@ type voiceCatalogItem struct {
 	// support audio tags, so the studio can badge them.
 	Provider string `json:"provider,omitempty"`
 	Official bool   `json:"official,omitempty"`
+	// Id, Locale and Gender are the OpenAI-shaped spellings some third-party
+	// clients read instead of voice_id/labels. Operit's picker drops every
+	// entry without an `id` and then shows the whole endpoint as empty.
+	Id     string `json:"id,omitempty"`
+	Locale string `json:"locale,omitempty"`
+	Gender string `json:"gender,omitempty"`
 }
 
 type voiceCatalogPayload struct {
@@ -374,6 +380,17 @@ func filterVisibleVoices(catalog voiceCatalogPayload, userId int, isAdmin bool) 
 				item.Visibility = model.VoiceVisibilityPublic
 			}
 			item.CanDelete = isAdmin || item.OwnedByMe
+		}
+		// Mirror the keys the studio's own renderer skips, so an OpenAI-shaped
+		// client gets an id even when the adapter only sent voice_id/labels.
+		if item.Id == "" {
+			item.Id = item.VoiceId
+		}
+		if item.Locale == "" {
+			item.Locale = item.Labels["language"]
+		}
+		if item.Gender == "" {
+			item.Gender = item.Labels["gender"]
 		}
 		visible = append(visible, item)
 	}

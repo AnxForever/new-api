@@ -200,6 +200,12 @@ class ElevenCompatHTTPTests(unittest.TestCase):
             anonymous["voices"][0]["preview_url"],
             "/voices/previews/preset-00.mp3?v=2",
         )
+        # OpenAI-shaped readers (Operit) skip entries without `id`; a catalog of
+        # voice_id-only objects shows up as an empty voice list to them.
+        for item in anonymous["voices"]:
+            self.assertEqual(item["id"], item["voice_id"])
+            self.assertEqual(item["locale"], item["labels"].get("language", ""))
+            self.assertIn("gender", item)
 
         status, _headers, audio_alias = self.request_json("GET", "/v1/audio/voices")
         self.assertEqual(status, 200)

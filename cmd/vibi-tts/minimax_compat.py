@@ -88,8 +88,9 @@ def parse_tts_request(body: object) -> dict:
     ):
         raise NativeRequestError("voice_setting.voice_id is required")
     speed = _number(voice_setting.get("speed"), "speed", 1.0)
-    if not 0.5 <= speed <= 2.0:
-        raise NativeRequestError("voice_setting.speed must be between 0.5 and 2")
+    # Clamp rather than reject: clients pick speeds outside MiniMax's 0.5-2 window
+    # and speaking at the limit is a better answer than a 400.
+    speed = round(min(2.0, max(0.5, speed)), 3)
     pitch = voice_setting.get("pitch", 0)
     if isinstance(pitch, bool) or not isinstance(pitch, int) or not -12 <= pitch <= 12:
         raise NativeRequestError("voice_setting.pitch must be an integer from -12 to 12")

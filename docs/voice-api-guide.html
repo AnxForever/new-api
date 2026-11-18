@@ -102,6 +102,7 @@
     <div class="kicker">anxforever.shop · 语音合成</div>
     <h1>把本站语音接到第三方客户端</h1>
     <p class="lede">接口兼容 OpenAI 的 <code>/v1/audio/speech</code>。声音可以是站内预设音色，也可以是你自己在音色工坊克隆的声音。</p>
+    <p class="muted" style="margin-top:10px">用 <strong>Operit</strong> 的话，直接看 <a href="/docs/operit-voice-guide.html">《让 Operit 用本站的声音说话》</a>，一步一步照着点就行。</p>
   </header>
 
   <div class="card alert">
@@ -146,7 +147,7 @@
         <tr><td>API Key</td><td>你的 <code>sk-</code> 令牌</td></tr>
         <tr><td>模型</td><td><code>tts-1</code>（默认），或见下表</td></tr>
         <tr><td>声音</td><td>写名字即可（<code>Nina</code>、<code>Sarah</code>、<code>alloy</code>…），也可以填 Voice ID 或 <code>my-clone</code></td></tr>
-        <tr><td>语速</td><td>0.7 – 1.2</td></tr>
+        <tr><td>语速</td><td>0.7 – 1.2（填大了填小了都不会报错，会按最接近的边界念）</td></tr>
       </tbody>
     </table>
   </div>
@@ -174,12 +175,13 @@
   -o out.mp3</code></pre>
   <p>返回 <code>200</code> 且 <code>out.mp3</code> 能播放，就说明链路通了；客户端里报错多半只是字段名或地址填法不同。</p>
 
-  <h2>四、语速有上限</h2>
-  <p>两条通道上限不同：</p>
+  <h2>四、语速：填多少都不报错</h2>
+  <p>客户端给的语速超出范围也不会失败，服务端会按最接近的边界值合成：</p>
   <ul>
-    <li><strong>预设音色</strong>（ElevenLabs 线）：超过 <strong>1.2</strong> 会被静默截到 1.2。填 1.30 实际按 1.2 合成，不报错，但不会更快。</li>
-    <li><strong>克隆音色</strong>（MiniMax 线）：可用 <strong>0.5 – 2.0</strong>，超出会直接返回 <code>400 speed must be between 0.5 and 2.0</code>。</li>
+    <li><strong>预设音色</strong>（ElevenLabs 线）：可用 <strong>0.7 – 1.2</strong>。填 2.0 按 1.2 念，填 0.3 按 0.7 念，都返回 200。</li>
+    <li><strong>克隆音色</strong>（MiniMax 线）：可用 <strong>0.5 – 2.0</strong>。超出同样按边界值念，不再返回 <code>400 speed must be between 0.5 and 2.0</code>。</li>
   </ul>
+  <p class="muted">只有「语速写成了文字」（例如 <code>"speed": "fast"</code>）才会报错——那不是取值范围问题，是字段填错了。</p>
 
   <h2>五、报错对照</h2>
   <div class="scroll">
@@ -203,7 +205,7 @@
     <li>克隆与合成的计费以工坊页面和价格页显示为准；先用一句短话试跑，再批量用。</li>
     <li>合成失败不扣额度（日志里计费为 0）——所以配置填错时放心重试，先看报错再改。</li>
     <li>想知道自己的令牌能用哪些模型：<code>curl https://anxforever.shop/v1/models -H "Authorization: Bearer sk-你的令牌"</code>。</li>
-    <li>客户端只支持 ElevenLabs 协议时：地址填 <code>https://anxforever.shop</code>，Key 仍用本站令牌，Voice 填站内 Voice ID，<code>model_id</code> 要用下划线写法（<code>eleven_v4</code>、<code>eleven_turbo_v2_5</code>、<code>eleven_flash_v2_5</code>）；写 <code>eleven-v4</code> 会报 <code>unknown model_id</code>。这条路径的语速只接受 <code>0.7 – 1.2</code>（<code>voice_settings.speed</code>），超出直接 400，不做截断。</li>
+    <li>客户端只支持 ElevenLabs 协议时：地址填 <code>https://anxforever.shop</code>，Key 仍用本站令牌，Voice 填站内 Voice ID，<code>model_id</code> 要用下划线写法（<code>eleven_v4</code>、<code>eleven_turbo_v2_5</code>、<code>eleven_flash_v2_5</code>）；写 <code>eleven-v4</code> 会报 <code>unknown model_id</code>。这条路径的语速同样只按 <code>0.7 – 1.2</code> 生效，超出会夹到边界，不报错。</li>
   </ul>
 
   <p class="footnote">本文对应 2026-11-12 的线上配置。若之后调整了分组、模型或音色，以站内「音色工坊」和价格页显示为准。</p>

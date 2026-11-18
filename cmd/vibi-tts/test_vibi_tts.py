@@ -677,12 +677,20 @@ class ModelCatalogTests(unittest.TestCase):
         self.assertEqual(client.calls[0]["provider"], "minimax")
         self.assertEqual(client.calls[0]["model"], mod.MINIMAX_MODEL)
 
-    def test_minimax_speed_uses_the_supplier_range_without_silently_clamping(self):
+    def test_speed_outside_the_supplier_range_is_clamped_instead_of_rejected(self):
         self.assertEqual(mod.normalize_voice_settings({"speed": 0.5}, "minimax")["speed"], 0.5)
         self.assertEqual(mod.normalize_voice_settings({"speed": 2}, "minimax")["speed"], 2)
         self.assertEqual(mod.normalize_voice_settings({"speed": 1.2})["speed"], 1.2)
-        with self.assertRaisesRegex(ValueError, "0.5 and 2.0"):
-            mod.normalize_voice_settings({"speed": 2.1}, "minimax")
+        # Clamp, never 400: clients write whatever the official 0.25-4.0 window allows.
+        self.assertEqual(mod.normalize_voice_settings({"speed": 2.1}, "minimax")["speed"], 2.0)
+        self.assertEqual(mod.normalize_voice_settings({"speed": 0.3}, "minimax")["speed"], 0.5)
+        self.assertEqual(mod.normalize_voice_settings({"speed": 4}, "capcut")["speed"], 2.0)
+        self.assertEqual(mod.normalize_voice_settings({"speed": 0.25})["speed"], 0.7)
+        self.assertEqual(mod.normalize_voice_settings({"speed": 3})["speed"], 1.2)
+        self.assertEqual(mod.clamp_speed(0.3, "minimax"), 0.5)
+        self.assertEqual(mod.clamp_speed(2.5, "minimax"), 2.0)
+        with self.assertRaisesRegex(ValueError, "speed must be a number"):
+            mod.normalize_voice_settings({"speed": "fast"}, "minimax")
 
     def test_minimax_provider_metadata_selects_model_for_legacy_voice_ids(self):
         server, client = make_server([None])

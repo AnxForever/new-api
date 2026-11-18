@@ -694,11 +694,10 @@ def normalize_voice_settings(raw, provider: str = "elevenlabs") -> dict:
         except (TypeError, ValueError):
             raise ValueError("speed must be a number")
         speed_limits = (0.5, 2.0) if provider in ("minimax", "capcut") else (0.7, 1.2)
-        if not speed_limits[0] <= speed <= speed_limits[1]:
-            raise ValueError(
-                f"speed must be between {speed_limits[0]} and {speed_limits[1]}"
-            )
-        out["speed"] = round(speed, 3)
+        # Out-of-range speeds are clamped instead of rejected: clients like Operit
+        # send 0.25-4.0, and a hard 400 for "too fast" is worse than speaking at
+        # the limit. Only a non-numeric speed is still a caller error.
+        out["speed"] = round(min(speed_limits[1], max(speed_limits[0], speed)), 3)
     # MiniMax/CapCut accept pitch and volume; ElevenLabs ignores them, so they
     # are validated here and only forwarded for the MiniMax provider.
     if raw.get("pitch") is not None:
@@ -729,13 +728,16 @@ def normalize_voice_settings(raw, provider: str = "elevenlabs") -> dict:
 
 
 def clamp_speed(raw, provider: str = "elevenlabs") -> float:
+    """Clamp a requested speed into the provider's range; never reject a number.
+
+    OpenAI clients disagree on the limits (the official API says 0.25-4.0), so a
+    value outside the upstream window is clamped rather than answered with 400.
+    """
     try:
         speed = float(raw)
     except (TypeError, ValueError):
         raise ValueError("speed must be a number")
     minimum, maximum = (0.5, 2.0) if provider in ("minimax", "capcut") else (0.7, 1.2)
-    if provider in ("minimax", "capcut") and not minimum <= speed <= maximum:
-        raise ValueError(f"speed must be between {minimum} and {maximum}")
     return round(min(maximum, max(minimum, speed)), 3)
 
 
@@ -2224,6 +2226,16 @@ class Server:
                     "status": str(item.get("status") or ""),
                 }
             )
+        # OpenAI-shaped clients look for `id`, not `voice_id`: Operit's voice
+        # picker skips every entry without an `id` and then reports "empty voice
+        # list" for the whole endpoint. Publish both spellings plus the locale
+        # and gender keys those clients display.
+        for item in presets:
+            voice_id = str(item.get("voice_id") or "")
+            labels = item.get("labels") or {}
+            item["id"] = voice_id
+            item["locale"] = str(labels.get("language") or "")
+            item["gender"] = str(labels.get("gender") or "")
         default_voice_id = self.cfg.voice
         if (
             default_voice_id in self.cfg.official_voice_ids

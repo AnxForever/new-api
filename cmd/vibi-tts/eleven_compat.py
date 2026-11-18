@@ -150,6 +150,7 @@ def my_clone_voice() -> dict:
     """Describe a caller-scoped clone alias without exposing a real voice."""
     return {
         "voice_id": "my-clone",
+        "id": "my-clone",
         "name": "我的最新克隆音色（需先在本站完成克隆）",
         "description": "New API 会根据当前请求的 API Key 解析该账户可用的克隆音色。",
     }
@@ -241,6 +242,14 @@ class Handler(BaseHTTPRequestHandler):
                 public_voice["preview_url"] = (
                     f"/voices/previews/{voice_id}.mp3?v=2"
                 )
+            # OpenAI-shaped clients read `id`/`locale`/`gender` instead of
+            # voice_id/labels. Operit drops every entry without an `id` and then
+            # reports the whole endpoint as an empty voice list.
+            public_voice["id"] = voice_id
+            labels = voice.get("labels")
+            if isinstance(labels, dict):
+                public_voice["locale"] = str(labels.get("language") or "")
+                public_voice["gender"] = str(labels.get("gender") or "")
             voices.append(public_voice)
 
         public_ids = {voice["voice_id"] for voice in voices}
