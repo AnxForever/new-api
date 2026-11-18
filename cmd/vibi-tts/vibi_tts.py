@@ -105,6 +105,21 @@ OFFICIAL_ACCOUNT_TTL = 20
 # request timeout before the same 429.
 OFFICIAL_ACCOUNT_TIMEOUT = 5.0
 OFFICIAL_ACCOUNT_ERROR_TTL = 30
+# The reads a synthesis needs (/v1/models, /v1/voices, /v1/user) stall together
+# while POST /v1/text-to-speech keeps answering — measured 2026-11-19: every
+# keyed GET silent for 20 s, POST 0.8 s with real audio. Paying that timeout
+# once per request turned one synthesis into 50 s. After two consecutive
+# transport failures the read side is treated as down for a minute and every
+# probe answers immediately; a real answer (even a 4xx) closes it again.
+OFFICIAL_READ_BREAKER_FAILURES = 2
+OFFICIAL_READ_BREAKER_TTL = 60
+# eleven_v3 only accepts 0 / 0.5 / 1 for stability and answers 400 otherwise.
+OFFICIAL_V3_STABILITY_STEPS = (0.0, 0.5, 1.0)
+# Keep the last account voice listing across restarts: a restart during an
+# outage used to blank the picker down to the compiled fallback until the
+# account answered again.
+OFFICIAL_VOICE_INDEX_FILE = "official-voices.json"
+OFFICIAL_VOICE_INDEX_MAX_AGE = 7 * 24 * 3600
 DEFAULT_OFFICIAL_CREDITS_PER_CHAR = 0.5
 DEFAULT_OFFICIAL_CREDIT_RESERVE = 2000
 # Measured on the live account (2026-11-17): SFX 0.5s = 6 credits, music 3s =
@@ -772,6 +787,25 @@ def normalize_voice_settings(raw, provider: str = "elevenlabs") -> dict:
     return out
 
 
+def snap_v3_stability(model: str, settings: dict | None) -> dict | None:
+    """Snap `stability` to the steps eleven_v3 actually accepts.
+
+    Every other engine takes any value in [0, 1], and clients send the whole
+    range, but eleven_v3 answers 400 for anything but 0 / 0.5 / 1. A 400 here
+    reads as "this voice is broken" rather than "this value is unsupported",
+    so clamp to the nearest step the same way an out-of-range speed is clamped.
+    """
+    if model != "eleven_v3" or not settings:
+        return settings
+    value = settings.get("stability")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return settings
+    snapped = min(OFFICIAL_V3_STABILITY_STEPS, key=lambda step: abs(step - float(value)))
+    if snapped == value:
+        return settings
+    return {**settings, "stability": snapped}
+
+
 def clamp_speed(raw, provider: str = "elevenlabs") -> float:
     """Clamp a requested speed into the provider's range; never reject a number.
 
@@ -1105,6 +1139,31 @@ class Client:
         self.opener = urllib.request.build_opener(*handlers)
         self.official_opener = urllib.request.build_opener(*handlers, NoRedirect())
         self.cfg = cfg
+        self.official_read_lock = threading.Lock()
+        self.official_read_failures = 0
+        self.official_read_open_until = 0.0
+
+    def official_read_available(self) -> bool:
+        with self.official_read_lock:
+            return self.official_read_open_until <= time.time()
+
+    def _official_read_result(self, ok: bool) -> None:
+        """Track the official read side so a stalled API fails in microseconds.
+
+        Only GETs are tracked: during the 2026-11-19 stall every keyed read
+        hung with zero bytes while POST /v1/text-to-speech kept working, so a
+        breaker over the POST path would have broken the one thing that still
+        worked. A 4xx counts as alive — the socket answered.
+        """
+        with self.official_read_lock:
+            if ok:
+                self.official_read_failures = 0
+                self.official_read_open_until = 0.0
+                return
+            self.official_read_failures += 1
+            if self.official_read_failures >= OFFICIAL_READ_BREAKER_FAILURES:
+                self.official_read_failures = 0
+                self.official_read_open_until = time.time() + OFFICIAL_READ_BREAKER_TTL
 
     def _official_json(
         self,
@@ -1128,6 +1187,9 @@ class Client:
             headers["Content-Type"] = "application/json"
         elif form is not None:
             data, headers["Content-Type"] = form
+        read = method == "GET"
+        if read and not self.official_read_available():
+            raise OfficialAPIError()
         request = urllib.request.Request(
             self.cfg.official.base_url + path,
             data=data,
@@ -1142,12 +1204,23 @@ class Client:
                 if len(payload) > max_bytes:
                     raise OfficialAPIError(502)
         except urllib.error.HTTPError as exc:
+            if read:
+                self._official_read_result(True)
             status = exc.code
             detail = official_error_detail(exc)
             exc.close()
             raise OfficialAPIError(status, detail=detail) from None
+        except OfficialAPIError:
+            # An oversized body still means the endpoint answered.
+            if read:
+                self._official_read_result(True)
+            raise
         except (urllib.error.URLError, socket.timeout, TimeoutError):
+            if read:
+                self._official_read_result(False)
             raise OfficialAPIError() from None
+        if read:
+            self._official_read_result(True)
         try:
             data = json.loads(payload or b"{}")
         except (ValueError, UnicodeDecodeError):
@@ -1469,7 +1542,7 @@ class Client:
         # understands.
         if settings:
             if provider == "elevenlabs":
-                body["voice_settings"] = settings
+                body["voice_settings"] = snap_v3_stability(model, settings)
             else:
                 allowed = (
                     CAPCUT_SETTINGS if provider == "capcut" else MINIMAX_SETTINGS
@@ -1573,6 +1646,7 @@ class Server:
         self.library_cache: dict[str, tuple[float, dict]] = {}
         self.official_models_lock = threading.Lock()
         self.official_models_at = 0.0
+        self.official_models_error_at = 0.0
         self.official_models_cache: frozenset[str] = frozenset()
         self.official_voice_lock = threading.Lock()
         self.official_voice_cache: dict[str, tuple[float, dict]] = {}
@@ -1585,6 +1659,9 @@ class Server:
         self.official_account_error_at = 0.0
         self.official_account_cache: dict | None = None
         cfg.cache_dir.mkdir(parents=True, exist_ok=True)
+        # A restart during an outage must not blank the picker down to the
+        # compiled fallback: the last listing is what the account really had.
+        self.official_voice_index = self._load_official_voice_index()
 
     # ---- cache -----------------------------------------------------------
     def cache_path(self, key: str) -> Path:
@@ -1611,13 +1688,34 @@ class Server:
             LOG.warning("cache write failed: %s", exc)
 
     def official_models(self) -> frozenset[str]:
+        """The account's text-to-speech models, cached; never raises.
+
+        A stalled /v1/models used to bubble out and be re-asked by every
+        synthesis in the same request, 20 s each. Remember the failure for the
+        same window as the voice listing and answer with the last good set
+        (empty before the first success), so the caller can tell "no models"
+        from "not readable" by looking at whether the set is empty.
+        """
+        now = time.time()
         with self.official_models_lock:
-            if time.time() - self.official_models_at < OFFICIAL_ELEVENLABS_MODEL_LIST_TTL:
+            if now - self.official_models_at < OFFICIAL_ELEVENLABS_MODEL_LIST_TTL:
                 return self.official_models_cache
-        models = self.client.official_models()
+            if (
+                self.official_models_error_at
+                and now - self.official_models_error_at
+                < OFFICIAL_ELEVENLABS_VOICE_ERROR_TTL
+            ):
+                return self.official_models_cache
+        try:
+            models = self.client.official_models()
+        except OfficialAPIError:
+            with self.official_models_lock:
+                self.official_models_error_at = now
+            return self.official_models_cache
         with self.official_models_lock:
             self.official_models_cache = models
             self.official_models_at = time.time()
+            self.official_models_error_at = 0.0
             return self.official_models_cache
 
     def official_voice(self, voice_id: str) -> dict:
@@ -1686,6 +1784,45 @@ class Server:
             truncated = bool(queue) or any(thread.is_alive() for thread in threads)
         return results, truncated
 
+    def _official_voice_index_path(self) -> Path:
+        return self.cfg.cache_dir / OFFICIAL_VOICE_INDEX_FILE
+
+    def _load_official_voice_index(self) -> dict[str, dict]:
+        """Restore the last account listing, ignoring anything stale.
+
+        Voices the account has since deleted simply fail at synthesis and are
+        dropped from the next good listing, which is the same behaviour as a
+        listing that has not refreshed yet.
+        """
+        try:
+            raw = json.loads(self._official_voice_index_path().read_text("utf-8"))
+        except (OSError, ValueError):
+            return {}
+        saved_at = raw.get("saved_at") if isinstance(raw, dict) else None
+        voices = raw.get("voices") if isinstance(raw, dict) else None
+        if not isinstance(saved_at, (int, float)) or not isinstance(voices, dict):
+            return {}
+        if time.time() - saved_at > OFFICIAL_VOICE_INDEX_MAX_AGE:
+            return {}
+        return {
+            voice_id: voice
+            for voice_id, voice in voices.items()
+            if isinstance(voice_id, str) and isinstance(voice, dict)
+        }
+
+    def _store_official_voice_index(self, index: dict[str, dict]) -> None:
+        path = self._official_voice_index_path()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(
+                json.dumps({"saved_at": time.time(), "voices": index}, separators=(",", ":")),
+                "utf-8",
+            )
+            tmp.replace(path)
+        except OSError as exc:
+            LOG.warning("official voice cache write failed: %s", exc)
+
     def official_voice_map(self) -> tuple[dict[str, dict], int | None]:
         """Return the account's whole voice list in one upstream call.
 
@@ -1711,6 +1848,7 @@ class Server:
         with self.official_voice_lock:
             self.official_voice_index = index
             self.official_voice_index_at = now + OFFICIAL_ELEVENLABS_VOICE_TTL
+        self._store_official_voice_index(index)
         return index, None
 
     def official_voice_state(self, voice_id: str) -> str:
@@ -3093,10 +3231,9 @@ class Server:
             # account instead of keeping a second, staler list here. When the
             # listing cannot be read, let the speech call itself decide —
             # rejecting on an unknown list would fail a model that works.
-            try:
-                available = self.official_models()
-            except OfficialAPIError:
-                available = frozenset()
+            # The listing is empty when it cannot be read; `official_models`
+            # never raises and never lets a failed read reject the request.
+            available = self.official_models()
             if direct_official and available and model not in available:
                 raise SpeechInputError(
                     f"该模型不支持官方音色（语音-官方 分组的可用模型："
@@ -3195,9 +3332,17 @@ class Server:
                 raise SpeechInputError("This model supports English only; select language en or a multilingual model")
             lang = "en"
         if direct_official and provider == "elevenlabs":
-            if model_id not in self.official_models():
+            # Only a readable listing may reject a model: an empty set means
+            # the account could not be asked, and the speech call itself decides.
+            available_models = self.official_models()
+            if available_models and model_id not in available_models:
                 raise OfficialAPIError(400)
-            voice_metadata = self.official_voice(voice)
+            try:
+                voice_metadata = self.official_voice(voice)
+            except OfficialAPIError:
+                # The detail is only the cache key's revision. Waiting out its
+                # timeout would keep a working synthesis from running.
+                voice_metadata = {}
             official_language = lang
             if model_id == "eleven_multilingual_v2":
                 official_language = None
@@ -3206,6 +3351,7 @@ class Server:
                 for key, value in settings.items()
                 if key in OFFICIAL_ELEVENLABS_VOICE_SETTINGS
             }
+            official_settings = snap_v3_stability(model_id, official_settings) or {}
             key = self._official_cache_key(
                 model_id,
                 voice,

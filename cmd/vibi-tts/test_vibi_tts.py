@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Focused tests for the Vibi adapter's routing and library normalisation."""
 import json
+import io
 import os
 import tempfile
 import threading
@@ -1204,6 +1205,148 @@ class OfficialUploadTests(unittest.TestCase):
             urlopen(request, timeout=5)
         self.assertEqual(raised.exception.code, 400)
         self.assertEqual(self.upstream.uploads, [])
+
+
+class DeadOpener:
+    """An opener that behaves like a stalled upstream: no bytes, ever."""
+
+    def __init__(self, error=None):
+        self.error = error or urllib.error.URLError("timed out")
+        self.attempts = 0
+
+    def open(self, request, timeout=None):
+        self.attempts += 1
+        raise self.error
+
+
+class OfficialReadBreakerTests(unittest.TestCase):
+    def setUp(self):
+        os.environ["ELEVENLABS_API_KEY"] = "test-key"
+        os.environ["VIBI_CACHE_DIR"] = tempfile.mkdtemp()
+        self.client = mod.Client(mod.Config("127.0.0.1:0"))
+
+    def tearDown(self):
+        for key in ("ELEVENLABS_API_KEY", "VIBI_CACHE_DIR"):
+            os.environ.pop(key, None)
+
+    def test_two_stalled_reads_open_the_breaker_and_stop_the_socket(self):
+        opener = DeadOpener()
+        self.client.official_opener = opener
+        for _ in range(mod.OFFICIAL_READ_BREAKER_FAILURES):
+            with self.assertRaises(mod.OfficialAPIError):
+                self.client.official_models()
+        self.assertEqual(opener.attempts, mod.OFFICIAL_READ_BREAKER_FAILURES)
+        self.assertFalse(self.client.official_read_available())
+        with self.assertRaises(mod.OfficialAPIError):
+            self.client.official_models()
+        # The third call must not touch the network at all.
+        self.assertEqual(opener.attempts, mod.OFFICIAL_READ_BREAKER_FAILURES)
+
+    def test_a_real_answer_closes_the_breaker(self):
+        opener = DeadOpener()
+        self.client.official_opener = opener
+        for _ in range(mod.OFFICIAL_READ_BREAKER_FAILURES):
+            with self.assertRaises(mod.OfficialAPIError):
+                self.client.official_models()
+        self.client._official_read_result(True)
+        self.assertTrue(self.client.official_read_available())
+        # An HTTP error still means the endpoint answered, so it counts as alive.
+        self.client.official_opener = DeadOpener(
+            urllib.error.HTTPError("http://x", 401, "unauthorized", {}, io.BytesIO(b"{}"))
+        )
+        with self.assertRaises(mod.OfficialAPIError):
+            self.client.official_models()
+        self.assertTrue(self.client.official_read_available())
+
+    def test_posts_are_not_blocked_by_an_open_breaker(self):
+        opener = DeadOpener()
+        self.client.official_opener = opener
+        for _ in range(mod.OFFICIAL_READ_BREAKER_FAILURES):
+            with self.assertRaises(mod.OfficialAPIError):
+                self.client.official_models()
+        self.assertFalse(self.client.official_read_available())
+        # Synthesis rides POST; it must still reach the opener.
+        before = opener.attempts
+        with self.assertRaises(mod.OfficialAPIError):
+            self.client.official_json_post("/v1/sound-generation", {}, 5)
+        self.assertEqual(opener.attempts, before + 1)
+
+
+class OfficialModelsCacheTests(unittest.TestCase):
+    def setUp(self):
+        os.environ["ELEVENLABS_API_KEY"] = "test-key"
+        os.environ["VIBI_CACHE_DIR"] = tempfile.mkdtemp()
+        self.server = mod.Server(mod.Config("127.0.0.1:0"))
+
+    def tearDown(self):
+        for key in ("ELEVENLABS_API_KEY", "VIBI_CACHE_DIR"):
+            os.environ.pop(key, None)
+
+    def test_a_failed_listing_is_negative_cached_instead_of_retried(self):
+        calls = []
+
+        def broken():
+            calls.append(1)
+            raise mod.OfficialAPIError()
+
+        self.server.client.official_models = broken
+        self.assertEqual(self.server.official_models(), frozenset())
+        self.assertEqual(self.server.official_models(), frozenset())
+        self.assertEqual(len(calls), 1)
+
+    def test_the_last_good_listing_survives_a_later_failure(self):
+        self.server.client.official_models = lambda: frozenset({"eleven_v4"})
+        self.assertEqual(self.server.official_models(), frozenset({"eleven_v4"}))
+        self.server.official_models_at = 0.0
+        self.server.client.official_models = lambda: (_ for _ in ()).throw(
+            mod.OfficialAPIError()
+        )
+        self.assertEqual(self.server.official_models(), frozenset({"eleven_v4"}))
+
+
+class OfficialVoiceIndexCacheTests(unittest.TestCase):
+    def setUp(self):
+        self.cache_dir = tempfile.mkdtemp()
+        os.environ["ELEVENLABS_API_KEY"] = "test-key"
+        os.environ["VIBI_CACHE_DIR"] = self.cache_dir
+
+    def tearDown(self):
+        for key in ("ELEVENLABS_API_KEY", "VIBI_CACHE_DIR"):
+            os.environ.pop(key, None)
+
+    def test_the_listing_is_restored_after_a_restart(self):
+        server = mod.Server(mod.Config("127.0.0.1:0"))
+        server._store_official_voice_index({"voice-1": {"voice_id": "voice-1", "name": "A"}})
+        restarted = mod.Server(mod.Config("127.0.0.1:0"))
+        self.assertEqual(restarted.official_voice_index["voice-1"]["name"], "A")
+
+    def test_a_stale_file_is_ignored(self):
+        server = mod.Server(mod.Config("127.0.0.1:0"))
+        path = server._official_voice_index_path()
+        path.write_text(
+            json.dumps(
+                {
+                    "saved_at": 0,
+                    "voices": {"voice-1": {"voice_id": "voice-1"}},
+                }
+            ),
+            "utf-8",
+        )
+        restarted = mod.Server(mod.Config("127.0.0.1:0"))
+        self.assertEqual(restarted.official_voice_index, {})
+
+
+class V3StabilityTests(unittest.TestCase):
+    def test_v3_snaps_to_the_nearest_supported_step(self):
+        self.assertEqual(mod.snap_v3_stability("eleven_v3", {"stability": 0.7}), {"stability": 0.5})
+        self.assertEqual(mod.snap_v3_stability("eleven_v3", {"stability": 0.9}), {"stability": 1.0})
+        self.assertEqual(mod.snap_v3_stability("eleven_v3", {"stability": 0.2}), {"stability": 0.0})
+
+    def test_supported_values_and_other_models_are_untouched(self):
+        settings = {"stability": 0.5, "speed": 1.0}
+        self.assertIs(mod.snap_v3_stability("eleven_v3", settings), settings)
+        other = {"stability": 0.7}
+        self.assertIs(mod.snap_v3_stability("eleven_v4", other), other)
 
 
 if __name__ == "__main__":
