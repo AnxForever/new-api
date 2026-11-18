@@ -148,9 +148,13 @@ OFFICIAL_VOICE_DESIGN_MAX_BYTES = 4 << 20
 OFFICIAL_SOUND_TIMEOUT = 120
 OFFICIAL_MUSIC_TIMEOUT = 300
 OFFICIAL_VOICE_DESIGN_TIMEOUT = 120
+# Must stay below the gateway's voice-proxy timeout (90 s). If the gateway
+# gives up first it cannot tell "the adapter timed out" from "the clone was
+# never submitted", and its retry advice costs the user another monthly edit
+# even when the clone already exists upstream.
+OFFICIAL_CLONE_TIMEOUT = 85
 # Instant Voice Clone uploads a sample of up to MAX_VOICE_UPLOAD through the
 # egress proxy, so it needs far longer than the JSON default.
-OFFICIAL_CLONE_TIMEOUT = 120
 OFFICIAL_ELEVENLABS_VOICE_SETTINGS = frozenset(
     {
         "stability",

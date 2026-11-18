@@ -361,6 +361,11 @@ func createOfficialClone(ctx context.Context, channel *model.Channel, userId int
 	query.Set("filename", upload.Filename)
 	status, payload, err := voiceAdapterRequest(ctx, channel, http.MethodPost, "/v1/official-clones?"+query.Encode(), upload.Audio, upload.ContentType)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			// The upstream may have created it anyway. Sending the same sample
+			// again spends another monthly edit, so look at the list first.
+			return nil, errors.New("克隆超时了：上游可能已经建好了。请先刷新「自定义音色」看看有没有出现，确认没有再用同一段录音重试（重复提交会再占一次名额）")
+		}
 		return nil, errors.New("克隆提交没成功，请换一段录音再试")
 	}
 	if status < 200 || status >= 300 {
@@ -427,6 +432,9 @@ func restoreOfficialClone(ctx context.Context, channel *model.Channel, voiceId s
 	}
 	status, payload, err := voiceAdapterRequest(ctx, channel, http.MethodPost, "/v1/official-clones/"+url.PathEscape(record.VoiceId)+"/restore", body, "application/json")
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, errors.New("启用超时了：上游可能已经恢复。请先刷新音色列表看看能不能用了，确认没有再来点一次")
+		}
 		return nil, errors.New("启用没成功，请稍后再试")
 	}
 	if status < 200 || status >= 300 {
