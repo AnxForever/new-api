@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 
 	"github.com/gin-gonic/gin"
@@ -53,6 +54,32 @@ func TestShouldRetryRelayErrorHonorsChannelPinOnChannelError(t *testing.T) {
 				GetChannelConstraints(c).AddPin(*test.pin)
 			}
 			assert.Equal(t, test.wantRetry, ShouldRetryRelayError(c, err, 1))
+		})
+	}
+}
+
+func TestDecideRelayRetryStopsAudioClientErrors(t *testing.T) {
+	orig := operation_setting.AutomaticRetryStatusCodeRanges
+	t.Cleanup(func() { operation_setting.AutomaticRetryStatusCodeRanges = orig })
+	require.NoError(t, operation_setting.AutomaticRetryStatusCodesFromString("400-407,409-499,500-503"))
+
+	for _, test := range []struct {
+		name      string
+		path      string
+		status    int
+		wantRetry bool
+	}{
+		{name: "speech voice rejected", path: "/v1/audio/speech", status: http.StatusBadRequest, wantRetry: false},
+		{name: "speech not found", path: "/v1/audio/speech", status: http.StatusNotFound, wantRetry: false},
+		{name: "speech quota exhausted", path: "/v1/audio/speech", status: http.StatusTooManyRequests, wantRetry: true},
+		{name: "speech upstream failure", path: "/v1/audio/speech", status: http.StatusBadGateway, wantRetry: true},
+		{name: "image 400 keeps the fallback chain", path: "/v1/images/generations", status: http.StatusBadRequest, wantRetry: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, test.path, nil)
+			err := types.NewErrorWithStatusCode(errors.New("rejected"), types.ErrorCodeBadResponseStatusCode, test.status)
+			assert.Equal(t, test.wantRetry, ShouldRetryRelayError(c, err, 3))
 		})
 	}
 }

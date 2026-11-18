@@ -1,6 +1,8 @@
 package service
 
 import (
+	"net/http"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -50,10 +52,25 @@ func DecideRelayRetry(c *gin.Context, err *types.NewAPIError, retryTimes int) Po
 	if operation_setting.IsAlwaysSkipRetryCode(err.GetErrorCode()) || operation_setting.IsAlwaysSkipRetryStatusCode(code) {
 		return PolicyDecision{Action: "stop", Reason: "system_retry_exclusion", Source: "system"}
 	}
+	if isAudioClientError(c, code) {
+		return PolicyDecision{Action: "stop", Reason: "audio_client_error", Source: "system"}
+	}
 	if operation_setting.ShouldRetryByStatusCode(code) {
 		return PolicyDecision{Action: "retry", Reason: "retry_status_matched", Source: "global"}
 	}
 	return PolicyDecision{Action: "stop", Reason: "status_not_retryable", Source: "global"}
+}
+
+// isAudioClientError reports a 4xx on a speech request. The voice adapter
+// answers 4xx only for caller mistakes (an unknown voice, a voice outside the
+// token's group, tags without text), and every voice group has a single
+// channel, so a retry replays the same request against the same adapter.
+// AutomaticRetryStatusCodes keeps 4xx retryable for the image fallback chain.
+func isAudioClientError(c *gin.Context, code int) bool {
+	if code < 400 || code >= 500 || code == http.StatusTooManyRequests {
+		return false
+	}
+	return c != nil && c.Request != nil && strings.HasPrefix(c.Request.URL.Path, "/v1/audio/")
 }
 
 func ShouldRetryRelayError(c *gin.Context, openaiErr *types.NewAPIError, retryTimes int) bool {
