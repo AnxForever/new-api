@@ -65,6 +65,7 @@ class FakeState:
         self.status = 200
         self.message = "synthetic downstream error"
         self.speech_calls = []
+        self.catalog_auth = []
 
 
 class FakeBackend(BaseHTTPRequestHandler):
@@ -82,6 +83,7 @@ class FakeBackend(BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
         path = urlsplit(self.path).path
         if path == "/v1/voices":
+            self.server.state.catalog_auth.append(self.headers.get("Authorization"))
             self.json(200, self.server.state.catalog)
         else:
             self.json(404, {"error": {"message": "not found"}})
@@ -261,6 +263,32 @@ class ElevenCompatHTTPTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual([item["voice_id"] for item in matched["voices"]], ["preset-00"])
         self.assert_no_private_catalog_data(matched)
+
+    def test_voice_catalog_forwards_the_caller_key_and_respects_its_group(self):
+        keyed = {"xi-api-key": "synthetic-client-key"}
+        self.request_json("GET", "/v1/voices", headers=keyed)
+        self.assertEqual(
+            self.state.catalog_auth[-1], "Bearer synthetic-client-key"
+        )
+
+        # The adapter cuts the list by the token's group and reports which
+        # group it used. A clone cannot be synthesized on the official route,
+        # so listing "my-clone" there only moves the 400 to the next request.
+        self.state.catalog["group"] = "语音-官方"
+        status, _headers, catalog = self.request_json(
+            "GET", "/v1/voices", headers=keyed
+        )
+        self.assertEqual(status, 200)
+        self.assertNotIn(
+            "my-clone", {item["voice_id"] for item in catalog["voices"]}
+        )
+
+        self.state.catalog["group"] = "语音-第三方"
+        status, _headers, catalog = self.request_json(
+            "GET", "/v1/voices", headers=keyed
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(catalog["voices"][-1]["voice_id"], "my-clone")
 
     def test_v2_voice_pagination_rejects_bad_parameters(self):
         for query in (

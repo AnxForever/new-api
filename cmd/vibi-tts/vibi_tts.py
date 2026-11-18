@@ -3236,6 +3236,9 @@ class Handler(BaseHTTPRequestHandler):
                 if isinstance(item, dict) and isinstance(item.get("voice_id"), str):
                     item.setdefault("id", item["voice_id"])
             group = self.caller_group()
+            # Say which group the list was cut for. The 8091 facade proxies
+            # this payload and has to know whether "my-clone" belongs in it.
+            payload["group"] = group
             if group in ("语音-官方", "语音-第三方"):
                 want_official = group == "语音-官方"
                 payload["voices"] = [

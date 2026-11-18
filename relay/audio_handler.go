@@ -50,6 +50,7 @@ func resolveOwnVoice(c *gin.Context, voice string) (string, *types.NewAPIError) 
 var officialOpenAIVoiceAliases = map[string]string{
 	"alloy":   "Sarah",
 	"ash":     "Callum",
+	"ballad":  "Adam",
 	"coral":   "Alice",
 	"echo":    "Adam",
 	"fable":   "Bella",
@@ -57,6 +58,7 @@ var officialOpenAIVoiceAliases = map[string]string{
 	"nova":    "Laura",
 	"sage":    "Matilda",
 	"shimmer": "Jessica",
+	"verse":   "River",
 }
 
 func mapOfficialVoiceAlias(group, voice string) string {
@@ -148,6 +150,7 @@ func annotateOfficialVoiceMismatch(apiErr *types.NewAPIError, voice, modelName s
 	}
 	text := strings.ToLower(apiErr.Error())
 	if !strings.Contains(text, "official route requires an official voice") &&
+		!strings.Contains(text, "不是官方账号的音色") &&
 		!strings.Contains(text, "第三方通道不能使用官方音色") {
 		return
 	}
@@ -164,8 +167,8 @@ func annotateOfficialVoiceMismatch(apiErr *types.NewAPIError, voice, modelName s
 		"你用的音色「%s」不能在这个分组使用：语音-官方 只能选官方音色，语音-第三方 不能选官方音色。"+
 			"直接换个当前分组能用的音色重新提交即可："+
 			"语音-官方 用 Sarah、Adam、Bella、Laura、Jessica、George，或者 alloy、echo、nova 这类名字；"+
-			"语音-智能、语音-第三方 用列表里的中文音色。"+
-			"切换分组后请在客户端刷新音色列表（GET /v1/voices?model=%s），不要反复重试同一个音色。",
+			"语音-第三方 用列表里的中文音色、克隆音色。"+
+			"切换分组后请在客户端刷新音色列表（GET /v1/voices?model=%s），现在刷新只会列出当前分组能用的音色；不要反复重试同一个音色。",
 		voiceId, modelName,
 	)
 	apiErr.SetMessage(message)

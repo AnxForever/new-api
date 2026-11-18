@@ -204,10 +204,21 @@ class Handler(BaseHTTPRequestHandler):
         return raw.strip()
 
     def fetch_voices(self, include_my_clone: bool = False) -> dict:
-        with urllib.request.urlopen(self.adapter + "/v1/voices", timeout=10) as resp:
+        # Forward the caller's key: the adapter filters the catalog by the
+        # token's group, and without the key every caller got the full list.
+        # An official-group key then offered Lulu in the picker, and the same
+        # key was refused when it sent Lulu back — a 400 the user could not
+        # clear from inside the client.
+        headers = {}
+        raw_token = self.token()
+        if raw_token:
+            headers["Authorization"] = "Bearer " + raw_token
+        request = urllib.request.Request(self.adapter + "/v1/voices", headers=headers)
+        with urllib.request.urlopen(request, timeout=10) as resp:
             data = json.load(resp)
         if not isinstance(data, dict) or not isinstance(data.get("voices"), list):
             raise ValueError("unexpected voice catalog")
+        group = data.get("group") if isinstance(data.get("group"), str) else ""
 
         voices = []
         for voice in data["voices"]:
@@ -253,7 +264,9 @@ class Handler(BaseHTTPRequestHandler):
             voices.append(public_voice)
 
         public_ids = {voice["voice_id"] for voice in voices}
-        if include_my_clone:
+        # A clone cannot be synthesized on the official route, so offering
+        # "my-clone" to an official-group picker just moves the 400 later.
+        if include_my_clone and group != "语音-官方":
             voices.append(my_clone_voice())
         result = {"voices": voices}
         default_voice_id = data.get("default_voice_id")

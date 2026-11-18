@@ -68,6 +68,8 @@ func TestMapOfficialVoiceAlias(t *testing.T) {
 		{"语音-官方", "alloy", "Sarah"},
 		{"语音-官方", "ALLOY", "Sarah"},
 		{"语音-官方", "ash", "Callum"},
+		{"语音-官方", "ballad", "Adam"},
+		{"语音-官方", "verse", "River"},
 		{"语音-官方", "coral", "Alice"},
 		{"语音-官方", "sage", "Matilda"},
 		{"语音-官方", "shimmer", "Jessica"},
