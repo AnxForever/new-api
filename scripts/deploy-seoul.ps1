@@ -94,7 +94,12 @@ if (-not $SkipWeb) {
         throw "web/dist is missing; build it first or pass -SkipWeb"
     }
     $WebTar = Join-Path ([IO.Path]::GetTempPath()) "web-dist-$Stamp.tar.gz"
-    tar -czf $WebTar -C $WebDist .
+    # PATH 里的 tar 常常先命中 Git 自带的 GNU tar（/usr/bin/tar），它把 "C:\..."
+    # 当成远程主机，报 "Cannot connect to C: resolve failed"。优先用系统自带的
+    # bsdtar，它认盘符。
+    $TarExe = Join-Path $env:SystemRoot 'System32\tar.exe'
+    if (-not (Test-Path $TarExe)) { $TarExe = 'tar' }
+    & $TarExe -czf $WebTar -C $WebDist .
     if ($LASTEXITCODE -ne 0) { throw "tar failed for web/dist (exit $LASTEXITCODE)" }
     $WebSha256 = (Get-FileHash -Algorithm SHA256 -Path $WebTar).Hash.ToLower()
     Write-Host "    web dist: $WebDist"
