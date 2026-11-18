@@ -99,9 +99,10 @@ func TestAnnotateOfficialVoiceMismatchNamesTheRejectedId(t *testing.T) {
 	assert.NotContains(t, text, "Official route requires an official voice")
 	assert.Contains(t, mismatch.ToOpenAIError().Message, "El018FmI047NtSsCfyrY")
 
-	third := rejected("第三方通道不能使用官方音色，请改用 语音-智能 或 语音-官方")
-	annotateOfficialVoiceMismatch(third, "Sarah", "eleven-v4")
-	assert.Contains(t, third.Error(), "Sarah")
+	chinese := rejected("「Lulu」不是官方账号的音色，这个分组只合成官方音色。")
+	annotateOfficialVoiceMismatch(chinese, "Lulu", "eleven-v4")
+	assert.Contains(t, chinese.Error(), "Lulu")
+	assert.Contains(t, chinese.Error(), "语音-第三方")
 
 	other := rejected("speed must be between 0.5 and 2.0")
 	annotateOfficialVoiceMismatch(other, "any", "eleven-v4")

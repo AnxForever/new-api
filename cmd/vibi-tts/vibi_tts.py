@@ -2580,6 +2580,20 @@ class Server:
             raise last_error
         raise RuntimeError("no upstream configured")
 
+    def voice_label(self, voice_id: str) -> str:
+        """Name a voice for an error message instead of echoing its random id.
+
+        The caller typed a name; the id it maps to ("hZTuv9…") tells them
+        nothing about what to change. Fall back to the id when the catalog
+        does not know it — that answer is at least something they sent.
+        """
+        for item in self.cfg.voice_catalog():
+            if str(item.get("voice_id") or "") == voice_id:
+                name = str(item.get("name") or "").strip()
+                if name:
+                    return name if len(name) <= 64 else name[:64]
+        return voice_id if len(voice_id) <= 64 else voice_id[:64]
+
     # ---- request path ----------------------------------------------------
     def synthesize(self, model_alias: str, voice: str, text: str, settings: dict | None = None, language: str | None = None, provider_hint: str | None = None, route_mode: str = "auto") -> tuple[bytes, str]:
         model = MODEL_ALIASES[model_alias.lower().strip()]
@@ -2599,7 +2613,7 @@ class Server:
         official_voice = official_state == "official" and not non_official_provider
         if route_mode == "official":
             if non_official_provider:
-                shown = voice if len(voice) <= 64 else voice[:64]
+                shown = self.voice_label(voice)
                 raise SpeechInputError(
                     "这个音色不是官方音色（MiniMax / CapCut 音色不能走官方通道），"
                     f"「{shown}」请改用 语音-第三方"
@@ -2612,7 +2626,7 @@ class Server:
             # `unknown` (account listing unavailable) still goes through: the
             # speech call is the authority in that case.
             if official_state == "not_official":
-                shown = voice if len(voice) <= 64 else voice[:64]
+                shown = self.voice_label(voice)
                 raise SpeechInputError(
                     f"「{shown}」不是官方账号的音色，这个分组只合成官方音色。"
                     "要用它请把令牌分组换成 语音-第三方（清仓免费）。"
