@@ -58,9 +58,20 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/verify/methods":             accessTokenAnyRule,
 	"POST /api/verify":                    accessTokenAnyRule,
 
-	// Self-service support history requires a live dashboard session.
-	"GET /api/assistant/support/my-tickets":     accessTokenSessionRule,
-	"GET /api/assistant/support/my-tickets/:id": accessTokenSessionRule,
+	// The assistant acts on the signed-in account (confirming actions, filing
+	// support tickets) and reads the operator inbox, so it stays tied to a
+	// live dashboard session rather than to a scoped token.
+	"POST /api/assistant/chat":                                  accessTokenSessionRule,
+	"POST /api/assistant/feedback":                              accessTokenSessionRule,
+	"POST /api/assistant/actions/:id/confirm":                   accessTokenSessionRule,
+	"POST /api/assistant/actions/:id/cancel":                    accessTokenSessionRule,
+	"POST /api/assistant/support/tickets":                       accessTokenSessionRule,
+	"GET /api/assistant/support/my-tickets":                     accessTokenSessionRule,
+	"GET /api/assistant/support/my-tickets/:id":                 accessTokenSessionRule,
+	"GET /api/assistant/support/tickets":                        accessTokenSessionRule,
+	"POST /api/assistant/support/tickets/:id/resolve":           accessTokenSessionRule,
+	"GET /api/assistant/support/tickets/:id/attachments/:index": accessTokenSessionRule,
+	"GET /api/assistant/support/transcripts":                    accessTokenSessionRule,
 
 	// router/api-router.go: /api/user (self)
 	"GET /api/user/sessions":                       accessTokenSessionRule,
@@ -126,6 +137,39 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/user/voices/:id/retry":              accessTokenScopeRule("profile:write"),
 	"POST /api/user/voices/:id/restore":            accessTokenScopeRule("profile:write"),
 	"POST /pg/audio/speech":                        accessTokenSessionRule,
+	// The vibi job facade mirrors the same clips and reports for the studio.
+	"GET /api/user/voice-jobs/history":          accessTokenScopeRule("profile:read"),
+	"GET /api/user/voice-jobs/history/:task_id": accessTokenScopeRule("profile:read"),
+	"DELETE /api/user/voice-jobs/:task_id":      accessTokenScopeRule("profile:write"),
+	"GET /api/user/voice-models":                accessTokenScopeRule("profile:read"),
+	"GET /api/user/voices/preview":              accessTokenScopeRule("profile:read"),
+	// The shared-account speech tools are AdminAuth-only (they spend the
+	// operator's credits), and the /pg/vibi alias refuses access tokens in
+	// VibiPlaygroundSession. Declare both as session routes so a scoped token
+	// is told it needs a session instead of being reported as undeclared.
+	"GET /api/user/voice-tools/history":                  accessTokenSessionRule,
+	"GET /api/user/voice-tools/history/:id":              accessTokenSessionRule,
+	"GET /api/user/voice-tools/history/:id/:file":        accessTokenSessionRule,
+	"POST /api/user/voice-tools/history/:id/retry":       accessTokenSessionRule,
+	"DELETE /api/user/voice-tools/history/:id":           accessTokenSessionRule,
+	"GET /api/user/voice-tools/languages":                accessTokenSessionRule,
+	"GET /api/user/voice-tools/models":                   accessTokenSessionRule,
+	"POST /api/user/voice-tools/dialogue":                accessTokenSessionRule,
+	"POST /api/user/voice-tools/stt":                     accessTokenSessionRule,
+	"POST /api/user/voice-tools/dubbing/upload/init":     accessTokenSessionRule,
+	"POST /api/user/voice-tools/dubbing/upload/chunk":    accessTokenSessionRule,
+	"POST /api/user/voice-tools/dubbing/upload/complete": accessTokenSessionRule,
+	"POST /api/user/voice-tools/changer":                 accessTokenSessionRule,
+	"POST /api/user/voice-tools/sound-effects":           accessTokenSessionRule,
+	"POST /api/user/voice-tools/music":                   accessTokenSessionRule,
+	"POST /api/user/voice-tools/voice-design/previews":   accessTokenSessionRule,
+	"POST /api/user/voice-tools/voice-design/voices":     accessTokenSessionRule,
+	"GET /pg/vibi/*path":                                 accessTokenSessionRule,
+	"POST /pg/vibi/*path":                                accessTokenSessionRule,
+	// Gallery moderation is AdminAuth-only; a scoped token can never pass it.
+	"GET /api/gallery/works":        accessTokenSessionRule,
+	"PATCH /api/gallery/works/:id":  accessTokenSessionRule,
+	"DELETE /api/gallery/works/:id": accessTokenSessionRule,
 
 	// router/api-router.go: /api/user (admin)
 	"GET /api/user/":                                   accessTokenScopeRule("user:read"),
