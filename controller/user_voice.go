@@ -352,6 +352,9 @@ func GetUserVoices(c *gin.Context) {
 	}
 
 	catalog = filterVisibleVoices(catalog, c.GetInt("id"), c.GetInt("role") >= common.RoleAdminUser)
+	// The picker must not offer a voice the caller's group cannot synthesize;
+	// resolveVoiceChannel already honoured ?group=, so filter by that group.
+	catalog = filterCatalogForGroup(catalog, effectiveVoiceGroup(c))
 	catalog = appendOfficialClones(catalog, c.GetInt("id"), c.GetInt("role") >= common.RoleAdminUser)
 
 	common.ApiSuccess(c, catalog)
@@ -408,19 +411,22 @@ func filterVisibleVoices(catalog voiceCatalogPayload, userId int, isAdmin bool) 
 	return catalog
 }
 
+// voiceCatalogFallbackModels are tried in order when an API-key client asks
+// for the voice list without naming a model. OpenAI-compatible clients such as
+// Operit call a bare GET /v1/voices as part of a three-step discovery
+// (/v1/audio/voices, /v1/voices, /voices) and drop the whole picker when every
+// step fails. Naming a default here keeps that picker usable; the first model
+// that resolves to an enabled channel wins.
+var voiceCatalogFallbackModels = []string{"eleven-v4", "eleven-v3", "eleven_multilingual_v2", "tts-1"}
+
 // GetAPIVoiceCatalog lists the voices an API-key client may synthesize with.
 // The speech error text tells clients to fetch GET /v1/voices; before this
 // route existed that advice named an endpoint only the adapter served, so a
 // client stuck on a bad voice id had no way to discover a working one.
+// Clients that omit ?model= fall back to the first model their group can use,
+// because a 400 here leaves them with no voice list at all.
 func GetAPIVoiceCatalog(c *gin.Context) {
 	modelName := strings.TrimSpace(c.Query("model"))
-	if modelName == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{
-			"message": "请通过 ?model= 指定语音模型，例如 ?model=eleven-v4",
-			"type":    "invalid_request_error",
-		}})
-		return
-	}
 	user, err := model.GetUserCache(c.GetInt("id"))
 	if err != nil || user == nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"message": "读取用户分组失败", "type": "api_error"}})
@@ -438,35 +444,141 @@ func GetAPIVoiceCatalog(c *gin.Context) {
 	}
 	c.Set("group", group)
 	c.Set("role", user.Role)
-	channel, err := resolveVoiceChannel(c, modelName)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": err.Error(), "type": "invalid_request_error"}})
-		return
+	candidates := []string{modelName}
+	if modelName == "" {
+		candidates = voiceCatalogFallbackModels
 	}
-	status, payload, err := voiceAdapterRequest(c.Request.Context(), channel, http.MethodGet, "/v1/voices", nil, "")
-	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": gin.H{"message": "读取音色列表失败", "type": "api_error"}})
+	catalog, failure, ok := fetchVoiceCatalog(c, candidates)
+	if !ok {
+		c.JSON(failure.status, gin.H{"error": gin.H{"message": failure.message, "type": failure.kind}})
 		return
-	}
-	if status < 200 || status >= 300 {
-		c.JSON(http.StatusBadGateway, gin.H{"error": gin.H{"message": upstreamVoiceMessage(status, payload), "type": "api_error"}})
-		return
-	}
-	var catalog voiceCatalogPayload
-	if err := common.Unmarshal(payload, &catalog); err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": gin.H{"message": "当前语音渠道不支持音色列表", "type": "api_error"}})
-		return
-	}
-	if catalog.Voices == nil {
-		catalog.Voices = []voiceCatalogItem{}
 	}
 	catalog = filterVisibleVoices(catalog, c.GetInt("id"), user.Role >= common.RoleAdminUser)
+	// The official group only synthesizes voices from the official account, so
+	// advertising the third-party presets to it turns the picker into a list of
+	// requests that are guaranteed to fail. Keep an item when the adapter marks
+	// it official; fall back to the adapter's own "not from this route" flag.
+	catalog = filterCatalogForGroup(catalog, group)
 	// Only the official group can synthesize official clones, so listing them
 	// to a third-party-group client would only produce failing requests.
 	if group == model.OfficialCloneGroup {
 		catalog = appendOfficialClones(catalog, c.GetInt("id"), user.Role >= common.RoleAdminUser)
 	}
 	c.JSON(http.StatusOK, catalog)
+}
+
+// voiceCatalogFailure is the response body for a catalog request that found no
+// channel or no usable listing, so the handler decides once how to report it.
+type voiceCatalogFailure struct {
+	status  int
+	message string
+	kind    string
+}
+
+// fetchVoiceCatalog asks the adapter for its voice list, trying each candidate
+// model in turn. Models are interchangeable for this call — they all reach the
+// same adapter — so a candidate that has no channel is not an error as long as
+// a later one works. The boolean is false when every candidate failed.
+func fetchVoiceCatalog(c *gin.Context, candidates []string) (voiceCatalogPayload, voiceCatalogFailure, bool) {
+	var resolveErr error
+	var lastStatus int
+	var lastBody []byte
+	for _, candidate := range candidates {
+		channel, err := resolveVoiceChannel(c, candidate)
+		if err != nil {
+			resolveErr = err
+			continue
+		}
+		resolveErr = nil
+		status, payload, err := voiceAdapterRequest(c.Request.Context(), channel, http.MethodGet, "/v1/voices", nil, "")
+		if err != nil {
+			lastStatus, lastBody = 0, nil
+			continue
+		}
+		if status < 200 || status >= 300 {
+			lastStatus, lastBody = status, payload
+			continue
+		}
+		var catalog voiceCatalogPayload
+		if err := common.Unmarshal(payload, &catalog); err != nil {
+			continue
+		}
+		catalog = normalizeCatalogItems(catalog)
+		return catalog, voiceCatalogFailure{}, true
+	}
+	if resolveErr != nil {
+		return voiceCatalogPayload{}, voiceCatalogFailure{
+			status:  http.StatusBadRequest,
+			message: resolveErr.Error(),
+			kind:    "invalid_request_error",
+		}, false
+	}
+	if lastStatus != 0 {
+		return voiceCatalogPayload{}, voiceCatalogFailure{
+			status:  http.StatusBadGateway,
+			message: upstreamVoiceMessage(lastStatus, lastBody),
+			kind:    "api_error",
+		}, false
+	}
+	return voiceCatalogPayload{}, voiceCatalogFailure{
+		status:  http.StatusBadGateway,
+		message: "当前语音渠道不支持音色列表",
+		kind:    "api_error",
+	}, false
+}
+
+// normalizeCatalogItems guarantees a JSON array (not null) and mirrors the
+// OpenAI-shaped keys some clients read instead of voice_id.
+func normalizeCatalogItems(catalog voiceCatalogPayload) voiceCatalogPayload {
+	if catalog.Voices == nil {
+		catalog.Voices = []voiceCatalogItem{}
+	}
+	for i := range catalog.Voices {
+		if catalog.Voices[i].Id == "" {
+			catalog.Voices[i].Id = catalog.Voices[i].VoiceId
+		}
+	}
+	return catalog
+}
+
+// filterCatalogForGroup narrows an adapter catalog to the voices the caller's
+// group can actually synthesize. The adapter filters by its own caller group,
+// but New API reaches it with the channel key, so that filter never fires and
+// the official group receives the third-party presets too.
+//
+// Only the third-party group lists everything: the Vibi route mirrors the
+// ElevenLabs library, so an official premade id speaks there as well. Every
+// other group — the official group, a membership group, anything that falls
+// back to the official channel — is served by the official engine, which
+// rejects anything the official account does not own.
+func filterCatalogForGroup(catalog voiceCatalogPayload, group string) voiceCatalogPayload {
+	if group == "" || group == model.ThirdPartyCloneGroup {
+		return catalog
+	}
+	kept := make([]voiceCatalogItem, 0, len(catalog.Voices))
+	for _, item := range catalog.Voices {
+		if !item.Official {
+			continue
+		}
+		kept = append(kept, item)
+	}
+	catalog.Voices = kept
+	return catalog
+}
+
+// effectiveVoiceGroup reports the group whose route the adapter will use: the
+// explicitly requested group when the caller may use it, otherwise the
+// session/token group. Mirrors resolveVoiceChannel's own precedence.
+func effectiveVoiceGroup(c *gin.Context) string {
+	group := c.GetString("group")
+	if requested := c.Query("group"); requested != "" && requested != "auto" {
+		if userCache, err := model.GetUserCache(c.GetInt("id")); err == nil && userCache != nil {
+			if _, ok := service.GetUserUsableGroups(userCache.Group)[requested]; ok {
+				return requested
+			}
+		}
+	}
+	return group
 }
 
 func CloneUserVoice(c *gin.Context) {

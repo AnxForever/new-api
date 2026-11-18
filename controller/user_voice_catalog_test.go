@@ -58,3 +58,39 @@ func TestFilterVisibleVoicesHidesOtherUsersPrivateClones(t *testing.T) {
 	admin := filterVisibleVoices(catalog, 9, true)
 	assert.Len(t, admin.Voices, 4, "an admin sees every clone")
 }
+
+func TestFilterCatalogForGroupKeepsOnlySpeakableVoices(t *testing.T) {
+	catalog := voiceCatalogPayload{Voices: []voiceCatalogItem{
+		{VoiceId: "nina", Name: "Nina · 甜系少女", Source: "preset", Official: false},
+		{VoiceId: "sarah", Name: "Sarah · 女声", Source: "preset", Official: true},
+		{VoiceId: "studio-clone", Source: "cloned", Official: false},
+	}}
+
+	official := filterCatalogForGroup(catalog, model.OfficialCloneGroup)
+	require.Len(t, official.Voices, 1, "the official group must not advertise third-party presets")
+	assert.Equal(t, "sarah", official.Voices[0].VoiceId)
+
+	thirdParty := filterCatalogForGroup(catalog, model.ThirdPartyCloneGroup)
+	assert.Len(t, thirdParty.Voices, 3, "the third-party route speaks the whole library")
+
+	// A membership/other group is served by the official channel, so it gets
+	// the same list as the official group.
+	other := filterCatalogForGroup(catalog, "会员")
+	require.Len(t, other.Voices, 1)
+	assert.Equal(t, "sarah", other.Voices[0].VoiceId)
+
+	// No group on the context means no filtering: the channel key path used by
+	// the studio and internal callers keeps the full catalog.
+	unfiltered := filterCatalogForGroup(catalog, "")
+	assert.Len(t, unfiltered.Voices, 3)
+}
+
+func TestNormalizeCatalogItemsMarksMissingIDs(t *testing.T) {
+	catalog := normalizeCatalogItems(voiceCatalogPayload{})
+	require.NotNil(t, catalog.Voices)
+	assert.Empty(t, catalog.Voices)
+
+	catalog = normalizeCatalogItems(voiceCatalogPayload{Voices: []voiceCatalogItem{{VoiceId: "sarah"}}})
+	require.Len(t, catalog.Voices, 1)
+	assert.Equal(t, "sarah", catalog.Voices[0].Id)
+}

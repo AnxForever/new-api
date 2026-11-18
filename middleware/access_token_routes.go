@@ -165,6 +165,8 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/user/voice-tools/music":                   accessTokenSessionRule,
 	"POST /api/user/voice-tools/voice-design/previews":   accessTokenSessionRule,
 	"POST /api/user/voice-tools/voice-design/voices":     accessTokenSessionRule,
+	"POST /api/user/voice-tools/audio-isolation":         accessTokenSessionRule,
+	"POST /api/user/voice-tools/alignment":               accessTokenSessionRule,
 	"GET /pg/vibi/*path":                                 accessTokenSessionRule,
 	"POST /pg/vibi/*path":                                accessTokenSessionRule,
 	// Gallery moderation is AdminAuth-only; a scoped token can never pass it.

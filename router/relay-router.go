@@ -89,6 +89,11 @@ func SetRelayRouter(router *gin.Engine) {
 		// here, not only inside the adapter. Other users' private clones are
 		// filtered out before the list leaves the process.
 		relayV1Router.GET("/voices", controller.GetAPIVoiceCatalog)
+		// OpenAI-compatible clients discover voices under /v1/audio/voices
+		// (Operit tries it before /v1/voices). Serving it from the same handler
+		// is what makes their picker non-empty instead of silently falling back
+		// to the six built-in names.
+		relayV1Router.GET("/audio/voices", controller.GetAPIVoiceCatalog)
 	}
 	relayV1Router.Use(middleware.ModelRequestRateLimit())
 	{
