@@ -1,0 +1,189 @@
+[
+  {
+    "title": "第三方客户端怎么接本站的语音合成？",
+    "content": "本站提供 OpenAI 兼容的语音合成接口，地址填 https://anxforever.shop/v1（若客户端要求完整地址，填 https://anxforever.shop/v1/audio/speech），API Key 用本人账号在“令牌”页新建的令牌，分组选“语音”，声音可填站内预设名（alloy、nova、onyx、shimmer、echo、fable、ash、ballad、coral、sage、verse）、音色工坊里显示的 Voice ID，或 my-clone（指向本账号最新一个已完成的克隆）。模型一般填 tts-1，也可填 tts-1-hd、gpt-4o-mini-tts、eleven-flash-v2.5 等本站提供的语音模型。音色库里显示的中文名称不能当 Voice ID 用。客户端字段名各不相同，以它自己的设置页为准，不能因为一个客户端填通了就推断所有客户端都一样。",
+    "kind": "procedure",
+    "scope": {
+      "surfaces": [
+        "third_party"
+      ],
+      "tasks": [
+        "voice_client"
+      ],
+      "protocols": [
+        "openai_tts"
+      ]
+    },
+    "source_url": "/voice-studio",
+    "keywords": [
+      "第三方客户端",
+      "OpenAI兼容",
+      "audio/speech",
+      "Base URL",
+      "接口地址",
+      "客户端语音",
+      "tts-1",
+      "my-clone"
+    ]
+  },
+  {
+    "title": "客户端报 Too many follow-up requests: 21 是什么原因？",
+    "content": "这是客户端在探测接口地址时被重定向绕成死循环造成的，通常发生在只填到 /v1 这种根路径的情况下，与账号、额度、声音都无关。站点已在前端层修正：现在访问 /v1 会直接返回说明性的 JSON 错误，不再跳转到 /v1/，访问 /v1/ 则一次性跳回 /v1。遇到这个报错先确认客户端版本与地址写法，重新保存配置再试；如果仍出现，请把客户端名称、填写的完整地址和报错截图一起提交，不要连续重发请求。",
+    "kind": "conditions",
+    "scope": {
+      "surfaces": [
+        "third_party"
+      ],
+      "tasks": [
+        "voice_client"
+      ]
+    },
+    "source_url": "/voice-studio",
+    "keywords": [
+      "Too many follow-up requests",
+      "21次重定向",
+      "重定向循环",
+      "/v1",
+      "Base URL报错",
+      "连接失败"
+    ]
+  },
+  {
+    "title": "我在 MiniMax 官网克隆的音色，填进站外客户端用不了怎么办？",
+    "content": "本站的语音合成走的是本站共享的上游账号，只认识在这个共享账号里创建的音色。在 MiniMax 官网或其他外部平台克隆得到的编号（形如 clone_voice_1794274052016）不在其中，MiniMax 的官方音色名（如 female-chengshu、presenter_male）同样不认，两者都会报 The selected voice was not found 或 official voice not found。解决办法只有重新在本站音色工坊 /voice-studio 的“自定义音色”里用同一段录音再克隆一次，完成后在客户端填 my-clone 或该克隆的 Voice ID（本站生成的 UUID 形如 d66c92f7-4876-4414-a2e4-73ef383648f0）。不能通过换模型或换 Key 让它生效，也不能由客服代为导入外部平台的音色。",
+    "kind": "conditions",
+    "scope": {
+      "surfaces": [
+        "site",
+        "third_party"
+      ],
+      "tasks": [
+        "voice_clone",
+        "voice_client"
+      ],
+      "voice_origins": [
+        "own_clone"
+      ]
+    },
+    "source_url": "/voice-studio",
+    "keywords": [
+      "MiniMax克隆",
+      "clone_voice",
+      "官网上克隆的",
+      "voice not found",
+      "external voice",
+      "female-chengshu",
+      "presenter_male",
+      "导入音色"
+    ]
+  },
+  {
+    "title": "填 speech-2.8-turbo 等 MiniMax 模型提示没有可用渠道？",
+    "content": "站外的语音合成接口按令牌所在分组提供模型，语音分组当前提供的是 tts-1、tts-1-hd、gpt-4o-mini-tts、eleven-v4、eleven-flash-v2.5 等 eleven 系列模型名；speech-* 这类 MiniMax 模型名不在可路由列表里，会直接报 No available channel。使用克隆音色时不需要改成 MiniMax 模型名，服务端会自动按音色切换到对应的合成通道，模型名照填 tts-1 即可。可用模型可在客户端里通过 GET /v1/models 查询，不要凭其他平台的模型命名猜测。",
+    "kind": "conditions",
+    "scope": {
+      "surfaces": [
+        "third_party"
+      ],
+      "tasks": [
+        "voice_client"
+      ],
+      "protocols": [
+        "openai_tts"
+      ]
+    },
+    "source_url": "/pricing",
+    "keywords": [
+      "speech-2.8-turbo",
+      "no available channel",
+      "MiniMax模型名",
+      "模型不支持",
+      "503"
+    ]
+  },
+  {
+    "title": "语速填 1.3 好像没变快，超过 2.0 又报错？",
+    "content": "不同音色通道的语速范围不同。预设音色的上限是 1.2，超过会被静默按 1.2 合成，不报错但也不会更快；克隆音色可用 0.5 到 2.0，超出会直接返回 speed must be between 0.5 and 2.0；走 ElevenLabs 兼容协议（/v1/text-to-speech/）时语速只接受 0.7 到 1.2，超出直接报错而不做截断。需要明显更快的效果，只能换音色或改用支持更高倍速的通道，不能靠填更大的数字。",
+    "kind": "conditions",
+    "scope": {
+      "surfaces": [
+        "site",
+        "third_party"
+      ],
+      "tasks": [
+        "voice_client"
+      ]
+    },
+    "source_url": "/pricing",
+    "keywords": [
+      "语速",
+      "speed",
+      "1.3",
+      "1.2",
+      "2.0",
+      "没变快",
+      "语速上限"
+    ]
+  },
+  {
+    "title": "语音合成失败会不会扣额度？",
+    "content": "不会。失败的合成请求在账单里计费为 0，包括声音不存在、音色无权限、语速越界、上游报错等情况，只有真正返回音频的请求才按所选模型扣额度。所以配置填错时可以放心修改后重试，不必担心反复试错产生费用；但仍不建议连续重发同一个失败请求，先看清报错内容再改。若怀疑异常扣费，保留时间、模型和请求 ID 提交核查。",
+    "kind": "conditions",
+    "scope": {
+      "surfaces": [
+        "site",
+        "third_party"
+      ]
+    },
+    "source_url": "/pricing",
+    "keywords": [
+      "失败扣费",
+      "扣额度",
+      "重试收费",
+      "失败退款",
+      "语音计费"
+    ]
+  },
+  {
+    "title": "浏览器打开 anxforever.shop/v1 进不去网站怎么办？",
+    "content": "https://anxforever.shop/v1 是给客户端用的 API 地址，不是网页地址，直接在浏览器里打开会看到 JSON 报错或空白，这不代表站点坏了。访问网站首页只需 https://anxforever.shop（不要带 /v1）。同理，第三方客户端里的 Base URL 才是带 /v1 的那个，两个地址不要混用：浏览器看页面去掉 /v1，客户端调接口保留 /v1。",
+    "kind": "conditions",
+    "scope": {
+      "surfaces": [
+        "site",
+        "third_party"
+      ]
+    },
+    "source_url": "/",
+    "keywords": [
+      "打不开网站",
+      "进不去",
+      "/v1",
+      "API地址",
+      "空白页",
+      "登录不了网站"
+    ]
+  },
+  {
+    "title": "音色工坊里的“自定义音色/克隆”入口在哪？为什么点不动？",
+    "content": "登录后在侧边栏进入音色工坊 /voice-studio，页面里选择“自定义音色”区域即可上传录音克隆；也可以从对话页面的语音面板进入。如果入口按钮是灰色的或点击没有反应，先确认账号当前分组是否有可用的语音模型（分组不对时面板会整体不可用），再刷新页面重试；仍不行请提交账号、截图和操作时间，由站长核实。不要改去 MiniMax 官网克隆——官网上克隆的音色无法在本站调用。",
+    "kind": "procedure",
+    "scope": {
+      "surfaces": [
+        "site"
+      ],
+      "tasks": [
+        "voice_clone"
+      ]
+    },
+    "source_url": "/voice-studio",
+    "keywords": [
+      "自定义音色入口",
+      "找不到克隆",
+      "克隆按钮",
+      "点不动",
+      "灰色",
+      "语音入口在哪"
+    ]
+  }
+]

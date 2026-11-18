@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>站外语音接入</title>
+<meta name="description" content="把本站的语音合成接到第三方客户端的完整配置与排错指南。">
+<style>
+  :root {
+    --bg: #fbfaf8;
+    --panel: #ffffff;
+    --ink: #1c1917;
+    --muted: #6b6560;
+    --line: #e7e2dc;
+    --accent: #b4472c;
+    --accent-soft: #fdf0ec;
+    --code-bg: #f4f1ed;
+    --ok: #2f7a4f;
+    --warn: #a4620c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #161412;
+      --panel: #1f1c19;
+      --ink: #ece7e1;
+      --muted: #a49c94;
+      --line: #332e29;
+      --accent: #e8836a;
+      --accent-soft: #2a201c;
+      --code-bg: #262220;
+      --ok: #6fbf8e;
+      --warn: #e0a24d;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    line-height: 1.75;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { max-width: 780px; margin: 0 auto; padding: 56px 20px 96px; }
+  header { margin-bottom: 40px; }
+  .kicker {
+    display: inline-block; font-size: 12px; letter-spacing: .14em;
+    text-transform: uppercase; color: var(--accent); font-weight: 600;
+    margin-bottom: 14px;
+  }
+  h1 { font-size: clamp(28px, 5vw, 40px); line-height: 1.25; margin: 0 0 14px; letter-spacing: -.02em; }
+  .lede { font-size: 17px; color: var(--muted); margin: 0; max-width: 62ch; }
+  h2 {
+    font-size: 21px; margin: 52px 0 14px; padding-top: 26px;
+    border-top: 1px solid var(--line); letter-spacing: -.01em;
+  }
+  h2:first-of-type { border-top: none; padding-top: 0; margin-top: 36px; }
+  h3 { font-size: 16px; margin: 26px 0 8px; }
+  p { margin: 0 0 14px; }
+  ul, ol { margin: 0 0 16px; padding-left: 22px; }
+  li { margin: 6px 0; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    font-size: .88em; background: var(--code-bg);
+    padding: 2px 6px; border-radius: 5px; word-break: break-all;
+  }
+  pre {
+    background: var(--code-bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+    font-size: 13.5px; line-height: 1.6; margin: 0 0 18px;
+  }
+  pre code { background: none; padding: 0; font-size: inherit; }
+  .card {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 14px; padding: 22px 24px; margin: 22px 0;
+  }
+  .card.alert { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); background: var(--accent-soft); }
+  .card h3 { margin-top: 0; }
+  .card p:last-child, .card ul:last-child { margin-bottom: 0; }
+  table { width: 100%; border-collapse: collapse; margin: 0 0 18px; font-size: 14.5px; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  td code { font-size: 13px; }
+  .scroll { overflow-x: auto; }
+  .step { display: flex; gap: 14px; margin: 22px 0; }
+  .step .n {
+    flex: 0 0 28px; height: 28px; border-radius: 50%;
+    background: var(--accent); color: #fff; font-size: 14px; font-weight: 600;
+    display: flex; align-items: center; justify-content: center; margin-top: 3px;
+  }
+  .step > div:last-child { flex: 1; min-width: 0; }
+  .step h3 { margin: 0 0 6px; font-size: 16.5px; }
+  .tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); margin-left: 6px; vertical-align: 2px; }
+  .muted { color: var(--muted); }
+  .footnote { font-size: 13.5px; color: var(--muted); border-top: 1px solid var(--line); margin-top: 46px; padding-top: 18px; }
+  a { color: var(--accent); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="kicker">anxforever.shop · 语音合成</div>
+    <h1>把本站语音接到第三方客户端</h1>
+    <p class="lede">接口兼容 OpenAI 的 <code>/v1/audio/speech</code>。声音可以是站内预设音色，也可以是你自己在音色工坊克隆的声音。</p>
+  </header>
+
+  <div class="card alert">
+    <h3>先说清楚那一个音色</h3>
+    <p>如果你是在 <strong>MiniMax 官网</strong>克隆的音色（形如 <code>clone_voice_1794274052016</code>），它在站外<strong>用不了</strong>。本站走的是另一套共享上游账号，只认识在这个账号里创建的音色。</p>
+    <p>解决办法只有一条：把同一段录音在站内 <code>/voice-studio</code> 再克隆一次，拿到站内的音色。</p>
+  </div>
+
+  <h2>一、先拿到两样东西</h2>
+
+  <div class="step">
+    <div class="n">1</div>
+    <div>
+      <h3>令牌</h3>
+      <p>登录后进「令牌」页新建一个，分组选 <strong>语音</strong>（或保持 auto）。复制 <code>sk-</code> 开头的那串，客户端里的 API Key 就填它。</p>
+    </div>
+  </div>
+
+  <div class="step">
+    <div class="n">2</div>
+    <div>
+      <h3>音色</h3>
+      <p>三种任选：</p>
+      <ul>
+        <li><strong>站内预设</strong>：<code>alloy</code>、<code>nova</code>、<code>onyx</code>、<code>shimmer</code>、<code>echo</code>、<code>fable</code>、<code>ash</code>、<code>ballad</code>、<code>coral</code>、<code>sage</code>、<code>verse</code>。</li>
+        <li><strong>自己的克隆</strong>：在 <code>/voice-studio</code> 的「自定义音色」上传 10 秒到 5 分钟的录音（30 秒以上效果最好，MP3 / WAV / M4A，20 MB 以内），完成后在音色库里能听到、能看到 Voice ID。</li>
+        <li><strong>my-clone</strong>：不用记 ID，自动指向你这个账号最新一个已完成的克隆。</li>
+      </ul>
+      <p class="muted">注意：音色库里显示的名字（比如「许一」）不能当 Voice ID 用，要填 ID 或 <code>my-clone</code>。</p>
+    </div>
+  </div>
+
+  <h2>二、客户端怎么填</h2>
+  <div class="scroll">
+    <table>
+      <thead><tr><th>字段</th><th>填什么</th></tr></thead>
+      <tbody>
+        <tr><td>服务商</td><td>自定义 / OpenAI 兼容</td></tr>
+        <tr><td>地址（Base URL）</td><td><code>https://anxforever.shop/v1</code></td></tr>
+        <tr><td>完整 Endpoint（若客户端要求）</td><td><code>https://anxforever.shop/v1/audio/speech</code></td></tr>
+        <tr><td>API Key</td><td>你的 <code>sk-</code> 令牌</td></tr>
+        <tr><td>模型</td><td><code>tts-1</code>（默认），或见下表</td></tr>
+        <tr><td>声音</td><td><code>my-clone</code> 或站内 Voice ID 或预设名</td></tr>
+        <tr><td>语速</td><td>0.7 – 1.2</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>模型怎么选</h3>
+  <div class="scroll">
+    <table>
+      <thead><tr><th>填这个</th><th>实际使用</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td><code>tts-1</code></td><td>eleven-v4-turbo</td><td>默认，速度与质量均衡</td></tr>
+        <tr><td><code>tts-1-hd</code></td><td>eleven-v4</td><td>更自然，单价更高</td></tr>
+        <tr><td><code>gpt-4o-mini-tts</code></td><td>eleven-v4-turbo</td><td>兼容名，效果同 tts-1</td></tr>
+        <tr><td><code>eleven-flash-v2.5</code></td><td>同名</td><td>最快的一档</td></tr>
+        <tr><td><code>eleven-v4</code></td><td>同名</td><td>直接写上游模型名</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="muted">克隆音色在服务端会自动走 MiniMax 合成，模型名仍然填上面的名字即可，不用改。</p>
+
+  <h2>三、先用 curl 验证</h2>
+  <pre><code>curl -X POST https://anxforever.shop/v1/audio/speech \
+  -H "Authorization: Bearer sk-你的令牌" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"tts-1","voice":"my-clone","input":"你好，这是一次测试。","speed":1.0}' \
+  -o out.mp3</code></pre>
+  <p>返回 <code>200</code> 且 <code>out.mp3</code> 能播放，就说明链路通了；客户端里报错多半只是字段名或地址填法不同。</p>
+
+  <h2>四、语速有上限</h2>
+  <p>两条通道上限不同：</p>
+  <ul>
+    <li><strong>预设音色</strong>（ElevenLabs 线）：超过 <strong>1.2</strong> 会被静默截到 1.2。填 1.30 实际按 1.2 合成，不报错，但不会更快。</li>
+    <li><strong>克隆音色</strong>（MiniMax 线）：可用 <strong>0.5 – 2.0</strong>，超出会直接返回 <code>400 speed must be between 0.5 and 2.0</code>。</li>
+  </ul>
+
+  <h2>五、报错对照</h2>
+  <div class="scroll">
+    <table>
+      <thead><tr><th>报错</th><th>原因</th><th>怎么办</th></tr></thead>
+      <tbody>
+        <tr><td><code>Too many follow-up requests: 21</code></td><td>客户端探测 Base URL 时，站点的 <code>/v1</code> 与 <code>/v1/</code> 互相重定向</td><td>已于 2026-11-12 修好，直接重试</td></tr>
+        <tr><td><code>The selected voice was not found.</code></td><td>Voice 不是本站上游的音色（常见于 MiniMax 官网克隆的 ID）；报错里会写出被拒绝的那个 id</td><td>用 <code>GET /v1/voices?model=&lt;模型&gt;</code> 列出可用 id，或去 <code>/voice-studio</code> 换音色</td></tr>
+        <tr><td><code>official voice not found: ...</code></td><td>填了 MiniMax 官方音色 ID 或音色名（如 <code>female-chengshu</code>、<code>presenter_male</code>），共享账号只认纯数字 ID 和站内 UUID</td><td>同上，用站内音色</td></tr>
+        <tr><td><code>该音色不可由当前账号使用</code></td><td>用了别人的私有克隆</td><td>用自己账号克隆的音色，或 <code>my-clone</code></td></tr>
+        <tr><td><code>还没有可用的克隆音色</code></td><td>用了 <code>my-clone</code>，但本账号还没有完成的克隆</td><td>先克隆；处理中的克隆要等完成</td></tr>
+        <tr><td><code>401</code></td><td>Key 错误或令牌不在语音分组</td><td>重新复制令牌，确认分组是「语音」</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>六、几个容易踩的点</h2>
+  <ul>
+    <li>地址只填到 <code>/v1</code>；如果客户端自己在后面拼 <code>/audio/speech</code>，不要再把完整路径粘到地址栏。</li>
+    <li>语音是「生成时」选的，换音色不用重新建令牌。</li>
+    <li>克隆与合成的计费以工坊页面和价格页显示为准；先用一句短话试跑，再批量用。</li>
+    <li>合成失败不扣额度（日志里计费为 0）——所以配置填错时放心重试，先看报错再改。</li>
+    <li>想知道自己的令牌能用哪些模型：<code>curl https://anxforever.shop/v1/models -H "Authorization: Bearer sk-你的令牌"</code>。</li>
+    <li>客户端只支持 ElevenLabs 协议时：地址填 <code>https://anxforever.shop</code>，Key 仍用本站令牌，Voice 填站内 Voice ID，<code>model_id</code> 要用下划线写法（<code>eleven_v4</code>、<code>eleven_turbo_v2_5</code>、<code>eleven_flash_v2_5</code>）；写 <code>eleven-v4</code> 会报 <code>unknown model_id</code>。这条路径的语速只接受 <code>0.7 – 1.2</code>（<code>voice_settings.speed</code>），超出直接 400，不做截断。</li>
+  </ul>
+
+  <p class="footnote">本文对应 2026-11-12 的线上配置。若之后调整了分组、模型或音色，以站内「音色工坊」和价格页显示为准。</p>
+</main>
+</body>
+</html>
