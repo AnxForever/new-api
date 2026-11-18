@@ -26,7 +26,7 @@ import { VoiceStudioGuide } from '@/features/voice-studio/guide'
 
 import * as voiceApi from '../../../api'
 import type { VoiceProvider } from '../../../lib/voice/voice-model-options'
-import type { VoiceLibraryItem } from '../../../types'
+import type { VoiceLibraryItem, VoiceOption } from '../../../types'
 import { VoiceLibraryDialog } from '../voice-library-dialog'
 
 const alpha: VoiceLibraryItem = {
@@ -73,9 +73,11 @@ function spyOnLibrary() {
 function LibraryHarness({
   provider,
   onSelect,
+  catalogVoices,
 }: {
   provider?: VoiceProvider
   onSelect?: (voice: VoiceLibraryItem) => void
+  catalogVoices?: VoiceOption[]
 }) {
   const [open, setOpen] = useState(true)
   return (
@@ -89,6 +91,7 @@ function LibraryHarness({
         model='eleven-v4-turbo'
         group='default'
         provider={provider}
+        catalogVoices={catalogVoices}
         onSelect={onSelect ?? vi.fn()}
       />
     </QueryClientProvider>
@@ -128,22 +131,32 @@ afterEach(() => {
 })
 
 describe('voice library loading', () => {
-  test('community guidance explains access limits without blocking the Use action', async () => {
+  test('site voices can be used without routing synthesis to the official group', async () => {
     const onSelect = vi.fn()
-    render(<LibraryHarness onSelect={onSelect} />)
+    // The site voices tab reuses the catalog the studio already loaded, so the
+    // harness hands it the same objects the studio would.
+    render(
+      <LibraryHarness
+        onSelect={onSelect}
+        catalogVoices={[
+          { voice_id: 'alpha', name: 'Alpha', labels: {}, source: 'cloned', status: 'active' },
+          { voice_id: 'beta', name: 'Beta', labels: {}, source: 'cloned', status: 'active' },
+        ]}
+      />
+    )
     await screen.findByText('Official 1')
-    fireEvent.click(screen.getByRole('button', { name: 'Community library' }))
-    expect(
-      await screen.findByText(
-        'Community visibility, previews and selection do not guarantee synthesis access here. Adding a voice to a personal external account does not guarantee access on this site.'
-      )
-    ).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Site voices' }))
+    expect(await screen.findByText('Alpha')).toBeVisible()
     const use = (await screen.findAllByRole('button', { name: 'Use' }))[0]
     expect(use).toBeEnabled()
     fireEvent.click(use)
-    // Shared voices are not official, so selecting one must not route the
+    // Site voices are not official, so selecting one must not route the
     // synthesis to the official group.
-    expect(onSelect).toHaveBeenCalledWith({ ...alpha, official: false })
+    expect(onSelect.mock.calls[0][0]).toMatchObject({
+      voice_id: 'alpha',
+      source: 'catalog',
+      official: false,
+    })
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
@@ -180,7 +193,7 @@ describe('voice library loading', () => {
       screen.getByRole('button', { name: 'Official voices' })
     ).toHaveAttribute('aria-pressed', 'true')
     expect(
-      screen.getByRole('button', { name: 'Community library' })
+      screen.getByRole('button', { name: 'Site voices' })
     ).toHaveAttribute('aria-pressed', 'false')
     // The whole 21-voice premade catalog is shown and each entry is badged.
     expect(screen.getAllByText('Official · emotion tags')).toHaveLength(21)
@@ -284,7 +297,7 @@ describe('voice library loading', () => {
       screen.queryByRole('button', { name: 'ElevenLabs premade' })
     ).not.toBeInTheDocument()
     expect(
-      screen.queryByRole('button', { name: 'Community library' })
+      screen.queryByRole('button', { name: 'Site voices' })
     ).not.toBeInTheDocument()
     expect(getLibrary.mock.calls[0][0].source).toBe('minimax')
   })

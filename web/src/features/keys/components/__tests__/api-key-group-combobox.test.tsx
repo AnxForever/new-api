@@ -159,17 +159,9 @@ describe('API key group combobox Auto effect', () => {
     expect(defaultOption.querySelector('[data-auto-group-flow-border]')).toBe(
       null
     )
-    const defaultRatio = within(defaultOption)
-      .getByText('1x')
-      .closest('[data-slot="badge"]')
-    expect(defaultRatio).toHaveClass(
-      'h-5',
-      'min-w-12',
-      'rounded-full',
-      'tabular-nums',
-      'border-muted-foreground/30'
-    )
-    expect(defaultRatio).not.toHaveTextContent('Ratio')
+    // cacdbeaec hides the base rate: 1x adds no surcharge, so the option shows
+    // the group name alone instead of a muted "1x" capsule.
+    expect(within(defaultOption).queryByText('1x')).not.toBeInTheDocument()
     expect(
       defaultOption.querySelector('[data-auto-group-effect="ratio"]')
     ).toBe(null)

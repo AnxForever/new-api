@@ -33,6 +33,8 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { useAudioPlayback } from '@/hooks/use-audio-playback'
 
 import * as voiceApi from '../../../api'
+import type { VoiceProvider } from '../../../lib/voice/voice-model-options'
+import type { VoiceOption } from '../../../types'
 import { VoiceLibraryDialog } from '../voice-library-dialog'
 
 class PreviewAudio extends EventTarget {
@@ -63,7 +65,13 @@ class PreviewAudio extends EventTarget {
 
 let client: QueryClient
 
-function LibraryHarness() {
+function LibraryHarness({
+  catalogVoices,
+  provider,
+}: {
+  catalogVoices?: VoiceOption[]
+  provider?: VoiceProvider
+}) {
   const [open, setOpen] = useState(true)
   return (
     <QueryClientProvider client={client}>
@@ -75,6 +83,8 @@ function LibraryHarness() {
         onOpenChange={setOpen}
         model='eleven-v4-turbo'
         group='default'
+        provider={provider}
+        catalogVoices={catalogVoices}
         onSelect={vi.fn()}
       />
     </QueryClientProvider>
@@ -256,32 +266,27 @@ describe('preview playback lifecycle', () => {
     expect(toast.error).not.toHaveBeenCalled()
   })
 
-  test('changing source stops the preview and reuses each source cache on return', async () => {
+  test('changing source stops the preview and reuses the official page on return', async () => {
     const getLibrary = vi.spyOn(voiceApi, 'getUserVoiceLibrary')
-    getLibrary.mockImplementation(async (params) => ({
-      voices: [
-        {
-          voice_id: params.source,
-          name: params.source === 'default' ? 'Alpha' : 'Community voice',
-          preview_url: 'https://audio.example.test/preview.mp3',
-          official: params.source === 'default',
-        },
-      ],
-      page: 0,
-      has_more: false,
-      source: params.source,
-    }))
-    render(<LibraryHarness />)
+    render(
+      <LibraryHarness
+        catalogVoices={[
+          { voice_id: 'site', name: 'Site voice', labels: {}, source: 'cloned', status: 'active' },
+        ]}
+      />
+    )
     fireEvent.click(
       await screen.findByRole('button', { name: 'Preview voice: Alpha' })
     )
     const audio = PreviewAudio.instances[0]
-    fireEvent.click(screen.getByRole('button', { name: 'Community library' }))
-    await screen.findByText('Community voice')
+    fireEvent.click(screen.getByRole('button', { name: 'Site voices' }))
+    await screen.findByText('Site voice')
     expect(audio.pause).toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Official voices' }))
     await screen.findByText('Alpha')
-    expect(getLibrary).toHaveBeenCalledTimes(2)
+    // The site tab reads the catalog the studio already holds, so returning to
+    // the official tab is served from the cache instead of a second request.
+    expect(getLibrary).toHaveBeenCalledTimes(1)
     expect(
       screen.getByRole('button', { name: 'Official voices' })
     ).toHaveAttribute('aria-pressed', 'true')
@@ -300,10 +305,12 @@ describe('preview playback lifecycle', () => {
     expect(getLibrary).toHaveBeenCalledTimes(1)
   })
 
-  test('community search cancels the old request and a late response cannot replace results', async () => {
+  test('a new search cancels the old request and a late response cannot replace results', async () => {
     let resolveOld!: (
       page: Awaited<ReturnType<typeof voiceApi.getUserVoiceLibrary>>
     ) => void
+    // MiniMax is the remaining server-side search: the ElevenLabs tabs search
+    // their cached catalog locally, so only this source can cancel a request.
     const getLibrary = vi
       .spyOn(voiceApi, 'getUserVoiceLibrary')
       .mockResolvedValueOnce({
@@ -312,12 +319,11 @@ describe('preview playback lifecycle', () => {
             voice_id: 'initial',
             name: 'Initial',
             preview_url: '',
-            official: true,
           },
         ],
         page: 0,
         has_more: false,
-        source: 'default',
+        source: 'minimax',
       })
       .mockImplementationOnce(
         () =>
@@ -329,17 +335,15 @@ describe('preview playback lifecycle', () => {
         voices: [{ voice_id: 'beta', name: 'Beta', preview_url: '' }],
         page: 0,
         has_more: false,
-        source: 'shared',
+        source: 'minimax',
       })
-    render(<LibraryHarness />)
+    render(<LibraryHarness provider='minimax' />)
     await screen.findByText('Initial')
-    fireEvent.click(screen.getByRole('button', { name: 'Community library' }))
+    const search = screen.getByRole('textbox', { name: 'Search voices...' })
+    fireEvent.change(search, { target: { value: 'Al' } })
     await waitFor(() => expect(getLibrary).toHaveBeenCalledTimes(2))
     const signal = getLibrary.mock.calls[1][1]
-    fireEvent.change(
-      screen.getByRole('textbox', { name: 'Search voices...' }),
-      { target: { value: 'Beta' } }
-    )
+    fireEvent.change(search, { target: { value: 'Beta' } })
     await screen.findByText('Beta')
     expect(signal?.aborted).toBe(true)
     await act(async () =>
@@ -347,7 +351,7 @@ describe('preview playback lifecycle', () => {
         voices: [{ voice_id: 'alpha', name: 'Alpha', preview_url: '' }],
         page: 0,
         has_more: false,
-        source: 'shared',
+        source: 'minimax',
       })
     )
     expect(screen.queryByText('Alpha')).not.toBeInTheDocument()

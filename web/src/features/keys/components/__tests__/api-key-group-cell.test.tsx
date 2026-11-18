@@ -99,7 +99,6 @@ describe('API key group table cell', () => {
 
   test.each([
     [0.8, 'bg-info/10', 'text-info', 'border-info/30'],
-    [1, 'bg-muted', 'text-muted-foreground', 'border-muted-foreground/30'],
     [3, 'bg-warning/10', 'text-warning', 'border-warning/30'],
   ])(
     'preserves the original %s multiplier color in the compact layout',
@@ -122,6 +121,14 @@ describe('API key group table cell', () => {
       ).toBeNull()
     }
   )
+
+  test('leaves the base rate unlabelled because 1x adds no surcharge', () => {
+    // cacdbeaec hid the 1x badge on purpose: it reads as a charge the user is
+    // not paying, so the group name stands alone.
+    render(<CellHarness group='default' ratio={1} />)
+    expect(screen.getByText('default')).toBeInTheDocument()
+    expect(screen.queryByText('1x')).not.toBeInTheDocument()
+  })
 
   test('labels the user group multiplier as inherited without inventing a numeric value', async () => {
     render(<CellHarness group='' />)

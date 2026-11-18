@@ -263,7 +263,8 @@ describe('Auto group order editor', () => {
         name: 'Default',
         title: 'Standard access',
         description: 'Standard access',
-        ratio: '1x',
+        // The base rate carries no badge: 1x adds no surcharge.
+        ratio: undefined,
       },
       {
         index: '3',
