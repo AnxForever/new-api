@@ -290,3 +290,32 @@ func TestAnnotateVoiceNotFoundNamesTheRejectedId(t *testing.T) {
 		assert.NotContains(t, live, "voice_id '", "the raw upstream sentence is replaced")
 	}
 }
+
+func TestAnnotateVoiceMissingOnAccountExplainsTheGroup(t *testing.T) {
+	rejected := func(message string) *types.NewAPIError {
+		return types.WithOpenAIError(types.OpenAIError{Message: message, Type: "upstream_error"}, http.StatusBadGateway)
+	}
+
+	// The facade's English sentence used to reach the client unchanged: 15 live
+	// requests from canvas-tts in one day ended here with no advice at all.
+	owned := rejected(`status 404: {"error":"voice not found or not owned by you"}`)
+	annotateVoiceMissingOnAccount(owned, "3a6f1d5e-73e9-46b4-8fc8-75864d5b0b72", "Krueger")
+	live := owned.Error()
+	assert.Contains(t, live, "Krueger", "the clone is named, not its UUID")
+	assert.Contains(t, live, "/voice-studio")
+	assert.Contains(t, live, "语音-第三方")
+	assert.Contains(t, live, "搬到官方")
+	assert.NotContains(t, live, "not owned by you")
+	assert.NotContains(t, owned.ToOpenAIError().Message, "not owned by you", "the client body is rewritten too")
+
+	// No own clone: the facade's own sentence names the id, so quote that.
+	official := rejected(`status 404: {"error":"official voice not found: zh_female_shuangkuaisisi_mars_bigtts"}`)
+	annotateVoiceMissingOnAccount(official, "some-other-voice", "")
+	assert.Contains(t, official.Error(), "zh_female_shuangkuaisisi_mars_bigtts")
+	assert.Contains(t, official.Error(), "官方")
+
+	// Unrelated upstream refusals keep their own explanation.
+	other := rejected("stability must be one of [0.0, 0.5, 1.0] for model eleven_v3")
+	annotateVoiceMissingOnAccount(other, "Sarah", "")
+	assert.Contains(t, other.Error(), "stability must be one of")
+}

@@ -195,6 +195,64 @@ func voiceRejected(text string) bool {
 	return false
 }
 
+// voiceMissingOnAccount reports the facade's two "this id is not on the account
+// that serves this group" refusals. They are not a catalog miss: the voice may
+// exist on the site, just not on the upstream account this group routes to.
+//
+//	status 404: {"error":"voice not found or not owned by you"}
+//	status 404: {"error":"official voice not found: zh_female_…"}
+func voiceMissingOnAccount(text string) bool {
+	text = strings.ToLower(text)
+	return strings.Contains(text, "voice not found or not owned by you") ||
+		strings.Contains(text, "official voice not found")
+}
+
+// accountVoiceIdPattern pulls the id the facade named out of its own sentence,
+// so the message can quote the voice that actually failed rather than the one
+// the caller typed — they differ when a client sends a preset alias.
+var accountVoiceIdPattern = regexp.MustCompile(`(?:official voice not found|not owned by you)[^A-Za-z0-9_-]*([A-Za-z0-9_-]{4,})`)
+
+// annotateVoiceMissingOnAccount explains a voice that the group's upstream
+// account does not hold. Without this the caller saw the facade sentence
+// verbatim in English, which says nothing about what to click.
+func annotateVoiceMissingOnAccount(apiErr *types.NewAPIError, voice, ownCloneName string) {
+	if apiErr == nil || !voiceMissingOnAccount(apiErr.Error()) {
+		return
+	}
+	shown := strings.TrimSpace(ownCloneName)
+	if shown == "" {
+		if match := accountVoiceIdPattern.FindStringSubmatch(apiErr.Error()); len(match) == 2 {
+			shown = match[1]
+		}
+	}
+	if shown == "" {
+		shown, _, _ = strings.Cut(strings.TrimSpace(voice), "~s~")
+	}
+	shown = voiceIdPattern.ReplaceAllString(strings.TrimSpace(shown), "")
+	if len([]rune(shown)) > 64 {
+		shown = string([]rune(shown)[:64])
+	}
+	if shown == "" {
+		shown = "（未提供）"
+	}
+	message := fmt.Sprintf(
+		"你用的音色「%s」现在这个分组用不了：它不在这个分组对应的语音账号里。"+
+			"打开「音色工坊」页面（/voice-studio）在列表里确认它在哪个分组；"+
+			"自己的克隆，最快的是把令牌分组换成「语音-第三方（清仓免费）」，或者在这个音色上点一次「搬到官方」；"+
+			"官方音色请从列表里带「官方」标记的那几个里重新选一个。换完请在客户端刷新一次音色列表，不要反复重试同一个音色。",
+		shown,
+	)
+	apiErr.SetMessage(message)
+	switch relayErr := apiErr.RelayError.(type) {
+	case types.OpenAIError:
+		relayErr.Message = message
+		apiErr.RelayError = relayErr
+	case types.ClaudeError:
+		relayErr.Message = message
+		apiErr.RelayError = relayErr
+	}
+}
+
 // annotateVoiceNotFound names the voice id the adapter rejected. The adapter's
 // own wording says the id is not in the account catalog but not which one; a
 // user with several ids, or a script retrying one, cannot tell what to change
@@ -436,6 +494,7 @@ func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 			service.ResetStatusCode(newAPIError, statusCodeMappingStr)
 			ownClone := ownStandardCloneName(c, displayVoice)
 			annotateVoiceNotFound(newAPIError, displayVoice, audioReq.Model, ownClone)
+			annotateVoiceMissingOnAccount(newAPIError, displayVoice, ownClone)
 			annotateOfficialVoiceMismatch(newAPIError, displayVoice, audioReq.Model, ownClone)
 			annotateTransportFailure(newAPIError)
 			return newAPIError
