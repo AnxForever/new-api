@@ -2274,6 +2274,10 @@ class Server:
         """Read one account's real credit usage, cached briefly."""
         if not self.cfg.official_keys:
             return None
+        if key is not None and key not in self.client.official_keys_available():
+            # A key that is resting must not be probed with another key's
+            # header and have the answer cached under its own name.
+            return None
         try:
             key = key or self.client.pick_official_key()
         except OfficialAPIError:
@@ -2351,6 +2355,11 @@ class Server:
         for key in self.client.official_keys_available():
             account = self.official_account(key)
             if account is None:
+                if self.cfg.official_allow_unverified_quota:
+                    # Balance reads are down; probing the other accounts would
+                    # only add another timeout to every call. Serve now and let
+                    # the upstream answer 402 when the real balance runs out.
+                    return key
                 continue
             readable += 1
             if account["limit"] <= 0:
