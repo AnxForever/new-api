@@ -8802,6 +8802,14 @@
     "Only PNG, JPEG or WebP images are supported.": "只支持 PNG、JPEG、WebP 格式的图片。",
     "Each screenshot must be under 2 MB.": "每张截图不能超过 2 MB。",
     "You can attach up to 2 screenshots.": "最多上传 2 张截图。",
-    "This image could not be read. Try another screenshot.": "这张图片读不出来，换一张截图再试。"
+    "This image could not be read. Try another screenshot.": "这张图片读不出来，换一张截图再试。",
+    "Join our QQ group": "加入交流群",
+    "Channel, model, top-up and client questions all go in the group; the site owner is there too.": "渠道、模型、充值、客户端配置的问题都可以在群里问，站长也在。",
+    "QQ group QR code": "QQ 群二维码",
+    "Scan with QQ or search the number to join": "用 QQ 扫码，或搜群号加入",
+    "Group number": "群号",
+    "Copy group number": "复制群号",
+    "Group number copied": "群号已复制",
+    "Copy failed, copy it manually": "复制失败，请手动记下群号"
   }
 }

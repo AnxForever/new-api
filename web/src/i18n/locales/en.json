@@ -8744,6 +8744,14 @@
     "Only PNG, JPEG or WebP images are supported.": "Only PNG, JPEG or WebP images are supported.",
     "Each screenshot must be under 2 MB.": "Each screenshot must be under 2 MB.",
     "You can attach up to 2 screenshots.": "You can attach up to 2 screenshots.",
-    "This image could not be read. Try another screenshot.": "This image could not be read. Try another screenshot."
+    "This image could not be read. Try another screenshot.": "This image could not be read. Try another screenshot.",
+    "Join our QQ group": "Join our QQ group",
+    "Channel, model, top-up and client questions all go in the group; the site owner is there too.": "Channel, model, top-up and client questions all go in the group; the site owner is there too.",
+    "QQ group QR code": "QQ group QR code",
+    "Scan with QQ or search the number to join": "Scan with QQ or search the number to join",
+    "Group number": "Group number",
+    "Copy group number": "Copy group number",
+    "Group number copied": "Group number copied",
+    "Copy failed, copy it manually": "Copy failed, copy it manually"
   }
 }

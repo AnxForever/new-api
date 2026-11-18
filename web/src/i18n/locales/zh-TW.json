@@ -8731,6 +8731,14 @@
     "Only PNG, JPEG or WebP images are supported.": "只支援 PNG、JPEG、WebP 格式的圖片。",
     "Each screenshot must be under 2 MB.": "每張截圖不能超過 2 MB。",
     "You can attach up to 2 screenshots.": "最多上傳 2 張截圖。",
-    "This image could not be read. Try another screenshot.": "這張圖片讀不出來，換一張截圖再試。"
+    "This image could not be read. Try another screenshot.": "這張圖片讀不出來，換一張截圖再試。",
+    "Join our QQ group": "加入交流群",
+    "Channel, model, top-up and client questions all go in the group; the site owner is there too.": "渠道、模型、充值、客戶端設定的問題都可以在群裡問，站長也在。",
+    "QQ group QR code": "QQ 群二維碼",
+    "Scan with QQ or search the number to join": "用 QQ 掃碼，或搜群號加入",
+    "Group number": "群號",
+    "Copy group number": "複製群號",
+    "Group number copied": "群號已複製",
+    "Copy failed, copy it manually": "複製失敗，請手動記下群號"
   }
 }
