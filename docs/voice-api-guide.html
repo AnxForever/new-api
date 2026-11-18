@@ -116,7 +116,8 @@
     <div class="n">1</div>
     <div>
       <h3>令牌</h3>
-      <p>登录后进「令牌」页新建一个，分组选 <strong>语音</strong>（或保持 auto）。复制 <code>sk-</code> 开头的那串，客户端里的 API Key 就填它。</p>
+      <p>登录后进「令牌」页新建一个，<strong>分组保持默认的「语音-智能」就行</strong>，不用改。复制 <code>sk-</code> 开头的那串，客户端里的 API Key 就填它。</p>
+      <p class="muted">三个语音分组只是价格不同，音色通用：默认「语音-智能」自动挑最便宜的通道；想指定走官方就选「语音-官方」，想用余量清仓价就选「语音-第三方」。</p>
     </div>
   </div>
 
@@ -130,7 +131,7 @@
         <li><strong>自己的克隆</strong>：在 <code>/voice-studio</code> 的「自定义音色」上传 10 秒到 5 分钟的录音（30 秒以上效果最好，MP3 / WAV / M4A，20 MB 以内），完成后在音色库里能听到、能看到 Voice ID。</li>
         <li><strong>my-clone</strong>：不用记 ID，自动指向你这个账号最新一个已完成的克隆。</li>
       </ul>
-      <p class="muted">注意：音色库里显示的名字（比如「许一」）不能当 Voice ID 用，要填 ID 或 <code>my-clone</code>。</p>
+      <p class="muted">直接写音色名字就行，大小写不影响：<code>Nina</code>、<code>珊珊</code>、<code>Sarah</code>、<code>Rachel</code>、<code>alloy</code> 都能用。填 Voice ID 也对。不用去查 ID。</p>
     </div>
   </div>
 
@@ -144,7 +145,7 @@
         <tr><td>完整 Endpoint（若客户端要求）</td><td><code>https://anxforever.shop/v1/audio/speech</code></td></tr>
         <tr><td>API Key</td><td>你的 <code>sk-</code> 令牌</td></tr>
         <tr><td>模型</td><td><code>tts-1</code>（默认），或见下表</td></tr>
-        <tr><td>声音</td><td><code>my-clone</code> 或站内 Voice ID 或预设名</td></tr>
+        <tr><td>声音</td><td>写名字即可（<code>Nina</code>、<code>Sarah</code>、<code>alloy</code>…），也可以填 Voice ID 或 <code>my-clone</code></td></tr>
         <tr><td>语速</td><td>0.7 – 1.2</td></tr>
       </tbody>
     </table>

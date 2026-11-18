@@ -1924,19 +1924,22 @@ class Server:
         Clients often send the name shown in the picker ("Sarah") instead of
         the id. Match display names case-insensitively before rejecting them.
         """
-        try:
+        name = str(raw or "").strip()
+        if not name:
             return self.cfg.resolve_voice(raw)
-        except SpeechInputError:
-            name = str(raw or "").strip()
-            if not name:
-                raise
-            key = name.lower()
+        key = name.lower()
 
-            def matches(display: str, *extra: str) -> bool:
-                candidates = {display.lower()}
-                candidates.update(value.lower() for value in extra if value)
-                return key in candidates
+        def matches(display: str, *extra: str) -> bool:
+            candidates = {display.lower()}
+            candidates.update(value.lower() for value in extra if value)
+            return key in candidates
 
+        # Display names are matched first, and deliberately before the
+        # "looks like an id" rule: every name in the picker is plain ASCII, so
+        # "Nina" satisfied the id pattern and was sent upstream verbatim, where
+        # the account answered a bare 400. A documented name this account
+        # cannot speak keeps its own error instead of being looked up.
+        if key not in OFFICIAL_VOICE_ALIAS_LOWER and name.capitalize() not in OFFICIAL_VOICE_UNAVAILABLE:
             index, _error = self.official_voice_map()
             for voice in index.values():
                 display = str(voice.get("name") or "")
@@ -1949,7 +1952,7 @@ class Server:
                 aliases = [str(value) for value in item.get("aliases") or []]
                 if matches(display, display.split("·")[0].strip(), *aliases):
                     return str(item.get("voice_id") or "")
-            raise
+        return self.cfg.resolve_voice(raw)
 
     # ---- official media (internal endpoints, never exposed by nginx) ----
     def sound_generation(
@@ -2583,19 +2586,23 @@ class Server:
         )
         official_voice = official_state == "official" and not non_official_provider
         if route_mode == "official":
-            # Only a positive "this id is not in the account" is a mismatch.
-            # `unknown` means the listing and the one-id probe both failed, and
-            # rejecting on that turns a transient upstream hiccup into a 400
-            # for a voice that works. Let the official upstream answer instead.
-            if official_state == "not_official" or non_official_provider:
+            # The official account can synthesize far more than its listing
+            # admits (25 of ~45 ids), so a "not in the list" state is not a
+            # reason to refuse: the speech call itself is the authority. Only
+            # providers this route cannot speak at all (MiniMax / CapCut
+            # voices, which are not ElevenLabs ids) stay rejected.
+            if non_official_provider:
                 shown = voice if len(voice) <= 64 else voice[:64]
                 raise SpeechInputError(
-                    "Official route requires an official voice"
-                    "（语音-官方 分组只能选官方音色，"
-                    f"「{shown}」不在官方音色列表里。"
-                    "可用官方音色：Sarah、Adam、Bella、Laura、Jessica、George，"
-                    "完整 id 列表见 GET /v1/voices）"
+                    "这个音色不是官方音色（MiniMax / CapCut 音色不能走官方通道），"
+                    f"「{shown}」请改用 语音-智能 或 语音-第三方"
                 )
+            # A voice the account positively does not have (a Vibi-only preset
+            # such as Lulu) used to be a 400 here, which read as "wrong group"
+            # to everyone who picked it from our own list. Vibi mirrors the
+            # library, so serve it there instead of refusing: the group decides
+            # the price, the route only decides who synthesizes.
+            direct_official = official_state != "not_official"
             # The gate used to be a hardcoded three models, which contradicted
             # the account: GET /v1/models lists nine speech engines, and the
             # site already advertises several of them in this group. Ask the
@@ -2606,12 +2613,11 @@ class Server:
                 available = self.official_models()
             except OfficialAPIError:
                 available = frozenset()
-            if available and model not in available:
+            if direct_official and available and model not in available:
                 raise SpeechInputError(
                     f"该模型不支持官方音色（语音-官方 分组的可用模型："
                     f"{'、'.join(sorted(available))}）"
                 )
-            direct_official = True
         elif route_mode == "vibi":
             # The group promises no tag support, so drop the tags and speak the
             # rest. Rejecting the request costs the user the whole message over
@@ -2619,15 +2625,12 @@ class Server:
             if tags_present:
                 text = strip_audio_tags(text)
                 tags_present = False
-            # The third-party list hides every official voice, so the route
-            # must reject all of them too. The 21 premade ids happen to exist
-            # on Vibi, but accepting them here would bill official voices at
-            # the third-party rate and contradict the group description.
-            if self.is_official_voice(voice):
-                raise SpeechInputError(
-                    "第三方通道不能使用官方音色，"
-                    "请改用 语音-智能 或 语音-官方"
-                )
+            # Vibi mirrors the ElevenLabs library, so the same voice ids work on
+            # both paths. The route used to reject every id the official
+            # account also knows, which locked out the Chinese presets (Nina,
+            # 珊珊, …) — the exact voices a Chinese user picks. The calling
+            # group decides the price, not the voice: let Vibi answer, and only
+            # a real "this id is unknown" comes back as an error.
             direct_official = False
         elif route_mode == "auto":
             direct_official = official_voice
