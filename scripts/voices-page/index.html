@@ -69,7 +69,7 @@
     <h1>音色试听</h1>
     <a href="https://anxforever.shop">← 返回主站</a>
   </header>
-  <p class="sub">共 57 个音色：48 个官方 + 9 个「语音-第三方」专属，Nina、珊珊 两边通用。</p>
+  <p class="sub">共 <b id="count-all">57</b> 个音色：<b id="count-official">48</b> 个官方 + <b id="count-third">9</b> 个「语音-第三方」专属，Nina、珊珊 两边通用。</p>
   <ul class="facts">
     <li><b>官方</b>：能用「语音-官方」分组；标了 <span class="hl">情绪标签</span> 的还能念出 <code>[laughs]</code>、<code>【低语】</code> 这类指令。</li>
     <li><b>第三方专属</b>：只能在「语音-第三方」分组使用。</li>
@@ -129,6 +129,14 @@ Voice   : Sarah / Nina / Rachel / alloy …（第三方专属音色见卡片标�
       if (!prev.preview_url && v.preview_url) prev.preview_url = v.preview_url;
     }
     const catalog = [...merged.values()];
+    // The intro used to hardcode "57 / 48 / 9", so it lied whenever the
+    // catalog moved (and whenever the official account listing was down).
+    const officialCount = catalog.filter((v) => v.official).length;
+    document.getElementById('count-all').textContent = String(catalog.length);
+    document.getElementById('count-official').textContent = String(officialCount);
+    document.getElementById('count-third').textContent = String(
+      catalog.length - officialCount
+    );
     grid.innerHTML = '';
     for (const v of catalog) {
       const card = document.createElement('div');
