@@ -134,13 +134,15 @@ describe('voice library loading', () => {
   test('site voices can be used without routing synthesis to the official group', async () => {
     const onSelect = vi.fn()
     // The site voices tab reuses the catalog the studio already loaded, so the
-    // harness hands it the same objects the studio would.
+    // harness hands it the same objects the studio would. Those always carry
+    // the serving provider; without it a clone falls back to MiniMax and the
+    // ElevenLabs tab filters it out.
     render(
       <LibraryHarness
         onSelect={onSelect}
         catalogVoices={[
-          { voice_id: 'alpha', name: 'Alpha', labels: {}, source: 'cloned', status: 'active' },
-          { voice_id: 'beta', name: 'Beta', labels: {}, source: 'cloned', status: 'active' },
+          { voice_id: 'alpha', name: 'Alpha', labels: {}, source: 'cloned', status: 'active', provider: 'elevenlabs' },
+          { voice_id: 'beta', name: 'Beta', labels: {}, source: 'cloned', status: 'active', provider: 'elevenlabs' },
         ]}
       />
     )

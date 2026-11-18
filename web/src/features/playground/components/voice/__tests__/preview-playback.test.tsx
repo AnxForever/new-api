@@ -271,7 +271,7 @@ describe('preview playback lifecycle', () => {
     render(
       <LibraryHarness
         catalogVoices={[
-          { voice_id: 'site', name: 'Site voice', labels: {}, source: 'cloned', status: 'active' },
+          { voice_id: 'site', name: 'Site voice', labels: {}, source: 'cloned', status: 'active', provider: 'elevenlabs' },
         ]}
       />
     )
