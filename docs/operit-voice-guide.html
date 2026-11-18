@@ -109,7 +109,7 @@
     <div class="n">1</div>
     <div>
       <h3>令牌（API 密钥）</h3>
-      <p>在浏览器打开 <code>anxforever.shop</code>，登录后点左边「令牌」 → 「新建令牌」。<strong>分组保持默认的「语音-智能」就行</strong>，不用改。建好后点开那条令牌，复制 <code>sk-</code> 开头的一整串。</p>
+      <p>在浏览器打开 <code>anxforever.shop</code>，登录后点左边「令牌」 → 「新建令牌」。<strong>分组保持默认的「语音-官方」就行</strong>，不用改。建好后点开那条令牌，复制 <code>sk-</code> 开头的一整串。</p>
       <p class="muted">想用克隆音色或第三方专属的中文音色，把这条令牌的分组改成「语音-第三方」——清仓阶段免费。</p>
     </div>
   </div>
@@ -118,7 +118,7 @@
     <div class="n">2</div>
     <div>
       <h3>想好要谁的声音</h3>
-      <p>用名字就行，不用查 ID：<code>Nina</code>、<code>珊珊</code>、<code>Lulu</code>、<code>Sarah</code>、<code>Rachel</code>……完整清单一会能自动拉出来。</p>
+      <p>用名字就行，不用查 ID：<code>Nina</code>、<code>珊珊</code>、<code>Sarah</code>、<code>Rachel</code>……完整清单一会能自动拉出来。</p>
     </div>
   </div>
 
@@ -192,7 +192,7 @@
     <li><strong>兼容名</strong>：<code>alloy</code>、<code>nova</code>、<code>onyx</code>、<code>shimmer</code>、<code>echo</code></li>
     <li><strong>自己的克隆</strong>：填 <code>my-clone</code>，自动用你账号里最新的那个克隆音色</li>
   </ul>
-  <p class="muted">名字不区分大小写，写 <code>nina</code> 和 <code>Nina</code> 一样。另外，<code>星河</code>、<code>阿曼</code>、<code>小凡</code>、<code>Yun</code>、<code>Jason</code>、<code>小宸</code>、<code>婷婷</code>、<code>Lulu</code> 这些只有「语音-第三方」分组能合成，默认的「语音-智能」会明确告诉你换分组。</p>
+  <p class="muted">名字不区分大小写，写 <code>nina</code> 和 <code>Nina</code> 一样。另外，<code>星河</code>、<code>阿曼</code>、<code>小凡</code>、<code>Yun</code>、<code>Jason</code>、<code>小宸</code>、<code>婷婷</code>、<code>Lulu</code> 这些只有「语音-第三方」分组能合成，默认的「语音-官方」会明确告诉你换分组。</p>
 
   <h2>四、报错对照</h2>
   <div class="scroll">
@@ -200,7 +200,7 @@
       <thead><tr><th>看到的提示</th><th>真正的原因</th><th>怎么改</th></tr></thead>
       <tbody>
         <tr><td><code>404</code> / <code>Invalid URL</code> / 一直转圈</td><td>URL 没写到 <code>/audio/speech</code>，或者服务类型选成了 Realtime (WebSocket)</td><td>服务类型改回「OpenAI 语音 (HTTP)」，URL 按规定补全</td></tr>
-        <tr><td><code>401</code></td><td>密钥复制漏了字符，或者令牌分组不是语音</td><td>重新复制整串 <code>sk-</code>；令牌分组保持「语音-智能」</td></tr>
+        <tr><td><code>401</code></td><td>密钥复制漏了字符，或者令牌分组不是语音</td><td>重新复制整串 <code>sk-</code>；令牌分组保持「语音-官方」</td></tr>
         <tr><td><code>403</code> 令牌没有模型权限</td><td>这个令牌在站内被限制了可用模型</td><td>换一个没限制模型的新令牌</td></tr>
         <tr><td><code>The selected voice was not found</code></td><td>音色写成了 MiniMax 官网的克隆 ID（形如 <code>clone_voice_1794274052016</code>）</td><td>改用站内音色；要自己的声音就在站内 <code>/voice-studio</code> 重新克隆</td></tr>
         <tr><td><code>该音色不可由当前账号使用</code></td><td>用了别人的私有克隆</td><td>用自己账号的克隆，或 <code>my-clone</code></td></tr>
@@ -213,7 +213,7 @@
   <ul>
     <li>Operit 里「TTS 清理正则」默认会删掉 <code>*斜体*</code>、<code>**加粗**</code> 和括号里的内容，这些规则建议保留——本站不解析情绪标签，留着它反而念得干净。</li>
     <li>本站的模型不只有 <code>tts-1</code>：默认的 <code>tts-1</code> 走最快的档，<code>tts-1-hd</code> 更自然但单价高一点。</li>
-    <li>价格按字数计：默认分组每千字约 ¥0.10，Turbo 档每千字约 ¥0.05，具体以站内价格页为准。</li>
+    <li>价格按字数计：默认的「语音-官方」分组标准音色每千字 ¥0.11、Turbo 档 ¥0.05；「语音-第三方」清仓阶段免费。</li>
     <li>合成失败不扣额度，配置填错时放心反复试，先看报错再改。</li>
   </ul>
 
