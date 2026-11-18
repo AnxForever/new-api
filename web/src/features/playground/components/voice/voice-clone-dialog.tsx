@@ -487,17 +487,6 @@ export function VoiceCloneDialog({
                   >
                     {t('Check the slots again')}
                   </Button>
-                  {group === OFFICIAL_VOICE_GROUP && onSwitchGroup ? (
-                    <Button
-                      type='button'
-                      size='sm'
-                      onClick={() =>
-                        onSwitchGroup(THIRD_PARTY_VOICE_GROUP)
-                      }
-                    >
-                      {t('Switch to 语音-第三方 and clone for free')}
-                    </Button>
-                  ) : null}
                 </span>
               ) : null}
             </span>
