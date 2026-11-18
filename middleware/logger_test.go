@@ -69,6 +69,11 @@ func TestAccessAndPanicLogsFollowLogRotation(t *testing.T) {
 		gin.SetMode(previousMode)
 		gin.DefaultWriter, gin.DefaultErrorWriter = previousWriter, previousErrorWriter
 		*common.LogDir = previousLogDir
+		// Releasing the handle is what lets t.TempDir delete the rotated file
+		// on Windows; SetupLogger closes it when the log dir is empty.
+		*common.LogDir = ""
+		logger.SetupLogger()
+		*common.LogDir = previousLogDir
 	})
 
 	logger.SetupLogger()
