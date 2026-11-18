@@ -50,9 +50,7 @@ export function isOfficialVoice(item: {
   return item.official === true || item.source === 'official'
 }
 
-/** Site group names for the three speech routes. `语音-智能` is the default:
- * official voices with tags go official, plain text stays on Vibi. */
-export const SMART_VOICE_GROUP = '语音-智能'
+/** Site group names for the two speech routes. */
 export const THIRD_PARTY_VOICE_GROUP = '语音-第三方'
 export const OFFICIAL_VOICE_GROUP = '语音-官方'
 /** Channel 72 exposes exactly these three models. */
@@ -68,11 +66,15 @@ export function isOfficialVoiceModel(model: string): boolean {
   )
 }
 
+/** Default to the official group: it is where keys are created without a
+ * choice, and the only group that renders square-bracket tags, so the studio
+ * and a freshly pasted key agree on what the selected voice will do. */
 export function preferredSpeechGroup(
   groups: readonly { value: string }[]
 ): string | undefined {
   return (
-    groups.find((group) => group.value === SMART_VOICE_GROUP)?.value ??
+    groups.find((group) => group.value === OFFICIAL_VOICE_GROUP)?.value ??
+    groups.find((group) => group.value === THIRD_PARTY_VOICE_GROUP)?.value ??
     groups[0]?.value
   )
 }

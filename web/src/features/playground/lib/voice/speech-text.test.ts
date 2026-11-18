@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { describe, expect, test } from 'vitest'
 
-import { filterSpeechText, isSpeechFilter } from './speech-text'
+import { filterSpeechText, hasAudioTags, isSpeechFilter } from './speech-text'
 
 const LINE =
   '*She leans in, whispering "nya"* "Good evening, senpai", she says.'
@@ -69,5 +69,33 @@ describe('isSpeechFilter', () => {
     expect(isSpeechFilter('quotes-no-actions')).toBe(true)
     expect(isSpeechFilter('dialogue')).toBe(false)
     expect(isSpeechFilter(undefined)).toBe(false)
+  })
+})
+
+describe('hasAudioTags', () => {
+  test('spots the delivery tags the official route understands', () => {
+    expect(hasAudioTags('[laughs] 你好')).toBe(true)
+    expect(hasAudioTags('well… [whispers] come closer')).toBe(true)
+    expect(hasAudioTags('[clears throat] 我们开始吧')).toBe(true)
+  })
+
+  test('spots the Chinese aliases in every bracket style', () => {
+    expect(hasAudioTags('【大笑】你好')).toBe(true)
+    expect(hasAudioTags('（小声）别动')).toBe(true)
+    expect(hasAudioTags('[低语]走吧')).toBe(true)
+  })
+
+  test('leaves speaker labels and stage directions as plain text', () => {
+    // Chinese scripts bracket names constantly; refusing those as "tags"
+    // would break ordinary narration.
+    expect(hasAudioTags('[旁白] 夜色很深')).toBe(false)
+    expect(hasAudioTags('【林晚】你是谁')).toBe(false)
+    expect(hasAudioTags('他说（顿了一下）没事')).toBe(false)
+    expect(hasAudioTags('价格 [1] 元')).toBe(false)
+    expect(hasAudioTags('')).toBe(false)
+  })
+
+  test('only matches the bracket form, not bare words', () => {
+    expect(hasAudioTags('laughs I am right here')).toBe(false)
   })
 })

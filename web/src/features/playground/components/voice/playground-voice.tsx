@@ -35,7 +35,7 @@ import {
   Trash2,
   Volume2,
 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -74,9 +74,7 @@ import {
   getVoiceProviderForVoice,
   getVoiceSpeedRange,
   isOfficialVoice,
-  isOfficialVoiceModel,
   OFFICIAL_VOICE_GROUP,
-  SMART_VOICE_GROUP,
   THIRD_PARTY_VOICE_GROUP,
   VOICE_PROVIDER_OPTIONS,
   type VoiceProvider,
@@ -355,35 +353,10 @@ export function PlaygroundVoice({
     presets.some(
       (item) => item.voice_id === config.voiceId && item.official === true
     )
-  // Channel 72 only serves the three official models. The smart group routes
-  // official voices to that same channel, so both groups need an official model
-  // even if the user previously saved Flash/Turbo.
-  const needsOfficialModel =
-    group === OFFICIAL_VOICE_GROUP ||
-    (group === SMART_VOICE_GROUP && selectedVoiceIsOfficial)
-  useEffect(() => {
-    if (!needsOfficialModel) return
-    if (!config.model || isOfficialVoiceModel(config.model)) return
-    updateConfig('model', 'eleven-v4')
-  }, [config.model, needsOfficialModel, updateConfig])
-  // The third-party route rejects official voices. Switching groups can leave
-  // one selected, so fall back to the first non-official preset instead of
-  // letting the next generation fail.
-  useEffect(() => {
-    if (group !== THIRD_PARTY_VOICE_GROUP) return
-    if (!selectedVoiceIsOfficial) return
-    const fallback = presets.find((item) => !item.official)
-    if (fallback) updateConfig('voiceId', fallback.voice_id)
-  }, [group, presets, selectedVoiceIsOfficial, updateConfig])
-  // The official route only accepts account voices. Switching from a Chinese
-  // preset or a third-party clone would otherwise leave an unusable voice
-  // selected and fail with "Official route requires an official voice".
-  useEffect(() => {
-    if (group !== OFFICIAL_VOICE_GROUP) return
-    if (selectedVoiceIsOfficial) return
-    const fallback = presets.find((item) => item.official)
-    if (fallback) updateConfig('voiceId', fallback.voice_id)
-  }, [group, presets, selectedVoiceIsOfficial, updateConfig])
+  // Group changes never rewrite the saved voice or model. A preset from the
+  // other group, a clone or a saved model that this group cannot serve is
+  // reported at generate time with the reason, so the selection the user sees
+  // is always the one they will get.
   const selectedLibraryVoice =
     config.libraryVoice?.voice_id === config.voiceId
       ? config.libraryVoice
@@ -1085,6 +1058,9 @@ export function PlaygroundVoice({
                   {officialVoiceNames.length > 0
                     ? ` ${t('Voices marked “Official” accept square-bracket tags such as [whispers] and [laughs].')}`
                     : ''}
+                  {group === OFFICIAL_VOICE_GROUP && !selectedVoiceIsOfficial
+                    ? ` ${t('This group only synthesizes official voices, so the current voice will be refused. Switch the group above, or pick a voice marked “Official”.')}`
+                    : ''}
                 </p>
                 <PronunciationEditor
                   rules={config.pronunciations}
@@ -1440,36 +1416,15 @@ export function PlaygroundVoice({
         open={libraryOpen}
         onOpenChange={setLibraryOpen}
         onSelect={(voice) => {
-          if (isOfficialVoice(voice)) {
-            if (group === THIRD_PARTY_VOICE_GROUP) {
-              toast.error(
-                t(
-                  '「语音-第三方」分组不能使用官方音色，请切到「语音-智能」或「语音-官方」'
-                )
+          // Both routes mirror the same catalog, so an official voice works in
+          // either group; only the square-bracket tags differ. Say that once
+          // instead of refusing the voice or switching the group silently.
+          if (isOfficialVoice(voice) && group === THIRD_PARTY_VOICE_GROUP) {
+            toast.info(
+              t(
+                '「语音-第三方」分组可以用这个官方音色，但 [标签] 不生效；需要情绪标签请切到「语音-官方」'
               )
-              return
-            }
-            if (group === SMART_VOICE_GROUP) {
-              if (!isOfficialVoiceModel(config.model)) {
-                updateConfig('model', 'eleven-v4')
-              }
-              selectLibraryVoice(voice)
-              return
-            }
-            const officialGroup = groups.find(
-              (item) => item.value === OFFICIAL_VOICE_GROUP
             )
-            if (officialGroup) {
-              onGroupChange(officialGroup.value)
-              if (!isOfficialVoiceModel(config.model)) {
-                updateConfig('model', 'eleven-v4')
-              }
-            } else {
-              toast.error(
-                t('官方音色需要「语音-官方」分组，请先在分组里选择')
-              )
-              return
-            }
           }
           selectLibraryVoice(voice)
         }}

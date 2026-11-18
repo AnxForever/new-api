@@ -36,8 +36,7 @@ export function isSpeechFilter(value: unknown): value is SpeechFilter {
   )
 }
 
-const QUOTE_RE = /"([^"\n]+)"|“([^”\n]+)”|「([^」\n]+)」|『([^』\n]+)』/g
-// Only single-asterisk emphasis; `**bold**` must survive untouched.
+const QUOTE_RE = /"([^"\n]+)"|“([^”\n]+)”|「([^」\n]+)」|『([^』\n]+)』/g// Only single-asterisk emphasis; `**bold**` must survive untouched.
 const ACTION_RE = /(?<!\*)\*(?!\*)[^*\n]+\*(?!\*)/g
 
 function extractQuotes(text: string): string {
@@ -58,4 +57,21 @@ export function filterSpeechText(text: string, filter: SpeechFilter): string {
     output = output.replaceAll(ACTION_RE, ' ')
   }
   return output.replaceAll(/\s+/g, ' ').trim()
+}
+
+// Only the words the adapter turns into delivery instructions count as tags.
+// Chinese scripts bracket speaker labels and stage directions all the time
+// ([旁白], 【林晚】), and treating those as tags would refuse ordinary text.
+// Keep this list in sync with AUDIO_TAG_ENGLISH / AUDIO_TAG_ALIASES in
+// cmd/vibi-tts/vibi_tts.py.
+const AUDIO_TAG_WORD_RE =
+  /^(\[|【|（|\()\s*(laughs?|giggles?|sighs?|whispers?|cry(ing)?|shouting|shouts?|screams?|gasps?|groans?|clears?\s+throat|笑|大笑|笑声|咯咯笑|叹气|叹息|低语|耳语|小声|轻声|哭|哭泣|抽泣|呜咽|喊|大喊|喊叫|吼|尖叫|喘气|吸气|呻吟|清嗓|清嗓子)\s*(\]|】|）|\))$/i
+
+export function hasAudioTags(text: string): boolean {
+  for (const match of (text ?? '').matchAll(
+    /[\[【（(][^\[\]【】（）()\r\n]{1,32}[\]】）)]/g
+  )) {
+    if (AUDIO_TAG_WORD_RE.test(match[0])) return true
+  }
+  return false
 }

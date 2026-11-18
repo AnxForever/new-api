@@ -46,14 +46,18 @@ import {
   normalizePronunciationRules,
   SEGMENT_CHAR_OPTIONS,
 } from '../lib/voice/speech-segments'
-import { filterSpeechText, isSpeechFilter } from '../lib/voice/speech-text'
+import {
+  filterSpeechText,
+  hasAudioTags,
+  isSpeechFilter,
+} from '../lib/voice/speech-text'
 import {
   getVoiceProviderForModel,
   getVoiceProviderForVoice,
   getVoiceProviders,
   getVoiceSpeedRange,
   isOfficialVoice,
-  isOfficialVoiceModel,
+  OFFICIAL_VOICE_GROUP,
   switchVoiceProvider,
   THIRD_PARTY_VOICE_GROUP,
   type VoiceProvider,
@@ -605,51 +609,44 @@ export function usePlaygroundVoice({
         )
         return null
       }
-      // Square-bracket tags only work on official voices. Rather than letting
-      // the request fail with a 400, switch this one generation to an official
-      // voice (and an official-capable model) when the user is in a group that
-      // supports the official route.
-      const tagsPresent = /\[[^[\]\r\n]{1,64}\]/.test(content)
-      let voiceId = config.voiceId
-      let model = config.model
-      if (tagsPresent && modelProvider === 'elevenlabs') {
-        const selectedVoice = catalog.voices.find(
-          (item) => item.voice_id === config.voiceId
+      // Square-bracket delivery tags only exist on the official route: the
+      // third-party route deletes them before synthesis and the clone engines
+      // read them aloud. Either way the request looks expressive and comes back
+      // flat. Switching to an official voice behind the user's back is worse —
+      // they pay for and keep a voice they never chose — so refuse and say why.
+      const voiceIsOfficial =
+        currentVoice?.official === true ||
+        config.libraryVoice?.official === true
+      const voiceIsKnown = currentVoice !== undefined
+      const voiceName = currentVoice?.name ?? config.voiceId
+      if (hasAudioTags(content) && group === THIRD_PARTY_VOICE_GROUP) {
+        toast.error(
+          t(
+            '「语音-第三方」分组不支持 [标签]：服务端会把方括号内容整段删掉，念出来是平铺的，也不会报错。要情绪标签，请把分组切到「语音-官方」并选一个官方音色；要留在这个分组，请把方括号标签去掉。'
+          )
         )
-        const voiceOfficial =
-          selectedVoice?.official === true ||
-          config.libraryVoice?.official === true
-        if (!voiceOfficial) {
-          if (group === THIRD_PARTY_VOICE_GROUP) {
-            toast.error(
-              t(
-                '「语音-第三方」分组不支持 [标签]，请切到「语音-智能」或「语音-官方」分组'
-              )
-            )
-            return null
-          }
-          const fallback = catalog.voices.find(
-            (item) =>
-              item.official === true &&
-              (item.provider ?? 'elevenlabs') === 'elevenlabs'
-          )
-          if (!fallback) {
-            toast.error(
-              t(
-                '这段文字带 [标签]，但当前没有可用的官方音色；请换一个官方音色或去掉标签'
-              )
-            )
-            return null
-          }
-          voiceId = fallback.voice_id
-          model = isOfficialVoiceModel(model) ? model : 'eleven-v4'
-          toast.info(
-            t('检测到 [标签]，已改用官方音色 {{name}} 生成', {
-              name: fallback.name,
-            })
-          )
-        }
+        return null
       }
+      if (hasAudioTags(content) && voiceIsKnown && !voiceIsOfficial) {
+        toast.error(
+          t(
+            '音色「{{name}}」不支持 [标签]：方括号里的情绪指令只有官方音色才会生效，其他音色会把它当普通文字念出来或者直接删掉。要用标签，请在「语音-官方」分组里选一个官方音色；要保留这个音色，请把方括号标签去掉。',
+            { name: voiceName }
+          )
+        )
+        return null
+      }
+      if (group === OFFICIAL_VOICE_GROUP && voiceIsKnown && !voiceIsOfficial) {
+        toast.error(
+          t(
+            '「语音-官方」分组只合成官方音色，当前选的「{{name}}」不在其中。把分组换成「语音-第三方」就能继续用它（免费），或者换一个官方音色。',
+            { name: voiceName }
+          )
+        )
+        return null
+      }
+      const voiceId = config.voiceId
+      const model = config.model
       // Cloned voices, MiniMax system voices and CapCut voices are rendered
       // by their own providers, which understand speed/pitch/volume but not
       // the ElevenLabs expressiveness knobs. MiniMax and CapCut also need the
@@ -688,12 +685,13 @@ export function usePlaygroundVoice({
       }
     },
     [
-      catalog.voices,
       config.libraryVoice?.official,
       config.model,
       config.voiceId,
       config.settings,
       config.pronunciations,
+      currentVoice?.name,
+      currentVoice?.official,
       modelAvailable,
       modelProvider,
       providerMismatch,

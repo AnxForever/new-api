@@ -20,36 +20,39 @@ import { describe, expect, test } from 'vitest'
 
 import {
   OFFICIAL_VOICE_GROUP,
-  SMART_VOICE_GROUP,
   preferredSpeechGroup,
+  THIRD_PARTY_VOICE_GROUP,
 } from '../voice-model-options'
 
 describe('preferredSpeechGroup', () => {
-  test('returns the 语音-智能 group when the server offers it anywhere', () => {
+  test('returns the official group even when the server lists it last', () => {
     const groups = [
       { value: '对话' },
-      { value: SMART_VOICE_GROUP },
+      { value: THIRD_PARTY_VOICE_GROUP },
       { value: OFFICIAL_VOICE_GROUP },
     ]
 
-    expect(preferredSpeechGroup(groups)).toBe('语音-智能')
+    expect(preferredSpeechGroup(groups)).toBe(OFFICIAL_VOICE_GROUP)
   })
 
-  test('ignores list order and still returns 语音-智能 when the official group is first', () => {
-    // Guards against reintroducing `speechGroups[0]`: the official group is
-    // billed at the 1.0x official rate, so it must never win by position.
+  test('ignores list order and never loses to the free group by position', () => {
     const groups = [
-      { value: OFFICIAL_VOICE_GROUP },
+      { value: THIRD_PARTY_VOICE_GROUP },
       { value: '语音-克隆' },
-      { value: SMART_VOICE_GROUP },
+      { value: OFFICIAL_VOICE_GROUP },
     ]
 
-    expect(preferredSpeechGroup(groups)).toBe('语音-智能')
-    expect(preferredSpeechGroup(groups)).not.toBe(OFFICIAL_VOICE_GROUP)
+    expect(preferredSpeechGroup(groups)).toBe(OFFICIAL_VOICE_GROUP)
   })
 
-  test('falls back to the first group when 语音-智能 is absent', () => {
-    const groups = [{ value: '对话' }, { value: OFFICIAL_VOICE_GROUP }]
+  test('falls back to the third-party group when the official one is absent', () => {
+    const groups = [{ value: '对话' }, { value: THIRD_PARTY_VOICE_GROUP }]
+
+    expect(preferredSpeechGroup(groups)).toBe(THIRD_PARTY_VOICE_GROUP)
+  })
+
+  test('falls back to the first group when neither speech group is offered', () => {
+    const groups = [{ value: '对话' }, { value: '生图' }]
 
     expect(preferredSpeechGroup(groups)).toBe('对话')
   })
@@ -59,8 +62,8 @@ describe('preferredSpeechGroup', () => {
   })
 
   test('returns the group value, not the group object', () => {
-    const groups = [{ value: SMART_VOICE_GROUP, label: '智能语音' }]
+    const groups = [{ value: OFFICIAL_VOICE_GROUP, label: '官方语音' }]
 
-    expect(preferredSpeechGroup(groups)).toBe('语音-智能')
+    expect(preferredSpeechGroup(groups)).toBe(OFFICIAL_VOICE_GROUP)
   })
 })
