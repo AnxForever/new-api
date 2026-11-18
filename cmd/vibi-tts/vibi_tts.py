@@ -2598,23 +2598,26 @@ class Server:
         )
         official_voice = official_state == "official" and not non_official_provider
         if route_mode == "official":
-            # The official account can synthesize far more than its listing
-            # admits (25 of ~45 ids), so a "not in the list" state is not a
-            # reason to refuse: the speech call itself is the authority. Only
-            # providers this route cannot speak at all (MiniMax / CapCut
-            # voices, which are not ElevenLabs ids) stay rejected.
             if non_official_provider:
                 shown = voice if len(voice) <= 64 else voice[:64]
                 raise SpeechInputError(
                     "这个音色不是官方音色（MiniMax / CapCut 音色不能走官方通道），"
-                    f"「{shown}」请改用 语音-智能 或 语音-第三方"
+                    f"「{shown}」请改用 语音-第三方"
                 )
-            # A voice the account positively does not have (a Vibi-only preset
-            # such as Lulu) used to be a 400 here, which read as "wrong group"
-            # to everyone who picked it from our own list. Vibi mirrors the
-            # library, so serve it there instead of refusing: the group decides
-            # the price, the route only decides who synthesizes.
-            direct_official = official_state != "not_official"
+            # 语音-官方 / 语音-智能 sell only what the official account can
+            # speak. This used to fall back to Vibi for a voice the account
+            # lacks, which billed the official price for the cheaper third-party
+            # engine and quietly kept the third-party channel in the mix. The
+            # third-party group is the clearance channel now, so point there.
+            # `unknown` (account listing unavailable) still goes through: the
+            # speech call is the authority in that case.
+            if official_state == "not_official":
+                shown = voice if len(voice) <= 64 else voice[:64]
+                raise SpeechInputError(
+                    f"「{shown}」不是官方账号的音色，这个分组只合成官方音色。"
+                    "要用它请把令牌分组换成 语音-第三方（清仓免费）。"
+                )
+            direct_official = True
             # The gate used to be a hardcoded three models, which contradicted
             # the account: GET /v1/models lists nine speech engines, and the
             # site already advertises several of them in this group. Ask the
