@@ -18,6 +18,51 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// resolveCloneName turns a clone's display name back into its id. Every voice
+// list the site shows is keyed by the name the user typed when cloning, so a
+// beginner copies that name into a client and gets back
+// "A voice with voice_id 'Krueger' was not found" — a message that names a
+// voice they cannot find because the id is a UUID. Accepting the name keeps
+// that mistake from becoming an error at all. Names are only resolved for the
+// caller's own clones, and only when the string is not already an id.
+func resolveCloneName(c *gin.Context, voice string) string {
+	voice = strings.TrimSpace(voice)
+	if model.DB == nil || voice == "" || c == nil {
+		return voice
+	}
+	// Presets and ids are never re-resolved: a lookup by name would be one more
+	// query on the hot path for every ordinary request.
+	if record, err := model.GetUserVoiceBySpeechId(voice); err == nil && record != nil {
+		return voice
+	}
+	// An official name must keep meaning the official voice even when someone
+	// happened to name a clone the same thing.
+	if presetVoiceName(voice) {
+		return voice
+	}
+	record, err := model.GetUserVoiceByName(c.GetInt("id"), voice)
+	if err != nil || record == nil {
+		return voice
+	}
+	return record.VoiceId
+}
+
+// presetVoiceName reports whether a string already means a voice without any
+// clone: the OpenAI aliases, the official premade voices they map to, and the
+// my-clone alias that resolveOwnVoice handles itself.
+func presetVoiceName(voice string) bool {
+	voice = strings.ToLower(strings.TrimSpace(voice))
+	if voice == "" || voice == "my-clone" {
+		return true
+	}
+	for alias, official := range officialOpenAIVoiceAliases {
+		if voice == alias || voice == strings.ToLower(official) {
+			return true
+		}
+	}
+	return false
+}
+
 // resolveOwnVoice expands the my-clone alias using the caller's identity, so a
 // private clone can be used without copying its UUID into the client. It
 // returns the voice to send upstream and the voice to name in error text; the
@@ -31,6 +76,7 @@ func resolveOwnVoice(c *gin.Context, group string, voice string) (string, string
 		return voice, voice, nil
 	}
 	base, tuning, encoded := strings.Cut(voice, "~s~")
+	base = resolveCloneName(c, base)
 	visible, resolved, err := model.ResolveUserVoiceForGroup(c.GetInt("id"), base, c.GetInt("role") >= common.RoleAdminUser, group)
 	if err != nil {
 		if errors.Is(err, model.ErrUserVoiceForbidden) {
@@ -123,12 +169,38 @@ var voiceModelPattern = regexp.MustCompile(`[^A-Za-z0-9._-]`)
 // that would otherwise break the error text around it.
 var voiceNamePattern = regexp.MustCompile(`["\r\n` + "`" + `<>]`)
 
+// voiceRejected reports whether the request failed because the voice id does
+// not exist. The three layers word that differently and none of them is
+// readable by a beginner:
+//
+//	adapter:      The selected voice was not found.
+//	ElevenLabs:   A voice with voice_id 'x' was not found.
+//	ElevenLabs:   An invalid ID has been received: 'x'.
+//	facade:       unknown voice 'x'（音色不存在…）
+//
+// All of them mean the same thing to the caller, so all of them get the same
+// message.
+func voiceRejected(text string) bool {
+	text = strings.ToLower(text)
+	for _, marker := range []string{
+		"voice was not found",
+		"a voice with voice_id",
+		"an invalid id has been received",
+		"unknown voice",
+	} {
+		if strings.Contains(text, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 // annotateVoiceNotFound names the voice id the adapter rejected. The adapter's
 // own wording says the id is not in the account catalog but not which one; a
 // user with several ids, or a script retrying one, cannot tell what to change
 // without it. The message also points at the two ways to get a usable id.
-func annotateVoiceNotFound(apiErr *types.NewAPIError, voice, modelName string) {
-	if apiErr == nil || !strings.Contains(strings.ToLower(apiErr.Error()), "voice was not found") {
+func annotateVoiceNotFound(apiErr *types.NewAPIError, voice, modelName, ownCloneName string) {
+	if apiErr == nil || !voiceRejected(apiErr.Error()) {
 		return
 	}
 	voiceId, _, _ := strings.Cut(strings.TrimSpace(voice), "~s~")
@@ -140,9 +212,16 @@ func annotateVoiceNotFound(apiErr *types.NewAPIError, voice, modelName string) {
 		voiceId = "（未提供）"
 	}
 	modelName = voiceModelPattern.ReplaceAllString(strings.TrimSpace(modelName), "")
+	shown := voiceId
+	if name := voiceNamePattern.ReplaceAllString(strings.TrimSpace(ownCloneName), ""); name != "" {
+		shown = name
+	}
 	message := fmt.Sprintf(
-		"你用的音色「%s」在这个账号用不了（The selected voice was not found）。打开「音色工坊」页面（/voice-studio），在音色下拉列表里重新选一个，再点一次生成；客户端（Operit 等）的音色列表是缓存的，换过令牌或分组后必须在客户端里点一次「刷新音色列表」，否则会一直重发这个旧音色。刚克隆的音色要等列表里显示「已完成」才可以用。接程序的用户可以用自己的密钥访问 GET /v1/voices?model=%s 查看可用音色。不要反复提交同一个音色。",
-		voiceId, modelName,
+		"你用的音色「%s」在这个账号用不了：找不到这个音色。"+
+			"打开「音色工坊」页面（/voice-studio），在音色下拉列表里重新选一个，再点一次生成；"+
+			"手动填音色时请填列表里的「音色 ID」（填你自己克隆的音色名也可以）。客户端（Operit 等）的音色列表是缓存的，换过令牌或分组后必须在客户端里点一次「刷新音色列表」，否则会一直重发这个旧音色。"+
+			"刚克隆的音色要等列表里显示「已完成」才可以用。接程序的用户可以用自己的密钥访问 GET /v1/voices?model=%s 查看可用音色。不要反复提交同一个音色。",
+		shown, modelName,
 	)
 	apiErr.SetMessage(message)
 	// ToOpenAIError returns RelayError verbatim for upstream errors, so the
@@ -157,25 +236,40 @@ func annotateVoiceNotFound(apiErr *types.NewAPIError, voice, modelName string) {
 	}
 }
 
-// ownStandardCloneName answers "is this rejected id one of the caller's own
-// standard-engine clones?" That case has a one-click fix — move it to the
-// official account — and pointing at the clone's name instead of a UUID is
-// what makes the advice followable. Errors are treated as "not one of them":
-// the annotation is a hint, never a reason to fail a request that already
-// failed.
-func ownStandardCloneName(c *gin.Context, voiceId string) string {
+// ownCloneName answers "is the rejected voice one of the caller's own clones?"
+// so the message can name it instead of its UUID. The caller may have sent
+// either the id or the display name the moment they copied it, so both are
+// tried. Errors are treated as "not one of them": the annotation is a hint,
+// never a reason to fail a request that already failed.
+func ownCloneRecord(c *gin.Context, voice string) *model.UserVoice {
 	if model.DB == nil || c == nil {
-		return ""
+		return nil
 	}
-	voiceId, _, _ = strings.Cut(strings.TrimSpace(voiceId), "~s~")
-	if voiceId == "" {
-		return ""
+	base, _, _ := strings.Cut(strings.TrimSpace(voice), "~s~")
+	if base == "" {
+		return nil
 	}
-	record, err := model.GetUserVoiceByVoiceId(voiceId)
-	if err != nil || record == nil || record.UserId != c.GetInt("id") {
-		return ""
+	record, err := model.GetUserVoiceBySpeechId(base)
+	if err == nil && record != nil {
+		if record.UserId == c.GetInt("id") {
+			return record
+		}
+		return nil
 	}
-	if record.Engine == model.VoiceEngineOfficial {
+	record, err = model.GetUserVoiceByName(c.GetInt("id"), base)
+	if err != nil {
+		return nil
+	}
+	return record
+}
+
+// ownStandardCloneName returns the name of the caller's own non-official clone
+// for the rejected voice, or "". That case has a one-click fix — move it to
+// the official account — and pointing at the clone's name instead of a UUID is
+// what makes the advice followable.
+func ownStandardCloneName(c *gin.Context, voiceId string) string {
+	record := ownCloneRecord(c, voiceId)
+	if record == nil || record.Engine == model.VoiceEngineOfficial {
 		return ""
 	}
 	return strings.TrimSpace(record.VoiceName)
@@ -240,6 +334,52 @@ func annotateOfficialVoiceMismatch(apiErr *types.NewAPIError, voice, modelName, 
 	}
 }
 
+// transportFailureWording matches the sentences the three layers produce when
+// the upstream request dies instead of answering: a dropped connection through
+// Go's http client, the facade's own timeout, or Cloudflare's error page.
+func transportFailure(text string) bool {
+	text = strings.ToLower(text)
+	for _, marker := range []string{
+		"do request failed",
+		"elevenlabs request failed",
+		"the read operation timed out",
+		"bad gateway",
+		"cloudflare",
+		"context deadline exceeded",
+		"connection reset",
+	} {
+		if strings.Contains(text, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// annotateTransportFailure turns "upstream error: do request failed" into
+// something a beginner can act on. The request never reached a working
+// upstream, so nothing the caller wrote is wrong; the only useful advice is
+// how long to wait and what to change if waiting does not help. The status
+// code is left alone: clients retry 5xx on their own schedule.
+func annotateTransportFailure(apiErr *types.NewAPIError) {
+	if apiErr == nil || apiErr.StatusCode < http.StatusInternalServerError {
+		return
+	}
+	if !transportFailure(apiErr.Error()) {
+		return
+	}
+	message := "这次没有合成出来：上游语音服务器没响应，不是你填错了。" +
+		"等 10 秒左右再点一次；如果还是不行，把令牌分组换成「语音-第三方（清仓免费）」再试，或者打开「音色工坊」页面（/voice-studio）换一个音色。"
+	apiErr.SetMessage(message)
+	switch relayErr := apiErr.RelayError.(type) {
+	case types.OpenAIError:
+		relayErr.Message = message
+		apiErr.RelayError = relayErr
+	case types.ClaudeError:
+		relayErr.Message = message
+		apiErr.RelayError = relayErr
+	}
+}
+
 func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types.NewAPIError) {
 	info.InitChannelMeta(c)
 
@@ -280,7 +420,9 @@ func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 
 	resp, err := adaptor.DoRequest(c, info, ioReader)
 	if err != nil {
-		return types.NewOpenAIError(err, types.ErrorCodeDoRequestFailed, http.StatusInternalServerError)
+		newAPIError = types.NewOpenAIError(err, types.ErrorCodeDoRequestFailed, http.StatusInternalServerError)
+		annotateTransportFailure(newAPIError)
+		return newAPIError
 	}
 	statusCodeMappingStr := c.GetString("status_code_mapping")
 
@@ -291,8 +433,10 @@ func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 			newAPIError = service.RelayErrorHandler(c.Request.Context(), httpResp, false)
 			// reset status code 重置状态码
 			service.ResetStatusCode(newAPIError, statusCodeMappingStr)
-			annotateVoiceNotFound(newAPIError, displayVoice, audioReq.Model)
-			annotateOfficialVoiceMismatch(newAPIError, displayVoice, audioReq.Model, ownStandardCloneName(c, displayVoice))
+			ownClone := ownStandardCloneName(c, displayVoice)
+			annotateVoiceNotFound(newAPIError, displayVoice, audioReq.Model, ownClone)
+			annotateOfficialVoiceMismatch(newAPIError, displayVoice, audioReq.Model, ownClone)
+			annotateTransportFailure(newAPIError)
 			return newAPIError
 		}
 	}

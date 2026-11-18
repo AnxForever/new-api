@@ -100,6 +100,31 @@ func GetUserVoiceByVoiceId(voiceId string) (*UserVoice, error) {
 	return &voice, nil
 }
 
+// GetUserVoiceByName finds one of the caller's own finished clones by the name
+// they gave it. Every voice list the site shows is keyed by name, so a beginner
+// copies the name into the request and the upstream answers "A voice with
+// voice_id 'Krueger' was not found"; the relay uses this lookup to send the id
+// instead of failing the request. Matching is case-insensitive because typing
+// the name is already a guess.
+func GetUserVoiceByName(userId int, name string) (*UserVoice, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || userId <= 0 {
+		return nil, nil
+	}
+	var voice UserVoice
+	err := DB.Where("user_id = ? AND lower(voice_name) = lower(?) AND (status IS NULL OR status = '' OR status = ?)",
+		userId, name, "done").
+		Order("created_at DESC, id DESC").
+		First(&voice).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &voice, nil
+}
+
 // GetPreferredUserVoice returns the user's newest finished clone, which is what
 // the "my-clone" voice alias resolves to. Voices still processing are skipped
 // so an older working clone keeps serving until the new one is ready. Official

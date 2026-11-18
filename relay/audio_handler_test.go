@@ -104,6 +104,44 @@ func TestResolveOwnVoiceOfficialClone(t *testing.T) {
 	})
 }
 
+func TestResolveCloneName(t *testing.T) {
+	database := setupRelayChannelDB(t)
+	require.NoError(t, database.AutoMigrate(&model.UserVoice{}))
+	require.NoError(t, database.Create(&model.UserVoice{
+		UserId: 87, VoiceId: "3a6f1d5e-73e9-46b4-8fc8-75864d5b0b72", VoiceName: "Krueger", Status: "done",
+	}).Error)
+	require.NoError(t, database.Create(&model.UserVoice{
+		UserId: 87, VoiceId: "still-processing", VoiceName: "Half", Status: "processing",
+	}).Error)
+	require.NoError(t, database.Create(&model.UserVoice{
+		UserId: 88, VoiceId: "someone-else", VoiceName: "Krueger", Status: "done",
+	}).Error)
+
+	caller := func(userId int) *gin.Context {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Set("id", userId)
+		return c
+	}
+
+	// The whole point: a name copied out of 音色工坊 becomes the id, so the
+	// request succeeds instead of returning "a voice with voice_id 'Krueger'
+	// was not found".
+	assert.Equal(t, "3a6f1d5e-73e9-46b4-8fc8-75864d5b0b72", resolveCloneName(caller(87), "Krueger"))
+	assert.Equal(t, "3a6f1d5e-73e9-46b4-8fc8-75864d5b0b72", resolveCloneName(caller(87), "  krueger "))
+
+	// Only finished clones of the caller are reachable.
+	assert.Equal(t, "Half", resolveCloneName(caller(87), "Half"))
+	assert.Equal(t, "Krueger", resolveCloneName(caller(89), "Krueger"))
+
+	// Ids, aliases and official voice names keep their existing meaning even
+	// when a clone happens to share the spelling.
+	for _, voice := range []string{"3a6f1d5e-73e9-46b4-8fc8-75864d5b0b72", "my-clone", "alloy", "Sarah", ""} {
+		assert.Equal(t, voice, resolveCloneName(caller(87), voice), voice)
+	}
+	assert.Equal(t, "Krueger~s~speed_0.9", resolveCloneName(caller(87), "Krueger~s~speed_0.9"),
+		"resolveOwnVoice cuts the tuning suffix before asking, so this only proves the fallback is a no-op")
+}
+
 func TestMapOfficialVoiceAlias(t *testing.T) {
 	cases := []struct {
 		group string
@@ -128,6 +166,37 @@ func TestMapOfficialVoiceAlias(t *testing.T) {
 	for _, tc := range cases {
 		assert.Equal(t, tc.want, mapOfficialVoiceAlias(tc.group, tc.voice), "%s/%s", tc.group, tc.voice)
 	}
+}
+
+func TestAnnotateTransportFailureExplainsTheUpstream(t *testing.T) {
+	failure := func(message string, status int) *types.NewAPIError {
+		return types.WithOpenAIError(types.OpenAIError{Message: message, Type: "upstream_error"}, status)
+	}
+
+	for _, upstream := range []string{
+		"upstream error: do request failed",
+		"status 502: ElevenLabs request failed",
+		"status 504, ElevenLabs request failed",
+		"status 502: {\"title\":\"Error 502: Bad gateway\"}",
+		"The read operation timed out",
+	} {
+		apiErr := failure(upstream, http.StatusInternalServerError)
+		annotateTransportFailure(apiErr)
+		live := apiErr.Error()
+		assert.Contains(t, live, "不是你填错了", upstream)
+		assert.Contains(t, live, "/voice-studio", upstream)
+		assert.NotContains(t, live, "do request failed", upstream)
+	}
+
+	// Client mistakes keep their own explanation; only transport deaths are
+	// rewritten, and only when they are server-side.
+	bad := failure("upstream error: do request failed", http.StatusBadRequest)
+	annotateTransportFailure(bad)
+	assert.Contains(t, bad.Error(), "do request failed", "a 4xx is never a transport death")
+
+	other := failure("speed must be between 0.5 and 2.0", http.StatusInternalServerError)
+	annotateTransportFailure(other)
+	assert.Contains(t, other.Error(), "speed must be between")
 }
 
 func TestAnnotateOfficialVoiceMismatchNamesTheRejectedId(t *testing.T) {
@@ -185,7 +254,7 @@ func TestAnnotateVoiceNotFoundNamesTheRejectedId(t *testing.T) {
 	}
 
 	found := rejected("The selected voice was not found. 该音色不在本站账号的可用列表里，请先调用 GET /v1/voices 取一个可用音色 id，不要反复重试同一个 id。")
-	annotateVoiceNotFound(found, "voice-not-in-catalog", "eleven-test")
+	annotateVoiceNotFound(found, "voice-not-in-catalog", "eleven-test", "")
 	text := found.ErrorWithStatusCode()
 	assert.Contains(t, text, "voice-not-in-catalog")
 	assert.Contains(t, text, "/v1/voices?model=eleven-test")
@@ -196,11 +265,28 @@ func TestAnnotateVoiceNotFoundNamesTheRejectedId(t *testing.T) {
 	assert.Contains(t, found.ToOpenAIError().Message, "voice-not-in-catalog", "the client-visible body must name the id too")
 
 	other := rejected("speed must be between 0.5 and 2.0")
-	annotateVoiceNotFound(other, "any", "eleven-test")
+	annotateVoiceNotFound(other, "any", "eleven-test", "")
 	assert.Equal(t, "status_code=400, speed must be between 0.5 and 2.0", other.ErrorWithStatusCode())
 
 	unsafe := rejected("The selected voice was not found.")
-	annotateVoiceNotFound(unsafe, "bad<script>\n~s~tuning", "eleven-test")
+	annotateVoiceNotFound(unsafe, "bad<script>\n~s~tuning", "eleven-test", "")
 	assert.NotContains(t, unsafe.Error(), "<script>")
 	assert.Contains(t, unsafe.Error(), "badscript")
+
+	// The three layers word the same failure differently. A user who copied a
+	// clone name out of 音色工坊 got the ElevenLabs 404, which used to reach her
+	// unannotated.
+	for _, upstream := range []string{
+		"ElevenLabs HTTP 404: A voice with voice_id 'Krueger' was not found.",
+		"ElevenLabs HTTP 400: An invalid ID has been received: 'not-a-real-voice-xyz'. Make sure to provide a correct one.",
+		"unknown voice 'fa'（音色不存在；请调用 GET /v1/voices 获取可用音色 id，不要传显示名）",
+	} {
+		apiErr := rejected(upstream)
+		annotateVoiceNotFound(apiErr, "Krueger", "eleven-flash-v2.5", "Krueger")
+		live := apiErr.Error()
+		assert.Contains(t, live, "音色工坊", upstream)
+		assert.Contains(t, live, "/voice-studio", upstream)
+		assert.Contains(t, live, "Krueger", "the clone is named, not its UUID")
+		assert.NotContains(t, live, "voice_id '", "the raw upstream sentence is replaced")
+	}
 }
