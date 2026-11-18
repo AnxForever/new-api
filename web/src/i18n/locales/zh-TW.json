@@ -8739,6 +8739,7 @@
     "Group number": "群號",
     "Copy group number": "複製群號",
     "Group number copied": "群號已複製",
-    "Copy failed, copy it manually": "複製失敗，請手動記下群號"
+    "Copy failed, copy it manually": "複製失敗，請手動記下群號",
+    "Don't show again": "不再彈出"
   }
 }

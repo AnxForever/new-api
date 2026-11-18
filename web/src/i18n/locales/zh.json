@@ -8810,6 +8810,7 @@
     "Group number": "群号",
     "Copy group number": "复制群号",
     "Group number copied": "群号已复制",
-    "Copy failed, copy it manually": "复制失败，请手动记下群号"
+    "Copy failed, copy it manually": "复制失败，请手动记下群号",
+    "Don't show again": "不再弹出"
   }
 }

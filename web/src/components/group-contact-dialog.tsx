@@ -33,31 +33,36 @@ import {
 } from '@/components/ui/dialog'
 
 // The QQ group newcomers are pointed at. The dialog opens once after the page
-// settles and stays away for a week after it is closed, so a returning user is
-// not met by it on every page.
+// settles. Closing it (the X, "got it", Esc, clicking outside) keeps it away for
+// the rest of the browser session; "don't show again" keeps it away for good.
 const GROUP_ID = '1061510738'
 const GROUP_QR =
   'https://img.anxforever.cn/announcements/qq-group-1061510738-v3.webp'
-const STORAGE_KEY = 'anx-group-dialog-dismissed-at'
-const QUIET_MS = 7 * 24 * 60 * 60 * 1000
+const HIDDEN_KEY = 'anx-group-dialog-hidden'
+const CLOSED_KEY = 'anx-group-dialog-closed'
 const OPEN_DELAY_MS = 1200
 
-function dismissedRecently(): boolean {
+function readFlag(store: 'local' | 'session', key: string): boolean {
+  const target = store === 'local' ? window.localStorage : window.sessionStorage
   try {
-    const at = Number(window.localStorage.getItem(STORAGE_KEY) || 0)
-    return Number.isFinite(at) && at > 0 && Date.now() - at < QUIET_MS
+    return target.getItem(key) === '1'
   } catch {
-    // Private mode or blocked storage: treat it as first visit.
+    // Private mode or blocked storage: treat it as not set.
     return false
   }
 }
 
-function rememberDismissal() {
+function writeFlag(store: 'local' | 'session', key: string) {
+  const target = store === 'local' ? window.localStorage : window.sessionStorage
   try {
-    window.localStorage.setItem(STORAGE_KEY, String(Date.now()))
+    target.setItem(key, '1')
   } catch {
-    // The dialog simply comes back next visit.
+    // The dialog simply comes back next time.
   }
+}
+
+function shouldOpen(): boolean {
+  return !readFlag('local', HIDDEN_KEY) && !readFlag('session', CLOSED_KEY)
 }
 
 export function GroupContactDialog() {
@@ -65,13 +70,20 @@ export function GroupContactDialog() {
   const [open, setOpen] = useState(false)
 
   useEffect(() => {
-    if (dismissedRecently()) return
+    if (!shouldOpen()) return
     const timer = window.setTimeout(() => setOpen(true), OPEN_DELAY_MS)
     return () => window.clearTimeout(timer)
   }, [])
 
-  const close = () => {
-    rememberDismissal()
+  // Any way of closing the dialog counts as "not now", except "don't show
+  // again", which the button below records before it closes itself.
+  const closeForVisit = () => {
+    writeFlag('session', CLOSED_KEY)
+    setOpen(false)
+  }
+
+  const hideForGood = () => {
+    writeFlag('local', HIDDEN_KEY)
     setOpen(false)
   }
 
@@ -88,8 +100,8 @@ export function GroupContactDialog() {
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!next) rememberDismissal()
-        setOpen(next)
+        if (next) setOpen(true)
+        else closeForVisit()
       }}
     >
       <DialogContent className='sm:max-w-sm'>
@@ -125,7 +137,10 @@ export function GroupContactDialog() {
             <HugeiconsIcon icon={Copy01Icon} strokeWidth={2} />
             {t('Copy group number')}
           </Button>
-          <Button onClick={close}>{t('Got it')}</Button>
+          <Button variant='ghost' onClick={hideForGood}>
+            {t("Don't show again")}
+          </Button>
+          <Button onClick={closeForVisit}>{t('Got it')}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
