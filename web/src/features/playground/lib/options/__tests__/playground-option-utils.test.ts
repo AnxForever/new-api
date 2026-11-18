@@ -18,7 +18,18 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { expect, test } from 'vitest'
 
-import { getGroupFallback } from '../playground-option-utils'
+import { getGroupFallback, isAudioModelName } from '../playground-option-utils'
+
+// The speech channels list the vendor's own ids next to the site aliases, so
+// the chat picker has to reject both spellings.
+test('treats both speech spellings as audio, not chat', () => {
+  for (const name of ['eleven-v3', 'eleven_v3', 'eleven_flash_v2_5', 'tts-1']) {
+    expect(isAudioModelName(name)).toBe(true)
+  }
+  for (const name of ['gpt-5.6-sol', 'gemini-3.8-flash', '']) {
+    expect(isAudioModelName(name)).toBe(false)
+  }
+})
 
 const groups = ['Claude', 'Gemini', '对话', '生图', '语音'].map((value) => ({
   label: value,

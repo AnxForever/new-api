@@ -433,7 +433,11 @@ func IsAudioOnlyModel(name string, tags string) bool {
 		return true
 	}
 	lowerName := strings.ToLower(name)
-	return strings.Contains(lowerName, "tts") || strings.HasPrefix(lowerName, "eleven-") || strings.HasPrefix(lowerName, "speech-") || lowerName == "capcut"
+	// The speech channels carry the vendor's own ids (eleven_v3) next to the
+	// site's hyphenated aliases (eleven-v3), and the aliases need not be in the
+	// catalog table, so accept both spellings here.
+	eleven := strings.HasPrefix(lowerName, "eleven-") || strings.HasPrefix(lowerName, "eleven_")
+	return strings.Contains(lowerName, "tts") || eleven || strings.HasPrefix(lowerName, "speech-") || lowerName == "capcut"
 }
 
 // ModelConnection describes an enabled route independently of catalog visibility or price.

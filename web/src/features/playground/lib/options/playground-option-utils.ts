@@ -34,14 +34,19 @@ export function getModelFallback(
 // Mirrors the backend's audio-only detection (model.IsAudioOnlyModel). The
 // chat picker is filtered server-side; this guard covers a stale selection
 // that was persisted before the filter existed, and the window before the
-// model list finishes loading.
+// model list finishes loading. The speech channels carry both the site's
+// hyphenated aliases and the vendor's underscored ids, so match both.
 export function isAudioModelName(model: string): boolean {
   const name = model.trim().toLowerCase()
   if (!name) {
     return false
   }
 
-  return name.includes('tts') || name.startsWith('eleven-')
+  return (
+    name.includes('tts') ||
+    name.startsWith('eleven-') ||
+    name.startsWith('eleven_')
+  )
 }
 
 export function shouldClearModelForGroup(
