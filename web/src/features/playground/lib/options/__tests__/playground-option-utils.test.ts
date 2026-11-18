@@ -20,10 +20,16 @@ import { expect, test } from 'vitest'
 
 import { getGroupFallback, isAudioModelName } from '../playground-option-utils'
 
-// The speech channels list the vendor's own ids next to the site aliases, so
-// the chat picker has to reject both spellings.
+// The speech channels list the vendor's own ids (bare and underscored) next to
+// the site aliases, so the chat picker has to reject every spelling.
 test('treats both speech spellings as audio, not chat', () => {
-  for (const name of ['eleven-v3', 'eleven_v3', 'eleven_flash_v2_5', 'tts-1']) {
+  for (const name of [
+    'eleven',
+    'eleven-v3',
+    'eleven_v3',
+    'eleven_flash_v2_5',
+    'tts-1',
+  ]) {
     expect(isAudioModelName(name)).toBe(true)
   }
   for (const name of ['gpt-5.6-sol', 'gemini-3.8-flash', '']) {

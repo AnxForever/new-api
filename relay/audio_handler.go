@@ -24,8 +24,11 @@ import (
 // two differ only for a restored official clone, whose upstream id stays
 // inside the relay.
 func resolveOwnVoice(c *gin.Context, group string, voice string) (string, string, *types.NewAPIError) {
+	// Without a database there is no per-user voice registry to resolve, so
+	// the voice is passed through unchanged. A serving process always has one;
+	// hosts and tests that relay straight to a vendor do not.
 	if model.DB == nil {
-		return "", "", types.NewError(errors.New("读取音色失败，请刷新页面后再试"), types.ErrorCodeQueryDataError, types.ErrOptionWithSkipRetry())
+		return voice, voice, nil
 	}
 	base, tuning, encoded := strings.Cut(voice, "~s~")
 	visible, resolved, err := model.ResolveUserVoiceForGroup(c.GetInt("id"), base, c.GetInt("role") >= common.RoleAdminUser, group)

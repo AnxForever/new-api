@@ -91,11 +91,11 @@ func IsImageOnlyModel(modelName string) bool {
 // nonLLMModelSubstrings keeps audio, embedding, moderation, video and other
 // non-chat models out of the OpenAI/Anthropic/Gemini chat endpoint matrix.
 var nonLLMModelSubstrings = []string{
-	// The speech vendor also publishes its model ids with underscores
-	// (eleven_multilingual_v2), and those arrive as their own channel aliases,
-	// so both spellings have to be excluded or /v1/models advertises audio
-	// models on the OpenAI, Anthropic and Gemini chat endpoints.
-	"tts", "whisper", "speech", "audio", "eleven-", "eleven_", "vibi-", "vibi_", "capcut",
+	// The speech vendor also publishes bare and underscored ids (eleven,
+	// eleven_v3) next to the site's hyphenated aliases (eleven-v3), and each
+	// spelling is a channel alias of its own, so match on the vendor prefix
+	// rather than one separator.
+	"tts", "whisper", "speech", "audio", "eleven", "vibi", "capcut",
 	"embed", "rerank", "parse", "guard", "moderation", "safety",
 	"codex", "video", "sora", "veo", "kling", "midjourney", "suno",
 	"nanobanana", "imagine", "diffusion",

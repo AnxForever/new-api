@@ -86,6 +86,9 @@ func TestSpeechModelsStayOffTheChatEndpoints(t *testing.T) {
 		"eleven_v3", "eleven_v3_conversational", "eleven_multilingual_v2",
 		"eleven_flash_v2_5", "eleven_turbo_v2_5", "eleven_monolingual_v1",
 		"eleven-v3", "eleven-v4-turbo", "vibi-tts",
+		// The bare vendor name is its own channel alias, so it needs the same
+		// treatment as the suffixed ones.
+		"eleven",
 	} {
 		t.Run(name, func(t *testing.T) {
 			assert.False(t, common.IsLLMChatModel(name))

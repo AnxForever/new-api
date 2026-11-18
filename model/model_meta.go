@@ -375,8 +375,13 @@ func DeleteModelMetadata(ids []int, removeFromChannels, removePricing bool) (Mod
 	if err != nil {
 		return ModelDeleteResult{}, err
 	}
+	if removePricing {
+		// The other path bumps in metadataTransaction.
+		BumpSyncTopic(SyncTopicModels)
+	}
 	if result.UpdatedChannels > 0 {
 		InitChannelCache()
+		BumpSyncTopic(SyncTopicChannels)
 	}
 	RefreshPricing()
 	return result, nil
@@ -433,10 +438,10 @@ func IsAudioOnlyModel(name string, tags string) bool {
 		return true
 	}
 	lowerName := strings.ToLower(name)
-	// The speech channels carry the vendor's own ids (eleven_v3) next to the
-	// site's hyphenated aliases (eleven-v3), and the aliases need not be in the
-	// catalog table, so accept both spellings here.
-	eleven := strings.HasPrefix(lowerName, "eleven-") || strings.HasPrefix(lowerName, "eleven_")
+	// The speech channels carry the vendor's own ids (eleven, eleven_v3) next
+	// to the site's hyphenated aliases (eleven-v3), and the aliases need not be
+	// in the catalog table, so match the vendor name with or without a suffix.
+	eleven := strings.HasPrefix(lowerName, "eleven")
 	return strings.Contains(lowerName, "tts") || eleven || strings.HasPrefix(lowerName, "speech-") || lowerName == "capcut"
 }
 

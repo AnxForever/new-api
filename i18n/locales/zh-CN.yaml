@@ -35,12 +35,16 @@ relay.model_price_not_configured: "模型 {{.Model}} 还没有定价，暂时不
 relay.model_price_not_configured_admin: "模型 {{.Model}} 的价格未配置。请前往「系统设置 → 运营设置」开启自用模式，或在「系统设置 → 分组与模型定价设置」中为该模型配置价格"
 relay.task_usage_price_unsupported: "模型 {{.Model}} 使用了任务用量表达式；请为普通转发配置常规定价，并为插件单独配置计费表达式"
 relay.shared_task_price_needs_override: "模型 {{.Model}} 与任务插件 {{.Plugin}} 共用了计费表达式；请先为插件配置独立的计费表达式，再使用普通转发定价"
-relay.task_channel_disabled: "这个任务所属的线路已被停用，请稍后再试或联系站长"
+relay.access_token_unsupported: "暂不支持这种登录凭证，请改用 API 密钥"
 relay.group_saturated: "现在用的人太多，线路已满，请等一两分钟再试"
 relay.group_upstream_saturated: "上游线路繁忙，请等一两分钟再试"
+relay.request_plugin_failed: "请求处理插件执行失败"
+relay.request_rejected: "请求被策略拒绝"
+relay.response_rejected: "回复被策略中止"
 relay.retry_get_channel_failed: "「{{.Group}}」分组下的模型 {{.Model}} 暂时查不到可用线路，请过几分钟再试（{{.Error}}）"
 relay.retry_no_available_channel: "「{{.Group}}」分组下的模型 {{.Model}} 暂时没有可用线路，请到「模型广场」换一个模型"
-relay.access_token_unsupported: "暂不支持这种登录凭证，请改用 API 密钥"
+relay.task_channel_disabled: "这个任务所属的线路已被停用，请稍后再试或联系站长"
+relay.task_price_not_configured: "模型 {{.Model}} 没有插件 {{.Plugin}} 的任务价格，请在模型定价中为该插件单独设置价格"
 
 # Emails and the name of the token created at registration
 user.default_token_name: "{{.Username}}的初始令牌"
@@ -93,3 +97,5 @@ channel.upstream_update_added_models: "新增模型示例（展示 {{.Shown}}/{{
 channel.upstream_update_removed_models: "删除模型示例（展示 {{.Shown}}/{{.Total}}）：{{.Models}}"
 channel.upstream_update_failed_channels: "失败渠道 ID（展示 {{.Shown}}/{{.Total}}）：{{.Ids}}"
 channel.upstream_update_more_omitted: "（其余 {{.Count}} 个已省略）"
+
+channel.notify_scheduled_subject: "渠道“{{.Name}}” (#{{.Id}}) 插件通知"

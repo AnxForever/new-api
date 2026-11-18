@@ -14,6 +14,8 @@ func TestIsAudioOnlyModelRecognizesBothSpeechSpellings(t *testing.T) {
 	for _, name := range []string{
 		"eleven-v3", "eleven-v4-turbo", "eleven_v3", "eleven_v3_conversational",
 		"eleven_multilingual_v2", "eleven_flash_v2_5", "eleven_monolingual_v1",
+		// The bare vendor name is an alias on the speech channels too.
+		"eleven",
 		"tts-1", "gpt-4o-mini-tts", "speech-hd", "capcut", "vibi-tts-async",
 	} {
 		t.Run(name, func(t *testing.T) {

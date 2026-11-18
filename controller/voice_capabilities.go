@@ -87,7 +87,7 @@ func GetUserVoiceCapabilities(c *gin.Context) {
 		reason := ""
 		if !available {
 			reason = "model_unavailable"
-		} else if expr, configured := billing_setting.ResolveTaskBillingExpr("vibi", name, name); !configured || strings.TrimSpace(expr) == "" {
+		} else if expr, _, configured := billing_setting.ResolveTaskBillingExpr("vibi", name, name); !configured || strings.TrimSpace(expr) == "" {
 			available, reason = false, "pricing_not_configured"
 		} else if kind == "stt" && !sttBudgetReady {
 			available, reason = false, "preflight_budget_not_configured"
