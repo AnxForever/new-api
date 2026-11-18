@@ -113,6 +113,16 @@ func ensureVoiceUsable(c *gin.Context, voiceId string) *types.NewAPIError {
 // a rejected arbitrary client string cannot reshape the error text.
 var voiceIdPattern = regexp.MustCompile(`[^A-Za-z0-9_-]`)
 
+// voiceModelPattern is the same guard for model names, which do use dots
+// (eleven-flash-v2.5). Dropping the dot made the advice URL name a model that
+// does not exist.
+var voiceModelPattern = regexp.MustCompile(`[^A-Za-z0-9._-]`)
+
+// voiceNamePattern keeps a log voice's display name inside one sentence. A
+// clone name is user-written, so it may contain quotes, newlines or markup
+// that would otherwise break the error text around it.
+var voiceNamePattern = regexp.MustCompile(`["\r\n` + "`" + `<>]`)
+
 // annotateVoiceNotFound names the voice id the adapter rejected. The adapter's
 // own wording says the id is not in the account catalog but not which one; a
 // user with several ids, or a script retrying one, cannot tell what to change
@@ -129,7 +139,7 @@ func annotateVoiceNotFound(apiErr *types.NewAPIError, voice, modelName string) {
 	if voiceId == "" {
 		voiceId = "（未提供）"
 	}
-	modelName = voiceIdPattern.ReplaceAllString(strings.TrimSpace(modelName), "")
+	modelName = voiceModelPattern.ReplaceAllString(strings.TrimSpace(modelName), "")
 	message := fmt.Sprintf(
 		"你用的音色「%s」在这个账号用不了（The selected voice was not found）。打开「音色工坊」页面（/voice-studio），在音色下拉列表里重新选一个，再点一次生成；客户端（Operit 等）的音色列表是缓存的，换过令牌或分组后必须在客户端里点一次「刷新音色列表」，否则会一直重发这个旧音色。刚克隆的音色要等列表里显示「已完成」才可以用。接程序的用户可以用自己的密钥访问 GET /v1/voices?model=%s 查看可用音色。不要反复提交同一个音色。",
 		voiceId, modelName,
@@ -147,12 +157,40 @@ func annotateVoiceNotFound(apiErr *types.NewAPIError, voice, modelName string) {
 	}
 }
 
+// ownStandardCloneName answers "is this rejected id one of the caller's own
+// standard-engine clones?" That case has a one-click fix — move it to the
+// official account — and pointing at the clone's name instead of a UUID is
+// what makes the advice followable. Errors are treated as "not one of them":
+// the annotation is a hint, never a reason to fail a request that already
+// failed.
+func ownStandardCloneName(c *gin.Context, voiceId string) string {
+	if model.DB == nil || c == nil {
+		return ""
+	}
+	voiceId, _, _ = strings.Cut(strings.TrimSpace(voiceId), "~s~")
+	if voiceId == "" {
+		return ""
+	}
+	record, err := model.GetUserVoiceByVoiceId(voiceId)
+	if err != nil || record == nil || record.UserId != c.GetInt("id") {
+		return ""
+	}
+	if record.Engine == model.VoiceEngineOfficial {
+		return ""
+	}
+	return strings.TrimSpace(record.VoiceName)
+}
+
 // annotateOfficialVoiceMismatch explains a group/voice mismatch. API clients
 // cache the voice list per provider; after the user switches the token to the
 // official group the client keeps sending the old Chinese voice id and sees
 // only a generic 400. Name the rejected id and the refresh step so the user
 // does not retry the same request.
-func annotateOfficialVoiceMismatch(apiErr *types.NewAPIError, voice, modelName string) {
+//
+// When the rejected id is the caller's own standard-engine clone the advice
+// differs: switching group is optional, because 音色工坊 can move that clone to
+// the official account and keep everything else as it is.
+func annotateOfficialVoiceMismatch(apiErr *types.NewAPIError, voice, modelName, ownCloneName string) {
 	if apiErr == nil {
 		return
 	}
@@ -169,13 +207,27 @@ func annotateOfficialVoiceMismatch(apiErr *types.NewAPIError, voice, modelName s
 	if voiceId == "" {
 		voiceId = "（未提供）"
 	}
-	modelName = voiceIdPattern.ReplaceAllString(strings.TrimSpace(modelName), "")
+	modelName = voiceModelPattern.ReplaceAllString(strings.TrimSpace(modelName), "")
+	// Naming the clone the user themselves created beats naming its UUID: the
+	// 音色工坊 list shows names, so a UUID is unfindable there.
+	shown := voiceId
+	if name := voiceNamePattern.ReplaceAllString(strings.TrimSpace(ownCloneName), ""); name != "" {
+		shown = name
+	}
+	var advice string
+	if ownCloneName != "" {
+		advice = "这是你自己克隆的音色，现在还只能在「语音-第三方」分组用。" +
+			"想继续用「语音-官方」，打开「音色工坊」页面（/voice-studio），在这个音色上点「搬到官方」，大约 10 秒后就能在官方分组用了；" +
+			"不搬也行，把令牌分组换成 语音-第三方（清仓免费）就能接着用现在的音色。"
+	} else {
+		advice = "直接换个官方音色重新提交即可：Sarah、Adam、Bella、Laura、Jessica、George，或者 alloy、echo、nova 这类名字；" +
+			"要保留现在这个音色，把令牌分组换成 语音-第三方（清仓免费）即可，第三方通道也能合成这些音色。"
+	}
 	message := fmt.Sprintf(
 		"你用的音色「%s」不能在「语音-官方」分组使用：这个分组只合成官方音色。"+
-			"直接换个官方音色重新提交即可：Sarah、Adam、Bella、Laura、Jessica、George，或者 alloy、echo、nova 这类名字；"+
-			"要保留现在这个音色，把令牌分组换成 语音-第三方（清仓免费）即可，第三方通道也能合成这些音色。"+
-			"切换分组后请在客户端刷新音色列表（GET /v1/voices?model=%s），现在刷新只会列出当前分组能用的音色；不要反复重试同一个音色。",
-		voiceId, modelName,
+			"%s"+
+			"换过分组或换过音色后，请在客户端刷新一次音色列表（GET /v1/voices?model=%s，现在只会列出当前分组能用的音色）；不要反复重试同一个音色。",
+		shown, advice, modelName,
 	)
 	apiErr.SetMessage(message)
 	switch relayErr := apiErr.RelayError.(type) {
@@ -240,7 +292,7 @@ func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 			// reset status code 重置状态码
 			service.ResetStatusCode(newAPIError, statusCodeMappingStr)
 			annotateVoiceNotFound(newAPIError, displayVoice, audioReq.Model)
-			annotateOfficialVoiceMismatch(newAPIError, displayVoice, audioReq.Model)
+			annotateOfficialVoiceMismatch(newAPIError, displayVoice, audioReq.Model, ownStandardCloneName(c, displayVoice))
 			return newAPIError
 		}
 	}

@@ -136,21 +136,46 @@ func TestAnnotateOfficialVoiceMismatchNamesTheRejectedId(t *testing.T) {
 	}
 
 	mismatch := rejected("Official route requires an official voice")
-	annotateOfficialVoiceMismatch(mismatch, "El018FmI047NtSsCfyrY", "eleven-v4")
+	annotateOfficialVoiceMismatch(mismatch, "El018FmI047NtSsCfyrY", "eleven-v4", "")
 	text := mismatch.ErrorWithStatusCode()
 	assert.Contains(t, text, "El018FmI047NtSsCfyrY")
 	assert.Contains(t, text, "/v1/voices?model=eleven-v4")
-	assert.Contains(t, text, "刷新音色列表")
+	assert.Contains(t, text, "刷新一次音色列表")
 	assert.NotContains(t, text, "Official route requires an official voice")
 	assert.Contains(t, mismatch.ToOpenAIError().Message, "El018FmI047NtSsCfyrY")
+	assert.NotContains(t, text, "搬到官方", "a voice the caller does not own has nothing to move")
 
 	chinese := rejected("「Lulu」不是官方账号的音色，这个分组只合成官方音色。")
-	annotateOfficialVoiceMismatch(chinese, "Lulu", "eleven-v4")
+	annotateOfficialVoiceMismatch(chinese, "Lulu", "eleven-v4", "")
 	assert.Contains(t, chinese.Error(), "Lulu")
 	assert.Contains(t, chinese.Error(), "语音-第三方")
 
+	// The caller's own standard-engine clone has a one-click fix, so the
+	// message must name the clone and that button instead of a raw UUID.
+	own := rejected("「3a6f1d5e-73e9-46b4-8fc8-75864d5b0b72」不是官方账号的音色，这个分组只合成官方音色。")
+	annotateOfficialVoiceMismatch(own, "3a6f1d5e-73e9-46b4-8fc8-75864d5b0b72", "eleven-flash-v2.5", "Krueger")
+	ownText := own.Error()
+	assert.Contains(t, ownText, "Krueger")
+	assert.NotContains(t, ownText, "3a6f1d5e", "the UUID is unfindable in the voice list")
+	assert.Contains(t, ownText, "搬到官方")
+	assert.Contains(t, ownText, "/voice-studio")
+	assert.Contains(t, ownText, "语音-第三方")
+
+	// A model the client actually sends keeps its dot; the advice URL used to
+	// name a model that does not exist.
+	dotted := rejected("「Sarah」不是官方账号的音色，这个分组只合成官方音色。")
+	annotateOfficialVoiceMismatch(dotted, "Sarah", "eleven-flash-v2.5", "")
+	assert.Contains(t, dotted.Error(), "model=eleven-flash-v2.5")
+
+	// Clone names are user-written and must not reshape the sentence.
+	hostile := rejected("「x」不是官方账号的音色，这个分组只合成官方音色。")
+	annotateOfficialVoiceMismatch(hostile, "uuid", "eleven-v4", "bad\"name\n<script>")
+	assert.Contains(t, hostile.Error(), "badname")
+	assert.NotContains(t, hostile.Error(), "<script>")
+	assert.NotContains(t, hostile.Error(), "\n<script>")
+
 	other := rejected("speed must be between 0.5 and 2.0")
-	annotateOfficialVoiceMismatch(other, "any", "eleven-v4")
+	annotateOfficialVoiceMismatch(other, "any", "eleven-v4", "")
 	assert.Equal(t, "status_code=400, speed must be between 0.5 and 2.0", other.ErrorWithStatusCode())
 }
 
