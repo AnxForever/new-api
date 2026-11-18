@@ -78,6 +78,24 @@ func TestWanEndpointsDistinguishImagesFromVideos(t *testing.T) {
 	}
 }
 
+// The speech channels carry the vendor's own model ids alongside the site's
+// hyphenated aliases, so both spellings must stay off the three chat
+// protocols; otherwise /v1/models and the model plaza offer audio for chat.
+func TestSpeechModelsStayOffTheChatEndpoints(t *testing.T) {
+	for _, name := range []string{
+		"eleven_v3", "eleven_v3_conversational", "eleven_multilingual_v2",
+		"eleven_flash_v2_5", "eleven_turbo_v2_5", "eleven_monolingual_v1",
+		"eleven-v3", "eleven-v4-turbo", "vibi-tts",
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.False(t, common.IsLLMChatModel(name))
+			endpoints := common.GetEndpointTypesByChannelType(constant.ChannelTypeOpenAI, name)
+			assert.NotContains(t, endpoints, constant.EndpointTypeAnthropic)
+			assert.NotContains(t, endpoints, constant.EndpointTypeGemini)
+		})
+	}
+}
+
 // /v1/models reports the DeepSeek Search and Fetch routing names with their
 // own endpoint on the channels that relay them; chat models keep their list.
 func TestDeepSeekToolRoutingNamesReportTheirEndpoint(t *testing.T) {
