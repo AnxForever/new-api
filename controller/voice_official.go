@@ -107,6 +107,87 @@ func proxyOfficialVoiceAudio(c *gin.Context, path string, payload any) {
 	c.Data(status, contentType, body)
 }
 
+// proxyOfficialVoiceUpload forwards a multipart upload (an audio clip, a script)
+// to the official account. Isolation regularly takes over a hundred seconds on a
+// ten-second clip, so it uses the patient client the generative endpoints use
+// rather than the voice-tool transfer client. The response follows the upstream
+// Content-Type: audio for isolation, JSON for alignment.
+func proxyOfficialVoiceUpload(c *gin.Context, path string) {
+	contentType := c.GetHeader("Content-Type")
+	if !strings.HasPrefix(contentType, "multipart/form-data") {
+		common.ApiErrorMsg(c, "需要 multipart/form-data 上传")
+		return
+	}
+	if c.Request.ContentLength > maxVoiceToolUpload {
+		common.ApiErrorMsg(c, "上传文件过大")
+		return
+	}
+	channel, err := voiceToolChannel(c)
+	if err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	keys := channel.GetKeys()
+	if len(keys) == 0 {
+		common.ApiErrorMsg(c, "语音渠道没有可用的密钥")
+		return
+	}
+	// Cap the body even when the client uses chunked transfer and sends no
+	// Content-Length.
+	body := http.MaxBytesReader(c.Writer, c.Request.Body, maxVoiceToolUpload)
+	req, err := http.NewRequestWithContext(
+		c.Request.Context(),
+		http.MethodPost,
+		strings.TrimRight(channel.GetBaseURL(), "/")+path,
+		body,
+	)
+	if err != nil {
+		common.ApiErrorMsg(c, "请求上游失败")
+		return
+	}
+	req.ContentLength = c.Request.ContentLength
+	req.Header.Set("Content-Type", contentType)
+	req.Header.Set("Accept", "audio/mpeg, application/json")
+	req.Header.Set("Authorization", "Bearer "+keys[0])
+	resp, err := officialVoiceClient.Do(req)
+	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			common.ApiErrorMsg(c, "上传文件过大")
+			return
+		}
+		common.ApiErrorMsg(c, "上传上游失败: "+err.Error())
+		return
+	}
+	defer service.CloseResponseBodyGracefully(resp)
+	payload, err := io.ReadAll(io.LimitReader(resp.Body, maxOfficialVoiceAudio+1))
+	if err != nil {
+		common.ApiErrorMsg(c, "读取上游响应失败")
+		return
+	}
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		common.ApiErrorMsg(c, upstreamVoiceMessage(resp.StatusCode, payload))
+		return
+	}
+	if strings.HasPrefix(resp.Header.Get("Content-Type"), "audio/") {
+		c.Data(resp.StatusCode, resp.Header.Get("Content-Type"), payload)
+		return
+	}
+	writeVoiceToolJSON(c, resp.StatusCode, payload)
+}
+
+// CreateOfficialAudioIsolation strips background noise and music from a clip.
+// The upstream rejects anything shorter than ~4.6 seconds.
+func CreateOfficialAudioIsolation(c *gin.Context) {
+	proxyOfficialVoiceUpload(c, "/v1/audio-isolation")
+}
+
+// CreateOfficialForcedAlignment returns per-character timings for a clip and
+// its script, which is what a subtitle or karaoke view needs.
+func CreateOfficialForcedAlignment(c *gin.Context) {
+	proxyOfficialVoiceUpload(c, "/v1/forced-alignment")
+}
+
 type officialSoundEffectRequest struct {
 	Text            string   `json:"text"`
 	DurationSeconds *float64 `json:"duration_seconds"`

@@ -153,6 +153,11 @@ func SetApiRouter(router *gin.Engine) {
 					voiceTools.POST("/music", controller.CreateOfficialMusic)
 					voiceTools.POST("/voice-design/previews", controller.CreateOfficialVoiceDesignPreviews)
 					voiceTools.POST("/voice-design/voices", controller.CreateOfficialVoiceFromDesign)
+					// Upload-only official tools. The reseller answers 405 for
+					// both, so the adapter sends them straight to the official
+					// account.
+					voiceTools.POST("/audio-isolation", controller.CreateOfficialAudioIsolation)
+					voiceTools.POST("/alignment", controller.CreateOfficialForcedAlignment)
 				}
 				selfRoute.PUT("/self", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.UpdateSelf)
 				selfRoute.DELETE("/self", middleware.DisableCache(), controller.DeleteSelf)

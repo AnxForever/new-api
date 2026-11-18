@@ -98,6 +98,13 @@ OFFICIAL_ELEVENLABS_VOICE_ERROR_TTL = 30
 # and answer with what arrived; the rest is filled in on a later page view.
 OFFICIAL_VOICE_SWEEP_DEADLINE = 3.0
 OFFICIAL_ACCOUNT_TTL = 20
+# The account endpoints (/v1/user and its subscription) intermittently stall
+# like /v1/voices does: the socket connects, then nothing arrives. The credit
+# gate has to fail closed when it cannot read the balance, so a stalled probe
+# must also fail *fast* — otherwise every official request waits out the full
+# request timeout before the same 429.
+OFFICIAL_ACCOUNT_TIMEOUT = 5.0
+OFFICIAL_ACCOUNT_ERROR_TTL = 30
 DEFAULT_OFFICIAL_CREDITS_PER_CHAR = 0.5
 DEFAULT_OFFICIAL_CREDIT_RESERVE = 2000
 # Measured on the live account (2026-11-17): SFX 0.5s = 6 credits, music 3s =
@@ -669,6 +676,15 @@ OFFICIAL_MEDIA_ROUTES = frozenset(
         "/v1/text-to-voice",
     }
 )
+# Upload endpoints the upstream reseller does not offer (it answers 405), so
+# they go straight to the official account. Both take multipart bodies, which
+# this adapter forwards verbatim; the response type follows the Content-Type the
+# upstream returns (audio for isolation, JSON for alignment). Isolation
+# routinely takes 100+ seconds on a ten-second clip, hence its own timeout.
+OFFICIAL_UPLOAD_ROUTES = {
+    "/v1/audio-isolation": ("/v1/audio-isolation", 180.0),
+    "/v1/forced-alignment": ("/v1/forced-alignment", 60.0),
+}
 
 PROXY_ROUTES = {
     "dialogue": ("/v1/dialogue", "json"),
@@ -838,6 +854,10 @@ def official_error_detail(exc: urllib.error.HTTPError) -> str:
         return str(details[0].get("msg") or "")[:200]
     if isinstance(details, str):
         return details[:200]
+    if isinstance(details, dict):
+        # Validation failures come back as an object, e.g.
+        # {"status": "audio_too_short"} — that hint is the useful part.
+        return str(details.get("message") or details.get("status") or "")[:200]
     return ""
 
 
@@ -1192,13 +1212,17 @@ class Client:
         return self._official_json("POST", path, body, timeout, max_bytes)
 
     def official_user(self) -> dict:
-        payload = self._official_json("GET", "/v1/user")
+        payload = self._official_json(
+            "GET", "/v1/user", timeout=OFFICIAL_ACCOUNT_TIMEOUT
+        )
         if not isinstance(payload, dict):
             raise OfficialAPIError(502)
         return payload
 
     def official_subscription(self) -> dict:
-        payload = self._official_json("GET", "/v1/user/subscription")
+        payload = self._official_json(
+            "GET", "/v1/user/subscription", timeout=OFFICIAL_ACCOUNT_TIMEOUT
+        )
         if not isinstance(payload, dict):
             raise OfficialAPIError(502)
         return payload
@@ -1283,6 +1307,47 @@ class Client:
         if not audio or len(audio) > MAX_AUDIO:
             raise OfficialAPIError(502, generation_request=True, submit_unknown=True)
         return audio
+
+    def official_raw(
+        self, path: str, body: bytes, content_type: str, timeout: float
+    ) -> tuple[bytes, str]:
+        """POST a pre-encoded body (multipart) to the official API.
+
+        Returns the response body and its Content-Type. Uploads are stateless
+        transformations, so unlike official_audio a failure here is always safe
+        to retry from the caller's point of view.
+        """
+        if not self.cfg.official.api_key:
+            raise OfficialAPIError(503)
+        request = urllib.request.Request(
+            self.cfg.official.base_url + path,
+            data=body,
+            method="POST",
+            headers={
+                "xi-api-key": self.cfg.official.api_key,
+                "Accept": "application/json, audio/mpeg",
+                "Content-Type": content_type,
+                "User-Agent": USER_AGENT,
+            },
+        )
+        try:
+            with self.official_opener.open(request, timeout=timeout) as response:
+                payload = response.read(MAX_UPLOAD + 1)
+                mime = (response.headers.get("Content-Type") or "").lower()
+        except urllib.error.HTTPError as exc:
+            status = exc.code
+            detail = official_error_detail(exc)
+            exc.close()
+            # 4xx is the caller's own fault (short clip, empty text), so it maps
+            # to a 400 instead of collapsing into a generic upstream failure.
+            raise OfficialAPIError(
+                status, generation_request=True, detail=detail
+            ) from None
+        except (urllib.error.URLError, socket.timeout, TimeoutError):
+            raise OfficialAPIError(504, generation_request=True) from None
+        if not payload or len(payload) > MAX_UPLOAD:
+            raise OfficialAPIError(502)
+        return payload, mime
 
     def official_speech(
         self,
@@ -1517,6 +1582,7 @@ class Server:
         self.official_usage_lock = threading.Lock()
         self.official_account_lock = threading.Lock()
         self.official_account_at = 0.0
+        self.official_account_error_at = 0.0
         self.official_account_cache: dict | None = None
         cfg.cache_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1948,6 +2014,10 @@ class Server:
                 and now - self.official_account_at < OFFICIAL_ACCOUNT_TTL
             ):
                 return dict(self.official_account_cache)
+            if self.official_account_error_at and (
+                now - self.official_account_error_at < OFFICIAL_ACCOUNT_ERROR_TTL
+            ):
+                return None
         try:
             payload = self.client.official_user()
         except OfficialAPIError as exc:
@@ -1955,6 +2025,8 @@ class Server:
                 "official account usage unavailable: status=%s",
                 exc.status or "transport",
             )
+            with self.official_account_lock:
+                self.official_account_error_at = now
             return None
         subscription = (
             payload.get("subscription") if isinstance(payload, dict) else None
@@ -1970,6 +2042,7 @@ class Server:
         with self.official_account_lock:
             self.official_account_cache = account
             self.official_account_at = now
+            self.official_account_error_at = 0.0
         return dict(account)
 
     def official_budget_check(self, chars: int) -> None:
@@ -2263,6 +2336,24 @@ class Server:
         # would send it to Vibi and fail with "voice not found".
         self.invalidate_official_voices()
         return payload
+
+    def official_upload(
+        self, route: str, body: bytes, content_type: str
+    ) -> tuple[bytes, str]:
+        """Forward a multipart upload verbatim to the official account.
+
+        Audio Isolation bills per minute of input and Forced Alignment per
+        request; neither reports its cost ahead of time, so the gate only checks
+        that the account can pay for anything at all instead of reserving a
+        measured block.
+        """
+        upstream_path, timeout = OFFICIAL_UPLOAD_ROUTES[route]
+        self.official_credit_check(1)
+        payload, mime = self.client.official_raw(
+            upstream_path, body, content_type, timeout
+        )
+        self.official_credit_spent()
+        return payload, mime
 
     # ---- official clones (internal endpoints, the gateway owns users) ----
     def official_clone_quota(self) -> dict:
@@ -3561,6 +3652,51 @@ class Handler(BaseHTTPRequestHandler):
             "%s ok %s ms=%d", kind, detail, int((time.time() - started) * 1000)
         )
 
+    def handle_official_upload(self, route: str) -> None:
+        content_type = self.headers.get("Content-Type") or ""
+        if not content_type.lower().startswith("multipart/form-data"):
+            self.send_error_json(400, "multipart/form-data required")
+            return
+        body = self.body_bytes(MAX_UPLOAD)
+        if body is None:
+            self.send_error_json(
+                413, f"upload must be smaller than {MAX_UPLOAD // (1 << 20)}MB"
+            )
+            return
+        started = time.time()
+        try:
+            payload, mime = self.app.official_upload(route, body, content_type)
+        except OfficialQuotaError as exc:
+            LOG.warning("official credits unavailable for %s: %s", route, exc)
+            self.send_error_json(429, str(exc))
+            return
+        except OfficialAPIError as exc:
+            LOG.warning(
+                "official %s failed status=%s", route, exc.status or "transport"
+            )
+            self.send_error_json(exc.client_status, str(exc))
+            return
+        except (RuntimeError, ValueError) as exc:
+            LOG.warning("%s failed err=%s", route, exc)
+            self.send_error_json(502, str(exc))
+            return
+        if mime.startswith("audio/"):
+            self.send_audio_media(payload)
+            detail = f"bytes={len(payload)}"
+        else:
+            try:
+                self.send_json(200, json.loads(payload))
+            except (ValueError, UnicodeDecodeError):
+                self.send_error_json(502, "upstream returned an unreadable body")
+                return
+            detail = f"bytes={len(payload)}"
+        LOG.info(
+            "%s ok %s ms=%d",
+            route.strip("/"),
+            detail,
+            int((time.time() - started) * 1000),
+        )
+
     def handle_clone(self) -> None:
         content_type = self.headers.get("Content-Type") or ""
         if not content_type.startswith("multipart/form-data"):
@@ -3915,6 +4051,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if route in OFFICIAL_MEDIA_ROUTES:
             self.handle_official_media(route)
+            return
+        if route in OFFICIAL_UPLOAD_ROUTES:
+            self.handle_official_upload(route)
             return
         if route == "/v1/voices/clone":
             self.handle_clone()

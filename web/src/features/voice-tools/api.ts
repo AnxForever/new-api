@@ -100,6 +100,40 @@ export async function createVoiceFromDesign(params: {
   return (res.data?.data ?? {}) as { voice_id: string; name?: string }
 }
 
+export interface ForcedAlignmentCharacter {
+  text: string
+  start: number
+  end: number
+}
+
+// The clip has to be at least ~4.6 seconds; the upstream answers 400
+// `audio_too_short` otherwise, which `requireAudioBlob` surfaces verbatim.
+export async function isolateAudio(file: File): Promise<Blob> {
+  const form = new FormData()
+  form.append('audio', file)
+  const res = await api.post(`${BASE}/audio-isolation`, form, {
+    // Isolation takes 100+ seconds on a ten-second clip.
+    timeout: 300_000,
+    responseType: 'blob',
+  })
+  return requireAudioBlob(res.data as Blob)
+}
+
+export async function alignTranscript(
+  file: File,
+  text: string
+): Promise<ForcedAlignmentCharacter[]> {
+  const form = new FormData()
+  form.append('file', file)
+  form.append('text', text)
+  const res = await api.post(`${BASE}/alignment`, form, { timeout: 180_000 })
+  requireServerSuccess(res.data)
+  const data = (res.data?.data ?? {}) as {
+    characters?: ForcedAlignmentCharacter[]
+  }
+  return Array.isArray(data.characters) ? data.characters : []
+}
+
 export async function listVoiceTasks(
   kind: string,
   page: number,

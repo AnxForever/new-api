@@ -1039,5 +1039,172 @@ class OfficialCloneTests(unittest.TestCase):
         self.assertEqual(self.app.resolve_voice("Synthetic Premade"), "premadevoice0001")
 
 
+class FakeUploadState:
+    def __init__(self):
+        self.uploads = []
+        self.isolation_status = 200
+        self.account_calls = 0
+
+
+class FakeUploadHandler(BaseHTTPRequestHandler):
+    """Official stand-in for the two upload-only routes.
+
+    Both endpoints are multipart; the handler records the forwarded body and
+    the Content-Type so the test can prove the adapter forwards it verbatim.
+    """
+
+    def log_message(self, _format, *_args):
+        pass
+
+    def do_GET(self):  # noqa: N802
+        state = self.server.state
+        if self.path == "/v1/user":
+            state.account_calls += 1
+            body = json.dumps(
+                {"subscription": {"character_count": 100, "character_limit": 900000}}
+            ).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        self.send_response(404)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_POST(self):  # noqa: N802
+        state = self.server.state
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        state.uploads.append((self.path, self.headers.get("Content-Type"), body))
+        if self.path == "/v1/audio-isolation":
+            if state.isolation_status != 200:
+                error = json.dumps({"detail": {"status": "audio_too_short"}}).encode()
+                self.send_response(state.isolation_status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(error)))
+                self.end_headers()
+                self.wfile.write(error)
+                return
+            audio = b"ID3-isolated-audio"
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/mpeg")
+            self.send_header("Content-Length", str(len(audio)))
+            self.end_headers()
+            self.wfile.write(audio)
+            return
+        payload = json.dumps(
+            {"characters": [{"text": "a", "start": 0, "end": 0.2}]}
+        ).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+
+class OfficialUploadTests(unittest.TestCase):
+    def setUp(self):
+        upstream = start_http_server(self, FakeUploadHandler)
+        upstream.state = FakeUploadState()
+        self.upstream = upstream.state
+        work = tempfile.TemporaryDirectory(
+            prefix="vibi-upload-test-", dir=os.environ.get("TEMP")
+        )
+        self.addCleanup(work.cleanup)
+        values = {
+            "VIBI_API_KEY": "synthetic-upstream-key",
+            "VIBI_CACHE_DIR": os.path.join(work.name, "cache"),
+            "ELEVENLABS_API_KEY": "synthetic-official-key",
+            "ELEVENLABS_DIRECT_VOICE_IDS": "",
+            "VIBI_PROXY_URL": "",
+            "HTTPS_PROXY": "",
+            "https_proxy": "",
+            "HTTP_PROXY": "",
+            "http_proxy": "",
+            "NO_PROXY": "127.0.0.1,localhost",
+            "no_proxy": "127.0.0.1,localhost",
+        }
+        patcher = patch.dict(os.environ, values)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.app = mod.Server(mod.Config("127.0.0.1:0"))
+        self.app.cfg.official = mod.Upstream(
+            f"http://127.0.0.1:{upstream.server_port}", "synthetic-official-key"
+        )
+        adapter = mod.AppServer(("127.0.0.1", 0), self.app)
+        thread = threading.Thread(
+            target=lambda: adapter.serve_forever(poll_interval=0.01), daemon=True
+        )
+        thread.start()
+        self.addCleanup(adapter.server_close)
+        self.addCleanup(thread.join, 2)
+        self.addCleanup(adapter.shutdown)
+        self.base = f"http://127.0.0.1:{adapter.server_port}"
+
+    def upload(self, path, field, filename, content):
+        boundary = "testboundary"
+        body = (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="{field}"; filename="{filename}"\r\n'
+            "Content-Type: audio/mpeg\r\n\r\n"
+        ).encode() + content + f"\r\n--{boundary}--\r\n".encode()
+        request = Request(
+            self.base + path,
+            data=body,
+            method="POST",
+            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        )
+        try:
+            with urlopen(request, timeout=10) as response:
+                return response.status, response.headers.get("Content-Type"), response.read()
+        except urllib.error.HTTPError as error:
+            return error.code, error.headers.get("Content-Type"), error.read()
+
+    def test_isolation_returns_the_official_audio(self):
+        status, content_type, body = self.upload(
+            "/v1/audio-isolation", "audio", "clip.mp3", b"ID3-synthetic-clip"
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(content_type, "audio/mpeg")
+        self.assertEqual(body, b"ID3-isolated-audio")
+        path, sent_type, sent_body = self.upstream.uploads[0]
+        self.assertEqual(path, "/v1/audio-isolation")
+        self.assertIn("multipart/form-data; boundary=testboundary", sent_type)
+        self.assertIn(b"ID3-synthetic-clip", sent_body)
+
+    def test_alignment_passes_the_json_result_through(self):
+        status, content_type, body = self.upload(
+            "/v1/forced-alignment", "file", "clip.mp3", b"ID3-synthetic-clip"
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(content_type, "application/json")
+        self.assertEqual(
+            json.loads(body),
+            {"characters": [{"text": "a", "start": 0, "end": 0.2}]},
+        )
+
+    def test_upstream_validation_errors_reach_the_client_as_400(self):
+        self.upstream.isolation_status = 400
+        status, _content_type, body = self.upload(
+            "/v1/audio-isolation", "audio", "clip.mp3", b"ID3-synthetic-clip"
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("audio_too_short", json.loads(body)["error"]["message"])
+
+    def test_a_non_multipart_body_is_refused_before_the_upstream(self):
+        # No body on purpose: the adapter answers 400 before reading it, and a
+        # body left in flight would race the socket teardown on Windows.
+        request = Request(
+            self.base + "/v1/audio-isolation",
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        with self.assertRaises(urllib.error.HTTPError) as raised:
+            urlopen(request, timeout=5)
+        self.assertEqual(raised.exception.code, 400)
+        self.assertEqual(self.upstream.uploads, [])
+
+
 if __name__ == "__main__":
     unittest.main()

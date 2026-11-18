@@ -39,10 +39,13 @@ import { Slider } from '@/components/ui/slider'
 import { Textarea } from '@/components/ui/textarea'
 
 import {
+  alignTranscript,
   createMusic,
   createSoundEffect,
   createVoiceDesignPreviews,
   createVoiceFromDesign,
+  isolateAudio,
+  type ForcedAlignmentCharacter,
   type OfficialVoiceDesignPreview,
 } from './api'
 
@@ -283,6 +286,180 @@ export function OfficialMusicPanel() {
           {t('Longer audio consumes more official credits.')}
         </p>
         {audio ? <AudioResult audio={audio} filename='music.mp3' /> : null}
+      </CardContent>
+    </Card>
+  )
+}
+
+export function OfficialAudioIsolationPanel() {
+  const { t } = useTranslation()
+  const [file, setFile] = useState<File | null>(null)
+  const [sourceUrl, setSourceUrl] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [audio, setAudio] = useGeneratedAudio()
+
+  useEffect(() => {
+    if (!file) {
+      setSourceUrl('')
+      return
+    }
+    const url = URL.createObjectURL(file)
+    setSourceUrl(url)
+    return () => URL.revokeObjectURL(url)
+  }, [file])
+
+  const submit = async () => {
+    if (!file) return
+    setBusy(true)
+    try {
+      const blob = await isolateAudio(file)
+      setAudio({ blob, url: URL.createObjectURL(blob) })
+      toast.success(t('Background noise removed'))
+    } catch (error) {
+      toast.error((error as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{t('Audio isolation')}</CardTitle>
+        <CardDescription>
+          {t(
+            'Upload a clip to strip background noise and music, keeping only the voice. The clip must be at least 5 seconds, and cleaning takes one to three minutes.'
+          )}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className='space-y-3'>
+        <div className='space-y-2'>
+          <Label htmlFor='isolate-file'>{t('Audio file')}</Label>
+          <Input
+            id='isolate-file'
+            accept='audio/*'
+            type='file'
+            onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+          />
+        </div>
+        {sourceUrl ? (
+          <audio className='w-full' controls src={sourceUrl} />
+        ) : null}
+        <Button disabled={!file || busy} onClick={() => void submit()}>
+          {busy ? <Loader2 className='size-4 animate-spin' /> : null}
+          {busy
+            ? t('Cleaning, please wait…')
+            : t('Remove background noise')}
+        </Button>
+        {audio ? <AudioResult audio={audio} filename='isolated.mp3' /> : null}
+      </CardContent>
+    </Card>
+  )
+}
+
+export function OfficialForcedAlignmentPanel() {
+  const { t } = useTranslation()
+  const [file, setFile] = useState<File | null>(null)
+  const [text, setText] = useState('')
+  const [rows, setRows] = useState<ForcedAlignmentCharacter[]>([])
+  const [busy, setBusy] = useState(false)
+
+  const submit = async () => {
+    if (!file || !text.trim()) return
+    setBusy(true)
+    try {
+      const result = await alignTranscript(file, text.trim())
+      setRows(result)
+      if (!result.length) toast.error(t('No alignment returned'))
+    } catch (error) {
+      toast.error((error as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const copy = async () => {
+    await navigator.clipboard.writeText(JSON.stringify({ characters: rows }))
+    toast.success(t('Copied'))
+  }
+
+  const first = rows[0]
+  const last = rows.at(-1)
+  const span =
+    first && last ? `${first.start.toFixed(2)}s – ${last.end.toFixed(2)}s` : ''
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{t('Forced alignment')}</CardTitle>
+        <CardDescription>
+          {t(
+            'Upload a clip and paste the exact script. The result gives every character its start and end time, which subtitle and karaoke tools need.'
+          )}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className='space-y-3'>
+        <div className='space-y-2'>
+          <Label htmlFor='align-file'>{t('Audio file')}</Label>
+          <Input
+            id='align-file'
+            accept='audio/*'
+            type='file'
+            onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+          />
+        </div>
+        <div className='space-y-2'>
+          <Label htmlFor='align-text'>{t('Script')}</Label>
+          <Textarea
+            id='align-text'
+            placeholder={t('Paste exactly what is said in the clip')}
+            rows={4}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+          />
+        </div>
+        <Button
+          disabled={!file || !text.trim() || busy}
+          onClick={() => void submit()}
+        >
+          {busy ? <Loader2 className='size-4 animate-spin' /> : null}
+          {t('Align')}
+        </Button>
+        {rows.length ? (
+          <div className='space-y-2 rounded-lg border p-3'>
+            <div className='flex flex-wrap items-center justify-between gap-2 text-sm'>
+              <span className='text-muted-foreground'>
+                {t('{{count}} characters, {{span}}', {
+                  count: rows.length,
+                  span,
+                })}
+              </span>
+              <Button size='sm' variant='outline' onClick={() => void copy()}>
+                <Copy className='size-4' />
+                {t('Copy JSON')}
+              </Button>
+            </div>
+            <div className='max-h-72 overflow-auto'>
+              <table className='w-full text-sm'>
+                <tbody>
+                  {rows.map((row) => (
+                    <tr
+                      // A repeated character sitting at the same timestamp is
+                      // the only way to collide, and that would be a bug.
+                      key={`${row.start}-${row.end}-${row.text}`}
+                      className='border-b last:border-0'
+                    >
+                      <td className='py-1 pr-3 font-mono'>{row.text}</td>
+                      <td className='text-muted-foreground py-1 text-right tabular-nums'>
+                        {row.start.toFixed(2)} – {row.end.toFixed(2)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
       </CardContent>
     </Card>
   )

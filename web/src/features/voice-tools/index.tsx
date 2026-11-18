@@ -52,6 +52,8 @@ import {
   voiceTaskFileUrl,
 } from './api'
 import {
+  OfficialAudioIsolationPanel,
+  OfficialForcedAlignmentPanel,
   OfficialMusicPanel,
   OfficialSoundEffectPanel,
   OfficialVoiceDesignPanel,
@@ -940,6 +942,8 @@ function SharedAccountVoiceTools() {
           <TabsTrigger value='voice-design'>
             {t('Voice Design')}
           </TabsTrigger>
+          <TabsTrigger value='isolation'>{t('Audio isolation')}</TabsTrigger>
+          <TabsTrigger value='alignment'>{t('Forced alignment')}</TabsTrigger>
           <TabsTrigger value='models'>{t('Models')}</TabsTrigger>
         </TabsList>
         <TabsContent value='history'>
@@ -965,6 +969,12 @@ function SharedAccountVoiceTools() {
         </TabsContent>
         <TabsContent value='voice-design'>
           <OfficialVoiceDesignPanel />
+        </TabsContent>
+        <TabsContent value='isolation'>
+          <OfficialAudioIsolationPanel />
+        </TabsContent>
+        <TabsContent value='alignment'>
+          <OfficialForcedAlignmentPanel />
         </TabsContent>
         <TabsContent value='models'>
           <ModelsPanel />
