@@ -131,10 +131,10 @@ export function PricingToolbar(props: PricingToolbarProps) {
             size='sm'
             aria-label={t('Price display mode')}
           >
-            <ToggleGroupItem value='standard' className='h-9 px-2.5 sm:h-7'>
+            <ToggleGroupItem value='standard' className='h-9 px-2 sm:h-7 sm:px-2.5'>
               {t('Standard')}
             </ToggleGroupItem>
-            <ToggleGroupItem value='recharge' className='h-9 px-2.5 sm:h-7'>
+            <ToggleGroupItem value='recharge' className='h-9 px-2 sm:h-7 sm:px-2.5'>
               {t('Recharge')}
             </ToggleGroupItem>
           </ToggleGroup>
@@ -149,10 +149,10 @@ export function PricingToolbar(props: PricingToolbarProps) {
             size='sm'
             aria-label={t('Token unit')}
           >
-            <ToggleGroupItem value='M' className='h-9 px-2.5 sm:h-7'>
+            <ToggleGroupItem value='M' className='h-9 px-2 sm:h-7 sm:px-2.5'>
               /1M
             </ToggleGroupItem>
-            <ToggleGroupItem value='K' className='h-9 px-2.5 sm:h-7'>
+            <ToggleGroupItem value='K' className='h-9 px-2 sm:h-7 sm:px-2.5'>
               /1K
             </ToggleGroupItem>
           </ToggleGroup>
@@ -164,7 +164,7 @@ export function PricingToolbar(props: PricingToolbarProps) {
                   type='button'
                   variant='outline'
                   size='sm'
-                  className='h-9 gap-1.5 px-3 text-xs sm:h-8'
+                  className='h-9 gap-1.5 px-2.5 text-xs sm:h-8 sm:px-3'
                 />
               }
             >

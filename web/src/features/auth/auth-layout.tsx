@@ -144,7 +144,7 @@ export function AuthLayout({ children }: AuthLayoutProps) {
                   </span>
                   <Link
                     to='/'
-                    className='inline-flex items-center gap-1 rounded underline-offset-4 transition-colors hover:text-[hsl(var(--ocean-ink))] hover:underline'
+                    className='inline-flex min-h-8 items-center gap-1 rounded underline-offset-4 transition-colors hover:text-[hsl(var(--ocean-ink))] hover:underline'
                   >
                     <ArrowUpRight className='size-3.5' />
                     {t('Back to home')}

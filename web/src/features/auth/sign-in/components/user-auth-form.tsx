@@ -389,7 +389,7 @@ export function UserAuthForm({
                   <div className='-mt-1 flex justify-end'>
                     <Link
                       to='/forgot-password'
-                      className='text-muted-foreground text-xs hover:opacity-75'
+                      className='text-muted-foreground inline-flex min-h-8 items-center text-xs hover:opacity-75'
                     >
                       {t('Forgot password?')}
                     </Link>

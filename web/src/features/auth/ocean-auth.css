@@ -213,9 +213,12 @@
   color: hsl(var(--ocean-ink));
 }
 
-/* Phones: taller fields so the input and its eye toggle are easy to hit. */
+/* Phones: taller fields so the input and its eye toggle are easy to hit.
+   Form fields carry data-slot="form-control" once the form library wraps them,
+   plain ones keep "input", so both need the height. */
 @media (max-width: 639px) {
-  .anx-auth [data-slot='input'] {
+  .anx-auth input[data-slot='form-control'],
+  .anx-auth input[data-slot='input'] {
     height: 2.75rem;
   }
 }
