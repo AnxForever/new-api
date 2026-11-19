@@ -1552,5 +1552,224 @@ class SecretListTests(unittest.TestCase):
         os.unlink(path)
 
 
+class RuledOpener:
+    """Answers per (api key, method, path) and records each request body."""
+
+    def __init__(self, answers):
+        self.answers = answers
+        self.calls = []
+
+    def open(self, request, timeout=None):
+        key = next(
+            value
+            for name, value in request.headers.items()
+            if name.lower() == "xi-api-key"
+        )
+        path = urllib.parse.urlsplit(request.full_url).path
+        method = request.get_method()
+        self.calls.append((key, method, path, request.data or b""))
+        answer = self.answers.get((key, method, path))
+        if answer is None:
+            raise AssertionError(f"unexpected upstream call {key} {method} {path}")
+        if isinstance(answer, int):
+            raise urllib.error.HTTPError(
+                request.full_url, answer, "refused", {}, io.BytesIO(b"{}")
+            )
+        if isinstance(answer, tuple):
+            payload, content_type = answer
+            return FakeResponse(payload, content_type)
+        if isinstance(answer, (dict, list)):
+            return FakeResponse(json.dumps(answer).encode())
+        return FakeResponse(answer)
+
+
+class PronunciationDictionaryTests(unittest.TestCase):
+    RULES = [
+        {"string_to_replace": "GPT", "type": "alias", "alias": "G P T"},
+        {
+            "string_to_replace": "tomato",
+            "type": "phoneme",
+            "phoneme": "təˈmɑːtoʊ",
+            "alphabet": "ipa",
+        },
+    ]
+
+    def setUp(self):
+        for name in ("ELEVENLABS_API_KEY", "ELEVENLABS_API_KEY_FILE", "ELEVENLABS_API_KEYS_FILE"):
+            os.environ.pop(name, None)
+        os.environ["ELEVENLABS_API_KEYS"] = "key-a,key-b"
+        os.environ["VIBI_CACHE_DIR"] = tempfile.mkdtemp()
+        self.cfg = mod.Config("127.0.0.1:0")
+        self.client = mod.Client(self.cfg)
+
+    def tearDown(self):
+        for name in ("ELEVENLABS_API_KEYS", "VIBI_CACHE_DIR"):
+            os.environ.pop(name, None)
+
+    def create_answers(self, suffix=""):
+        return {
+            ("key-a", "POST", "/v1/pronunciation-dictionaries/add-from-file"): {
+                "id": "pd-a" + suffix,
+                "version_id": "v-a0",
+            },
+            ("key-b", "POST", "/v1/pronunciation-dictionaries/add-from-file"): {
+                "id": "pd-b" + suffix,
+                "version_id": "v-b0",
+            },
+            ("key-a", "POST", "/v1/pronunciation-dictionaries/pd-a" + suffix + "/add-rules"): {
+                "id": "pd-a" + suffix,
+                "version_id": "v-a1",
+            },
+            ("key-b", "POST", "/v1/pronunciation-dictionaries/pd-b" + suffix + "/add-rules"): {
+                "id": "pd-b" + suffix,
+                "version_id": "v-b1",
+            },
+        }
+
+    def create(self):
+        opener = RuledOpener(self.create_answers())
+        self.client.official_opener = opener
+        result = self.client.official_dictionary_create("dic-1", "我的读音", self.RULES)
+        return opener, result
+
+    def test_create_writes_the_dictionary_to_every_pooled_account(self):
+        opener, result = self.create()
+        self.assertEqual(result["accounts"], 2)
+        self.assertEqual(result["rules_num"], 2)
+        uploads = [call for call in opener.calls if call[2].endswith("add-from-file")]
+        self.assertEqual({call[0] for call in uploads}, {"key-a", "key-b"})
+        # The lexicon seeds the dictionary with the caller's first rule, XML
+        # escaped, so no account ever holds a placeholder rule.
+        self.assertIn(b"<grapheme>GPT</grapheme>", uploads[0][3])
+        self.assertIn(b"<alias>G P T</alias>", uploads[0][3])
+        registry = self.client._load_official_dictionaries()
+        key_a = mod.Client.official_key_id("key-a")
+        key_b = mod.Client.official_key_id("key-b")
+        self.assertEqual(registry["dic-1"]["upstream"][key_a]["id"], "pd-a")
+        self.assertEqual(registry["dic-1"]["upstream"][key_b]["version_id"], "v-b1")
+
+    def test_locators_follow_the_account_that_will_speak(self):
+        self.create()
+        self.assertEqual(
+            self.client.official_dictionary_locators(["dic-1"], "key-a"),
+            [{"pronunciation_dictionary_id": "pd-a", "version_id": "v-a1"}],
+        )
+        self.assertEqual(
+            self.client.official_dictionary_locators(["dic-1"], "key-b"),
+            [{"pronunciation_dictionary_id": "pd-b", "version_id": "v-b1"}],
+        )
+
+    def test_speech_sends_the_locator_of_the_serving_account(self):
+        self.create()
+        opener = RuledOpener(
+            {
+                (
+                    "key-a",
+                    "POST",
+                    "/v1/text-to-speech/voice-1",
+                ): (b"ID3-audio", "audio/mpeg")
+            }
+        )
+        self.client.official_opener = opener
+        self.client.official_voice_keys["voice-1"] = "key-a"
+        audio = self.client.official_speech(
+            "eleven_v4", "voice-1", "hi", None, None, None, ["dic-1"]
+        )
+        self.assertEqual(audio, b"ID3-audio")
+        body = json.loads(opener.calls[0][3])
+        self.assertEqual(
+            body["pronunciation_dictionary_locators"],
+            [{"pronunciation_dictionary_id": "pd-a", "version_id": "v-a1"}],
+        )
+
+    def test_an_account_without_the_dictionary_hands_the_speech_over(self):
+        self.create()
+        with self.client.official_dictionary_lock:
+            registry = self.client._dictionary_entries_locked()
+            del registry["dic-1"]["upstream"][mod.Client.official_key_id("key-a")]
+            self.client._store_official_dictionaries(registry)
+        opener = RuledOpener(
+            {
+                (
+                    "key-b",
+                    "POST",
+                    "/v1/text-to-speech/voice-1",
+                ): (b"ID3-from-b", "audio/mpeg")
+            }
+        )
+        self.client.official_opener = opener
+        self.client.official_voice_keys["voice-1"] = "key-a"
+        audio = self.client.official_speech(
+            "eleven_v4", "voice-1", "hi", None, None, None, ["dic-1"]
+        )
+        self.assertEqual(audio, b"ID3-from-b")
+        self.assertEqual({call[0] for call in opener.calls}, {"key-b"})
+
+    def test_update_replaces_the_rules_and_changes_the_fingerprint(self):
+        self.create()
+        before = self.client.official_dictionary_fingerprint(["dic-1"])
+        answers = self.create_answers()
+        answers[
+            ("key-a", "POST", "/v1/pronunciation-dictionaries/pd-a/add-rules")
+        ] = {"id": "pd-a", "version_id": "v-a2"}
+        answers[
+            ("key-b", "POST", "/v1/pronunciation-dictionaries/pd-b/add-rules")
+        ] = {"id": "pd-b", "version_id": "v-b2"}
+        answers[("key-a", "PATCH", "/v1/pronunciation-dictionaries/pd-a")] = {}
+        answers[("key-b", "PATCH", "/v1/pronunciation-dictionaries/pd-b")] = {}
+        self.client.official_opener = RuledOpener(answers)
+        result = self.client.official_dictionary_update(
+            "dic-1", "新名字", [{"string_to_replace": "SQL", "type": "alias", "alias": "sequel"}]
+        )
+        self.assertEqual(result["rules_num"], 1)
+        self.assertEqual(
+            self.client.official_dictionary_locators(["dic-1"], "key-a"),
+            [{"pronunciation_dictionary_id": "pd-a", "version_id": "v-a2"}],
+        )
+        after = self.client.official_dictionary_fingerprint(["dic-1"])
+        self.assertNotEqual(before, after)
+
+    def test_archive_patches_every_account_and_forgets_the_entry(self):
+        self.create()
+        opener = RuledOpener(
+            {
+                ("key-a", "PATCH", "/v1/pronunciation-dictionaries/pd-a"): {},
+                ("key-b", "PATCH", "/v1/pronunciation-dictionaries/pd-b"): {},
+            }
+        )
+        self.client.official_opener = opener
+        self.client.official_dictionary_archive("dic-1")
+        self.assertEqual(
+            {(call[0], json.loads(call[3])["archived"]) for call in opener.calls},
+            {("key-a", True), ("key-b", True)},
+        )
+        self.assertEqual(self.client._load_official_dictionaries(), {})
+
+    def test_a_bad_rule_is_refused_before_any_account_is_touched(self):
+        opener = RuledOpener({})
+        self.client.official_opener = opener
+        for rules in (
+            [],
+            [{"string_to_replace": "", "type": "alias", "alias": "x"}],
+            [{"string_to_replace": "a", "type": "alias"}],
+            [{"string_to_replace": "a", "type": "phoneme", "phoneme": "x", "alphabet": "arpabet"}],
+            [{"string_to_replace": "a", "type": "unknown"}],
+        ):
+            with self.assertRaises(ValueError):
+                self.client.official_dictionary_create("dic-2", "n", rules)
+        self.assertEqual(opener.calls, [])
+
+    def test_an_unknown_dictionary_is_reported(self):
+        with self.assertRaises(mod.OfficialDictionaryUnknown):
+            self.client.official_dictionary_locators(["nope"], "key-a")
+
+    def test_dictionary_ids_are_validated(self):
+        self.assertEqual(mod.normalize_dictionary_ids(None), [])
+        self.assertEqual(mod.normalize_dictionary_ids(["a1b2c3d4"]), ["a1b2c3d4"])
+        for bad in (["short"], "a1b2c3d4", [1, 2], ["a1b2c3d4", "b1c2d3e4", "c1d2e3f4", "d1e2f3a4"]):
+            with self.assertRaises(ValueError):
+                mod.normalize_dictionary_ids(bad)
+
+
 if __name__ == "__main__":
     unittest.main()

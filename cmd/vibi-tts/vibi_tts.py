@@ -35,6 +35,7 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Callable
 
 LOG = logging.getLogger("vibi-tts")
 
@@ -130,6 +131,17 @@ OFFICIAL_V3_STABILITY_STEPS = (0.0, 0.5, 1.0)
 # account answered again.
 OFFICIAL_VOICE_INDEX_FILE = "official-voices.json"
 OFFICIAL_VOICE_INDEX_MAX_AGE = 7 * 24 * 3600
+# A pronunciation dictionary belongs to one account, and the pool has several.
+# Each dictionary is created on every configured key and the registry maps the
+# site's id to the per-account upstream ids, so a speech call always sends the
+# locator that belongs to the account rendering the voice.
+OFFICIAL_DICTIONARY_INDEX_FILE = "official-dictionaries.json"
+OFFICIAL_DICTIONARY_MAX_IDS = 3
+OFFICIAL_DICTIONARY_MAX_RULES = 100
+OFFICIAL_DICTIONARY_NAME_MAX = 40
+# Creating a dictionary uploads a lexicon and then a rules update; like the
+# clone upload it must finish well inside the gateway's 90 s proxy budget.
+OFFICIAL_DICTIONARY_TIMEOUT = 60
 DEFAULT_OFFICIAL_CREDITS_PER_CHAR = 0.5
 DEFAULT_OFFICIAL_CREDIT_RESERVE = 2000
 # Measured on the live account (2026-11-17): SFX 0.5s = 6 credits, music 3s =
@@ -327,6 +339,9 @@ VOICE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{2,63}$")
 CLONE_ID_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I
 )
+# Site pronunciation dictionaries get a uuid from the gateway; the adapter maps
+# it to the upstream object each pooled account holds.
+DICTIONARY_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{7,39}$")
 # ElevenLabs treats square-bracketed text as delivery/emotion instructions.
 # Use the same shape for routing: tagged text needs the official API, while
 # untagged text can stay on the cheaper Vibi path.
@@ -851,6 +866,137 @@ class OfficialCloneError(RuntimeError):
         super().__init__(message)
 
 
+class OfficialDictionaryUnknown(RuntimeError):
+    """The site asked for a dictionary this adapter has no record of."""
+
+
+class OfficialDictionaryKeyMissing(RuntimeError):
+    """The chosen account does not hold the dictionary; another key might."""
+
+
+def normalize_dictionary_ids(value: object) -> list[str]:
+    """The site's dictionary ids, validated before they reach the registry."""
+    if value in (None, "", []):
+        return []
+    if not isinstance(value, list):
+        raise ValueError("pronunciation_dictionary_ids must be a list")
+    if len(value) > OFFICIAL_DICTIONARY_MAX_IDS:
+        raise ValueError(
+            f"at most {OFFICIAL_DICTIONARY_MAX_IDS} pronunciation dictionaries per request"
+        )
+    ids: list[str] = []
+    for item in value:
+        token = str(item or "").strip()
+        if not DICTIONARY_ID_RE.fullmatch(token):
+            raise ValueError("invalid pronunciation dictionary id")
+        if token not in ids:
+            ids.append(token)
+    return ids
+
+
+def normalize_dictionary_rules(rules: object) -> list[dict]:
+    """Validate the site's rules once, before anything reaches an account.
+
+    Bad rules would otherwise fail on the first account and leave the others
+    half-written, so a refusal here keeps the registry clean.
+    """
+    if not isinstance(rules, list) or not rules:
+        raise ValueError("发音词典至少要有一条规则")
+    if len(rules) > OFFICIAL_DICTIONARY_MAX_RULES:
+        raise ValueError(f"一个发音词典最多 {OFFICIAL_DICTIONARY_MAX_RULES} 条规则")
+    cleaned: list[dict] = []
+    for rule in rules:
+        if not isinstance(rule, dict):
+            raise ValueError("发音规则的格式不对")
+        word = str(rule.get("string_to_replace") or "").strip()
+        if not word or len(word) > 64:
+            raise ValueError("每条规则都要填「原文」，最长 64 个字符")
+        kind = str(rule.get("type") or "alias").strip().lower()
+        item: dict[str, object] = {"string_to_replace": word, "type": kind}
+        if kind == "alias":
+            alias = str(rule.get("alias") or "").strip()
+            if not alias or len(alias) > 200:
+                raise ValueError(f"「{word}」要填替换后的读法，最长 200 个字符")
+            item["alias"] = alias
+        elif kind == "phoneme":
+            phoneme = str(rule.get("phoneme") or "").strip()
+            alphabet = str(rule.get("alphabet") or "ipa").strip().lower()
+            if not phoneme or len(phoneme) > 200:
+                raise ValueError(f"「{word}」要填音标，最长 200 个字符")
+            if alphabet != "ipa":
+                raise ValueError("音标目前只支持 ipa")
+            item["phoneme"] = phoneme
+            item["alphabet"] = alphabet
+        else:
+            raise ValueError("规则类型只有替换读法（alias）和音标（phoneme）两种")
+        for flag in ("case_sensitive", "word_boundaries"):
+            if isinstance(rule.get(flag), bool):
+                item[flag] = rule[flag]
+        cleaned.append(item)
+    return cleaned
+
+
+def xml_escape(text: str) -> str:
+    return (
+        text.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+        .replace("'", "&apos;")
+    )
+
+
+def pronunciation_lexicon(rule: dict) -> bytes:
+    """The smallest PLS file that carries one rule.
+
+    The account only offers create-from-file, so a new dictionary starts with
+    the caller's first rule and add-rules then writes the whole set (it
+    replaces a rule whose grapheme matches). PLS is XML, so every value is
+    escaped.
+    """
+    word = xml_escape(str(rule.get("string_to_replace") or ""))
+    if rule.get("type") == "phoneme":
+        alphabet = xml_escape(str(rule.get("alphabet") or "ipa"))
+        phoneme = xml_escape(str(rule.get("phoneme") or ""))
+        body = f'<phoneme alphabet="{alphabet}" ph="{phoneme}"/>'
+    else:
+        body = f"<alias>{xml_escape(str(rule.get('alias') or ''))}</alias>"
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<lexicon version="1.0" '
+        'xmlns="http://www.w3.org/2005/01/pronunciation-lexicon" '
+        'alphabet="ipa" xml:lang="en">\n'
+        f"  <lexeme><grapheme>{word}</grapheme>{body}</lexeme>\n"
+        "</lexicon>\n"
+    ).encode()
+
+
+def multipart_form(
+    fields: dict[str, str],
+    files: list[tuple[str, str, bytes, str]],
+) -> tuple[bytes, str]:
+    boundary = "----vibi" + os.urandom(16).hex()
+    chunks: list[bytes] = []
+    for name, value in fields.items():
+        chunks.append(
+            (
+                f'--{boundary}\r\nContent-Disposition: form-data; '
+                f'name="{name}"\r\n\r\n{value}\r\n'
+            ).encode()
+        )
+    for name, filename, data, content_type in files:
+        chunks.append(
+            (
+                f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"; '
+                f'filename="{filename}"\r\nContent-Type: {content_type}\r\n\r\n'
+            ).encode()
+            + data
+            + b"\r\n"
+        )
+    chunks.append(f"--{boundary}--\r\n".encode())
+    return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
+
+
 class OfficialAPIError(RuntimeError):
     """A sanitized error from the optional official ElevenLabs source."""
 
@@ -1201,6 +1347,11 @@ class Client:
         # would hit 404 on the other one every other request.
         self.official_voice_key_lock = threading.Lock()
         self.official_voice_keys: dict[str, str] = {}
+        # Site pronunciation dictionaries, mapped to the upstream object that
+        # exists on each pooled account. Loaded on first use so a restart does
+        # not need the account to answer before the first synthesis.
+        self.official_dictionary_lock = threading.Lock()
+        self.official_dictionaries: dict[str, dict] | None = None
 
     def official_voice_key(self, voice_id: str) -> str | None:
         with self.official_voice_key_lock:
@@ -1232,10 +1383,17 @@ class Client:
             ]
 
     def pick_official_key(
-        self, prefer: str | None = None, skip: frozenset[str] = frozenset()
+        self,
+        prefer: str | None = None,
+        skip: frozenset[str] = frozenset(),
+        only: bool = False,
     ) -> str:
         """Next key in the pool: `prefer` when still usable, else round-robin."""
         available = [key for key in self.official_keys_available() if key not in skip]
+        # `only` means the caller cannot be served by any other account, so an
+        # exhausted pool raises instead of handing back a different key.
+        if only and prefer:
+            return prefer
         if prefer and prefer in available:
             return prefer
         if not available:
@@ -1251,12 +1409,282 @@ class Client:
         with self.official_key_lock:
             self.official_blocked[self.official_key_id(key)] = time.time() + seconds
 
+    # ---- pronunciation dictionaries -------------------------------------
+    def _official_dictionary_path(self) -> Path:
+        return self.cfg.cache_dir / OFFICIAL_DICTIONARY_INDEX_FILE
+
+    def _load_official_dictionaries(self) -> dict[str, dict]:
+        try:
+            raw = json.loads(self._official_dictionary_path().read_text("utf-8"))
+        except (OSError, ValueError):
+            return {}
+        entries = raw.get("dictionaries") if isinstance(raw, dict) else None
+        if not isinstance(entries, dict):
+            return {}
+        return {
+            str(dict_id): entry
+            for dict_id, entry in entries.items()
+            if isinstance(entry, dict) and isinstance(entry.get("upstream"), dict)
+        }
+
+    def _store_official_dictionaries(self, entries: dict[str, dict]) -> None:
+        path = self._official_dictionary_path()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(
+                json.dumps({"dictionaries": entries}, separators=(",", ":")),
+                "utf-8",
+            )
+            tmp.replace(path)
+        except OSError as exc:
+            LOG.warning("official dictionary index write failed: %s", exc)
+
+    def _dictionary_entries_locked(self) -> dict[str, dict]:
+        """The registry; callers must hold official_dictionary_lock."""
+        if self.official_dictionaries is None:
+            self.official_dictionaries = self._load_official_dictionaries()
+        return self.official_dictionaries
+
+    def _official_key_by_id(self, key_id: str) -> str | None:
+        for key in self.cfg.official_keys:
+            if self.official_key_id(key) == key_id:
+                return key
+        return None
+
+    def _dictionary_archive_upstream(self, key: str, upstream_id: str) -> None:
+        """Best effort: leave no half-created dictionary on a pooled account."""
+        if not upstream_id:
+            return
+        try:
+            self._official_json(
+                "PATCH",
+                f"/v1/pronunciation-dictionaries/{urllib.parse.quote(upstream_id, safe='')}",
+                {"archived": True},
+                key=key,
+                key_only=True,
+                timeout=OFFICIAL_DICTIONARY_TIMEOUT,
+            )
+        except (OfficialAPIError, RuntimeError) as exc:
+            LOG.warning(
+                "official dictionary cleanup on %s failed: %s",
+                self.official_key_id(key)[:8],
+                exc,
+            )
+
+    def _official_dictionary_create_on_key(
+        self, key: str, dictionary_id: str, name: str, rules: list[dict]
+    ) -> dict:
+        body, content_type = multipart_form(
+            {"name": name, "description": f"site:{dictionary_id}"},
+            [
+                (
+                    "file",
+                    "lexicon.pls",
+                    pronunciation_lexicon(rules[0]),
+                    "application/pls+xml",
+                )
+            ],
+        )
+        created = self._official_json(
+            "POST",
+            "/v1/pronunciation-dictionaries/add-from-file",
+            form=(body, content_type),
+            key=key,
+            key_only=True,
+            timeout=OFFICIAL_DICTIONARY_TIMEOUT,
+        )
+        upstream_id = str(created.get("id") or "") if isinstance(created, dict) else ""
+        if not upstream_id:
+            raise OfficialAPIError(502, detail="dictionary create response lacks an id")
+        version_id = str(created.get("version_id") or "")
+        try:
+            updated = self._official_json(
+                "POST",
+                f"/v1/pronunciation-dictionaries/{urllib.parse.quote(upstream_id, safe='')}/add-rules",
+                {"rules": rules},
+                key=key,
+                key_only=True,
+                timeout=OFFICIAL_DICTIONARY_TIMEOUT,
+            )
+        except OfficialAPIError:
+            self._dictionary_archive_upstream(key, upstream_id)
+            raise
+        if isinstance(updated, dict):
+            version_id = str(updated.get("version_id") or version_id)
+        return {"id": upstream_id, "version_id": version_id, "rules_num": len(rules)}
+
+    def official_dictionary_create(
+        self, dictionary_id: str, name: str, rules: object
+    ) -> dict:
+        """Create the dictionary on every pooled account.
+
+        One account cannot serve a voice that lives on the other, and the
+        account that renders a request is chosen per call by the pool. Creating
+        on all of them keeps every voice usable with every dictionary.
+        """
+        if not self.official_keys:
+            raise OfficialAPIError(503)
+        cleaned = normalize_dictionary_rules(rules)
+        clean_name = (str(name or "").strip() or "发音词典")[:OFFICIAL_DICTIONARY_NAME_MAX]
+        created: dict[str, dict] = {}
+        for key in self.cfg.official_keys:
+            try:
+                created[self.official_key_id(key)] = self._official_dictionary_create_on_key(
+                    key, dictionary_id, clean_name, cleaned
+                )
+            except (OfficialAPIError, RuntimeError):
+                for key_id, record in created.items():
+                    previous = self._official_key_by_id(key_id)
+                    if previous:
+                        self._dictionary_archive_upstream(
+                            previous, str(record.get("id") or "")
+                        )
+                raise
+        entry = {
+            "name": clean_name,
+            "rules_num": len(cleaned),
+            "updated_at": time.time(),
+            "upstream": created,
+        }
+        with self.official_dictionary_lock:
+            entries = self._dictionary_entries_locked()
+            entries[dictionary_id] = entry
+            self._store_official_dictionaries(entries)
+        return {
+            "dictionary_id": dictionary_id,
+            "name": clean_name,
+            "rules_num": len(cleaned),
+            "accounts": len(created),
+        }
+
+    def official_dictionary_update(
+        self, dictionary_id: str, name: str | None, rules: object
+    ) -> dict:
+        cleaned = normalize_dictionary_rules(rules)
+        with self.official_dictionary_lock:
+            entries = self._dictionary_entries_locked()
+            entry = entries.get(dictionary_id)
+            if entry is None:
+                raise OfficialDictionaryUnknown(dictionary_id)
+            upstream = dict(entry.get("upstream") or {})
+            previous_name = str(entry.get("name") or "")
+        clean_name = (str(name or "").strip() or previous_name or "发音词典")[
+            :OFFICIAL_DICTIONARY_NAME_MAX
+        ]
+        renamed = clean_name != previous_name
+        updated: dict[str, dict] = {}
+        for key_id, record in upstream.items():
+            upstream_id = str(record.get("id") or "")
+            key = self._official_key_by_id(key_id)
+            if key is None or not upstream_id:
+                # The account left the pool; keep what we know for a restore.
+                updated[key_id] = record
+                continue
+            version_id = str(record.get("version_id") or "")
+            result = self._official_json(
+                "POST",
+                f"/v1/pronunciation-dictionaries/{urllib.parse.quote(upstream_id, safe='')}/add-rules",
+                {"rules": cleaned},
+                key=key,
+                key_only=True,
+                timeout=OFFICIAL_DICTIONARY_TIMEOUT,
+            )
+            if isinstance(result, dict):
+                version_id = str(result.get("version_id") or version_id)
+            if renamed:
+                self._official_json(
+                    "PATCH",
+                    f"/v1/pronunciation-dictionaries/{urllib.parse.quote(upstream_id, safe='')}",
+                    {"name": clean_name},
+                    key=key,
+                    key_only=True,
+                    timeout=OFFICIAL_DICTIONARY_TIMEOUT,
+                )
+            updated[key_id] = {
+                "id": upstream_id,
+                "version_id": version_id,
+                "rules_num": len(cleaned),
+            }
+        with self.official_dictionary_lock:
+            entries = self._dictionary_entries_locked()
+            if dictionary_id in entries:
+                entries[dictionary_id] = {
+                    "name": clean_name,
+                    "rules_num": len(cleaned),
+                    "updated_at": time.time(),
+                    "upstream": updated,
+                }
+                self._store_official_dictionaries(entries)
+        return {
+            "dictionary_id": dictionary_id,
+            "name": clean_name,
+            "rules_num": len(cleaned),
+        }
+
+    def official_dictionary_archive(self, dictionary_id: str) -> dict:
+        with self.official_dictionary_lock:
+            entries = self._dictionary_entries_locked()
+            entry = entries.pop(dictionary_id, None)
+            if entry is not None:
+                self._store_official_dictionaries(entries)
+        if entry is None:
+            raise OfficialDictionaryUnknown(dictionary_id)
+        for key_id, record in (entry.get("upstream") or {}).items():
+            key = self._official_key_by_id(key_id)
+            if key is None:
+                continue
+            self._dictionary_archive_upstream(key, str(record.get("id") or ""))
+        return {"dictionary_id": dictionary_id, "archived": True}
+
+    def official_dictionary_locators(
+        self, dictionary_ids: list[str] | None, key: str
+    ) -> list[dict]:
+        ids = [str(item) for item in (dictionary_ids or [])]
+        if not ids:
+            return []
+        key_id = self.official_key_id(key)
+        with self.official_dictionary_lock:
+            entries = self._dictionary_entries_locked()
+            chosen: dict[str, dict] = {}
+            for dict_id in ids:
+                entry = entries.get(dict_id)
+                if entry is None:
+                    raise OfficialDictionaryUnknown(dict_id)
+                upstream = (entry.get("upstream") or {}).get(key_id)
+                if not isinstance(upstream, dict) or not upstream.get("id"):
+                    raise OfficialDictionaryKeyMissing(key_id)
+                chosen[dict_id] = upstream
+        return [
+            {
+                "pronunciation_dictionary_id": str(chosen[dict_id].get("id") or ""),
+                "version_id": str(chosen[dict_id].get("version_id") or ""),
+            }
+            for dict_id in ids
+        ]
+
+    def official_dictionary_fingerprint(self, dictionary_ids: list[str] | None) -> str:
+        """Cache component: an edited dictionary must not return old audio."""
+        ids = [str(item) for item in (dictionary_ids or [])]
+        if not ids:
+            return ""
+        with self.official_dictionary_lock:
+            entries = self._dictionary_entries_locked()
+            parts = []
+            for dict_id in ids:
+                entry = entries.get(dict_id) or {}
+                parts.append(
+                    f"{dict_id}:{entry.get('rules_num')}:{int(entry.get('updated_at') or 0)}"
+                )
+        return ",".join(parts)
+
     def official_request(
         self,
-        request: urllib.request.Request,
+        request: urllib.request.Request | Callable[[str], urllib.request.Request],
         timeout: float,
         max_bytes: int,
         key: str | None = None,
+        key_only: bool = False,
     ) -> tuple[bytes, str, str]:
         """Send one official request, moving to the next key when refused.
 
@@ -1266,16 +1694,30 @@ class Client:
         key. Transport failures are never retried here: the request may have
         run upstream and only the answer was lost.
 
+        `request` may be a factory taking the key about to be used, for bodies
+        that depend on the account (pronunciation dictionary locators). A
+        factory that reports the dictionary missing on that account hands the
+        call to the next key. `key_only` bounds the call to the preferred key,
+        which dictionary bookkeeping needs: creating on another account would
+        mislabel where the object lives.
+
         Returns the body, its Content-Type and the key that served it.
         """
         tried: set[str] = set()
         while True:
-            chosen = self.pick_official_key(prefer=key, skip=frozenset(tried))
+            chosen = self.pick_official_key(prefer=key, skip=frozenset(tried), only=key_only)
             key = None
             tried.add(chosen)
-            request.add_header("xi-api-key", chosen)
+            if callable(request):
+                try:
+                    attempt = request(chosen)
+                except OfficialDictionaryKeyMissing:
+                    continue
+            else:
+                attempt = request
+            attempt.add_header("xi-api-key", chosen)
             try:
-                with self.official_opener.open(request, timeout=timeout) as response:
+                with self.official_opener.open(attempt, timeout=timeout) as response:
                     return (
                         response.read(max_bytes + 1),
                         (response.headers.get("Content-Type") or "").lower(),
@@ -1292,7 +1734,10 @@ class Client:
                         status,
                     )
                     self.block_official_key(chosen)
-                if status in OFFICIAL_KEY_FAILURE_STATUSES or status in OFFICIAL_KEY_SWITCH_STATUSES:
+                if not key_only and (
+                    status in OFFICIAL_KEY_FAILURE_STATUSES
+                    or status in OFFICIAL_KEY_SWITCH_STATUSES
+                ):
                     untried = [
                         other
                         for other in self.official_keys_available()
@@ -1335,6 +1780,7 @@ class Client:
         max_bytes: int = MAX_BODY,
         form: tuple[bytes, str] | None = None,
         key: str | None = None,
+        key_only: bool = False,
     ) -> dict | list:
         if not self.official_keys:
             raise OfficialAPIError(503)
@@ -1359,7 +1805,7 @@ class Client:
         )
         try:
             payload, _mime, _key = self.official_request(
-                request, timeout or self.cfg.request_timeout, max_bytes, key
+                request, timeout or self.cfg.request_timeout, max_bytes, key, key_only=key_only
             )
         except OfficialAPIError as exc:
             if read:
@@ -1586,6 +2032,7 @@ class Client:
         settings: dict | None = None,
         language: str | None = None,
         key: str | None = None,
+        dictionary_ids: list[str] | None = None,
     ) -> bytes:
         if not self.official_keys:
             raise OfficialAPIError(503)
@@ -1595,32 +2042,52 @@ class Client:
         if language:
             body["language_code"] = language
         official_settings = {
-            key: value
-            for key, value in (settings or {}).items()
-            if key in OFFICIAL_ELEVENLABS_VOICE_SETTINGS
+            name: value
+            for name, value in (settings or {}).items()
+            if name in OFFICIAL_ELEVENLABS_VOICE_SETTINGS
         }
         if official_settings:
             body["voice_settings"] = official_settings
-        encoded_body = json.dumps(body, separators=(",", ":")).encode()
         url = (
             f"{self.cfg.official.base_url}/v1/text-to-speech/"
             f"{urllib.parse.quote(voice, safe='')}?output_format="
             f"{urllib.parse.quote(OFFICIAL_ELEVENLABS_OUTPUT_FORMAT, safe='')}"
         )
-        request = urllib.request.Request(
-            url,
-            data=encoded_body,
-            method="POST",
-            headers={
-                "Accept": "audio/mpeg",
-                "Content-Type": "application/json",
-                "User-Agent": USER_AGENT,
-            },
-        )
+
+        def build(chosen: str) -> urllib.request.Request:
+            # Dictionary locators name the upstream object, and every account
+            # has its own copy, so the body is built per key.
+            payload = dict(body)
+            locators = self.official_dictionary_locators(dictionary_ids, chosen)
+            if locators:
+                payload["pronunciation_dictionary_locators"] = locators
+            return urllib.request.Request(
+                url,
+                data=json.dumps(payload, separators=(",", ":")).encode(),
+                method="POST",
+                headers={
+                    "Accept": "audio/mpeg",
+                    "Content-Type": "application/json",
+                    "User-Agent": USER_AGENT,
+                },
+            )
+
         try:
             audio, mime, used_key = self.official_request(
-                request, self.cfg.request_timeout, MAX_AUDIO, self.official_voice_key(voice) or key
+                build, self.cfg.request_timeout, MAX_AUDIO, self.official_voice_key(voice) or key
             )
+        except OfficialDictionaryUnknown as exc:
+            raise OfficialAPIError(
+                404,
+                generation_request=True,
+                detail=f"发音词典已不存在（{exc}），请在音色工坊里重新保存一次",
+            ) from None
+        except OfficialDictionaryKeyMissing:
+            raise OfficialAPIError(
+                503,
+                generation_request=True,
+                detail="这个发音词典还没同步到任何账号，请把它重新保存一次再试",
+            ) from None
         except OfficialAPIError as exc:
             raise OfficialAPIError(
                 exc.status,
@@ -2113,6 +2580,7 @@ class Server:
         settings: dict,
         language: str | None,
         voice_revision: str,
+        dictionary_fingerprint: str = "",
     ) -> str:
         components = [
             "official-elevenlabs",
@@ -2126,6 +2594,7 @@ class Server:
             language or "",
             text,
             json.dumps(settings, sort_keys=True, separators=(",", ":")),
+            dictionary_fingerprint,
         ]
         return hashlib.sha256("\x00".join(components).encode()).hexdigest()
 
@@ -3424,7 +3893,7 @@ class Server:
         return voice_id if len(voice_id) <= 64 else voice_id[:64]
 
     # ---- request path ----------------------------------------------------
-    def synthesize(self, model_alias: str, voice: str, text: str, settings: dict | None = None, language: str | None = None, provider_hint: str | None = None, route_mode: str = "auto") -> tuple[bytes, str]:
+    def synthesize(self, model_alias: str, voice: str, text: str, settings: dict | None = None, language: str | None = None, provider_hint: str | None = None, route_mode: str = "auto", dictionary_ids: list[str] | None = None) -> tuple[bytes, str]:
         model = MODEL_ALIASES[model_alias.lower().strip()]
         settings = settings or {}
         minimax_model_selected = model in MINIMAX_MODEL_IDS
@@ -3440,6 +3909,21 @@ class Server:
             or model == CAPCUT_MODEL
         )
         official_voice = official_state == "official" and not non_official_provider
+        # A pronunciation dictionary exists only on the official account, so
+        # asking for one is a request for the official route. Saying so here
+        # beats letting the third-party route ignore it and return audio that
+        # reads the word the wrong way.
+        if dictionary_ids and non_official_provider:
+            raise SpeechInputError(
+                "发音词典只能用在 语音-官方 分组的官方音色上：这个音色是 MiniMax / CapCut 音色，"
+                "换一个官方音色，或把发音词典去掉再试"
+            )
+        if dictionary_ids and official_state == "not_official" and route_mode != "vibi":
+            shown = self.voice_label(voice)
+            raise SpeechInputError(
+                f"「{shown}」不是官方账号的音色，发音词典只能用在官方音色上。"
+                "换一个官方音色，或把发音词典去掉再试"
+            )
         if route_mode == "official":
             if non_official_provider:
                 shown = self.voice_label(voice)
@@ -3476,6 +3960,11 @@ class Server:
                     f"{'、'.join(sorted(available))}）"
                 )
         elif route_mode == "vibi":
+            if dictionary_ids:
+                raise SpeechInputError(
+                    "发音词典只能在 语音-官方 分组使用：这个分组走第三方通道，词典里的规则不会生效。"
+                    "要用词典请把令牌分组换成 语音-官方"
+                )
             # The group promises no tag support, so drop the tags and speak the
             # rest. Rejecting the request costs the user the whole message over
             # a stage direction they did not know was special.
@@ -3501,6 +3990,10 @@ class Server:
                 direct_official = tags_present or self.official_only_voice(voice)
         else:
             raise SpeechInputError("invalid route")
+        if dictionary_ids:
+            # Only the official account knows dictionaries; auto mode has to
+            # pick it or the rule set is silently dropped.
+            direct_official = True
         if route_mode == "auto" and tags_present:
             if not direct_official:
                 # A Chinese voice cannot act on a delivery tag, but dropping the
@@ -3588,6 +4081,9 @@ class Server:
                 if key in OFFICIAL_ELEVENLABS_VOICE_SETTINGS
             }
             official_settings = snap_v3_stability(model_id, official_settings) or {}
+            dictionary_fingerprint = self.client.official_dictionary_fingerprint(
+                dictionary_ids
+            )
             key = self._official_cache_key(
                 model_id,
                 voice,
@@ -3595,6 +4091,7 @@ class Server:
                 official_settings,
                 official_language,
                 self.official_voice_revision(voice_metadata),
+                dictionary_fingerprint,
             )
             cached = self.cache_get(key)
             if cached:
@@ -3613,6 +4110,7 @@ class Server:
                     official_settings,
                     official_language,
                     speech_key,
+                    dictionary_ids,
                 )
                 self.cache_put(key, data)
                 self.official_budget_add(len(text))
@@ -3650,6 +4148,22 @@ class Server:
             return data, source
         finally:
             self.slots.release()
+
+
+    # Pronunciation dictionaries are kept next to the key pool that holds the
+    # upstream objects, so the handlers delegate instead of duplicating rules.
+    def official_dictionary_create(
+        self, dictionary_id: str, name: str, rules: object
+    ) -> dict:
+        return self.client.official_dictionary_create(dictionary_id, name, rules)
+
+    def official_dictionary_update(
+        self, dictionary_id: str, name: str | None, rules: object
+    ) -> dict:
+        return self.client.official_dictionary_update(dictionary_id, name, rules)
+
+    def official_dictionary_archive(self, dictionary_id: str) -> dict:
+        return self.client.official_dictionary_archive(dictionary_id)
 
 
 class Busy(Exception):
@@ -3861,6 +4375,78 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error_code(502, "upstream_error", str(exc))
         except (ValueError, UnicodeDecodeError):
             self.send_error_code(400, "bad_request", "invalid JSON body")
+        return True
+
+    def handle_official_dictionaries(self, route: str) -> bool:
+        """Internal-only dictionary routes; the gateway owns users and names."""
+        prefix = "/v1/official-dictionaries"
+        if route != prefix and not route.startswith(prefix + "/"):
+            return False
+        tail = route[len(prefix):].strip("/")
+        parts = tail.split("/") if tail else []
+
+        def body_object() -> dict:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0 or length > MAX_BODY:
+                raise ValueError("request body is required")
+            body = self.body_bytes(MAX_BODY)
+            if body is None:
+                raise ValueError("request body is too large")
+            payload = json.loads(body)
+            if not isinstance(payload, dict):
+                raise ValueError("request body must be a JSON object")
+            return payload
+
+        def checked(dictionary_id: str) -> str:
+            if not DICTIONARY_ID_RE.fullmatch(dictionary_id):
+                raise ValueError("invalid dictionary id")
+            return dictionary_id
+
+        try:
+            if self.command == "POST" and not parts:
+                payload = body_object()
+                self.send_json(
+                    200,
+                    self.app.official_dictionary_create(
+                        checked(str(payload.get("dictionary_id") or "").strip()),
+                        str(payload.get("name") or ""),
+                        payload.get("rules"),
+                    ),
+                )
+            elif self.command == "POST" and len(parts) == 2 and parts[1] == "rules":
+                payload = body_object()
+                name = payload.get("name")
+                self.send_json(
+                    200,
+                    self.app.official_dictionary_update(
+                        checked(parts[0]),
+                        None if name is None else str(name),
+                        payload.get("rules"),
+                    ),
+                )
+            elif self.command == "POST" and len(parts) == 2 and parts[1] == "archive":
+                self.send_json(200, self.app.official_dictionary_archive(checked(parts[0])))
+            else:
+                self.send_error_json(404, "not found")
+        except OfficialDictionaryUnknown as exc:
+            self.send_error_json(404, f"没有这个发音词典（{exc}），请刷新页面后再试")
+        except ValueError as exc:
+            self.send_error_json(400, str(exc))
+        except OfficialAPIError as exc:
+            LOG.warning(
+                "official dictionary %s failed: status=%s detail=%s",
+                route,
+                exc.status or "transport",
+                exc.detail[:200],
+            )
+            # Upstream wording stays in the log: it is English and says nothing
+            # a user can act on beyond trying again.
+            self.send_error_json(
+                400 if exc.status in (400, 422) else 502,
+                f"上游拒绝了这次发音词典操作（HTTP {exc.status or 'timeout'}），请稍后重试",
+            )
+        except (RuntimeError, UnicodeDecodeError):
+            self.send_error_json(502, "发音词典服务暂时不可用，请稍后重试")
         return True
 
     def send_bytes(self, status: int, content_type: str, data: bytes, filename: str | None = None) -> None:
@@ -4371,6 +4957,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.handle_official_clone(route):
             return
+        if self.handle_official_dictionaries(route):
+            return
         if route == "/v1/voice-jobs/tts":
             body = self.body_bytes(MAX_BODY)
             if body is None:
@@ -4531,6 +5119,9 @@ class Handler(BaseHTTPRequestHandler):
                     or ""
                 )
             )
+            dictionary_ids = normalize_dictionary_ids(
+                req.get("pronunciation_dictionary_ids")
+            )
         except ValueError as exc:
             self.send_error_json(400, str(exc))
             return
@@ -4542,7 +5133,7 @@ class Handler(BaseHTTPRequestHandler):
 
         started = time.time()
         try:
-            audio, source = self.app.synthesize(alias, voice, text, settings, language or None, provider_hint or None, route_mode)
+            audio, source = self.app.synthesize(alias, voice, text, settings, language or None, provider_hint or None, route_mode, dictionary_ids)
 
         except Busy as exc:
             self.send_error_json(429, str(exc))
