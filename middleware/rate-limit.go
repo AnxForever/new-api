@@ -137,11 +137,35 @@ func memoryRateLimiter(c *gin.Context, maxRequestNum int, duration int64, mark s
 // clients can back off instead of treating the rejection as a fatal error.
 // The in-memory limiter cannot report the remaining window, so callers
 // without a TTL pass the full window duration as a conservative upper bound.
+//
+// The body is written on purpose: a bare 429 surfaces in the dashboard as
+// "Request failed (HTTP 429)", which reads like a bug to someone clicking a
+// clone button, not like "slow down".
 func writeRateLimited(c *gin.Context, retryAfterSeconds int64) {
 	if retryAfterSeconds > 0 {
 		c.Header("Retry-After", strconv.FormatInt(retryAfterSeconds, 10))
 	}
-	c.Status(http.StatusTooManyRequests)
+	var message *common.Message
+	switch {
+	case retryAfterSeconds >= 60:
+		minutes := (retryAfterSeconds + 59) / 60
+		message = common.NewMessage(
+			"Too many requests. Try again in {{minutes}} minutes.",
+			map[string]any{"minutes": minutes},
+		)
+	case retryAfterSeconds > 0:
+		message = common.NewMessage(
+			"Too many requests. Try again in {{seconds}} seconds.",
+			map[string]any{"seconds": retryAfterSeconds},
+		)
+	default:
+		message = common.NewMessage("Too many requests. Try again later.")
+	}
+	fields := gin.H{"success": false, "message": message.Error()}
+	for key, value := range message.Fields() {
+		fields[key] = value
+	}
+	c.JSON(http.StatusTooManyRequests, fields)
 	c.Abort()
 }
 

@@ -290,3 +290,25 @@ func TestGlobalWebRateLimitCountsFrontendFilesInStaticBucket(t *testing.T) {
 		assert.Equal(t, "1", webCount)
 	})
 }
+
+// A bare 429 surfaced in the dashboard as "Request failed (HTTP 429)", which
+// reads like a bug. The body now names the wait in the reader's language.
+func TestRateLimitedResponseCarriesAReadableMessage(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	minutes := httptest.NewRecorder()
+	minuteCtx, _ := gin.CreateTestContext(minutes)
+	minuteCtx.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+	writeRateLimited(minuteCtx, 120)
+	require.Equal(t, http.StatusTooManyRequests, minutes.Code)
+	assert.Equal(t, "120", minutes.Header().Get("Retry-After"))
+	assert.Contains(t, minutes.Body.String(), `"success":false`)
+	assert.Contains(t, minutes.Body.String(), `"message":"Too many requests. Try again in 2 minutes."`)
+	assert.Contains(t, minutes.Body.String(), `"message_key":"Too many requests. Try again in {{minutes}} minutes."`)
+
+	seconds := httptest.NewRecorder()
+	secondCtx, _ := gin.CreateTestContext(seconds)
+	secondCtx.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+	writeRateLimited(secondCtx, 30)
+	assert.Contains(t, seconds.Body.String(), `"message":"Too many requests. Try again in 30 seconds."`)
+}
