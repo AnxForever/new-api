@@ -23,24 +23,20 @@ import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
-import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Textarea } from '@/components/ui/textarea'
 
 import { type BYOKVoice, synthesizeBYOK, synthesizeBYOKDialogue } from './api'
+import { ScriptEditor } from './script-editor'
 
 const MAX_DIALOGUE_CHARS = 2000
+const MAX_DIALOGUE_TURNS = 64
+const MAX_DIALOGUE_VOICES = 10
+const MAX_AUDITION_ROWS = 100
 const DIALOGUE_MODEL = 'eleven_v3'
 
 interface DialogueLine {
@@ -83,12 +79,17 @@ function parseDialogueLines(script: string): DialogueLine[] {
 export function BYOKDialogue({
   apiKey,
   voices,
+  script: controlledScript,
+  onScriptChange,
 }: {
   apiKey: string
   voices: BYOKVoice[]
+  /** When provided, the parent keeps the draft across mode switches. */
+  script?: string
+  onScriptChange?: (script: string) => void
 }) {
   const { t } = useTranslation()
-  const [script, setScript] = useState('')
+  const [localScript, setLocalScript] = useState('')
   const [voiceMap, setVoiceMap] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [audioUrl, setAudioUrl] = useState<string | null>(null)
@@ -99,6 +100,13 @@ export function BYOKDialogue({
   } | null>(null)
   const audioRef = useRef<string | null>(null)
   const previewCache = useRef(new Map<string, string>())
+  const mountedRef = useRef(true)
+
+  const script = controlledScript ?? localScript
+  const setScript = (next: string) => {
+    if (controlledScript === undefined) setLocalScript(next)
+    onScriptChange?.(next)
+  }
 
   const lines = useMemo(() => parseDialogueLines(script), [script])
   const speakers = useMemo(
@@ -112,6 +120,22 @@ export function BYOKDialogue({
   const missingVoice = speakers.some(
     (speaker) => !voices.some((voice) => voice.voice_id === voiceMap[speaker])
   )
+
+  let overLimitMessage = ''
+  if (totalChars > MAX_DIALOGUE_CHARS) {
+    overLimitMessage = t('Dialogue is limited to {{max}} characters.', {
+      max: MAX_DIALOGUE_CHARS,
+    })
+  } else if (lines.length > MAX_DIALOGUE_TURNS) {
+    overLimitMessage = t('Dialogue is limited to {{max}} turns.', {
+      max: MAX_DIALOGUE_TURNS,
+    })
+  } else if (speakers.length > MAX_DIALOGUE_VOICES) {
+    overLimitMessage = t('Dialogue is limited to {{max}} voices.', {
+      max: MAX_DIALOGUE_VOICES,
+    })
+  }
+  const overLimit = overLimitMessage !== ''
 
   useEffect(() => {
     if (voices.length === 0) return
@@ -129,14 +153,16 @@ export function BYOKDialogue({
     })
   }, [speakers, voices])
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    const previewUrls = previewCache.current
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
       if (audioRef.current) URL.revokeObjectURL(audioRef.current)
-      for (const url of previewCache.current.values()) URL.revokeObjectURL(url)
-      previewCache.current.clear()
-    },
-    []
-  )
+      for (const url of previewUrls.values()) URL.revokeObjectURL(url)
+      previewUrls.clear()
+    }
+  }, [])
 
   const generate = async () => {
     if (!apiKey) {
@@ -152,12 +178,8 @@ export function BYOKDialogue({
       toast.error(t('Choose a voice for {{name}}.', { name: missing }))
       return
     }
-    if (totalChars > MAX_DIALOGUE_CHARS) {
-      toast.error(
-        t('Dialogue is limited to {{max}} characters.', {
-          max: MAX_DIALOGUE_CHARS,
-        })
-      )
+    if (overLimit) {
+      toast.error(overLimitMessage)
       return
     }
     setBusy(true)
@@ -169,15 +191,16 @@ export function BYOKDialogue({
           voiceId: voiceMap[line.speaker],
         })),
       })
+      if (!mountedRef.current) return
       if (audioRef.current) URL.revokeObjectURL(audioRef.current)
       const url = URL.createObjectURL(blob)
       audioRef.current = url
       setAudioUrl(url)
       toast.success(t('Dialogue generated'))
     } catch (error) {
-      toast.error((error as Error).message)
+      if (mountedRef.current) toast.error((error as Error).message)
     } finally {
-      setBusy(false)
+      if (mountedRef.current) setBusy(false)
     }
   }
 
@@ -203,6 +226,7 @@ export function BYOKDialogue({
         text: line.text,
         modelId: DIALOGUE_MODEL,
       })
+      if (!mountedRef.current) return
       const url = URL.createObjectURL(blob)
       previewCache.current.set(cacheKey, url)
       setPreview((previous) => ({
@@ -210,157 +234,165 @@ export function BYOKDialogue({
         url,
       }))
     } catch (error) {
-      toast.error((error as Error).message)
+      if (mountedRef.current) toast.error((error as Error).message)
     } finally {
-      setPreviewing(null)
+      if (mountedRef.current) setPreviewing(null)
     }
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t('Multi-speaker dialogue')}</CardTitle>
-        <CardDescription>
-          {t(
-            'Write one “Name: line” per turn. Each speaker can use a different voice from your account; the scene renders as one audio file.'
-          )}
-        </CardDescription>
-      </CardHeader>
-      <CardContent className='space-y-3'>
-        <Textarea
-          aria-label={t('Multi-speaker dialogue')}
-          maxLength={20_000}
-          placeholder={'Alice: 你好，最近怎么样？\nBob: 挺好的，谢谢关心。'}
-          rows={8}
-          value={script}
-          onChange={(event) => setScript(event.target.value)}
-        />
-        <p className='text-muted-foreground text-right text-xs'>
-          {totalChars} / {MAX_DIALOGUE_CHARS}
-        </p>
-
-        {speakers.map((speaker) => (
-          <div
-            className='grid items-center gap-2 rounded-md border p-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]'
-            key={speaker}
-          >
-            <span className='truncate text-sm font-medium'>{speaker}</span>
-            <Select
-              items={voices.map((voice) => ({
-                value: voice.voice_id,
-                label: voice.name,
-              }))}
-              value={voiceMap[speaker] ?? ''}
-              onValueChange={(value) => {
-                if (!value) return
-                setVoiceMap((current) => ({ ...current, [speaker]: value }))
-              }}
-              disabled={voices.length === 0}
-            >
-              <SelectTrigger
-                className='w-full'
-                aria-label={t('Voice for {{name}}', { name: speaker })}
-              >
-                <SelectValue placeholder={t('Choose a voice')} />
-              </SelectTrigger>
-              <SelectContent>
-                {voices.map((voice) => (
-                  <SelectItem key={voice.voice_id} value={voice.voice_id}>
-                    {voice.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        ))}
-
-        {lines.length > 0 ? (
+    <div className='space-y-3'>
+      <ScriptEditor
+        inputId='voice-byok-dialogue'
+        value={script}
+        onChange={setScript}
+        ariaLabel={t('Multi-speaker dialogue')}
+        placeholder={'Alice: 你好，最近怎么样？\nBob: 挺好的，谢谢关心。'}
+        count={totalChars}
+        maxCount={MAX_DIALOGUE_CHARS}
+        overLimitMessage={overLimitMessage}
+        footer={
           <div className='space-y-2'>
-            <div className='flex flex-wrap items-center justify-between gap-2'>
-              <p className='text-sm font-medium'>
-                {t('Audition line by line')}
-              </p>
-              <span className='text-muted-foreground text-xs'>
-                {t('Each audition is billed as one speech request.')}
-              </span>
-            </div>
-            <div className='max-h-56 divide-y overflow-y-auto rounded-md border'>
-              {lines.map((line, index) => (
-                <div
-                  className='flex items-center gap-2 px-2 py-1.5 text-sm'
-                  key={line.key}
+            <Button
+              className='w-full sm:w-auto'
+              disabled={
+                busy ||
+                previewing !== null ||
+                !apiKey ||
+                missingVoice ||
+                lines.length === 0 ||
+                overLimit
+              }
+              onClick={() => void generate()}
+            >
+              {busy ? <Loader2 className='size-4 animate-spin' /> : null}
+              {t('Generate dialogue')}
+            </Button>
+            {audioUrl ? (
+              <div className='space-y-1 rounded-md border p-2'>
+                <audio
+                  autoPlay
+                  controls
+                  className='h-9 w-full'
+                  src={audioUrl}
+                />
+                <a
+                  className='text-primary inline-flex items-center gap-1 text-xs underline'
+                  download='byok-dialogue.mp3'
+                  href={audioUrl}
                 >
-                  <span className='text-muted-foreground w-16 shrink-0 truncate'>
-                    {line.speaker}
-                  </span>
-                  <span className='min-w-0 flex-1 truncate' title={line.text}>
-                    {line.text}
-                  </span>
-                  <Button
-                    size='sm'
-                    variant='outline'
-                    disabled={
-                      busy ||
-                      previewing !== null ||
-                      !apiKey ||
-                      !voices.some(
-                        (voice) => voice.voice_id === voiceMap[line.speaker]
-                      )
-                    }
-                    onClick={() => void previewLine(line, index)}
-                  >
-                    {previewing === index ? (
-                      <Loader2 className='size-3.5 animate-spin' />
-                    ) : (
-                      <Play className='size-3.5' />
-                    )}
-                    {t('Listen')}
-                  </Button>
-                </div>
-              ))}
-            </div>
-            {preview ? (
-              <audio
-                key={preview.seq}
-                autoPlay
-                controls
-                className='h-9 w-full'
-                src={preview.url}
-              />
+                  <Download className='size-3.5' />
+                  {t('Download audio')}
+                </a>
+              </div>
             ) : null}
           </div>
-        ) : null}
+        }
+      />
 
-        <Button
-          className='w-full sm:w-auto'
-          disabled={
-            busy ||
-            previewing !== null ||
-            !apiKey ||
-            missingVoice ||
-            lines.length === 0 ||
-            totalChars > MAX_DIALOGUE_CHARS
-          }
-          onClick={() => void generate()}
+      <p className='text-muted-foreground text-xs'>
+        {t(
+          'Write one “Name: line” per turn. Each speaker can use a different voice from your account; the scene renders as one audio file.'
+        )}
+      </p>
+
+      {speakers.map((speaker) => (
+        <div
+          className='grid items-center gap-2 rounded-md border p-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]'
+          key={speaker}
         >
-          {busy ? <Loader2 className='size-4 animate-spin' /> : null}
-          {t('Generate dialogue')}
-        </Button>
-
-        {audioUrl ? (
-          <div className='space-y-1 rounded-md border p-2'>
-            <audio autoPlay controls className='h-9 w-full' src={audioUrl} />
-            <a
-              className='text-primary inline-flex items-center gap-1 text-xs underline'
-              download='byok-dialogue.mp3'
-              href={audioUrl}
+          <span className='truncate text-sm font-medium'>{speaker}</span>
+          <Select
+            items={voices.map((voice) => ({
+              value: voice.voice_id,
+              label: voice.name,
+            }))}
+            value={voiceMap[speaker] ?? ''}
+            onValueChange={(value) => {
+              if (!value) return
+              setVoiceMap((current) => ({ ...current, [speaker]: value }))
+            }}
+            disabled={voices.length === 0}
+          >
+            <SelectTrigger
+              className='w-full'
+              aria-label={t('Voice for {{name}}', { name: speaker })}
             >
-              <Download className='size-3.5' />
-              {t('Download audio')}
-            </a>
+              <SelectValue placeholder={t('Choose a voice')} />
+            </SelectTrigger>
+            <SelectContent>
+              {voices.map((voice) => (
+                <SelectItem key={voice.voice_id} value={voice.voice_id}>
+                  {voice.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      ))}
+
+      {lines.length > 0 ? (
+        <div className='space-y-2'>
+          <div className='flex flex-wrap items-center justify-between gap-2'>
+            <p className='text-sm font-medium'>{t('Audition line by line')}</p>
+            <span className='text-muted-foreground text-xs'>
+              {t('Each audition is billed as one speech request.')}
+            </span>
           </div>
-        ) : null}
-      </CardContent>
-    </Card>
+          <div className='max-h-56 divide-y overflow-y-auto rounded-md border'>
+            {lines.slice(0, MAX_AUDITION_ROWS).map((line, index) => (
+              <div
+                className='flex items-center gap-2 px-2 py-1.5 text-sm'
+                key={line.key}
+              >
+                <span className='text-muted-foreground w-16 shrink-0 truncate'>
+                  {line.speaker}
+                </span>
+                <span className='min-w-0 flex-1 truncate' title={line.text}>
+                  {line.text}
+                </span>
+                <Button
+                  size='sm'
+                  variant='outline'
+                  disabled={
+                    busy ||
+                    previewing !== null ||
+                    !apiKey ||
+                    !voices.some(
+                      (voice) => voice.voice_id === voiceMap[line.speaker]
+                    )
+                  }
+                  onClick={() => void previewLine(line, index)}
+                >
+                  {previewing === index ? (
+                    <Loader2 className='size-3.5 animate-spin' />
+                  ) : (
+                    <Play className='size-3.5' />
+                  )}
+                  {t('Listen')}
+                </Button>
+              </div>
+            ))}
+          </div>
+          {lines.length > MAX_AUDITION_ROWS ? (
+            <p className='text-muted-foreground text-xs'>
+              {t(
+                'Only the first {{max}} lines can be auditioned here; generate to hear the whole scene.',
+                { max: MAX_AUDITION_ROWS }
+              )}
+            </p>
+          ) : null}
+          {preview ? (
+            <audio
+              key={preview.seq}
+              autoPlay
+              controls
+              className='h-9 w-full'
+              src={preview.url}
+            />
+          ) : null}
+        </div>
+      ) : null}
+    </div>
   )
 }

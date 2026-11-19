@@ -17,11 +17,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { FileCode2, FolderOpen, Upload } from 'lucide-react'
-import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
-import { cn } from '@/lib/utils'
+import { FilePicker } from '@/components/ui/file-picker'
 
 type PluginSourcePickerProps = {
   /** Name of the file whose text currently fills the source field, if any. */
@@ -38,75 +37,45 @@ type PluginSourcePickerProps = {
  */
 export function PluginSourcePicker(props: PluginSourcePickerProps) {
   const { t } = useTranslation()
-  const inputRef = useRef<HTMLInputElement>(null)
-  const [isDragActive, setIsDragActive] = useState(false)
-
-  const selectFile = (file?: File) => {
-    if (!file) return
-    props.onSelect(file)
-  }
 
   return (
-    <div
-      className={cn(
-        'flex flex-col items-center gap-2 rounded-lg border border-dashed px-4 py-6 text-center transition-colors',
-        isDragActive ? 'border-primary bg-primary/5' : 'bg-muted/20'
-      )}
-      onDragOver={(event) => {
-        event.preventDefault()
-        setIsDragActive(true)
-      }}
-      onDragLeave={() => setIsDragActive(false)}
-      onDrop={(event) => {
-        event.preventDefault()
-        setIsDragActive(false)
-        selectFile(event.dataTransfer.files[0])
-      }}
+    <FilePicker
+      inputId='task-plugin-file'
+      accept='.js,text/javascript'
+      label={t('JavaScript file')}
+      onSelect={props.onSelect}
+      className='bg-muted/20 flex flex-col items-center gap-2 rounded-lg border border-dashed px-4 py-6 text-center transition-colors'
+      activeClassName='border-primary bg-primary/5'
     >
-      {props.fileName ? (
-        <FileCode2
-          aria-hidden='true'
-          className='text-muted-foreground size-5'
-        />
-      ) : (
-        <Upload aria-hidden='true' className='text-muted-foreground size-5' />
-      )}
-      <div className='space-y-0.5'>
-        <p className='text-sm font-medium'>
-          {props.fileName || t('Drop a JavaScript plugin file here')}
-        </p>
-        <p className='text-muted-foreground text-xs'>
-          {t(
-            'Single .js file, up to 8 MiB. Its source is shown below before upload.'
+      {({ open }) => (
+        <>
+          {props.fileName ? (
+            <FileCode2
+              aria-hidden='true'
+              className='text-muted-foreground size-5'
+            />
+          ) : (
+            <Upload
+              aria-hidden='true'
+              className='text-muted-foreground size-5'
+            />
           )}
-        </p>
-      </div>
-      <Button
-        type='button'
-        variant='outline'
-        size='sm'
-        onClick={() => inputRef.current?.click()}
-      >
-        <FolderOpen aria-hidden='true' />
-        {props.fileName ? t('Choose another file') : t('Choose file')}
-      </Button>
-      {/* sr-only rather than hidden so the label stays reachable to a
-        screen reader and to userEvent.upload in tests. */}
-      <label className='sr-only' htmlFor='task-plugin-file'>
-        {t('JavaScript file')}
-      </label>
-      <input
-        ref={inputRef}
-        id='task-plugin-file'
-        type='file'
-        accept='.js,text/javascript'
-        className='sr-only'
-        onChange={(event) => {
-          selectFile(event.target.files?.[0])
-          // Allow re-picking the same file after an error.
-          event.target.value = ''
-        }}
-      />
-    </div>
+          <div className='space-y-0.5'>
+            <p className='text-sm font-medium'>
+              {props.fileName || t('Drop a JavaScript plugin file here')}
+            </p>
+            <p className='text-muted-foreground text-xs'>
+              {t(
+                'Single .js file, up to 8 MiB. Its source is shown below before upload.'
+              )}
+            </p>
+          </div>
+          <Button type='button' variant='outline' size='sm' onClick={open}>
+            <FolderOpen aria-hidden='true' />
+            {props.fileName ? t('Choose another file') : t('Choose file')}
+          </Button>
+        </>
+      )}
+    </FilePicker>
   )
 }

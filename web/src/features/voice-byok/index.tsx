@@ -22,14 +22,14 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { Button } from '@/components/ui/button'
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from '@/components/ui/accordion'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import {
   Select,
@@ -38,15 +38,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Textarea } from '@/components/ui/textarea'
 
-import { BYOKDialogue } from './dialogue-panel'
 import {
   type BYOKVoice,
   getBYOKAccount,
   listBYOKVoices,
   synthesizeBYOK,
 } from './api'
+import { BYOKDialogue } from './dialogue-panel'
+import { ScriptEditor } from './script-editor'
 
 const STORAGE_KEY = 'newapi:elevenlabs:byok-key'
 const MAX_CHARS = 5000
@@ -88,11 +88,13 @@ export function VoiceBYOK() {
   const [mode, setMode] = useState<'single' | 'dialogue'>('single')
   const [draft, setDraft] = useState(() => readStoredKey())
   const [remember, setRemember] = useState(() => readStoredKey() !== '')
+  const [editingKey, setEditingKey] = useState(false)
   const [keyVersion, setKeyVersion] = useState(0)
   const [connecting, setConnecting] = useState(false)
   const [voiceId, setVoiceId] = useState('')
   const [modelId, setModelId] = useState(MODELS[0].value)
   const [text, setText] = useState('')
+  const [dialogueScript, setDialogueScript] = useState('')
   const [stability, setStability] = useState(0.5)
   const [similarity, setSimilarity] = useState(0.75)
   const [speed, setSpeed] = useState(1)
@@ -143,6 +145,7 @@ export function VoiceBYOK() {
       await getBYOKAccount(next)
       setKey(next)
       setKeyVersion((value) => value + 1)
+      setEditingKey(false)
       try {
         if (remember) window.localStorage.setItem(STORAGE_KEY, next)
         else window.localStorage.removeItem(STORAGE_KEY)
@@ -161,6 +164,7 @@ export function VoiceBYOK() {
     setKey('')
     setDraft('')
     setKeyVersion((value) => value + 1)
+    setEditingKey(false)
     try {
       window.localStorage.removeItem(STORAGE_KEY)
     } catch {
@@ -170,6 +174,9 @@ export function VoiceBYOK() {
     audioRef.current = null
     setAudioUrl(null)
   }
+
+  const textChars = useMemo(() => [...text].length, [text])
+  const overSingleLimit = textChars > MAX_CHARS
 
   const generate = async () => {
     if (!key) {
@@ -182,6 +189,12 @@ export function VoiceBYOK() {
     }
     if (!text.trim()) {
       toast.error(t('Enter the text first.'))
+      return
+    }
+    if (overSingleLimit) {
+      toast.error(
+        t('Single line is limited to {{max}} characters.', { max: MAX_CHARS })
+      )
       return
     }
     setBusy(true)
@@ -214,9 +227,10 @@ export function VoiceBYOK() {
     usage && usage.character_limit > 0
       ? Math.min(100, (usage.character_count / usage.character_limit) * 100)
       : 0
+  const keyExpanded = !key || editingKey
 
   return (
-    <div className='voice-byok-page mx-auto w-full max-w-4xl space-y-4 p-4'>
+    <div className='voice-byok-page mx-auto w-full max-w-6xl space-y-4 p-4'>
       <div>
         <h1 className='text-xl font-semibold'>
           {t('Synthesize with your own ElevenLabs key')}
@@ -229,260 +243,315 @@ export function VoiceBYOK() {
       </div>
 
       <Card>
-        <CardHeader>
-          <CardTitle className='flex items-center gap-2'>
-            <KeyRound className='size-4' />
-            {t('Step 1 · Connect your ElevenLabs key')}
-          </CardTitle>
-          <CardDescription>
-            {t(
-              'Copy a key from ElevenLabs → Settings → API Keys and paste it here.'
+        <CardContent className='space-y-3 pt-4'>
+          <div className='flex flex-wrap items-center gap-x-2 gap-y-1'>
+            <KeyRound aria-hidden='true' className='size-4 shrink-0' />
+            {key && !editingKey ? (
+              <>
+                <span className='text-sm font-medium'>
+                  {usage
+                    ? t('Connected · {{tier}}', { tier: usage.tier || '-' })
+                    : t('Key connected')}
+                </span>
+                {usage ? (
+                  <span className='text-muted-foreground text-xs'>
+                    {t('{{used}} / {{limit}} characters used', {
+                      used: usage.character_count,
+                      limit: usage.character_limit,
+                    })}
+                  </span>
+                ) : null}
+                <div className='ms-auto flex items-center gap-1.5'>
+                  <Button
+                    size='sm'
+                    variant='ghost'
+                    onClick={() => setEditingKey(true)}
+                  >
+                    {t('Change key')}
+                  </Button>
+                  <Button size='sm' variant='outline' onClick={disconnect}>
+                    {t('Disconnect')}
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <span className='text-sm font-medium'>
+                {t('Step 1 · Connect your ElevenLabs key')}
+              </span>
             )}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className='space-y-3'>
-          <div className='flex flex-wrap items-center gap-2'>
-            <Input
-              autoComplete='off'
-              className='min-w-64 flex-1 font-mono'
-              placeholder='sk_...'
-              type='password'
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key !== 'Enter') return
-                event.preventDefault()
-                void connect()
-              }}
-            />
-            <Button onClick={() => void connect()} disabled={connecting}>
-              {connecting ? <Loader2 className='size-4 animate-spin' /> : null}
-              {t('Connect')}
-            </Button>
-            {key ? (
-              <Button variant='outline' onClick={disconnect}>
-                {t('Disconnect')}
-              </Button>
+            {key && account.isLoading ? (
+              <Loader2 aria-hidden='true' className='size-4 animate-spin' />
             ) : null}
           </div>
-          <label className='flex items-center gap-2 text-sm'>
-            <input
-              checked={remember}
-              type='checkbox'
-              onChange={(event) => setRemember(event.target.checked)}
-            />
-            {t('Remember on this device')}
-          </label>
-          {key && account.isLoading ? (
-            <p className='text-muted-foreground flex items-center gap-2 text-sm'>
-              <Loader2 className='size-4 animate-spin' />
-              {t('Checking your key…')}
-            </p>
+
+          {key && !editingKey && usage ? (
+            <div className='bg-muted h-1.5 overflow-hidden rounded-full'>
+              <div
+                className='bg-primary h-full rounded-full'
+                style={{ width: `${percent}%` }}
+              />
+            </div>
           ) : null}
+
           {key && account.error ? (
             <p className='text-destructive text-sm'>
               {(account.error as Error).message}
             </p>
           ) : null}
-          {usage ? (
-            <div className='space-y-1'>
-              <p className='text-sm'>
-                {t('Plan')}: {usage.tier || '-'} ·{' '}
-                {t('Characters used: {{used}} / {{limit}}', {
-                  used: usage.character_count,
-                  limit: usage.character_limit,
-                })}
+
+          {keyExpanded ? (
+            <div className='space-y-3'>
+              <p className='text-muted-foreground text-xs'>
+                {t(
+                  'Copy a key from ElevenLabs → Settings → API Keys and paste it here.'
+                )}
               </p>
-              <div className='bg-muted h-1.5 overflow-hidden rounded-full'>
-                <div
-                  className='bg-primary h-full rounded-full'
-                  style={{ width: `${percent}%` }}
+              <div className='flex flex-wrap items-center gap-2'>
+                <Input
+                  autoComplete='off'
+                  className='min-w-64 flex-1 font-mono'
+                  placeholder='sk_...'
+                  type='password'
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Enter') return
+                    event.preventDefault()
+                    void connect()
+                  }}
                 />
+                <Button onClick={() => void connect()} disabled={connecting}>
+                  {connecting ? (
+                    <Loader2 className='size-4 animate-spin' />
+                  ) : null}
+                  {t('Connect')}
+                </Button>
+                {editingKey ? (
+                  <Button variant='ghost' onClick={() => setEditingKey(false)}>
+                    {t('Cancel')}
+                  </Button>
+                ) : null}
               </div>
+              <label className='flex items-center gap-2 text-sm'>
+                <input
+                  checked={remember}
+                  type='checkbox'
+                  onChange={(event) => setRemember(event.target.checked)}
+                />
+                {t('Remember on this device')}
+              </label>
+              <p className='text-muted-foreground text-xs'>
+                {t(
+                  'If your key has an IP allowlist, add this site server’s address first.'
+                )}
+              </p>
             </div>
-          ) : null}
-          <p className='text-muted-foreground text-xs'>
-            {t(
-              'If your key has an IP allowlist, add this site server’s address first.'
-            )}
-          </p>
-        </CardContent>
-      </Card>
-
-      <div className='flex flex-wrap gap-2'>
-        <Button
-          variant={mode === 'single' ? 'default' : 'outline'}
-          onClick={() => setMode('single')}
-        >
-          {t('Single line')}
-        </Button>
-        <Button
-          variant={mode === 'dialogue' ? 'default' : 'outline'}
-          onClick={() => setMode('dialogue')}
-        >
-          {t('Multi-speaker dialogue')}
-        </Button>
-      </div>
-
-      {mode === 'single' ? (
-        <>
-          <Card>
-            <CardHeader>
-              <CardTitle>{t('Step 2 · Pick a voice and model')}</CardTitle>
-          <CardDescription>
-            {t('Voices come from your own ElevenLabs account.')}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className='grid gap-3 sm:grid-cols-2'>
-          <label className='space-y-1 text-sm'>
-            <span>{t('Voice')}</span>
-            <Select
-              items={voiceList.map((voice) => ({
-                value: voice.voice_id,
-                label: voice.name,
-              }))}
-              value={voiceId}
-              onValueChange={(value) => value && setVoiceId(value)}
-              disabled={!key || voices.isLoading || voiceList.length === 0}
-            >
-              <SelectTrigger className='w-full' aria-label={t('Voice')}>
-                <SelectValue placeholder={t('Choose a voice')} />
-              </SelectTrigger>
-              <SelectContent>
-                {voiceList.map((voice) => (
-                  <SelectItem key={voice.voice_id} value={voice.voice_id}>
-                    {voice.name}
-                    {voiceMeta(voice) ? ` · ${voiceMeta(voice)}` : ''}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </label>
-          <label className='space-y-1 text-sm'>
-            <span>{t('Model')}</span>
-            <Select
-              items={MODELS}
-              value={modelId}
-              onValueChange={(value) => value && setModelId(value)}
-              disabled={!key}
-            >
-              <SelectTrigger className='w-full' aria-label={t('Model')}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {MODELS.map((model) => (
-                  <SelectItem key={model.value} value={model.value}>
-                    {model.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </label>
-          {key && !voices.isLoading && voiceList.length === 0 ? (
-            <p className='text-muted-foreground text-sm sm:col-span-2'>
-              {t('No voices were found on this account.')}
-            </p>
-          ) : null}
-          {voices.error ? (
-            <p className='text-destructive text-sm sm:col-span-2'>
-              {(voices.error as Error).message}
-            </p>
           ) : null}
         </CardContent>
       </Card>
 
       <Card>
-        <CardHeader>
-          <CardTitle>{t('Step 3 · Write the text')}</CardTitle>
-          <CardDescription>
-            {t(
-              'Up to 5000 characters per generation; each request is billed by ElevenLabs to your own account.'
-            )}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className='space-y-3'>
-          <Textarea
-            maxLength={MAX_CHARS}
-            placeholder={t('Type or paste the text to read aloud…')}
-            rows={7}
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-          />
-          <p className='text-muted-foreground text-right text-xs'>
-            {text.length} / {MAX_CHARS}
-          </p>
-          <div className='grid gap-3 sm:grid-cols-3'>
-            <label className='space-y-1 text-sm'>
-              <span>
-                {t('Stability')}: {stability.toFixed(2)}
-              </span>
-              <input
-                className='w-full'
-                max={1}
-                min={0}
-                step={0.05}
-                type='range'
-                value={stability}
-                onChange={(event) => setStability(Number(event.target.value))}
-              />
-            </label>
-            <label className='space-y-1 text-sm'>
-              <span>
-                {t('Similarity')}: {similarity.toFixed(2)}
-              </span>
-              <input
-                className='w-full'
-                max={1}
-                min={0}
-                step={0.05}
-                type='range'
-                value={similarity}
-                onChange={(event) => setSimilarity(Number(event.target.value))}
-              />
-            </label>
-            <label className='space-y-1 text-sm'>
-              <span>
-                {t('Speed')}: {speed.toFixed(2)}
-              </span>
-              <input
-                className='w-full'
-                max={1.2}
-                min={0.7}
-                step={0.05}
-                type='range'
-                value={speed}
-                onChange={(event) => setSpeed(Number(event.target.value))}
-              />
-            </label>
-          </div>
-          <Button
-            className='w-full sm:w-auto'
-            disabled={busy || !key || !voiceId || !text.trim()}
-            onClick={() => void generate()}
-          >
-            {busy ? <Loader2 className='size-4 animate-spin' /> : null}
-            {t('Generate speech')}
-          </Button>
-          {audioUrl ? (
-            <div className='space-y-1 rounded-md border p-2'>
-              <audio autoPlay controls className='h-9 w-full' src={audioUrl} />
-              <a
-                className='text-primary inline-flex items-center gap-1 text-xs underline'
-                download='byok-speech.mp3'
-                href={audioUrl}
+        <CardContent className='space-y-3 pt-4'>
+          <div className='flex flex-wrap items-center gap-2'>
+            <div className='flex gap-2'>
+              <Button
+                size='sm'
+                variant={mode === 'single' ? 'default' : 'outline'}
+                onClick={() => setMode('single')}
               >
-                <Download className='size-3.5' />
-                {t('Download audio')}
-              </a>
+                {t('Single line')}
+              </Button>
+              <Button
+                size='sm'
+                variant={mode === 'dialogue' ? 'default' : 'outline'}
+                onClick={() => setMode('dialogue')}
+              >
+                {t('Multi-speaker dialogue')}
+              </Button>
             </div>
+            {mode === 'single' ? (
+              <div className='flex w-full flex-wrap gap-2 sm:ms-auto sm:w-auto'>
+                <Select
+                  items={voiceList.map((voice) => ({
+                    value: voice.voice_id,
+                    label: voice.name,
+                  }))}
+                  value={voiceId}
+                  onValueChange={(value) => value && setVoiceId(value)}
+                  disabled={!key || voices.isLoading || voiceList.length === 0}
+                >
+                  <SelectTrigger
+                    className='w-full sm:w-56'
+                    aria-label={t('Voice')}
+                  >
+                    <SelectValue placeholder={t('Choose a voice')} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {voiceList.map((voice) => (
+                      <SelectItem key={voice.voice_id} value={voice.voice_id}>
+                        {voice.name}
+                        {voiceMeta(voice) ? ` · ${voiceMeta(voice)}` : ''}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Select
+                  items={MODELS}
+                  value={modelId}
+                  onValueChange={(value) => value && setModelId(value)}
+                  disabled={!key}
+                >
+                  <SelectTrigger
+                    className='w-full sm:w-48'
+                    aria-label={t('Model')}
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {MODELS.map((model) => (
+                      <SelectItem key={model.value} value={model.value}>
+                        {model.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : null}
+          </div>
+
+          {mode === 'single' &&
+          key &&
+          !voices.isLoading &&
+          voiceList.length === 0 ? (
+            <p className='text-muted-foreground text-sm'>
+              {t('No voices were found on this account.')}
+            </p>
           ) : null}
+          {mode === 'single' && voices.error ? (
+            <p className='text-destructive text-sm'>
+              {(voices.error as Error).message}
+            </p>
+          ) : null}
+
+          {mode === 'single' ? (
+            <ScriptEditor
+              inputId='voice-byok-single'
+              value={text}
+              onChange={setText}
+              ariaLabel={t('Text to read aloud')}
+              placeholder={t('Type or paste the text to read aloud…')}
+              count={textChars}
+              maxCount={MAX_CHARS}
+              overLimitMessage={t(
+                'Single line is limited to {{max}} characters.',
+                { max: MAX_CHARS }
+              )}
+              footer={
+                <div className='space-y-2'>
+                  <Accordion className='w-full'>
+                    <AccordionItem value='voice-settings'>
+                      <AccordionTrigger className='hover:no-underline'>
+                        {t('Voice settings')}
+                      </AccordionTrigger>
+                      <AccordionContent>
+                        <div className='grid gap-3 sm:grid-cols-3'>
+                          <label className='space-y-1 text-sm'>
+                            <span>
+                              {t('Stability')}: {stability.toFixed(2)}
+                            </span>
+                            <input
+                              className='w-full'
+                              max={1}
+                              min={0}
+                              step={0.05}
+                              type='range'
+                              value={stability}
+                              onChange={(event) =>
+                                setStability(Number(event.target.value))
+                              }
+                            />
+                          </label>
+                          <label className='space-y-1 text-sm'>
+                            <span>
+                              {t('Similarity')}: {similarity.toFixed(2)}
+                            </span>
+                            <input
+                              className='w-full'
+                              max={1}
+                              min={0}
+                              step={0.05}
+                              type='range'
+                              value={similarity}
+                              onChange={(event) =>
+                                setSimilarity(Number(event.target.value))
+                              }
+                            />
+                          </label>
+                          <label className='space-y-1 text-sm'>
+                            <span>
+                              {t('Speed')}: {speed.toFixed(2)}
+                            </span>
+                            <input
+                              className='w-full'
+                              max={1.2}
+                              min={0.7}
+                              step={0.05}
+                              type='range'
+                              value={speed}
+                              onChange={(event) =>
+                                setSpeed(Number(event.target.value))
+                              }
+                            />
+                          </label>
+                        </div>
+                      </AccordionContent>
+                    </AccordionItem>
+                  </Accordion>
+                  <Button
+                    className='w-full sm:w-auto'
+                    disabled={
+                      busy ||
+                      !key ||
+                      !voiceId ||
+                      !text.trim() ||
+                      overSingleLimit
+                    }
+                    onClick={() => void generate()}
+                  >
+                    {busy ? <Loader2 className='size-4 animate-spin' /> : null}
+                    {t('Generate speech')}
+                  </Button>
+                  {audioUrl ? (
+                    <div className='space-y-1 rounded-md border p-2'>
+                      <audio
+                        autoPlay
+                        controls
+                        className='h-9 w-full'
+                        src={audioUrl}
+                      />
+                      <a
+                        className='text-primary inline-flex items-center gap-1 text-xs underline'
+                        download='byok-speech.mp3'
+                        href={audioUrl}
+                      >
+                        <Download className='size-3.5' />
+                        {t('Download audio')}
+                      </a>
+                    </div>
+                  ) : null}
+                </div>
+              }
+            />
+          ) : (
+            <BYOKDialogue
+              apiKey={key}
+              voices={voiceList}
+              script={dialogueScript}
+              onScriptChange={setDialogueScript}
+            />
+          )}
         </CardContent>
       </Card>
-
-        </>
-      ) : (
-        <BYOKDialogue apiKey={key} voices={voiceList} />
-      )}
 
       <p className='text-muted-foreground flex items-start gap-2 text-xs'>
         <ShieldCheck className='mt-0.5 size-4 shrink-0' />
