@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/gin-gonic/gin"
@@ -102,6 +103,35 @@ func TestResolveOwnVoiceOfficialClone(t *testing.T) {
 		require.NotNil(t, apiErr)
 		assert.Equal(t, http.StatusForbidden, apiErr.StatusCode)
 	})
+}
+
+// API-key authentication records the caller's id but not their role, so the
+// private-clone check has to look the role up or every key holder — including
+// the owner — is treated as a common user.
+func TestEnsureVoiceUsableResolvesRoleBehindAnApiKey(t *testing.T) {
+	database := setupRelayChannelDB(t)
+	require.NoError(t, database.AutoMigrate(&model.User{}, &model.UserVoice{}))
+	require.NoError(t, database.Create(&model.UserVoice{
+		UserId: 5, VoiceId: "private-5", Visibility: "private", Status: "done",
+	}).Error)
+	require.NoError(t, database.Create(&model.User{
+		Id: 1, Username: "owner", AffCode: "owner1", Role: common.RoleRootUser, Status: common.UserStatusEnabled,
+	}).Error)
+	require.NoError(t, database.Create(&model.User{
+		Id: 7, Username: "plain", AffCode: "plain7", Role: common.RoleCommonUser, Status: common.UserStatusEnabled,
+	}).Error)
+
+	keyCaller := func(userId int) *gin.Context {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Set("id", userId)
+		return c
+	}
+
+	assert.Nil(t, ensureVoiceUsable(keyCaller(1), "private-5"), "an admin key reaches every private clone")
+	assert.Nil(t, ensureVoiceUsable(keyCaller(5), "private-5"), "the owner keeps access")
+	apiErr := ensureVoiceUsable(keyCaller(7), "private-5")
+	require.NotNil(t, apiErr)
+	assert.Equal(t, http.StatusForbidden, apiErr.StatusCode)
 }
 
 func TestResolveCloneName(t *testing.T) {

@@ -77,7 +77,7 @@ func resolveOwnVoice(c *gin.Context, group string, voice string) (string, string
 	}
 	base, tuning, encoded := strings.Cut(voice, "~s~")
 	base = resolveCloneName(c, base)
-	visible, resolved, err := model.ResolveUserVoiceForGroup(c.GetInt("id"), base, c.GetInt("role") >= common.RoleAdminUser, group)
+	visible, resolved, err := model.ResolveUserVoiceForGroup(c.GetInt("id"), base, callerIsAdmin(c), group)
 	if err != nil {
 		if errors.Is(err, model.ErrUserVoiceForbidden) {
 			return "", "", types.NewError(err, types.ErrorCodeAccessDenied, types.ErrOptionWithStatusCode(http.StatusForbidden), types.ErrOptionWithSkipRetry())
@@ -130,6 +130,29 @@ func mapOfficialVoiceAlias(group, voice string) string {
 	return mapped
 }
 
+// callerIsAdmin reports whether the request comes from an administrator.
+//
+// Session routes put the role in the context, but API-key authentication only
+// records the user id, so a context role of zero means "not a session" rather
+// than "not an admin". Without the lookup every key holder — the site owner
+// included — looked like a common user and was refused someone else's private
+// clone even though the owner is meant to reach all of them. Speech requests
+// are one synthesis each, so a single row read is cheap.
+func callerIsAdmin(c *gin.Context) bool {
+	if c.GetInt("role") >= common.RoleAdminUser {
+		return true
+	}
+	userId := c.GetInt("id")
+	if userId <= 0 {
+		return false
+	}
+	user, err := model.GetUserById(userId, false)
+	if err != nil || user == nil {
+		return false
+	}
+	return user.Role >= common.RoleAdminUser
+}
+
 // ensureVoiceUsable blocks synthesis with someone else's private clone. The
 // adapter reaches one shared upstream account, so the relay is the only layer
 // that knows which site user is calling.
@@ -139,8 +162,7 @@ func ensureVoiceUsable(c *gin.Context, voiceId string) *types.NewAPIError {
 	if voiceId == "" || model.DB == nil {
 		return nil
 	}
-	isAdmin := c.GetInt("role") >= common.RoleAdminUser
-	allowed, err := model.VoiceVisibleTo(c.GetInt("id"), voiceId, isAdmin)
+	allowed, err := model.VoiceVisibleTo(c.GetInt("id"), voiceId, callerIsAdmin(c))
 	if err != nil {
 		return types.NewError(errors.New("读取音色权限失败，请刷新页面后再试"), types.ErrorCodeQueryDataError, types.ErrOptionWithSkipRetry())
 	}
