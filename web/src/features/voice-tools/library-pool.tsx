@@ -21,6 +21,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -67,6 +68,7 @@ export function LibraryPoolPanel() {
   const [pool, setPool] = useState<VoiceLibraryPool | null>(null)
   const [loading, setLoading] = useState(true)
   const [addingId, setAddingId] = useState<string | null>(null)
+  const [pendingRemove, setPendingRemove] = useState<VoiceLibraryItem | null>(null)
   const [removingId, setRemovingId] = useState<number | null>(null)
 
   const loadPool = useCallback(async () => {
@@ -118,11 +120,11 @@ export function LibraryPoolPanel() {
   }
 
   const remove = async (item: VoiceLibraryItem) => {
-    if (!window.confirm(t('Take this voice out of the pool?'))) return
     setRemovingId(item.id)
     try {
       await removeVoiceLibraryItem(item.id)
       toast.success(t('Removed from the voice pool'))
+      setPendingRemove(null)
       await loadPool()
     } catch (error) {
       toast.error((error as Error).message)
@@ -297,7 +299,7 @@ export function LibraryPoolPanel() {
                             size='sm'
                             variant='outline'
                             disabled={removingId === item.id}
-                            onClick={() => void remove(item)}
+                            onClick={() => setPendingRemove(item)}
                           >
                             {removingId === item.id ? (
                               <Loader2 className='size-4 animate-spin' />
@@ -320,6 +322,23 @@ export function LibraryPoolPanel() {
           ) : null}
         </CardContent>
       </Card>
+
+      <ConfirmDialog
+        open={pendingRemove !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingRemove(null)
+        }}
+        title={t('Take this voice out of the pool?')}
+        desc={t(
+          'It is removed from the account and stops using a voice slot. You can search the library again to add it back later.'
+        )}
+        destructive
+        confirmText={t('Take out')}
+        isLoading={removingId !== null}
+        handleConfirm={() => {
+          if (pendingRemove) void remove(pendingRemove)
+        }}
+      />
     </div>
   )
 }
