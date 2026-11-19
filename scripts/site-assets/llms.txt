@@ -154,7 +154,7 @@ curl -X POST https://anxforever.shop/v1/text-to-speech/Sarah \
 
 - `id` 与 `voice_id` 相同，两字段都给是为了兼容只读 `id` 的客户端（Operit、Open WebUI）。
 - **按 `official` 选组**：`official: true` → 用 `语音-官方`；`false` → 只能用 `语音-第三方`。
-- `preview_url` 是相对路径，人类试听页在 `https://anxforever.shop/voices`。
+- `preview_url` 是相对路径，拼上站点域名就能直接播放（浏览器、播放器、客户端都可以）。
 
 ---
 
