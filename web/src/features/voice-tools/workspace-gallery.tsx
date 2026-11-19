@@ -220,6 +220,7 @@ export function WorkspaceGallery() {
     download?: { url: string; name: string }
   } | null>(null)
   const [pendingDelete, setPendingDelete] = useState<WorkItem | null>(null)
+  const [pendingRetry, setPendingRetry] = useState<WorkItem | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const audioCache = useRef(new Map<string, string>())
@@ -381,6 +382,7 @@ export function WorkspaceGallery() {
     try {
       await retryUserVoiceJob(item.job.kind, item.job.id)
       toast.success(t('Retry submitted and charged as a new task.'))
+      setPendingRetry(null)
       await invalidate()
     } catch (error) {
       toast.error(t((error as Error).message))
@@ -526,7 +528,7 @@ export function WorkspaceGallery() {
                               size='sm'
                               variant='outline'
                               disabled={busy}
-                              onClick={() => void retry(item)}
+                              onClick={() => setPendingRetry(item)}
                             >
                               <RotateCcw className='size-4' />
                               {t('Retry')}
@@ -585,6 +587,20 @@ export function WorkspaceGallery() {
         isLoading={deleting}
         handleConfirm={() => {
           if (pendingDelete) void remove(pendingDelete)
+        }}
+      />
+
+      <ConfirmDialog
+        open={pendingRetry !== null}
+        onOpenChange={(open) => {
+          if (!open && busyKey === null) setPendingRetry(null)
+        }}
+        title={t('Retry this task?')}
+        desc={t('Retry submits the task again and may use credits again.')}
+        confirmText={t('Retry')}
+        isLoading={busyKey !== null}
+        handleConfirm={() => {
+          if (pendingRetry) void retry(pendingRetry)
         }}
       />
     </div>
