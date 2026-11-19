@@ -8795,6 +8795,25 @@
     "Copy group number": "複製群號",
     "Group number copied": "群號已複製",
     "Copy failed, copy it manually": "複製失敗，請手動記下群號",
-    "Don't show again": "不再彈出"
+    "Don't show again": "不再彈出",
+    "Single line": "單句合成",
+    "My works": "我的作品",
+    "Long speech": "長文朗讀",
+    "All works": "全部作品",
+    "Filter works": "篩選作品",
+    "Audition line by line": "逐句試聽",
+    "Each audition is billed as one speech request.": "每試聽一句會按一次語音請求計費。",
+    "Choose a model and voice for this speaker first.": "請先為這個角色選好模型和音色。",
+    "Listen": "試聽",
+    "Audio clip": "音訊",
+    "This task has no audio to play.": "這個任務沒有可播放的音訊。",
+    "Clip deleted": "音訊已刪除",
+    "Delete this clip?": "刪除這條音訊？",
+    "The audio file is removed permanently.": "音訊刪除後無法復原。",
+    "No works here yet. Generate one from the tabs above.": "這裡還沒有作品，先在上面的頁籤生成一條。",
+    "Every clip and task you made, newest first. Play it again or download it without hunting through tabs.": "你生成的每條音訊和任務都在這裡，最新的在前。可以直接重播或下載，不用到處翻頁籤。",
+    "Show more": "顯示更多",
+    "Delete this task?": "刪除這個任務？",
+    "Audio is unavailable": "音訊暫時無法載入。"
   }
 }

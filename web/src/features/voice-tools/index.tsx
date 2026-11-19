@@ -17,8 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useNavigate } from '@tanstack/react-router'
 import { Loader2, RefreshCw, Trash2 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -67,7 +68,6 @@ import {
   type VoiceTaskKind,
 } from './types'
 import { LibraryPoolPanel } from './library-pool'
-import { UserVoiceJobs } from './user-voice-jobs'
 
 const PAGE_SIZE = 20
 const PROVIDERS = ['minimax', 'elevenlabs', 'capcut'] as const
@@ -924,7 +924,9 @@ function SharedAccountVoiceTools() {
   return (
     <div className='mx-auto w-full max-w-6xl space-y-4 p-4'>
       <div>
-        <h1 className='text-xl font-semibold'>{t('Voice tools')}</h1>
+        <h1 className='text-xl font-semibold'>
+          {t('Shared account operations')}
+        </h1>
         <p className='text-muted-foreground text-sm'>
           {t(
             'Speech-to-text, dubbing, voice conversion and dialogue run on the upstream speech account.'
@@ -989,35 +991,17 @@ function SharedAccountVoiceTools() {
   )
 }
 
+/**
+ * Admin-only upstream console. Every user-facing voice action now lives in the
+ * standalone workbench at /voice-studio, so a direct visit from a normal user
+ * is forwarded there instead of showing an empty shell.
+ */
 export function VoiceTools() {
   const role = useAuthStore((state) => state.auth.user?.role ?? 0)
-  const { t } = useTranslation()
-  return (
-    <div className='mx-auto w-full max-w-6xl space-y-4 p-4'>
-      <div>
-        <h1 className='text-xl font-semibold'>{t('Voice tools')}</h1>
-        <p className='text-muted-foreground text-sm'>
-          {t('Create and follow your own voice tasks.')}
-        </p>
-      </div>
-      <Tabs defaultValue='my-tasks'>
-        <TabsList>
-          <TabsTrigger value='my-tasks'>{t('My tasks')}</TabsTrigger>
-          {role >= ROLE.ADMIN ? (
-            <TabsTrigger value='shared-ops'>
-              {t('Shared account operations')}
-            </TabsTrigger>
-          ) : null}
-        </TabsList>
-        <TabsContent value='my-tasks'>
-          <UserVoiceJobs />
-        </TabsContent>
-        {role >= ROLE.ADMIN ? (
-          <TabsContent value='shared-ops'>
-            <SharedAccountVoiceTools />
-          </TabsContent>
-        ) : null}
-      </Tabs>
-    </div>
-  )
+  const navigate = useNavigate()
+  useEffect(() => {
+    if (role < ROLE.ADMIN) void navigate({ to: '/voice-studio', replace: true })
+  }, [navigate, role])
+  if (role < ROLE.ADMIN) return null
+  return <SharedAccountVoiceTools />
 }

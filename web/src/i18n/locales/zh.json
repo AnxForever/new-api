@@ -8882,6 +8882,25 @@
     "Copy group number": "复制群号",
     "Group number copied": "群号已复制",
     "Copy failed, copy it manually": "复制失败，请手动记下群号",
-    "Don't show again": "不再弹出"
+    "Don't show again": "不再弹出",
+    "Single line": "单句合成",
+    "My works": "我的作品",
+    "Long speech": "长文朗读",
+    "All works": "全部作品",
+    "Filter works": "筛选作品",
+    "Audition line by line": "逐句试听",
+    "Each audition is billed as one speech request.": "每试听一句会按一次语音请求计费。",
+    "Choose a model and voice for this speaker first.": "请先为这个角色选好模型和音色。",
+    "Listen": "试听",
+    "Audio clip": "音频",
+    "This task has no audio to play.": "这个任务没有可播放的音频。",
+    "Clip deleted": "音频已删除",
+    "Delete this clip?": "删除这条音频？",
+    "The audio file is removed permanently.": "音频删除后无法恢复。",
+    "No works here yet. Generate one from the tabs above.": "这里还没有作品，先在上面的页签生成一条。",
+    "Every clip and task you made, newest first. Play it again or download it without hunting through tabs.": "你生成的每条音频和任务都在这里，最新的在前。可以直接重播或下载，不用到处翻页签。",
+    "Show more": "显示更多",
+    "Delete this task?": "删除这个任务？",
+    "Audio is unavailable": "音频暂时无法加载。"
   }
 }

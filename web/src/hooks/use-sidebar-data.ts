@@ -81,12 +81,6 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             external: true,
           },
           {
-            title: t('Voice Tools'),
-            url: '/voice-tools',
-            icon: AudioWaveform,
-            requiredRole: ROLE.USER,
-          },
-          {
             title: t('Chat'),
             icon: MessageSquare,
             type: 'chat-presets',

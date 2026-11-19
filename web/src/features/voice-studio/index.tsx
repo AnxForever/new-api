@@ -21,16 +21,45 @@ import { Loader2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Button } from '@/components/ui/button'
 import { getUserGroups } from '@/features/playground/api'
 import { PlaygroundVoice } from '@/features/playground/components/voice/playground-voice'
 import { usePlaygroundVoice } from '@/features/playground/hooks/use-playground-voice'
 import { useSpeechGroups } from '@/features/playground/hooks/use-speech-groups'
 import { preferredSpeechGroup } from '@/features/playground/lib/voice/voice-model-options'
 import type { GroupOption, ModelOption } from '@/features/playground/types'
+import {
+  ActionUnavailable,
+  DialogueForm,
+  LongTtsForm,
+  MediaTaskForm,
+  TranscriptionForm,
+} from '@/features/voice-tools/user-voice-jobs'
+import { useUserVoiceContext } from '@/features/voice-tools/use-user-voice-context'
+import { WorkspaceGallery } from '@/features/voice-tools/workspace-gallery'
 
 import { VoiceStudioGuide } from './guide'
 
 const STUDIO_CACHE_KEY = 'newapi:voice-studio:groups:v1'
+
+type StudioMode =
+  | 'single'
+  | 'works'
+  | 'tts'
+  | 'dialogue'
+  | 'stt'
+  | 'changer'
+  | 'dubbing'
+
+const MODES: Array<{ value: StudioMode; label: string }> = [
+  { value: 'single', label: 'Single line' },
+  { value: 'works', label: 'My works' },
+  { value: 'tts', label: 'Long speech' },
+  { value: 'dialogue', label: 'Dialogue' },
+  { value: 'stt', label: 'Speech to text' },
+  { value: 'changer', label: 'Voice changer' },
+  { value: 'dubbing', label: 'AI dubbing' },
+]
 
 interface StudioCache {
   groups: GroupOption[]
@@ -130,6 +159,16 @@ export function VoiceStudio() {
   }, [group, speechGroups])
 
   const activeGroup = group || defaultGroup
+  const [mode, setMode] = useState<StudioMode>('single')
+  const {
+    group: userGroup,
+    capabilities,
+    actionReady,
+    actionReason,
+    actionModel,
+  } = useUserVoiceContext()
+  const formGroup = activeGroup || userGroup
+  const models = capabilities.data?.models ?? []
   const voice = usePlaygroundVoice({
     group: activeGroup,
     messages: [],
@@ -145,19 +184,8 @@ export function VoiceStudio() {
     })
   }, [activeGroup, hasProbe, probedGroups, probedModels])
 
-  if (!activeGroup) {
-    return (
-      <div className='text-muted-foreground flex flex-1 items-center justify-center gap-2 py-20 text-sm'>
-        {isLoading || isProbingSpeechGroups || isResolvingGroup ? (
-          <Loader2 className='size-4 animate-spin' />
-        ) : null}
-        {t('Loading...')}
-      </div>
-    )
-  }
-
-  return (
-    <div className='berry-voice-studio flex min-h-0 flex-1 flex-col'>
+  const singlePanel = activeGroup ? (
+    <>
       <VoiceStudioGuide />
       <PlaygroundVoice
         voice={voice}
@@ -165,6 +193,124 @@ export function VoiceStudio() {
         group={activeGroup}
         onGroupChange={setGroup}
       />
+    </>
+  ) : (
+    <div className='text-muted-foreground flex flex-1 items-center justify-center gap-2 py-20 text-sm'>
+      {isLoading || isProbingSpeechGroups || isResolvingGroup ? (
+        <Loader2 className='size-4 animate-spin' />
+      ) : null}
+      {t('Loading...')}
+    </div>
+  )
+
+  return (
+    <div className='berry-voice-studio flex min-h-0 flex-1 flex-col'>
+      <div className='shrink-0 overflow-x-auto border-b px-3 py-2'>
+        <div className='flex gap-1'>
+          {MODES.map((item) => (
+            <Button
+              key={item.value}
+              size='sm'
+              variant={mode === item.value ? 'default' : 'ghost'}
+              onClick={() => setMode(item.value)}
+            >
+              {t(item.label)}
+            </Button>
+          ))}
+        </div>
+      </div>
+      {mode === 'single' ? (
+        singlePanel
+      ) : (
+        <div className='min-h-0 flex-1 overflow-y-auto p-4'>
+          <div className='mx-auto w-full max-w-4xl space-y-4'>
+            {mode === 'works' ? <WorkspaceGallery /> : null}
+            {mode === 'tts' ? (
+              <ActionUnavailable
+                action='tts'
+                ready={actionReady('tts')}
+                reason={actionReason('tts')}
+                checking={capabilities.isLoading}
+                error={capabilities.error as Error | null}
+                onRetry={() => void capabilities.refetch()}
+              >
+                <LongTtsForm
+                  group={formGroup}
+                  billingModel={actionModel('tts') ?? ''}
+                  models={models}
+                />
+              </ActionUnavailable>
+            ) : null}
+            {mode === 'dialogue' ? (
+              <ActionUnavailable
+                action='dialogue'
+                ready={actionReady('dialogue')}
+                reason={actionReason('dialogue')}
+                checking={capabilities.isLoading}
+                error={capabilities.error as Error | null}
+                onRetry={() => void capabilities.refetch()}
+              >
+                <DialogueForm
+                  group={formGroup}
+                  billingModel={actionModel('dialogue') ?? ''}
+                  models={models}
+                />
+              </ActionUnavailable>
+            ) : null}
+            {mode === 'stt' ? (
+              <ActionUnavailable
+                action='stt'
+                ready={actionReady('stt')}
+                reason={actionReason('stt')}
+                checking={capabilities.isLoading}
+                error={capabilities.error as Error | null}
+                onRetry={() => void capabilities.refetch()}
+              >
+                <TranscriptionForm
+                  billingModel={actionModel('stt') ?? ''}
+                  limits={capabilities.data?.limits}
+                />
+              </ActionUnavailable>
+            ) : null}
+            {mode === 'changer' ? (
+              <ActionUnavailable
+                action='changer'
+                ready={actionReady('changer')}
+                reason={actionReason('changer')}
+                checking={capabilities.isLoading}
+                error={capabilities.error as Error | null}
+                onRetry={() => void capabilities.refetch()}
+              >
+                <MediaTaskForm
+                  kind='changer'
+                  group={formGroup}
+                  billingModel={actionModel('changer') ?? ''}
+                  models={models}
+                  limits={capabilities.data?.limits}
+                />
+              </ActionUnavailable>
+            ) : null}
+            {mode === 'dubbing' ? (
+              <ActionUnavailable
+                action='dubbing'
+                ready={actionReady('dubbing')}
+                reason={actionReason('dubbing')}
+                checking={capabilities.isLoading}
+                error={capabilities.error as Error | null}
+                onRetry={() => void capabilities.refetch()}
+              >
+                <MediaTaskForm
+                  kind='dubbing'
+                  group={formGroup}
+                  billingModel={actionModel('dubbing') ?? ''}
+                  models={models}
+                  limits={capabilities.data?.limits}
+                />
+              </ActionUnavailable>
+            ) : null}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

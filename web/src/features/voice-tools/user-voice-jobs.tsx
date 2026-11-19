@@ -7,7 +7,14 @@ published by the Free Software Foundation, either version 3 of the
 License, or (at your option) any later version.
 */
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { type ReactNode, useEffect, useMemo, useState } from 'react'
+import { Loader2, Play } from 'lucide-react'
+import {
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -33,16 +40,17 @@ import {
 } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import { describeSpeechError } from '@/features/playground/api'
+import {
+  describeSpeechError,
+  synthesizeSpeech,
+} from '@/features/playground/api'
 import { VoiceLibraryDialog } from '@/features/playground/components/voice/voice-library-dialog'
 import type { VoiceLibraryItem } from '@/features/playground/types'
 import { toIntlLocale } from '@/i18n/languages'
-import { useAuthStore } from '@/stores/auth-store'
 
 import {
   createUserVoiceJob,
   deleteUserVoiceJob,
-  getUserVoiceCapabilities,
   getUserVoiceJob,
   listUserVoiceJobArtifacts,
   listUserVoiceJobs,
@@ -50,6 +58,7 @@ import {
   type UserVoiceCapabilities,
 } from './api'
 import type { UserVoiceArtifact, UserVoiceJob, UserVoiceJobKind } from './types'
+import { useUserVoiceContext } from './use-user-voice-context'
 
 const PAGE_SIZE = 20
 const ELEVEN_V4_MODEL = ['eleven', 'v4'].join('_')
@@ -238,25 +247,15 @@ function sameOriginArtifactUrl(url: string): string | undefined {
 
 export function UserVoiceJobs() {
   const { t } = useTranslation()
-  const session = useAuthStore(
-    (state) => state.auth.session?.sid ?? 'anonymous'
-  )
-  const group = useAuthStore((state) => state.auth.user?.group ?? 'default')
   const [activeTab, setActiveTab] = useState('tasks')
-  const capabilities = useQuery({
-    queryKey: ['user-vibi-voice-capabilities', session],
-    queryFn: getUserVoiceCapabilities,
-    staleTime: 60_000,
-  })
-  const actionReady = (kind: JobAction) =>
-    capabilities.data?.actions.some(
-      (action) =>
-        action.kind === kind && action.available && Boolean(action.model)
-    ) === true
-  const actionReason = (kind: JobAction) =>
-    capabilities.data?.actions.find((action) => action.kind === kind)?.reason
-  const actionModel = (kind: JobAction) =>
-    capabilities.data?.actions.find((action) => action.kind === kind)?.model
+  const {
+    session,
+    group,
+    capabilities,
+    actionReady,
+    actionReason,
+    actionModel,
+  } = useUserVoiceContext()
   return (
     <div className='space-y-4'>
       <p className='text-muted-foreground text-xs'>
@@ -369,7 +368,7 @@ export function UserVoiceJobs() {
   )
 }
 
-function ActionUnavailable(props: {
+export function ActionUnavailable(props: {
   action: UserVoiceJobKind
   ready: boolean
   reason?: string
@@ -606,7 +605,7 @@ function ProviderModelAndVoice(props: {
   )
 }
 
-function LongTtsForm(props: {
+export function LongTtsForm(props: {
   group: string
   billingModel: string
   models: VoiceModelCapability[]
@@ -742,7 +741,7 @@ function LongTtsForm(props: {
   )
 }
 
-function TranscriptionForm(props: {
+export function TranscriptionForm(props: {
   billingModel: string
   limits?: UserVoiceCapabilities['limits']
 }) {
@@ -903,7 +902,7 @@ function TranscriptionForm(props: {
   )
 }
 
-function MediaTaskForm(props: {
+export function MediaTaskForm(props: {
   kind: 'changer' | 'dubbing'
   group: string
   billingModel: string
@@ -1162,7 +1161,39 @@ function MediaTaskForm(props: {
   )
 }
 
-function DialogueForm(props: {
+interface DialogueLine {
+  key: string
+  speaker: string
+  text: string
+}
+
+/**
+ * Split a script into renderable turns. A line without a `Name:` prefix keeps
+ * the previous speaker, matching how the server groups the script.
+ */
+function parseDialogueLines(script: string): DialogueLine[] {
+  const lines: DialogueLine[] = []
+  let active = ''
+  const push = (speaker: string, text: string) => {
+    const trimmed = text.trim()
+    if (!trimmed) return
+    lines.push({ key: `${lines.length}`, speaker, text: trimmed })
+  }
+  for (const raw of script.split(/\r?\n/)) {
+    const line = raw.trim()
+    if (!line) continue
+    const turn = line.match(/^([^:\r\n]{1,40})[:：]\s*(.*)$/)
+    if (turn) {
+      active = turn[1].trim()
+      push(active, turn[2])
+      continue
+    }
+    if (active) push(active, line)
+  }
+  return lines
+}
+
+export function DialogueForm(props: {
   group: string
   billingModel: string
   models: VoiceModelCapability[]
@@ -1203,6 +1234,22 @@ function DialogueForm(props: {
     return { names: [...names], counts }
   }, [script])
   const speakers = dialogue.names
+  const lines = useMemo(() => parseDialogueLines(script), [script])
+  const previewCache = useRef(new Map<string, string>())
+  const [previewing, setPreviewing] = useState<number | null>(null)
+  const [playback, setPlayback] = useState<{
+    seq: number
+    index: number
+    url: string
+  } | null>(null)
+
+  useEffect(
+    () => () => {
+      for (const url of previewCache.current.values()) URL.revokeObjectURL(url)
+      previewCache.current.clear()
+    },
+    []
+  )
 
   const speakerConfig = (name: string) => {
     const saved = speakerConfigs[name]
@@ -1219,6 +1266,61 @@ function DialogueForm(props: {
         saved?.language_code ??
         (provider === 'minimax' ? 'Chinese (Mandarin)' : 'zh'),
       voice_settings: saved?.voice_settings,
+    }
+  }
+
+  /**
+   * Audition one line with the speaker's own model and voice. Official voices
+   * honour audio tags here, so a `[whispers]` line sounds the way it will in
+   * the final render. Results are cached per line: replaying an unchanged line
+   * costs nothing.
+   */
+  const previewLine = async (line: DialogueLine, index: number) => {
+    const config = speakerConfig(line.speaker)
+    if (!config.model_id || !config.voice_id) {
+      toast.error(t('Choose a model and voice for this speaker first.'))
+      return
+    }
+    // The speech endpoint takes the public model name (the same one the
+    // playground sends); the async job API is what wants the upstream id.
+    const model = config.model_id
+    const cacheKey = [
+      model,
+      config.voice_id,
+      config.language_code,
+      line.text,
+    ].join('|')
+    const cached = previewCache.current.get(cacheKey)
+    if (cached) {
+      setPlayback((previous) => ({
+        seq: (previous?.seq ?? 0) + 1,
+        index,
+        url: cached,
+      }))
+      return
+    }
+    setPreviewing(index)
+    try {
+      const blob = await synthesizeSpeech(
+        model,
+        line.text,
+        config.voice_id,
+        undefined,
+        config.language_code,
+        config.provider,
+        props.group
+      )
+      const url = URL.createObjectURL(blob)
+      previewCache.current.set(cacheKey, url)
+      setPlayback((previous) => ({
+        seq: (previous?.seq ?? 0) + 1,
+        index,
+        url,
+      }))
+    } catch (error) {
+      toast.error(await describeSpeechError(error))
+    } finally {
+      setPreviewing(null)
     }
   }
 
@@ -1315,6 +1417,58 @@ function DialogueForm(props: {
             onChange={(event) => setPause(event.target.value)}
           />
         </label>
+        {lines.length > 0 ? (
+          <Card className='space-y-2 p-3'>
+            <div className='flex flex-wrap items-center justify-between gap-2'>
+              <CardTitle className='text-sm'>
+                {t('Audition line by line')}
+              </CardTitle>
+              <span className='text-muted-foreground text-xs'>
+                {t('Each audition is billed as one speech request.')}
+              </span>
+            </div>
+            <div className='max-h-56 space-y-1 overflow-y-auto'>
+              {lines.map((line, index) => (
+                <div
+                  className='flex items-center gap-2 rounded-md border px-2 py-1.5 text-sm'
+                  key={line.key}
+                >
+                  <span className='text-muted-foreground w-16 shrink-0 truncate'>
+                    {line.speaker}
+                  </span>
+                  <span
+                    className='min-w-0 flex-1 truncate'
+                    title={line.text}
+                  >
+                    {line.text}
+                  </span>
+                  <Button
+                    size='sm'
+                    variant='outline'
+                    disabled={previewing !== null}
+                    onClick={() => void previewLine(line, index)}
+                  >
+                    {previewing === index ? (
+                      <Loader2 className='size-3.5 animate-spin' />
+                    ) : (
+                      <Play className='size-3.5' />
+                    )}
+                    {t('Listen')}
+                  </Button>
+                </div>
+              ))}
+            </div>
+            {playback ? (
+              <audio
+                key={playback.seq}
+                autoPlay
+                controls
+                className='h-8 w-full'
+                src={playback.url}
+              />
+            ) : null}
+          </Card>
+        ) : null}
         {speakers.map((name) => {
           const current = speakerConfig(name)
           const speakerModels = ownedModels(props.models, current.provider)
@@ -1499,7 +1653,7 @@ function FilePicker(props: {
   )
 }
 
-function OwnedTaskList(props: {
+export function OwnedTaskList(props: {
   session: string
   actions: UserVoiceCapabilities['actions']
 }) {
