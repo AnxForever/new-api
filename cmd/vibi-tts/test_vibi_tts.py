@@ -796,6 +796,7 @@ class FakeOfficialState:
         }
         self.adds = []
         self.deletes = []
+        self.edits = []
         self.add_status = 200
         self.delete_status = 0
 
@@ -859,6 +860,18 @@ class FakeOfficialHandler(BaseHTTPRequestHandler):
         del state.voices[voice_id]
         self.send_json(200, {"status": "ok"})
 
+    def do_PATCH(self):  # noqa: N802
+        state = self.server.state
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        voice_id = self.path[len("/v1/voices/"):]
+        payload = json.loads(body or b"{}")
+        if voice_id not in state.voices:
+            self.send_json(404, {"detail": {"status": "voice_not_found"}})
+            return
+        state.edits.append({"voice_id": voice_id, "name": payload.get("name")})
+        state.voices[voice_id]["name"] = payload.get("name")
+        self.send_json(200, {"status": "ok"})
+
 
 class OfficialCloneTests(unittest.TestCase):
     def setUp(self):
@@ -917,6 +930,33 @@ class OfficialCloneTests(unittest.TestCase):
         return self.call(
             "POST", "/v1/official-clones?" + query, sample, "audio/mpeg"
         )
+
+    def test_rename_edits_the_upstream_name_and_the_stored_meta(self):
+        self.create()
+        status, payload = self.call(
+            "POST",
+            "/v1/official-clones/ivcclone0001/rename",
+            {"upstream_voice_id": "ivcclone0001", "name": "改好的名字"},
+        )
+        self.assertEqual((status, payload), (200, {"ok": True, "name": "改好的名字"}))
+        self.assertEqual(
+            self.upstream.edits,
+            [{"voice_id": "ivcclone0001", "name": "改好的名字"}],
+        )
+        self.assertEqual(self.upstream.voices["ivcclone0001"]["name"], "改好的名字")
+        with open(
+            os.path.join(self.root, "ivcclone0001", "meta.json"), encoding="utf-8"
+        ) as stream:
+            self.assertEqual(json.load(stream)["name"], "改好的名字")
+
+    def test_rename_refuses_a_voice_that_is_not_a_clone(self):
+        status, payload = self.call(
+            "POST",
+            "/v1/official-clones/premadevoice0001/rename",
+            {"upstream_voice_id": "premadevoice0001", "name": "不该改"},
+        )
+        self.assertEqual((status, payload["error"]["code"]), (400, "bad_request"))
+        self.assertEqual(self.upstream.edits, [])
 
     def test_quota_maps_subscription_fields(self):
         status, payload = self.call("GET", "/v1/official-clones/quota")

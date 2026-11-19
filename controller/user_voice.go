@@ -354,8 +354,14 @@ func GetUserVoices(c *gin.Context) {
 	catalog = filterVisibleVoices(catalog, c.GetInt("id"), c.GetInt("role") >= common.RoleAdminUser)
 	// The picker must not offer a voice the caller's group cannot synthesize;
 	// resolveVoiceChannel already honoured ?group=, so filter by that group.
-	catalog = filterCatalogForGroup(catalog, effectiveVoiceGroup(c))
-	catalog = appendOfficialClones(catalog, c.GetInt("id"), c.GetInt("role") >= common.RoleAdminUser)
+	group := effectiveVoiceGroup(c)
+	catalog = filterCatalogForGroup(catalog, group)
+	// Official clones only synthesize in the official and smart groups. Listing
+	// them under 语音-第三方 offers a voice that is guaranteed to fail at
+	// generation time.
+	if group != model.ThirdPartyCloneGroup {
+		catalog = appendOfficialClones(catalog, c.GetInt("id"), c.GetInt("role") >= common.RoleAdminUser)
+	}
 
 	common.ApiSuccess(c, catalog)
 }

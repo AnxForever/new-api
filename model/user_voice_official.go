@@ -186,6 +186,13 @@ func PickStowableOfficialClones(cutoff int64, limit int) ([]UserVoice, error) {
 	return voices, err
 }
 
+// RenameOfficialClone stores the new display name once the upstream accepted
+// it. The voice id, the sample and the slot all stay the same.
+func RenameOfficialClone(id int, name string) error {
+	return DB.Model(&UserVoice{}).Where("id = ?", id).
+		Update("voice_name", name).Error
+}
+
 func MarkOfficialCloneStowed(id int, now int64) error {
 	return DB.Model(&UserVoice{}).Where("id = ? AND status = ?", id, VoiceStatusDone).
 		Updates(map[string]any{"status": VoiceStatusStowed, "stowed_at": now}).Error

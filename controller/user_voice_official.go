@@ -106,11 +106,20 @@ func appendOfficialClones(catalog voiceCatalogPayload, userId int, isAdmin bool)
 	}
 	for i := range records {
 		record := &records[i]
+		// The clone card reads labels.language / labels.gender; without them
+		// every official clone showed "未知语言".
+		labels := map[string]string{}
+		if record.LanguageTag != "" {
+			labels["language"] = record.LanguageTag
+		}
+		if record.Gender != "" {
+			labels["gender"] = record.Gender
+		}
 		catalog.Voices = append(catalog.Voices, voiceCatalogItem{
 			VoiceId:    record.VoiceId,
 			Id:         record.VoiceId,
 			Name:       record.VoiceName,
-			Labels:     map[string]string{},
+			Labels:     labels,
 			Aliases:    []string{},
 			Source:     "cloned",
 			Status:     record.Status,
@@ -271,6 +280,8 @@ type officialCloneUpload struct {
 	Filename    string
 	ContentType string
 	Visibility  string
+	LanguageTag string
+	Gender      string
 	Audio       []byte
 }
 
@@ -345,8 +356,31 @@ func readOfficialCloneUpload(c *gin.Context) (*officialCloneUpload, error) {
 		Filename:    filename,
 		ContentType: contentType,
 		Visibility:  visibility,
+		// Optional: the studio sends these so the clone card does not read
+		// "未知语言" forever. They are display metadata only.
+		LanguageTag: trimVoiceLabel(c.Request.FormValue("language_tag"), 64),
+		Gender:      trimVoiceLabel(c.Request.FormValue("gender"), 16),
 		Audio:       audio,
 	}, nil
+}
+
+// trimVoiceLabel keeps display metadata from carrying control characters or
+// an unbounded string into the voices table.
+func trimVoiceLabel(raw string, limit int) string {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return ""
+	}
+	cleaned := make([]rune, 0, len([]rune(value)))
+	for _, char := range value {
+		if char >= 32 && char != 127 {
+			cleaned = append(cleaned, char)
+		}
+	}
+	if len(cleaned) > limit {
+		cleaned = cleaned[:limit]
+	}
+	return strings.TrimSpace(string(cleaned))
 }
 
 // createOfficialClone reserves room, clones upstream and records ownership.
@@ -391,6 +425,8 @@ func createOfficialClone(ctx context.Context, channel *model.Channel, userId int
 		Visibility:      upload.Visibility,
 		Engine:          model.VoiceEngineOfficial,
 		UpstreamVoiceId: created.VoiceId,
+		LanguageTag:     upload.LanguageTag,
+		Gender:          upload.Gender,
 		LastUsedAt:      now,
 	}
 	if err := model.CreateOfficialClone(record, now); err != nil {
@@ -541,6 +577,139 @@ func RestoreUserVoice(c *gin.Context) {
 	common.ApiSuccess(c, officialCloneView(record))
 }
 
+// RenameUserVoice renames an official clone in place. The voice id and the
+// saved sample stay the same, so a typo no longer costs a delete plus another
+// monthly create.
+func RenameUserVoice(c *gin.Context) {
+	voiceId := strings.TrimSpace(c.Param("id"))
+	if voiceId == "" {
+		common.ApiErrorMsg(c, "没有找到要改名的音色，请刷新页面后再试")
+		return
+	}
+	if err := authorizeOwnedVoice(c, voiceId); err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	var body struct {
+		Name string `json:"name"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		common.ApiErrorMsg(c, "请先给音色起个名字")
+		return
+	}
+	name := strings.TrimSpace(body.Name)
+	if name == "" {
+		common.ApiErrorMsg(c, "请先给音色起个名字")
+		return
+	}
+	if len([]rune(name)) > maxOfficialCloneNameRunes {
+		common.ApiErrorMsg(c, fmt.Sprintf("音色名字最多 %d 个字，请改短一点", maxOfficialCloneNameRunes))
+		return
+	}
+	record, err := model.GetUserVoiceByVoiceId(voiceId)
+	if err != nil {
+		common.ApiErrorMsg(c, "音色记录读不出来，请刷新页面再试")
+		return
+	}
+	if record == nil || record.Engine != model.VoiceEngineOfficial {
+		common.ApiErrorMsg(c, "只有官方克隆可以改名；标准引擎的音色请重新克隆一个")
+		return
+	}
+	if record.Status == model.VoiceStatusStowed {
+		common.ApiErrorMsg(c, "这个音色已经收起了，先点「启用」恢复，再改名")
+		return
+	}
+	channel, err := resolveVoiceChannel(c, c.Query("model"))
+	if err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	payload, err := common.Marshal(map[string]string{
+		"upstream_voice_id": upstreamIdOf(record),
+		"name":              name,
+	})
+	if err != nil {
+		common.ApiErrorMsg(c, "改名没成功，请稍后再试")
+		return
+	}
+	status, response, err := voiceAdapterRequest(c.Request.Context(), channel, http.MethodPost, "/v1/official-clones/"+url.PathEscape(record.VoiceId)+"/rename", payload, "application/json")
+	if err != nil {
+		common.ApiErrorMsg(c, "改名没成功，请稍后再试")
+		return
+	}
+	if status < 200 || status >= 300 {
+		common.ApiErrorMsg(c, officialCloneAdapterError(status, response, nil).Error())
+		return
+	}
+	if err := model.RenameOfficialClone(record.Id, name); err != nil {
+		common.SysError("failed to record renamed official clone: " + err.Error())
+		common.ApiErrorMsg(c, "改名成功了，但记录没存下来，请刷新页面看看")
+		return
+	}
+	record.VoiceName = name
+	common.ApiSuccess(c, officialCloneView(record))
+}
+
+// StowUserVoice puts an official clone away and frees its site slot. The
+// sample stays on disk, so Enable brings it back; deleting was the only way to
+// make room and it destroyed the recording.
+func StowUserVoice(c *gin.Context) {
+	voiceId := strings.TrimSpace(c.Param("id"))
+	if voiceId == "" {
+		common.ApiErrorMsg(c, "没有找到要收起的音色，请刷新页面后再试")
+		return
+	}
+	if err := authorizeOwnedVoice(c, voiceId); err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	record, err := model.GetUserVoiceByVoiceId(voiceId)
+	if err != nil {
+		common.ApiErrorMsg(c, "音色记录读不出来，请刷新页面再试")
+		return
+	}
+	if record == nil || record.Engine != model.VoiceEngineOfficial {
+		common.ApiErrorMsg(c, "只有官方克隆可以收起；标准引擎的音色不占官方名额")
+		return
+	}
+	if record.Status == model.VoiceStatusStowed {
+		common.ApiErrorMsg(c, "这个音色已经收起了，点「启用」就能恢复")
+		return
+	}
+	channel, err := resolveVoiceChannel(c, c.Query("model"))
+	if err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	if err := stowOfficialCloneForUser(c.Request.Context(), channel, record, common.GetTimestamp()); err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	record.Status = model.VoiceStatusStowed
+	common.ApiSuccess(c, officialCloneView(record))
+}
+
+// stowOfficialCloneForUser is the user-initiated stow: same upstream call as
+// the automatic eviction, without the "someone else needed the slot" notice.
+func stowOfficialCloneForUser(ctx context.Context, channel *model.Channel, record *model.UserVoice, now int64) error {
+	body, err := common.Marshal(map[string]string{"upstream_voice_id": upstreamIdOf(record)})
+	if err != nil {
+		return errors.New("收起没成功，请稍后再试")
+	}
+	status, payload, err := voiceAdapterRequest(ctx, channel, http.MethodPost, "/v1/official-clones/"+url.PathEscape(record.VoiceId)+"/stow", body, "application/json")
+	if err != nil {
+		return errors.New("收起没成功，请稍后再试")
+	}
+	if status < 200 || status >= 300 {
+		return officialCloneAdapterError(status, payload, nil)
+	}
+	if err := model.MarkOfficialCloneStowed(record.Id, now); err != nil {
+		common.SysError("failed to record stowed official clone: " + err.Error())
+		return errors.New("收起成功了，但记录没存下来，请刷新页面看看")
+	}
+	return nil
+}
+
 // GetOfficialCloneQuota reports the account's room and the caller's own usage
 // so the studio can show what is left before the user uploads.
 func GetOfficialCloneQuota(c *gin.Context) {
@@ -673,8 +842,8 @@ func PromoteUserVoiceToOfficial(c *gin.Context) {
 		Filename:    "sample.mp3",
 		ContentType: "audio/mpeg",
 		// 搬到官方只是换个地方用，不等于同意公开：公开要另外走带授权的流程。
-		Visibility:  model.VoiceVisibilityPrivate,
-		Audio:       audio,
+		Visibility: model.VoiceVisibilityPrivate,
+		Audio:      audio,
 	})
 	if err != nil {
 		common.ApiErrorMsg(c, err.Error())

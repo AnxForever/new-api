@@ -1492,6 +1492,15 @@ class Client:
             "DELETE", f"/v1/voices/{urllib.parse.quote(voice_id, safe='')}"
         )
 
+    def official_voice_edit(self, voice_id: str, name: str) -> None:
+        """Rename a voice in place; the id and the sample stay the same."""
+        self._official_json(
+            "PATCH",
+            f"/v1/voices/{urllib.parse.quote(voice_id, safe='')}",
+            {"name": name},
+            timeout=OFFICIAL_ELEVENLABS_VOICE_TIMEOUT,
+        )
+
     def official_audio(
         self, path: str, body: dict, timeout: float, key: str | None = None
     ) -> bytes:
@@ -2857,6 +2866,55 @@ class Server:
                     raise
         self.invalidate_official_voices(voice_id)
 
+    def official_clone_rename(
+        self, site_id: str, upstream_voice_id: str, name
+    ) -> dict:
+        """Rename a clone in place.
+
+        The sample and the voice id stay the same, so this costs no slot and
+        no re-upload; the stored meta is updated too, otherwise a later
+        restore would bring the voice back under its old name.
+        """
+        directory = self.official_clone_path(site_id)
+        name = self.official_clone_name(name)
+        if not VOICE_ID_RE.fullmatch(upstream_voice_id or ""):
+            raise OfficialCloneError(400, "bad_request", "invalid upstream_voice_id")
+        # Only instant clones may be touched here: the same account also holds
+        # premade and Voice Design voices every user on the site relies on.
+        try:
+            voice = self.client.official_voice(upstream_voice_id)
+        except OfficialAPIError as exc:
+            if exc.status == 404:
+                raise OfficialCloneError(
+                    404, "not_found", "这个音色在上游已经不存在了，请刷新列表"
+                ) from None
+            raise
+        if voice.get("category") != "cloned":
+            raise OfficialCloneError(400, "bad_request", "只能改克隆音色的名字")
+        try:
+            self.client.official_voice_edit(upstream_voice_id, name)
+        except OfficialAPIError as exc:
+            if exc.status and 400 <= exc.status < 500:
+                raise OfficialCloneError(
+                    exc.status, "bad_request", "改名没成功，请稍后再试"
+                ) from None
+            raise
+        meta_path = directory / "meta.json"
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            meta = {}
+        if not isinstance(meta, dict):
+            meta = {}
+        meta["name"] = name
+        try:
+            meta_path.write_text(json.dumps(meta, ensure_ascii=False), "utf-8")
+        except OSError as exc:
+            LOG.warning("official clone meta write failed voice=%s: %s", site_id, exc)
+        self.invalidate_official_voices()
+        LOG.info("official clone renamed site=%s voice=%s", site_id, upstream_voice_id)
+        return {"ok": True, "name": name}
+
     def official_clone_stow(self, site_id: str, upstream_voice_id: str) -> dict:
         directory = self.official_clone_path(site_id)
         # Stowing is only reversible through the stored sample; without it the
@@ -3752,7 +3810,11 @@ class Handler(BaseHTTPRequestHandler):
                         sample,
                     ),
                 )
-            elif self.command == "POST" and len(parts) == 2 and parts[1] in ("restore", "stow"):
+            elif (
+                self.command == "POST"
+                and len(parts) == 2
+                and parts[1] in ("restore", "stow", "rename")
+            ):
                 payload = {}
                 if int(self.headers.get("Content-Length") or 0) > 0:
                     body = self.body_bytes(MAX_BODY)
@@ -3766,6 +3828,12 @@ class Handler(BaseHTTPRequestHandler):
                 if parts[1] == "restore":
                     result = self.app.official_clone_restore(
                         parts[0], payload.get("name") or ""
+                    )
+                elif parts[1] == "rename":
+                    result = self.app.official_clone_rename(
+                        parts[0],
+                        str(payload.get("upstream_voice_id") or ""),
+                        payload.get("name") or "",
                     )
                 else:
                     result = self.app.official_clone_stow(

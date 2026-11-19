@@ -136,6 +136,8 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/user/voices/:id/visibility":         accessTokenScopeRule("profile:write"),
 	"POST /api/user/voices/:id/retry":              accessTokenScopeRule("profile:write"),
 	"POST /api/user/voices/:id/restore":            accessTokenScopeRule("profile:write"),
+	"POST /api/user/voices/:id/rename":             accessTokenScopeRule("profile:write"),
+	"POST /api/user/voices/:id/stow":               accessTokenScopeRule("profile:write"),
 	"POST /api/user/voices/:id/promote-official":   accessTokenScopeRule("profile:write"),
 	"POST /pg/audio/speech":                        accessTokenSessionRule,
 	// The vibi job facade mirrors the same clips and reports for the studio.
