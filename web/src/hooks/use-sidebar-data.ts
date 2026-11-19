@@ -26,6 +26,7 @@ import {
   FileText,
   FlaskConical,
   Key,
+  KeyRound,
   LayoutDashboard,
   ListTodo,
   MessageSquare,
@@ -72,6 +73,12 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             title: t('Voice Studio'),
             url: '/voice-studio',
             icon: AudioLines,
+          },
+          {
+            // 用户自带 ElevenLabs Key，本站只转发、不计费
+            title: t('Bring your own key'),
+            url: '/voice-byok',
+            icon: KeyRound,
           },
           {
             // 生图工作台是独立静态页，用整页跳转而不是前端路由

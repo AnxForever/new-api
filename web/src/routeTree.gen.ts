@@ -59,6 +59,7 @@ import { Route as AuthenticatedUsageLogsIndexRouteImport } from './routes/_authe
 import { Route as AuthenticatedUsageLogsSectionRouteImport } from './routes/_authenticated/usage-logs/$section'
 import { Route as AuthenticatedUsageLogsAuditRouteImport } from './routes/_authenticated/usage-logs/audit'
 import { Route as AuthenticatedUsersIndexRouteImport } from './routes/_authenticated/users/index'
+import { Route as AuthenticatedVoiceByokIndexRouteImport } from './routes/_authenticated/voice-byok/index'
 import { Route as AuthenticatedVoiceStudioIndexRouteImport } from './routes/_authenticated/voice-studio/index'
 import { Route as AuthenticatedVoiceToolsIndexRouteImport } from './routes/_authenticated/voice-tools/index'
 import { Route as AuthenticatedWalletIndexRouteImport } from './routes/_authenticated/wallet/index'
@@ -351,6 +352,12 @@ const AuthenticatedUsersIndexRoute = AuthenticatedUsersIndexRouteImport.update({
   path: '/users/',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedVoiceByokIndexRoute =
+  AuthenticatedVoiceByokIndexRouteImport.update({
+    id: '/voice-byok/',
+    path: '/voice-byok/',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedVoiceStudioIndexRoute =
   AuthenticatedVoiceStudioIndexRouteImport.update({
     id: '/voice-studio/',
@@ -526,6 +533,7 @@ export interface FileRoutesByFullPath {
   '/upstream-health/': typeof AuthenticatedUpstreamHealthIndexRoute
   '/usage-logs/': typeof AuthenticatedUsageLogsIndexRoute
   '/users/': typeof AuthenticatedUsersIndexRoute
+  '/voice-byok/': typeof AuthenticatedVoiceByokIndexRoute
   '/voice-studio/': typeof AuthenticatedVoiceStudioIndexRoute
   '/voice-tools/': typeof AuthenticatedVoiceToolsIndexRoute
   '/wallet/': typeof AuthenticatedWalletIndexRoute
@@ -596,6 +604,7 @@ export interface FileRoutesByTo {
   '/upstream-health': typeof AuthenticatedUpstreamHealthIndexRoute
   '/usage-logs': typeof AuthenticatedUsageLogsIndexRoute
   '/users': typeof AuthenticatedUsersIndexRoute
+  '/voice-byok': typeof AuthenticatedVoiceByokIndexRoute
   '/voice-studio': typeof AuthenticatedVoiceStudioIndexRoute
   '/voice-tools': typeof AuthenticatedVoiceToolsIndexRoute
   '/wallet': typeof AuthenticatedWalletIndexRoute
@@ -670,6 +679,7 @@ export interface FileRoutesById {
   '/_authenticated/upstream-health/': typeof AuthenticatedUpstreamHealthIndexRoute
   '/_authenticated/usage-logs/': typeof AuthenticatedUsageLogsIndexRoute
   '/_authenticated/users/': typeof AuthenticatedUsersIndexRoute
+  '/_authenticated/voice-byok/': typeof AuthenticatedVoiceByokIndexRoute
   '/_authenticated/voice-studio/': typeof AuthenticatedVoiceStudioIndexRoute
   '/_authenticated/voice-tools/': typeof AuthenticatedVoiceToolsIndexRoute
   '/_authenticated/wallet/': typeof AuthenticatedWalletIndexRoute
@@ -743,6 +753,7 @@ export interface FileRouteTypes {
     | '/upstream-health/'
     | '/usage-logs/'
     | '/users/'
+    | '/voice-byok/'
     | '/voice-studio/'
     | '/voice-tools/'
     | '/wallet/'
@@ -813,6 +824,7 @@ export interface FileRouteTypes {
     | '/upstream-health'
     | '/usage-logs'
     | '/users'
+    | '/voice-byok'
     | '/voice-studio'
     | '/voice-tools'
     | '/wallet'
@@ -886,6 +898,7 @@ export interface FileRouteTypes {
     | '/_authenticated/upstream-health/'
     | '/_authenticated/usage-logs/'
     | '/_authenticated/users/'
+    | '/_authenticated/voice-byok/'
     | '/_authenticated/voice-studio/'
     | '/_authenticated/voice-tools/'
     | '/_authenticated/wallet/'
@@ -1280,6 +1293,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedUsersIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/voice-byok/': {
+      id: '/_authenticated/voice-byok/'
+      path: '/voice-byok'
+      fullPath: '/voice-byok/'
+      preLoaderRoute: typeof AuthenticatedVoiceByokIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/voice-studio/': {
       id: '/_authenticated/voice-studio/'
       path: '/voice-studio'
@@ -1547,6 +1567,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedUpstreamHealthIndexRoute: typeof AuthenticatedUpstreamHealthIndexRoute
   AuthenticatedUsageLogsIndexRoute: typeof AuthenticatedUsageLogsIndexRoute
   AuthenticatedUsersIndexRoute: typeof AuthenticatedUsersIndexRoute
+  AuthenticatedVoiceByokIndexRoute: typeof AuthenticatedVoiceByokIndexRoute
   AuthenticatedVoiceStudioIndexRoute: typeof AuthenticatedVoiceStudioIndexRoute
   AuthenticatedVoiceToolsIndexRoute: typeof AuthenticatedVoiceToolsIndexRoute
   AuthenticatedWalletIndexRoute: typeof AuthenticatedWalletIndexRoute
@@ -1581,6 +1602,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedUpstreamHealthIndexRoute: AuthenticatedUpstreamHealthIndexRoute,
   AuthenticatedUsageLogsIndexRoute: AuthenticatedUsageLogsIndexRoute,
   AuthenticatedUsersIndexRoute: AuthenticatedUsersIndexRoute,
+  AuthenticatedVoiceByokIndexRoute: AuthenticatedVoiceByokIndexRoute,
   AuthenticatedVoiceStudioIndexRoute: AuthenticatedVoiceStudioIndexRoute,
   AuthenticatedVoiceToolsIndexRoute: AuthenticatedVoiceToolsIndexRoute,
   AuthenticatedWalletIndexRoute: AuthenticatedWalletIndexRoute,

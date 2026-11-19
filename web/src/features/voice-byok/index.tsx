@@ -1,0 +1,470 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { useQuery } from '@tanstack/react-query'
+import { Download, KeyRound, Loader2, ShieldCheck } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
+
+import { Button } from '@/components/ui/button'
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Textarea } from '@/components/ui/textarea'
+
+import {
+  type BYOKVoice,
+  getBYOKAccount,
+  listBYOKVoices,
+  synthesizeBYOK,
+} from './api'
+
+const STORAGE_KEY = 'newapi:elevenlabs:byok-key'
+const MAX_CHARS = 5000
+
+const MODELS: Array<{ value: string; label: string }> = [
+  { value: 'eleven_multilingual_v2', label: 'Eleven Multilingual v2' },
+  { value: 'eleven_turbo_v2_5', label: 'Eleven Turbo v2.5' },
+  { value: 'eleven_flash_v2_5', label: 'Eleven Flash v2.5' },
+  { value: 'eleven_v3', label: 'Eleven v3' },
+]
+
+function readStoredKey(): string {
+  try {
+    return window.localStorage.getItem(STORAGE_KEY) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+function voiceMeta(voice: BYOKVoice): string {
+  const labels = voice.labels ?? {}
+  const parts: string[] = []
+  for (const name of ['gender', 'accent', 'age']) {
+    const value = labels[name]
+    if (typeof value === 'string' && value.trim()) parts.push(value.trim())
+  }
+  if (voice.category) parts.unshift(voice.category)
+  return parts.join(' · ')
+}
+
+/**
+ * Bring-your-own-key speech. The key never leaves the browser except as a
+ * per-request header to this site, which forwards it to ElevenLabs and keeps
+ * nothing. Nothing here touches site credits.
+ */
+export function VoiceBYOK() {
+  const { t } = useTranslation()
+  const [key, setKey] = useState(readStoredKey)
+  const [draft, setDraft] = useState(() => readStoredKey())
+  const [remember, setRemember] = useState(() => readStoredKey() !== '')
+  const [keyVersion, setKeyVersion] = useState(0)
+  const [connecting, setConnecting] = useState(false)
+  const [voiceId, setVoiceId] = useState('')
+  const [modelId, setModelId] = useState(MODELS[0].value)
+  const [text, setText] = useState('')
+  const [stability, setStability] = useState(0.5)
+  const [similarity, setSimilarity] = useState(0.75)
+  const [speed, setSpeed] = useState(1)
+  const [busy, setBusy] = useState(false)
+  const [audioUrl, setAudioUrl] = useState<string | null>(null)
+  const audioRef = useRef<string | null>(null)
+
+  const account = useQuery({
+    queryKey: ['byok-account', keyVersion],
+    queryFn: () => getBYOKAccount(key),
+    enabled: key.length > 0,
+    retry: false,
+    staleTime: 60_000,
+  })
+  const voices = useQuery({
+    queryKey: ['byok-voices', keyVersion],
+    queryFn: () => listBYOKVoices(key),
+    enabled: key.length > 0,
+    retry: false,
+    staleTime: 5 * 60_000,
+  })
+  const voiceList = useMemo(
+    () => (key ? (voices.data ?? []) : []),
+    [key, voices.data]
+  )
+
+  useEffect(() => {
+    if (voiceList.length === 0) return
+    if (voiceList.some((voice) => voice.voice_id === voiceId)) return
+    setVoiceId(voiceList[0].voice_id)
+  }, [voiceId, voiceList])
+
+  useEffect(
+    () => () => {
+      if (audioRef.current) URL.revokeObjectURL(audioRef.current)
+    },
+    []
+  )
+
+  const connect = async () => {
+    const next = draft.trim()
+    if (!next) {
+      toast.error(t('Paste your ElevenLabs API key first.'))
+      return
+    }
+    setConnecting(true)
+    try {
+      await getBYOKAccount(next)
+      setKey(next)
+      setKeyVersion((value) => value + 1)
+      try {
+        if (remember) window.localStorage.setItem(STORAGE_KEY, next)
+        else window.localStorage.removeItem(STORAGE_KEY)
+      } catch {
+        // Private mode only costs the next visit some typing.
+      }
+      toast.success(t('Key connected'))
+    } catch (error) {
+      toast.error((error as Error).message)
+    } finally {
+      setConnecting(false)
+    }
+  }
+
+  const disconnect = () => {
+    setKey('')
+    setDraft('')
+    setKeyVersion((value) => value + 1)
+    try {
+      window.localStorage.removeItem(STORAGE_KEY)
+    } catch {
+      // Ignore storage failures; the in-memory key is already cleared.
+    }
+    if (audioRef.current) URL.revokeObjectURL(audioRef.current)
+    audioRef.current = null
+    setAudioUrl(null)
+  }
+
+  const generate = async () => {
+    if (!key) {
+      toast.error(t('Connect your ElevenLabs key first.'))
+      return
+    }
+    if (!voiceId) {
+      toast.error(t('Choose a voice first.'))
+      return
+    }
+    if (!text.trim()) {
+      toast.error(t('Enter the text first.'))
+      return
+    }
+    setBusy(true)
+    try {
+      const blob = await synthesizeBYOK(key, {
+        voiceId,
+        text: text.trim(),
+        modelId,
+        voiceSettings: {
+          stability,
+          similarity_boost: similarity,
+          speed,
+          use_speaker_boost: true,
+        },
+      })
+      if (audioRef.current) URL.revokeObjectURL(audioRef.current)
+      const url = URL.createObjectURL(blob)
+      audioRef.current = url
+      setAudioUrl(url)
+      toast.success(t('Speech generated'))
+    } catch (error) {
+      toast.error((error as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const usage = account.data
+  const percent =
+    usage && usage.character_limit > 0
+      ? Math.min(100, (usage.character_count / usage.character_limit) * 100)
+      : 0
+
+  return (
+    <div className='mx-auto w-full max-w-4xl space-y-4 p-4'>
+      <div>
+        <h1 className='text-xl font-semibold'>
+          {t('Synthesize with your own ElevenLabs key')}
+        </h1>
+        <p className='text-muted-foreground text-sm'>
+          {t(
+            'Your key stays in this browser. The site forwards it once per generation and never stores or logs it; ElevenLabs bills your own account.'
+          )}
+        </p>
+      </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className='flex items-center gap-2'>
+            <KeyRound className='size-4' />
+            {t('Step 1 · Connect your ElevenLabs key')}
+          </CardTitle>
+          <CardDescription>
+            {t(
+              'Copy a key from ElevenLabs → Settings → API Keys and paste it here.'
+            )}
+          </CardDescription>
+        </CardHeader>
+        <CardContent className='space-y-3'>
+          <div className='flex flex-wrap items-center gap-2'>
+            <Input
+              autoComplete='off'
+              className='min-w-64 flex-1 font-mono'
+              placeholder='sk_...'
+              type='password'
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter') return
+                event.preventDefault()
+                void connect()
+              }}
+            />
+            <Button onClick={() => void connect()} disabled={connecting}>
+              {connecting ? <Loader2 className='size-4 animate-spin' /> : null}
+              {t('Connect')}
+            </Button>
+            {key ? (
+              <Button variant='outline' onClick={disconnect}>
+                {t('Disconnect')}
+              </Button>
+            ) : null}
+          </div>
+          <label className='flex items-center gap-2 text-sm'>
+            <input
+              checked={remember}
+              type='checkbox'
+              onChange={(event) => setRemember(event.target.checked)}
+            />
+            {t('Remember on this device')}
+          </label>
+          {key && account.isLoading ? (
+            <p className='text-muted-foreground flex items-center gap-2 text-sm'>
+              <Loader2 className='size-4 animate-spin' />
+              {t('Checking your key…')}
+            </p>
+          ) : null}
+          {key && account.error ? (
+            <p className='text-destructive text-sm'>
+              {(account.error as Error).message}
+            </p>
+          ) : null}
+          {usage ? (
+            <div className='space-y-1'>
+              <p className='text-sm'>
+                {t('Plan')}: {usage.tier || '-'} ·{' '}
+                {t('Characters used: {{used}} / {{limit}}', {
+                  used: usage.character_count,
+                  limit: usage.character_limit,
+                })}
+              </p>
+              <div className='bg-muted h-1.5 overflow-hidden rounded-full'>
+                <div
+                  className='bg-primary h-full rounded-full'
+                  style={{ width: `${percent}%` }}
+                />
+              </div>
+            </div>
+          ) : null}
+          <p className='text-muted-foreground text-xs'>
+            {t(
+              'If your key has an IP allowlist, add this site server’s address first.'
+            )}
+          </p>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>{t('Step 2 · Pick a voice and model')}</CardTitle>
+          <CardDescription>
+            {t('Voices come from your own ElevenLabs account.')}
+          </CardDescription>
+        </CardHeader>
+        <CardContent className='grid gap-3 sm:grid-cols-2'>
+          <label className='space-y-1 text-sm'>
+            <span>{t('Voice')}</span>
+            <Select
+              items={voiceList.map((voice) => ({
+                value: voice.voice_id,
+                label: voice.name,
+              }))}
+              value={voiceId}
+              onValueChange={(value) => value && setVoiceId(value)}
+              disabled={!key || voices.isLoading || voiceList.length === 0}
+            >
+              <SelectTrigger className='w-full' aria-label={t('Voice')}>
+                <SelectValue placeholder={t('Choose a voice')} />
+              </SelectTrigger>
+              <SelectContent>
+                {voiceList.map((voice) => (
+                  <SelectItem key={voice.voice_id} value={voice.voice_id}>
+                    {voice.name}
+                    {voiceMeta(voice) ? ` · ${voiceMeta(voice)}` : ''}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </label>
+          <label className='space-y-1 text-sm'>
+            <span>{t('Model')}</span>
+            <Select
+              items={MODELS}
+              value={modelId}
+              onValueChange={(value) => value && setModelId(value)}
+              disabled={!key}
+            >
+              <SelectTrigger className='w-full' aria-label={t('Model')}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {MODELS.map((model) => (
+                  <SelectItem key={model.value} value={model.value}>
+                    {model.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </label>
+          {key && !voices.isLoading && voiceList.length === 0 ? (
+            <p className='text-muted-foreground text-sm sm:col-span-2'>
+              {t('No voices were found on this account.')}
+            </p>
+          ) : null}
+          {voices.error ? (
+            <p className='text-destructive text-sm sm:col-span-2'>
+              {(voices.error as Error).message}
+            </p>
+          ) : null}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>{t('Step 3 · Write the text')}</CardTitle>
+          <CardDescription>
+            {t(
+              'Up to 5000 characters per generation; each request is billed by ElevenLabs to your own account.'
+            )}
+          </CardDescription>
+        </CardHeader>
+        <CardContent className='space-y-3'>
+          <Textarea
+            maxLength={MAX_CHARS}
+            placeholder={t('Type or paste the text to read aloud…')}
+            rows={7}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+          />
+          <p className='text-muted-foreground text-right text-xs'>
+            {text.length} / {MAX_CHARS}
+          </p>
+          <div className='grid gap-3 sm:grid-cols-3'>
+            <label className='space-y-1 text-sm'>
+              <span>
+                {t('Stability')}: {stability.toFixed(2)}
+              </span>
+              <input
+                className='w-full'
+                max={1}
+                min={0}
+                step={0.05}
+                type='range'
+                value={stability}
+                onChange={(event) => setStability(Number(event.target.value))}
+              />
+            </label>
+            <label className='space-y-1 text-sm'>
+              <span>
+                {t('Similarity')}: {similarity.toFixed(2)}
+              </span>
+              <input
+                className='w-full'
+                max={1}
+                min={0}
+                step={0.05}
+                type='range'
+                value={similarity}
+                onChange={(event) => setSimilarity(Number(event.target.value))}
+              />
+            </label>
+            <label className='space-y-1 text-sm'>
+              <span>
+                {t('Speed')}: {speed.toFixed(2)}
+              </span>
+              <input
+                className='w-full'
+                max={1.2}
+                min={0.7}
+                step={0.05}
+                type='range'
+                value={speed}
+                onChange={(event) => setSpeed(Number(event.target.value))}
+              />
+            </label>
+          </div>
+          <Button
+            disabled={busy || !key || !voiceId || !text.trim()}
+            onClick={() => void generate()}
+          >
+            {busy ? <Loader2 className='size-4 animate-spin' /> : null}
+            {t('Generate speech')}
+          </Button>
+          {audioUrl ? (
+            <div className='space-y-1 rounded-md border p-2'>
+              <audio autoPlay controls className='h-9 w-full' src={audioUrl} />
+              <a
+                className='text-primary inline-flex items-center gap-1 text-xs underline'
+                download='byok-speech.mp3'
+                href={audioUrl}
+              >
+                <Download className='size-3.5' />
+                {t('Download audio')}
+              </a>
+            </div>
+          ) : null}
+        </CardContent>
+      </Card>
+
+      <p className='text-muted-foreground flex items-start gap-2 text-xs'>
+        <ShieldCheck className='mt-0.5 size-4 shrink-0' />
+        {t(
+          'The key is kept unencrypted in this browser. Only use it on a device you trust.'
+        )}
+      </p>
+    </div>
+  )
+}
