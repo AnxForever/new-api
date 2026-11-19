@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ShieldAlert, Trash2, Upload } from 'lucide-react'
+import { Paperclip, ShieldAlert, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -48,17 +48,19 @@ type ScriptEditorProps = {
   maxCount: number
   /** Shown when `count` exceeds `maxCount`. */
   overLimitMessage: string
-  /** Mode-specific controls rendered on the same row as import and clear. */
+  /** Mode and voice controls rendered in the composer's top row. */
   toolbar?: React.ReactNode
-  /** Rendered below the counter, inside the editor frame. */
-  footer?: React.ReactNode
+  /** Primary action rendered in the composer's bottom row. */
+  actions?: React.ReactNode
+  /** Cmd/Ctrl+Enter. Plain Enter always inserts a newline. */
+  onSubmitShortcut?: () => void
 }
 
 type PendingImport = { name: string; text: string }
 
 /**
- * The writing surface for one speech request: a large, resizable text box with
- * file import, a live counter, and the mode's own controls in its toolbar.
+ * The bottom composer: an auto-growing text area that scrolls once it reaches
+ * its maximum height, with mode controls, file import and the primary action.
  */
 export function ScriptEditor(props: ScriptEditorProps) {
   const { t } = useTranslation()
@@ -127,61 +129,70 @@ export function ScriptEditor(props: ScriptEditorProps) {
         label={t('Text file')}
         onSelect={(file) => void handleFile(file)}
         activeClassName='border-primary ring-3 ring-primary/20'
-        className='bg-background focus-within:border-ring focus-within:ring-ring/50 overflow-hidden rounded-xl border transition-colors focus-within:ring-3'
+        className='bg-background focus-within:border-ring focus-within:ring-ring/50 rounded-2xl border shadow-sm transition-colors focus-within:ring-3'
       >
         {({ open, isDragActive }) => (
           <>
-            <div className='flex flex-wrap items-center gap-2 border-b px-2.5 py-2'>
+            <div className='flex flex-wrap items-center gap-1.5 px-2 pt-2'>
               {props.toolbar}
-              <div className='ms-auto flex items-center gap-1.5'>
-                <Button size='sm' variant='outline' onClick={open}>
-                  <Upload aria-hidden='true' />
-                  {t('Import file')}
+              <div className='ms-auto flex items-center gap-1'>
+                <Button
+                  size='sm'
+                  variant='ghost'
+                  aria-label={t('Import file')}
+                  onClick={open}
+                >
+                  <Paperclip aria-hidden='true' />
+                  <span className='hidden sm:inline'>{t('Import file')}</span>
                 </Button>
                 {props.value ? (
                   <Button
-                    size='sm'
+                    size='icon-sm'
                     variant='ghost'
+                    aria-label={t('Clear')}
                     onClick={() => setClearOpen(true)}
                   >
                     <Trash2 aria-hidden='true' />
-                    {t('Clear')}
                   </Button>
                 ) : null}
               </div>
             </div>
             {isDragActive ? (
-              <p className='bg-primary/10 text-primary flex items-center gap-2 px-2.5 py-1.5 text-xs'>
-                <Upload aria-hidden='true' className='size-3.5' />
+              <p className='bg-primary/10 text-primary mx-2 mt-1 rounded-md px-2 py-1.5 text-xs'>
                 {t('Drop to import the text file')}
               </p>
             ) : null}
             <Textarea
               aria-label={props.ariaLabel}
-              className='field-sizing-fixed max-h-none min-h-[17.5rem] resize-y rounded-none border-0 bg-transparent px-3 py-3 focus-visible:ring-0 sm:min-h-[30rem] dark:bg-transparent'
+              className='max-h-[40dvh] min-h-24 resize-none overflow-y-auto rounded-none border-0 bg-transparent px-3 py-2 focus-visible:ring-0 dark:bg-transparent'
               placeholder={props.placeholder}
               value={props.value}
               onChange={(event) => props.onChange(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter') return
+                if (!(event.metaKey || event.ctrlKey)) return
+                event.preventDefault()
+                props.onSubmitShortcut?.()
+              }}
             />
-            <div className='flex flex-wrap items-center justify-between gap-2 border-t px-2.5 py-1.5 text-xs'>
+            <div className='flex flex-wrap items-center justify-between gap-2 px-2 pb-2'>
               <span
                 aria-live='polite'
                 className={cn(
+                  'text-xs',
                   overLimit ? 'text-destructive' : 'text-muted-foreground'
                 )}
               >
                 {props.count} / {props.maxCount}
+                {overLimit ? (
+                  <span className='ms-2 inline-flex items-center gap-1'>
+                    <ShieldAlert aria-hidden='true' className='size-3.5' />
+                    {props.overLimitMessage}
+                  </span>
+                ) : null}
               </span>
-              {overLimit ? (
-                <span className='text-destructive flex items-center gap-1'>
-                  <ShieldAlert aria-hidden='true' className='size-3.5' />
-                  {props.overLimitMessage}
-                </span>
-              ) : null}
+              <div className='flex items-center gap-2'>{props.actions}</div>
             </div>
-            {props.footer ? (
-              <div className='border-t px-2.5 py-2'>{props.footer}</div>
-            ) : null}
           </>
         )}
       </FilePicker>

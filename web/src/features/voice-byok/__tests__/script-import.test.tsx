@@ -32,9 +32,11 @@ import {
 function Harness({
   initial = '',
   maxCount = 5000,
+  onSubmit,
 }: {
   initial?: string
   maxCount?: number
+  onSubmit?: () => void
 }) {
   const [value, setValue] = useState(initial)
   return (
@@ -47,6 +49,7 @@ function Harness({
       count={[...value].length}
       maxCount={maxCount}
       overLimitMessage='Too long'
+      onSubmitShortcut={onSubmit}
     />
   )
 }
@@ -112,13 +115,13 @@ describe('readTextImport', () => {
 })
 
 describe('ScriptEditor import', () => {
-  it('keeps the editor at a large fixed height instead of shrinking to content', () => {
+  it('grows with the text up to a scroll cap', () => {
     render(<Harness />)
     expect(editor()).toHaveClass(
-      'field-sizing-fixed',
-      'max-h-none',
-      'min-h-[17.5rem]',
-      'sm:min-h-[30rem]'
+      'max-h-[40dvh]',
+      'min-h-24',
+      'resize-none',
+      'overflow-y-auto'
     )
   })
 
@@ -214,6 +217,18 @@ describe('ScriptEditor import', () => {
     render(<Harness />)
     await user.type(editor(), 'one{Enter}two')
     expect(editor()).toHaveValue('one\ntwo')
+  })
+
+  it('submits only on Ctrl+Enter, never on a plain Enter', async () => {
+    const user = userEvent.setup()
+    let submits = 0
+    render(<Harness onSubmit={() => (submits += 1)} />)
+    await user.type(editor(), 'one')
+    await user.keyboard('{Enter}')
+    expect(editor()).toHaveValue('one\n')
+    expect(submits).toBe(0)
+    await user.keyboard('{Control>}{Enter}{/Control}')
+    expect(submits).toBe(1)
   })
 
   it('warns instead of truncating when the draft exceeds the limit', () => {

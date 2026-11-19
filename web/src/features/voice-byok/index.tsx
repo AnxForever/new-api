@@ -17,19 +17,25 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { Download, KeyRound, Loader2, ShieldCheck } from 'lucide-react'
+import {
+  KeyRound,
+  Loader2,
+  Mic,
+  ShieldCheck,
+  SlidersHorizontal,
+} from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import {
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger,
-} from '@/components/ui/accordion'
+  Conversation,
+  ConversationContent,
+  ConversationScrollButton,
+} from '@/components/ai-elements/conversation'
+import { ConfirmDialog } from '@/components/confirm-dialog'
+import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import {
   Select,
@@ -44,12 +50,21 @@ import {
   getBYOKAccount,
   listBYOKVoices,
   synthesizeBYOK,
+  synthesizeBYOKDialogue,
 } from './api'
-import { BYOKDialogue } from './dialogue-panel'
+import { DialoguePanel } from './dialogue-panel'
+import {
+  MAX_DIALOGUE_CHARS,
+  MAX_DIALOGUE_TURNS,
+  MAX_DIALOGUE_VOICES,
+  dialogueStats,
+} from './dialogue-script'
+import { ResultCard, type VoiceResult } from './result-card'
 import { ScriptEditor } from './script-editor'
 
 const STORAGE_KEY = 'newapi:elevenlabs:byok-key'
 const MAX_CHARS = 5000
+const DIALOGUE_MODEL = 'eleven_v3'
 
 const MODELS: Array<{ value: string; label: string }> = [
   { value: 'eleven_multilingual_v2', label: 'Eleven Multilingual v2' },
@@ -78,9 +93,9 @@ function voiceMeta(voice: BYOKVoice): string {
 }
 
 /**
- * Bring-your-own-key speech. The key never leaves the browser except as a
- * per-request header to this site, which forwards it to ElevenLabs and keeps
- * nothing. Nothing here touches site credits.
+ * A ChatGPT-style workspace: finished generations scroll above, and the
+ * composer stays docked at the bottom. The key lives only in this browser and
+ * is forwarded once per request; nothing is stored or billed by the site.
  */
 export function VoiceBYOK() {
   const { t } = useTranslation()
@@ -88,19 +103,24 @@ export function VoiceBYOK() {
   const [mode, setMode] = useState<'single' | 'dialogue'>('single')
   const [draft, setDraft] = useState(() => readStoredKey())
   const [remember, setRemember] = useState(() => readStoredKey() !== '')
-  const [editingKey, setEditingKey] = useState(false)
+  const [keyExpanded, setKeyExpanded] = useState(() => !readStoredKey())
   const [keyVersion, setKeyVersion] = useState(0)
   const [connecting, setConnecting] = useState(false)
   const [voiceId, setVoiceId] = useState('')
   const [modelId, setModelId] = useState(MODELS[0].value)
   const [text, setText] = useState('')
   const [dialogueScript, setDialogueScript] = useState('')
+  const [dialogueVoiceMap, setDialogueVoiceMap] = useState<
+    Record<string, string>
+  >({})
   const [stability, setStability] = useState(0.5)
   const [similarity, setSimilarity] = useState(0.75)
   const [speed, setSpeed] = useState(1)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [audioUrl, setAudioUrl] = useState<string | null>(null)
-  const audioRef = useRef<string | null>(null)
+  const [results, setResults] = useState<VoiceResult[]>([])
+  const [clearHistoryOpen, setClearHistoryOpen] = useState(false)
+  const audioUrlsRef = useRef<string[]>([])
 
   const account = useQuery({
     queryKey: ['byok-account', keyVersion],
@@ -127,9 +147,32 @@ export function VoiceBYOK() {
     setVoiceId(voiceList[0].voice_id)
   }, [voiceId, voiceList])
 
+  const dialogue = useMemo(
+    () => dialogueStats(dialogueScript),
+    [dialogueScript]
+  )
+
+  useEffect(() => {
+    if (voiceList.length === 0) return
+    if (dialogue.speakers.length === 0) return
+    setDialogueVoiceMap((current) => {
+      let changed = false
+      const next = { ...current }
+      for (const speaker of dialogue.speakers) {
+        const picked = next[speaker]
+        if (!picked || !voiceList.some((voice) => voice.voice_id === picked)) {
+          next[speaker] = voiceList[0].voice_id
+          changed = true
+        }
+      }
+      return changed ? next : current
+    })
+  }, [dialogue.speakers, voiceList])
+
   useEffect(
     () => () => {
-      if (audioRef.current) URL.revokeObjectURL(audioRef.current)
+      for (const url of audioUrlsRef.current) URL.revokeObjectURL(url)
+      audioUrlsRef.current = []
     },
     []
   )
@@ -145,7 +188,7 @@ export function VoiceBYOK() {
       await getBYOKAccount(next)
       setKey(next)
       setKeyVersion((value) => value + 1)
-      setEditingKey(false)
+      setKeyExpanded(false)
       try {
         if (remember) window.localStorage.setItem(STORAGE_KEY, next)
         else window.localStorage.removeItem(STORAGE_KEY)
@@ -164,21 +207,57 @@ export function VoiceBYOK() {
     setKey('')
     setDraft('')
     setKeyVersion((value) => value + 1)
-    setEditingKey(false)
+    setKeyExpanded(true)
     try {
       window.localStorage.removeItem(STORAGE_KEY)
     } catch {
       // Ignore storage failures; the in-memory key is already cleared.
     }
-    if (audioRef.current) URL.revokeObjectURL(audioRef.current)
-    audioRef.current = null
-    setAudioUrl(null)
+  }
+
+  const addResult = (result: Omit<VoiceResult, 'id'>) => {
+    audioUrlsRef.current.push(result.audioUrl)
+    setResults((current) => [
+      ...current,
+      { ...result, id: `${Date.now()}-${current.length}` },
+    ])
   }
 
   const textChars = useMemo(() => [...text].length, [text])
-  const overSingleLimit = textChars > MAX_CHARS
+  const singleOverLimit = textChars > MAX_CHARS
+  const singleLimitMessage = singleOverLimit
+    ? t('Single line is limited to {{max}} characters.', { max: MAX_CHARS })
+    : ''
+  const dialogueMissingVoice = dialogue.speakers.some(
+    (speaker) =>
+      !voiceList.some((voice) => voice.voice_id === dialogueVoiceMap[speaker])
+  )
 
-  const generate = async () => {
+  let dialogueLimitMessage = ''
+  if (dialogue.overLimit === 'chars') {
+    dialogueLimitMessage = t('Dialogue is limited to {{max}} characters.', {
+      max: MAX_DIALOGUE_CHARS,
+    })
+  } else if (dialogue.overLimit === 'turns') {
+    dialogueLimitMessage = t('Dialogue is limited to {{max}} turns.', {
+      max: MAX_DIALOGUE_TURNS,
+    })
+  } else if (dialogue.overLimit === 'voices') {
+    dialogueLimitMessage = t('Dialogue is limited to {{max}} voices.', {
+      max: MAX_DIALOGUE_VOICES,
+    })
+  }
+
+  const canGenerateSingle =
+    !busy && key && voiceId && text.trim() && !singleOverLimit
+  const canGenerateDialogue =
+    !busy &&
+    key &&
+    dialogue.lines.length > 0 &&
+    !dialogueMissingVoice &&
+    !dialogue.overLimit
+
+  const generateSingle = async () => {
     if (!key) {
       toast.error(t('Connect your ElevenLabs key first.'))
       return
@@ -191,10 +270,8 @@ export function VoiceBYOK() {
       toast.error(t('Enter the text first.'))
       return
     }
-    if (overSingleLimit) {
-      toast.error(
-        t('Single line is limited to {{max}} characters.', { max: MAX_CHARS })
-      )
+    if (singleOverLimit) {
+      toast.error(singleLimitMessage)
       return
     }
     setBusy(true)
@@ -210,10 +287,17 @@ export function VoiceBYOK() {
           use_speaker_boost: true,
         },
       })
-      if (audioRef.current) URL.revokeObjectURL(audioRef.current)
-      const url = URL.createObjectURL(blob)
-      audioRef.current = url
-      setAudioUrl(url)
+      const modelLabel =
+        MODELS.find((model) => model.value === modelId)?.label ?? modelId
+      const voiceName =
+        voiceList.find((voice) => voice.voice_id === voiceId)?.name ?? voiceId
+      addResult({
+        mode: 'single',
+        text: text.trim(),
+        meta: `${modelLabel} · ${voiceName}`,
+        audioUrl: URL.createObjectURL(blob),
+        downloadName: 'byok-speech.mp3',
+      })
       toast.success(t('Speech generated'))
     } catch (error) {
       toast.error((error as Error).message)
@@ -222,94 +306,137 @@ export function VoiceBYOK() {
     }
   }
 
+  const generateDialogue = async () => {
+    if (!key) {
+      toast.error(t('Connect your ElevenLabs key first.'))
+      return
+    }
+    if (dialogue.lines.length === 0) {
+      toast.error(t('Write at least one line first.'))
+      return
+    }
+    const missing = dialogue.speakers.find(
+      (speaker) => !dialogueVoiceMap[speaker]
+    )
+    if (missing) {
+      toast.error(t('Choose a voice for {{name}}.', { name: missing }))
+      return
+    }
+    if (dialogueLimitMessage) {
+      toast.error(dialogueLimitMessage)
+      return
+    }
+    setBusy(true)
+    try {
+      const blob = await synthesizeBYOKDialogue(key, {
+        modelId: DIALOGUE_MODEL,
+        turns: dialogue.lines.map((line) => ({
+          text: line.text,
+          voiceId: dialogueVoiceMap[line.speaker],
+        })),
+      })
+      addResult({
+        mode: 'dialogue',
+        text: dialogueScript.trim(),
+        meta: t('{{speakers}} characters · {{turns}} turns', {
+          speakers: dialogue.speakers.length,
+          turns: dialogue.lines.length,
+        }),
+        audioUrl: URL.createObjectURL(blob),
+        downloadName: 'byok-dialogue.mp3',
+      })
+      toast.success(t('Dialogue generated'))
+    } catch (error) {
+      toast.error((error as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const usage = account.data
-  const percent =
-    usage && usage.character_limit > 0
-      ? Math.min(100, (usage.character_count / usage.character_limit) * 100)
-      : 0
-  const keyExpanded = !key || editingKey
+  const canGenerate =
+    mode === 'single' ? canGenerateSingle : canGenerateDialogue
+
+  let connectionLabel = t('Not connected')
+  if (key) {
+    connectionLabel = usage
+      ? t('Connected · {{tier}}', { tier: usage.tier || '-' })
+      : t('Key connected')
+  }
 
   return (
-    <div className='voice-byok-page mx-auto w-full max-w-6xl space-y-4 p-4'>
-      <div>
-        <h1 className='text-xl font-semibold'>
-          {t('Synthesize with your own ElevenLabs key')}
-        </h1>
-        <p className='text-muted-foreground text-sm'>
-          {t(
-            'Your key stays in this browser. The site forwards it once per generation and never stores or logs it; ElevenLabs bills your own account.'
-          )}
-        </p>
-      </div>
+    <div className='voice-byok-page flex min-h-0 flex-1 flex-col'>
+      <header className='bg-background/95 z-10 shrink-0 border-b px-3 py-2 supports-backdrop-filter:backdrop-blur sm:px-4'>
+        <div className='mx-auto flex w-full max-w-3xl flex-wrap items-center gap-x-2 gap-y-1'>
+          <Mic aria-hidden='true' className='size-4' />
+          <h1 className='text-sm font-semibold'>
+            {t('Synthesize with your own ElevenLabs key')}
+          </h1>
+          <span className='text-muted-foreground text-xs'>
+            {connectionLabel}
+          </span>
+          {usage ? (
+            <span className='text-muted-foreground text-xs'>
+              {t('{{used}} / {{limit}} characters used', {
+                used: usage.character_count,
+                limit: usage.character_limit,
+              })}
+            </span>
+          ) : null}
+          <div className='ms-auto flex items-center gap-1.5'>
+            {results.length > 0 ? (
+              <Button
+                size='sm'
+                variant='ghost'
+                onClick={() => setClearHistoryOpen(true)}
+              >
+                {t('Clear history')}
+              </Button>
+            ) : null}
+            <Button
+              size='sm'
+              variant='outline'
+              onClick={() => setKeyExpanded((current) => !current)}
+            >
+              <KeyRound aria-hidden='true' />
+              {key ? t('Change key') : t('Connect')}
+            </Button>
+          </div>
+        </div>
+      </header>
 
-      <Card>
-        <CardContent className='space-y-3 pt-4'>
-          <div className='flex flex-wrap items-center gap-x-2 gap-y-1'>
-            <KeyRound aria-hidden='true' className='size-4 shrink-0' />
-            {key && !editingKey ? (
-              <>
+      <Conversation className='flex-1'>
+        <ConversationContent className='mx-auto w-full max-w-3xl space-y-3 p-3 sm:p-4'>
+          {keyExpanded ? (
+            <div className='bg-card rounded-xl border p-3'>
+              <div className='flex flex-wrap items-center gap-2'>
+                <KeyRound aria-hidden='true' className='size-4' />
                 <span className='text-sm font-medium'>
-                  {usage
-                    ? t('Connected · {{tier}}', { tier: usage.tier || '-' })
-                    : t('Key connected')}
+                  {t('Step 1 · Connect your ElevenLabs key')}
                 </span>
-                {usage ? (
-                  <span className='text-muted-foreground text-xs'>
-                    {t('{{used}} / {{limit}} characters used', {
-                      used: usage.character_count,
-                      limit: usage.character_limit,
-                    })}
-                  </span>
+                {account.isLoading ? (
+                  <Loader2 aria-hidden='true' className='size-4 animate-spin' />
                 ) : null}
-                <div className='ms-auto flex items-center gap-1.5'>
+                {key ? (
                   <Button
+                    className='ms-auto'
                     size='sm'
                     variant='ghost'
-                    onClick={() => setEditingKey(true)}
+                    onClick={() => setKeyExpanded(false)}
                   >
-                    {t('Change key')}
+                    {t('Cancel')}
                   </Button>
-                  <Button size='sm' variant='outline' onClick={disconnect}>
-                    {t('Disconnect')}
-                  </Button>
-                </div>
-              </>
-            ) : (
-              <span className='text-sm font-medium'>
-                {t('Step 1 · Connect your ElevenLabs key')}
-              </span>
-            )}
-            {key && account.isLoading ? (
-              <Loader2 aria-hidden='true' className='size-4 animate-spin' />
-            ) : null}
-          </div>
-
-          {key && !editingKey && usage ? (
-            <div className='bg-muted h-1.5 overflow-hidden rounded-full'>
-              <div
-                className='bg-primary h-full rounded-full'
-                style={{ width: `${percent}%` }}
-              />
-            </div>
-          ) : null}
-
-          {key && account.error ? (
-            <p className='text-destructive text-sm'>
-              {(account.error as Error).message}
-            </p>
-          ) : null}
-
-          {keyExpanded ? (
-            <div className='space-y-3'>
-              <p className='text-muted-foreground text-xs'>
+                ) : null}
+              </div>
+              <p className='text-muted-foreground mt-1 text-xs'>
                 {t(
                   'Copy a key from ElevenLabs → Settings → API Keys and paste it here.'
                 )}
               </p>
-              <div className='flex flex-wrap items-center gap-2'>
+              <div className='mt-2 flex flex-wrap items-center gap-2'>
                 <Input
                   autoComplete='off'
-                  className='min-w-64 flex-1 font-mono'
+                  className='min-w-56 flex-1 font-mono'
                   placeholder='sk_...'
                   type='password'
                   value={draft}
@@ -326,13 +453,13 @@ export function VoiceBYOK() {
                   ) : null}
                   {t('Connect')}
                 </Button>
-                {editingKey ? (
-                  <Button variant='ghost' onClick={() => setEditingKey(false)}>
-                    {t('Cancel')}
+                {key ? (
+                  <Button variant='outline' onClick={disconnect}>
+                    {t('Disconnect')}
                   </Button>
                 ) : null}
               </div>
-              <label className='flex items-center gap-2 text-sm'>
+              <label className='mt-2 flex items-center gap-2 text-sm'>
                 <input
                   checked={remember}
                   type='checkbox'
@@ -340,225 +467,297 @@ export function VoiceBYOK() {
                 />
                 {t('Remember on this device')}
               </label>
-              <p className='text-muted-foreground text-xs'>
+              {account.error ? (
+                <p className='text-destructive mt-2 text-sm'>
+                  {(account.error as Error).message}
+                </p>
+              ) : null}
+              <p className='text-muted-foreground mt-2 text-xs'>
                 {t(
                   'If your key has an IP allowlist, add this site server’s address first.'
                 )}
               </p>
             </div>
           ) : null}
-        </CardContent>
-      </Card>
 
-      <Card>
-        <CardContent className='space-y-3 pt-4'>
-          <div className='flex flex-wrap items-center gap-2'>
-            <div className='flex gap-2'>
-              <Button
-                size='sm'
-                variant={mode === 'single' ? 'default' : 'outline'}
-                onClick={() => setMode('single')}
-              >
-                {t('Single line')}
-              </Button>
-              <Button
-                size='sm'
-                variant={mode === 'dialogue' ? 'default' : 'outline'}
-                onClick={() => setMode('dialogue')}
-              >
-                {t('Multi-speaker dialogue')}
-              </Button>
-            </div>
-            {mode === 'single' ? (
-              <div className='flex w-full flex-wrap gap-2 sm:ms-auto sm:w-auto'>
-                <Select
-                  items={voiceList.map((voice) => ({
-                    value: voice.voice_id,
-                    label: voice.name,
-                  }))}
-                  value={voiceId}
-                  onValueChange={(value) => value && setVoiceId(value)}
-                  disabled={!key || voices.isLoading || voiceList.length === 0}
-                >
-                  <SelectTrigger
-                    className='w-full sm:w-56'
-                    aria-label={t('Voice')}
-                  >
-                    <SelectValue placeholder={t('Choose a voice')} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {voiceList.map((voice) => (
-                      <SelectItem key={voice.voice_id} value={voice.voice_id}>
-                        {voice.name}
-                        {voiceMeta(voice) ? ` · ${voiceMeta(voice)}` : ''}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <Select
-                  items={MODELS}
-                  value={modelId}
-                  onValueChange={(value) => value && setModelId(value)}
-                  disabled={!key}
-                >
-                  <SelectTrigger
-                    className='w-full sm:w-48'
-                    aria-label={t('Model')}
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {MODELS.map((model) => (
-                      <SelectItem key={model.value} value={model.value}>
-                        {model.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+          {results.length === 0 ? (
+            <div className='flex min-h-[36dvh] flex-col items-center justify-center gap-3 p-4 text-center'>
+              <div className='bg-muted text-muted-foreground rounded-full p-3'>
+                <Mic aria-hidden='true' className='size-6' />
               </div>
-            ) : null}
-          </div>
+              <div className='space-y-1'>
+                <h2 className='text-base font-semibold'>
+                  {t('Synthesize with your own ElevenLabs key')}
+                </h2>
+                <p className='text-muted-foreground mx-auto max-w-md text-sm'>
+                  {t(
+                    'Your key stays in this browser. The site forwards it once per generation and never stores or logs it; ElevenLabs bills your own account.'
+                  )}
+                </p>
+              </div>
+              <p className='text-muted-foreground text-xs'>
+                {t(
+                  'Write or import the text below, then press Generate. Files stay on this device.'
+                )}
+              </p>
+            </div>
+          ) : (
+            results.map((result, index) => (
+              <ResultCard
+                key={result.id}
+                result={result}
+                autoPlay={index === results.length - 1}
+              />
+            ))
+          )}
+        </ConversationContent>
+        <ConversationScrollButton />
+      </Conversation>
 
-          {mode === 'single' &&
-          key &&
-          !voices.isLoading &&
-          voiceList.length === 0 ? (
-            <p className='text-muted-foreground text-sm'>
+      <div className='bg-background shrink-0 border-t'>
+        <div className='mx-auto w-full max-w-3xl space-y-2 px-3 pt-2 pb-2 sm:px-4'>
+          {mode === 'dialogue' ? (
+            <DialoguePanel
+              script={dialogueScript}
+              apiKey={key}
+              voices={voiceList}
+              voiceMap={dialogueVoiceMap}
+              onVoiceChange={(speaker, nextVoice) =>
+                setDialogueVoiceMap((current) => ({
+                  ...current,
+                  [speaker]: nextVoice,
+                }))
+              }
+              busy={busy}
+            />
+          ) : null}
+
+          {mode === 'dialogue' &&
+          dialogueScript.trim() &&
+          dialogue.lines.length === 0 ? (
+            <p className='text-destructive text-xs'>
+              {t(
+                'No line was recognized. Start each line with “Name:” so the text can be read.'
+              )}
+            </p>
+          ) : null}
+
+          {key && !voices.isLoading && voiceList.length === 0 ? (
+            <p className='text-destructive text-xs'>
               {t('No voices were found on this account.')}
             </p>
           ) : null}
-          {mode === 'single' && voices.error ? (
-            <p className='text-destructive text-sm'>
+          {voices.error ? (
+            <p className='text-destructive text-xs'>
               {(voices.error as Error).message}
             </p>
           ) : null}
 
-          {mode === 'single' ? (
-            <ScriptEditor
-              inputId='voice-byok-single'
-              value={text}
-              onChange={setText}
-              ariaLabel={t('Text to read aloud')}
-              placeholder={t('Type or paste the text to read aloud…')}
-              count={textChars}
-              maxCount={MAX_CHARS}
-              overLimitMessage={t(
-                'Single line is limited to {{max}} characters.',
-                { max: MAX_CHARS }
-              )}
-              footer={
-                <div className='space-y-2'>
-                  <Accordion className='w-full'>
-                    <AccordionItem value='voice-settings'>
-                      <AccordionTrigger className='hover:no-underline'>
-                        {t('Voice settings')}
-                      </AccordionTrigger>
-                      <AccordionContent>
-                        <div className='grid gap-3 sm:grid-cols-3'>
-                          <label className='space-y-1 text-sm'>
-                            <span>
-                              {t('Stability')}: {stability.toFixed(2)}
-                            </span>
-                            <input
-                              className='w-full'
-                              max={1}
-                              min={0}
-                              step={0.05}
-                              type='range'
-                              value={stability}
-                              onChange={(event) =>
-                                setStability(Number(event.target.value))
-                              }
-                            />
-                          </label>
-                          <label className='space-y-1 text-sm'>
-                            <span>
-                              {t('Similarity')}: {similarity.toFixed(2)}
-                            </span>
-                            <input
-                              className='w-full'
-                              max={1}
-                              min={0}
-                              step={0.05}
-                              type='range'
-                              value={similarity}
-                              onChange={(event) =>
-                                setSimilarity(Number(event.target.value))
-                              }
-                            />
-                          </label>
-                          <label className='space-y-1 text-sm'>
-                            <span>
-                              {t('Speed')}: {speed.toFixed(2)}
-                            </span>
-                            <input
-                              className='w-full'
-                              max={1.2}
-                              min={0.7}
-                              step={0.05}
-                              type='range'
-                              value={speed}
-                              onChange={(event) =>
-                                setSpeed(Number(event.target.value))
-                              }
-                            />
-                          </label>
-                        </div>
-                      </AccordionContent>
-                    </AccordionItem>
-                  </Accordion>
+          <ScriptEditor
+            inputId={
+              mode === 'single' ? 'voice-byok-single' : 'voice-byok-dialogue'
+            }
+            value={mode === 'single' ? text : dialogueScript}
+            onChange={mode === 'single' ? setText : setDialogueScript}
+            ariaLabel={
+              mode === 'single'
+                ? t('Text to read aloud')
+                : t('Multi-speaker dialogue')
+            }
+            placeholder={
+              mode === 'single'
+                ? t('Type or paste the text to read aloud…')
+                : 'Alice: 你好，最近怎么样？\nBob: 挺好的，谢谢关心。'
+            }
+            count={mode === 'single' ? textChars : dialogue.totalChars}
+            maxCount={mode === 'single' ? MAX_CHARS : MAX_DIALOGUE_CHARS}
+            overLimitMessage={
+              mode === 'single' ? singleLimitMessage : dialogueLimitMessage
+            }
+            onSubmitShortcut={() => {
+              if (!canGenerate) return
+              if (mode === 'single') void generateSingle()
+              else void generateDialogue()
+            }}
+            toolbar={
+              <>
+                <div className='bg-muted flex rounded-lg p-0.5'>
                   <Button
-                    className='w-full sm:w-auto'
-                    disabled={
-                      busy ||
-                      !key ||
-                      !voiceId ||
-                      !text.trim() ||
-                      overSingleLimit
-                    }
-                    onClick={() => void generate()}
+                    size='xs'
+                    variant={mode === 'single' ? 'default' : 'ghost'}
+                    onClick={() => setMode('single')}
                   >
-                    {busy ? <Loader2 className='size-4 animate-spin' /> : null}
-                    {t('Generate speech')}
+                    {t('Single line')}
                   </Button>
-                  {audioUrl ? (
-                    <div className='space-y-1 rounded-md border p-2'>
-                      <audio
-                        autoPlay
-                        controls
-                        className='h-9 w-full'
-                        src={audioUrl}
-                      />
-                      <a
-                        className='text-primary inline-flex items-center gap-1 text-xs underline'
-                        download='byok-speech.mp3'
-                        href={audioUrl}
-                      >
-                        <Download className='size-3.5' />
-                        {t('Download audio')}
-                      </a>
-                    </div>
-                  ) : null}
+                  <Button
+                    size='xs'
+                    variant={mode === 'dialogue' ? 'default' : 'ghost'}
+                    onClick={() => setMode('dialogue')}
+                  >
+                    {t('Multi-speaker dialogue')}
+                  </Button>
                 </div>
-              }
-            />
-          ) : (
-            <BYOKDialogue
-              apiKey={key}
-              voices={voiceList}
-              script={dialogueScript}
-              onScriptChange={setDialogueScript}
-            />
-          )}
-        </CardContent>
-      </Card>
+                {mode === 'single' ? (
+                  <>
+                    <Select
+                      items={voiceList.map((voice) => ({
+                        value: voice.voice_id,
+                        label: voice.name,
+                      }))}
+                      value={voiceId}
+                      onValueChange={(value) => value && setVoiceId(value)}
+                      disabled={
+                        !key || voices.isLoading || voiceList.length === 0
+                      }
+                    >
+                      <SelectTrigger
+                        className='h-8 w-36'
+                        aria-label={t('Voice')}
+                      >
+                        <SelectValue placeholder={t('Choose a voice')} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {voiceList.map((voice) => (
+                          <SelectItem
+                            key={voice.voice_id}
+                            value={voice.voice_id}
+                          >
+                            {voice.name}
+                            {voiceMeta(voice) ? ` · ${voiceMeta(voice)}` : ''}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Select
+                      items={MODELS}
+                      value={modelId}
+                      onValueChange={(value) => value && setModelId(value)}
+                      disabled={!key}
+                    >
+                      <SelectTrigger
+                        className='h-8 w-40'
+                        aria-label={t('Model')}
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {MODELS.map((model) => (
+                          <SelectItem key={model.value} value={model.value}>
+                            {model.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      size='sm'
+                      variant='ghost'
+                      onClick={() => setSettingsOpen(true)}
+                    >
+                      <SlidersHorizontal aria-hidden='true' />
+                      <span className='hidden sm:inline'>
+                        {t('Voice settings')}
+                      </span>
+                    </Button>
+                  </>
+                ) : null}
+              </>
+            }
+            actions={
+              <Button
+                disabled={!canGenerate}
+                onClick={() => {
+                  if (!canGenerate) return
+                  if (mode === 'single') void generateSingle()
+                  else void generateDialogue()
+                }}
+              >
+                {busy ? <Loader2 className='size-4 animate-spin' /> : null}
+                {mode === 'single'
+                  ? t('Generate speech')
+                  : t('Generate dialogue')}
+              </Button>
+            }
+          />
 
-      <p className='text-muted-foreground flex items-start gap-2 text-xs'>
-        <ShieldCheck className='mt-0.5 size-4 shrink-0' />
-        {t(
-          'The key is kept unencrypted in this browser. Only use it on a device you trust.'
-        )}
-      </p>
+          <p className='text-muted-foreground flex items-center justify-center gap-1 text-[11px]'>
+            <ShieldCheck aria-hidden='true' className='size-3.5' />
+            {t(
+              'The key is kept unencrypted in this browser. Only use it on a device you trust.'
+            )}
+          </p>
+        </div>
+      </div>
+
+      <Dialog
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        title={t('Voice settings')}
+        footer={
+          <div className='flex justify-end'>
+            <Button onClick={() => setSettingsOpen(false)}>{t('Close')}</Button>
+          </div>
+        }
+      >
+        <div className='grid gap-3 sm:grid-cols-3'>
+          <label className='space-y-1 text-sm'>
+            <span>
+              {t('Stability')}: {stability.toFixed(2)}
+            </span>
+            <input
+              className='w-full'
+              max={1}
+              min={0}
+              step={0.05}
+              type='range'
+              value={stability}
+              onChange={(event) => setStability(Number(event.target.value))}
+            />
+          </label>
+          <label className='space-y-1 text-sm'>
+            <span>
+              {t('Similarity')}: {similarity.toFixed(2)}
+            </span>
+            <input
+              className='w-full'
+              max={1}
+              min={0}
+              step={0.05}
+              type='range'
+              value={similarity}
+              onChange={(event) => setSimilarity(Number(event.target.value))}
+            />
+          </label>
+          <label className='space-y-1 text-sm'>
+            <span>
+              {t('Speed')}: {speed.toFixed(2)}
+            </span>
+            <input
+              className='w-full'
+              max={1.2}
+              min={0.7}
+              step={0.05}
+              type='range'
+              value={speed}
+              onChange={(event) => setSpeed(Number(event.target.value))}
+            />
+          </label>
+        </div>
+      </Dialog>
+
+      <ConfirmDialog
+        open={clearHistoryOpen}
+        onOpenChange={setClearHistoryOpen}
+        title={t('Clear the history?')}
+        desc={t('The audio files in this session will be removed.')}
+        confirmText={t('Clear')}
+        destructive
+        handleConfirm={() => {
+          for (const url of audioUrlsRef.current) URL.revokeObjectURL(url)
+          audioUrlsRef.current = []
+          setResults([])
+          setClearHistoryOpen(false)
+        }}
+      />
     </div>
   )
 }
