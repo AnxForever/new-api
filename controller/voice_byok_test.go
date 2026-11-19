@@ -131,3 +131,104 @@ func TestBYOKSpeechNeverEchoesTheKey(t *testing.T) {
 		t.Fatalf("response = %q", body)
 	}
 }
+
+func TestBYOKDialogueForwardsInputsAndStreamsAudio(t *testing.T) {
+	var gotKey, gotPath, gotQuery string
+	var gotBody struct {
+		Inputs []struct {
+			Text    string `json:"text"`
+			VoiceID string `json:"voice_id"`
+		} `json:"inputs"`
+		ModelID string `json:"model_id"`
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotKey = r.Header.Get("xi-api-key")
+		gotPath = r.URL.Path
+		gotQuery = r.URL.RawQuery
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		w.Header().Set("Content-Type", "audio/mpeg")
+		_, _ = w.Write([]byte("dialogue-audio"))
+	}))
+	defer upstream.Close()
+	previous := byokAPIBase
+	byokAPIBase = upstream.URL
+	defer func() { byokAPIBase = previous }()
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.POST("/dialogue", CreateBYOKDialogue)
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/dialogue",
+		strings.NewReader(`{"inputs":[{"text":"你好","voice_id":"21m00Tcm4TlvDq8ikWAM"},{"text":"嗨","voice_id":"CYw3kZ02Hs0563khs1Fj"}],"model_id":"eleven_v3"}`),
+	)
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("X-ElevenLabs-Key", strings.Repeat("k", 32))
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK || recorder.Body.String() != "dialogue-audio" {
+		t.Fatalf("status = %d, body = %q", recorder.Code, recorder.Body.String())
+	}
+	if gotKey != strings.Repeat("k", 32) {
+		t.Fatalf("upstream key = %q", gotKey)
+	}
+	if gotPath != "/v1/text-to-dialogue" || !strings.Contains(gotQuery, "output_format=mp3_44100_128") {
+		t.Fatalf("path = %q, query = %q", gotPath, gotQuery)
+	}
+	if len(gotBody.Inputs) != 2 || gotBody.Inputs[0].Text != "你好" || gotBody.Inputs[1].VoiceID != "CYw3kZ02Hs0563khs1Fj" {
+		t.Fatalf("body = %#v", gotBody)
+	}
+	if gotBody.ModelID != "eleven_v3" {
+		t.Fatalf("model = %q", gotBody.ModelID)
+	}
+}
+
+func TestBYOKDialogueRejectsOversizedInput(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.POST("/dialogue", CreateBYOKDialogue)
+
+	inputs := make([]map[string]string, 0, 11)
+	for index := 0; index < 11; index++ {
+		inputs = append(inputs, map[string]string{
+			"text": "hi", "voice_id": strings.Repeat(string(rune('A'+index)), 8),
+		})
+	}
+	cases := []struct {
+		name string
+		body map[string]any
+		want string
+	}{
+		{"no turns", map[string]any{"inputs": []any{}}, "至少一句"},
+		{"too many voices", map[string]any{"inputs": inputs}, "10 个不同的音色"},
+		{
+			"too long",
+			map[string]any{"inputs": []any{map[string]string{"text": strings.Repeat("字", 2001), "voice_id": "21m00Tcm4TlvDq8ikWAM"}}},
+			"2000",
+		},
+		{
+			"empty turn",
+			map[string]any{"inputs": []any{map[string]string{"text": "  ", "voice_id": "21m00Tcm4TlvDq8ikWAM"}}},
+			"有一段台词是空的",
+		},
+		{
+			"bad voice",
+			map[string]any{"inputs": []any{map[string]string{"text": "hi", "voice_id": "../x"}}},
+			"音色还没有选好",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			encoded, _ := json.Marshal(tc.body)
+			request := httptest.NewRequest(http.MethodPost, "/dialogue", strings.NewReader(string(encoded)))
+			request.Header.Set("Content-Type", "application/json")
+			request.Header.Set("X-ElevenLabs-Key", strings.Repeat("k", 32))
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, request)
+			if !strings.Contains(recorder.Body.String(), tc.want) {
+				t.Fatalf("body = %q, want %q", recorder.Body.String(), tc.want)
+			}
+		})
+	}
+}

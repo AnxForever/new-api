@@ -19,10 +19,11 @@ import (
 // and never stores or logs it. Nothing here spends site credits, and the audio
 // is streamed straight back instead of being saved.
 const (
-	byokKeyHeader     = "X-ElevenLabs-Key"
-	byokMaxBodyBytes  = 256 << 10
-	byokMaxTextRunes  = 5000
-	byokMaxVoicesJSON = 1 << 20
+	byokKeyHeader        = "X-ElevenLabs-Key"
+	byokMaxBodyBytes     = 256 << 10
+	byokMaxTextRunes     = 5000
+	byokMaxDialogueRunes = 2000
+	byokMaxVoicesJSON    = 1 << 20
 )
 
 // A variable so tests can point it at a local server.
@@ -197,6 +198,12 @@ func CreateBYOKSpeech(c *gin.Context) {
 		common.ApiErrorMsg(c, "连接 ElevenLabs 失败，请检查网络后再试")
 		return
 	}
+	byokStreamAudio(c, resp)
+}
+
+// byokStreamAudio relays an upstream audio response without buffering it. The
+// caller owns the request context, so a disconnected browser stops the copy.
+func byokStreamAudio(c *gin.Context, resp *http.Response) {
 	defer service.CloseResponseBodyGracefully(resp)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		payload, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
@@ -214,10 +221,89 @@ func CreateBYOKSpeech(c *gin.Context) {
 		c.Header("Content-Length", length)
 	}
 	c.Status(http.StatusOK)
-	if _, err := io.Copy(c.Writer, resp.Body); err != nil {
-		// The client hung up mid-stream; the upstream body is closed by defer.
+	// The upstream body is closed by the deferred call above.
+	_, _ = io.Copy(c.Writer, resp.Body)
+}
+
+// CreateBYOKDialogue renders a whole conversation in one request. ElevenLabs
+// caps this endpoint at ten distinct voices and about 2000 characters, so the
+// input is validated before it reaches the upstream.
+func CreateBYOKDialogue(c *gin.Context) {
+	key, ok := byokAPIKey(c)
+	if !ok {
 		return
 	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, byokMaxBodyBytes)
+	var input struct {
+		Inputs []struct {
+			Text    string `json:"text"`
+			VoiceID string `json:"voice_id"`
+		} `json:"inputs"`
+		ModelID string `json:"model_id"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil {
+		common.ApiErrorMsg(c, "请求内容不完整，请刷新页面后再试")
+		return
+	}
+	if len(input.Inputs) == 0 {
+		common.ApiErrorMsg(c, "请先写至少一句台词")
+		return
+	}
+	if len(input.Inputs) > 64 {
+		common.ApiErrorMsg(c, "台词太多了，请拆成几段再生成")
+		return
+	}
+	modelID := strings.TrimSpace(input.ModelID)
+	if modelID == "" {
+		modelID = "eleven_v3"
+	}
+	if !byokModelPattern.MatchString(modelID) {
+		common.ApiErrorMsg(c, "请选择一个语音模型")
+		return
+	}
+	voices := make(map[string]bool, len(input.Inputs))
+	inputs := make([]gin.H, 0, len(input.Inputs))
+	total := 0
+	for _, turn := range input.Inputs {
+		text := strings.TrimSpace(turn.Text)
+		if text == "" {
+			common.ApiErrorMsg(c, "有一段台词是空的，请补齐后再生成")
+			return
+		}
+		if !byokVoiceIDPattern.MatchString(turn.VoiceID) {
+			common.ApiErrorMsg(c, "有角色的音色还没有选好，请刷新页面后重新选")
+			return
+		}
+		voices[turn.VoiceID] = true
+		total += utf8.RuneCountInString(text)
+		inputs = append(inputs, gin.H{"text": text, "voice_id": turn.VoiceID})
+	}
+	if len(voices) > 10 {
+		common.ApiErrorMsg(c, "一段对白最多用 10 个不同的音色，请合并一下角色")
+		return
+	}
+	if total > byokMaxDialogueRunes {
+		common.ApiErrorMsg(c, "这段对白总字数超过 2000 字，请拆成两段再生成")
+		return
+	}
+	encoded, err := common.Marshal(gin.H{"inputs": inputs, "model_id": modelID})
+	if err != nil {
+		common.ApiErrorMsg(c, "请求内容无法发送，请刷新页面后再试")
+		return
+	}
+	resp, err := byokRequest(
+		c,
+		http.MethodPost,
+		"/v1/text-to-dialogue?output_format=mp3_44100_128",
+		strings.NewReader(string(encoded)),
+		key,
+		"application/json",
+	)
+	if err != nil {
+		common.ApiErrorMsg(c, "连接 ElevenLabs 失败，请检查网络后再试")
+		return
+	}
+	byokStreamAudio(c, resp)
 }
 
 // byokUpstreamMessage turns ElevenLabs' developer-facing errors into the next

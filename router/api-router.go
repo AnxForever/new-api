@@ -505,6 +505,7 @@ func SetApiRouter(router *gin.Engine) {
 			byokRoute.GET("/account", controller.GetBYOKAccount)
 			byokRoute.GET("/voices", controller.ListBYOKVoices)
 			byokRoute.POST("/speech/:voice_id", controller.CreateBYOKSpeech)
+			byokRoute.POST("/dialogue", controller.CreateBYOKDialogue)
 		}
 
 		taskRoute := apiRouter.Group("/task")

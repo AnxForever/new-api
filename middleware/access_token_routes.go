@@ -154,6 +154,7 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/user/byok/account":           accessTokenScopeRule("profile:read"),
 	"GET /api/user/byok/voices":            accessTokenScopeRule("profile:read"),
 	"POST /api/user/byok/speech/:voice_id": accessTokenScopeRule("profile:write"),
+	"POST /api/user/byok/dialogue":         accessTokenScopeRule("profile:write"),
 	// The shared-account speech tools are AdminAuth-only (they spend the
 	// operator's credits), and the /pg/vibi alias refuses access tokens in
 	// VibiPlaygroundSession. Declare both as session routes so a scoped token
