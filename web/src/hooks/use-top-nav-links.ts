@@ -86,9 +86,6 @@ export function useTopNavLinks(): TopNavLink[] {
     links.push({ title: t('Rankings'), href: '/rankings', requiresAuth })
   }
 
-  // Voice previews (static page served by nginx)
-  links.push({ title: '试听', href: '/voices', external: true })
-
   // 生图工作台（静态页，与本站同源、共用账号）
   if (modules?.studio !== false) {
     links.push({ title: '生图', href: '/studio/', external: true })

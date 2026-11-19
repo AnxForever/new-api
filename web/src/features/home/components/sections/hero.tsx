@@ -134,9 +134,9 @@ export function Hero(props: HeroProps) {
                 size='lg'
                 variant='outline'
                 className='h-auto min-h-10 w-full justify-center py-2 whitespace-normal sm:w-auto'
-                render={<a href='/voices' />}
+                render={<a href='/docs/#audio-rp-voices' />}
               >
-                {t('Preview voices')}
+                {t('Recommended voices')}
               </Button>
             </CardFooter>
           </Card>

@@ -8852,6 +8852,8 @@
     "Describe an image, then follow the studio steps.": "先描述想要的画面，再跟随工作台提示操作。",
     "Choose a voice, enter your text, and generate an audio clip.": "先选音色，再输入文字，生成一段语音。",
     "Preview voices": "免费试听音色",
+    "Recommended voices": "推荐音色",
+    "How to fill in a voice ID": "怎么填 Voice ID",
     "Connect a client": "接入客户端",
     "Read your client’s setup guide, then create a key for the matching group.": "先看对应客户端的教程，再创建匹配分组的密钥。",
     "View client setup": "查看接入教程",

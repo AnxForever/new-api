@@ -606,10 +606,10 @@ function CodeSamplesSection(props: {
             }
           )}{' '}
           <a
-            href='/voices'
+            href='/docs/#audio-rp-voices'
             className='text-primary underline underline-offset-4'
           >
-            {t('Browse voices', { defaultValue: '试听音色' })}
+            {t('Recommended voices', { defaultValue: '推荐音色' })}
           </a>
         </p>
       )}

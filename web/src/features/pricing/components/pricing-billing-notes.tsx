@@ -1,6 +1,7 @@
-import { useTranslation } from 'react-i18next'
-import { useState } from 'react'
 import { ChevronDown } from 'lucide-react'
+import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
 import {
   Collapsible,
   CollapsibleContent,
@@ -89,11 +90,11 @@ export function PricingBillingNotes() {
           </p>
           <p>
             <a
-              href='/voices'
+              href='/docs/#audio-rp-voices'
               className='text-primary underline underline-offset-4'
             >
-              {t('Listen to voices and copy voice IDs', {
-                defaultValue: '试听音色并复制 Voice ID',
+              {t('How to fill in a voice ID', {
+                defaultValue: '怎么填 Voice ID',
               })}
             </a>
           </p>

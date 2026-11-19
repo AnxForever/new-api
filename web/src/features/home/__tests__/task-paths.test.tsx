@@ -110,9 +110,11 @@ describe('home task entry paths', () => {
     })
     expect(image.tagName).toBe('A')
     expect(image).toHaveAttribute('href', '/studio/')
-    const voices = within(tasks).getByRole('button', { name: 'Preview voices' })
+    const voices = within(tasks).getByRole('button', {
+      name: 'Recommended voices',
+    })
     expect(voices.tagName).toBe('A')
-    expect(voices).toHaveAttribute('href', '/voices')
+    expect(voices).toHaveAttribute('href', '/docs/#audio-rp-voices')
     const docs = within(tasks).getByRole('button', {
       name: 'View client setup',
     })
