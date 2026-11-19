@@ -122,3 +122,47 @@ export function taskLabel(task: VoiceTask): string {
   if (task.name) return task.name
   return taskKey(task)
 }
+
+/** One voice from the community catalogue, as the adapter normalizes it. */
+export interface SharedVoiceCandidate {
+  public_owner_id: string
+  voice_id: string
+  name: string
+  language: string
+  gender: string
+  accent: string
+  age: string
+  use_case: string
+  description: string
+  preview_url: string
+  image_url: string
+  languages: string[]
+  added: boolean
+}
+
+/** One curated voice; `removed` entries stay listed so they can be re-added. */
+export interface VoiceLibraryItem {
+  id: number
+  shared_voice_id: string
+  voice_id: string
+  name: string
+  language: string
+  gender: string
+  accent: string
+  status: 'active' | 'removed'
+  preview_url: string
+  created_at: number
+  last_used_at: number
+  removed_at: number
+}
+
+export interface VoiceLibraryQuota {
+  accounts: { used: number | null; limit: number | null; reserve: number }[]
+  accounts_with_room: number
+}
+
+export interface VoiceLibraryPool {
+  items: VoiceLibraryItem[]
+  quota: VoiceLibraryQuota | null
+  max_items: number
+}

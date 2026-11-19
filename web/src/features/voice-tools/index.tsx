@@ -66,6 +66,7 @@ import {
   type VoiceTask,
   type VoiceTaskKind,
 } from './types'
+import { LibraryPoolPanel } from './library-pool'
 import { UserVoiceJobs } from './user-voice-jobs'
 
 const PAGE_SIZE = 20
@@ -933,6 +934,7 @@ function SharedAccountVoiceTools() {
       <Tabs defaultValue='history'>
         <TabsList>
           <TabsTrigger value='history'>{t('Task history')}</TabsTrigger>
+          <TabsTrigger value='library'>{t('Shared voice pool')}</TabsTrigger>
           <TabsTrigger value='stt'>{t('Speech to text')}</TabsTrigger>
           <TabsTrigger value='dubbing'>{t('AI dubbing')}</TabsTrigger>
           <TabsTrigger value='changer'>{t('Voice changer')}</TabsTrigger>
@@ -948,6 +950,9 @@ function SharedAccountVoiceTools() {
         </TabsList>
         <TabsContent value='history'>
           <HistoryPanel />
+        </TabsContent>
+        <TabsContent value='library'>
+          <LibraryPoolPanel />
         </TabsContent>
         <TabsContent value='stt'>
           <TranscribePanel />

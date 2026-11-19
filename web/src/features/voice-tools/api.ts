@@ -21,9 +21,11 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 
 import type {
   DialogueSpeaker,
+  SharedVoiceCandidate,
   UserVoiceArtifact,
   UserVoiceJob,
   UserVoiceJobKind,
+  VoiceLibraryPool,
   VoiceModel,
   VoiceTask,
 } from './types'
@@ -51,6 +53,70 @@ async function requireAudioBlob(data: Blob): Promise<Blob> {
     // Keep the generic message for a malformed upstream error.
   }
   throw new Error(message)
+}
+
+
+// ---- curated community voices ------------------------------------------
+
+export async function searchSharedVoices(params: {
+  query?: string
+  page?: number
+  language?: string
+  gender?: string
+}): Promise<{ voices: SharedVoiceCandidate[]; has_more: boolean; page: number }> {
+  const res = await api.get(`${BASE}/library/search`, {
+    params: {
+      query: params.query ?? '',
+      page: params.page ?? 0,
+      language: params.language ?? '',
+      gender: params.gender ?? '',
+    },
+  })
+  const body = requireServerSuccess(res.data)
+  const data = (body?.data ?? body) as {
+    voices?: SharedVoiceCandidate[]
+    has_more?: boolean
+    page?: number
+  }
+  return {
+    voices: Array.isArray(data?.voices) ? data.voices : [],
+    has_more: Boolean(data?.has_more),
+    page: data?.page ?? params.page ?? 0,
+  }
+}
+
+export async function getVoiceLibraryPool(): Promise<VoiceLibraryPool> {
+  const res = await api.get(`${BASE}/library`)
+  const body = requireServerSuccess(res.data)
+  const data = (body?.data ?? body) as Partial<VoiceLibraryPool> | undefined
+  return {
+    items: Array.isArray(data?.items) ? data.items : [],
+    quota: data?.quota ?? null,
+    max_items: data?.max_items ?? 16,
+  }
+}
+
+export async function addVoiceLibraryItem(
+  voice: SharedVoiceCandidate
+): Promise<void> {
+  const res = await api.post(`${BASE}/library`, {
+    shared_voice_id: voice.voice_id,
+    public_owner_id: voice.public_owner_id,
+    name: voice.name,
+    language: voice.language,
+    gender: voice.gender,
+    accent: voice.accent,
+    use_case: voice.use_case,
+    description: voice.description,
+    preview_url: voice.preview_url,
+    image_url: voice.image_url,
+  })
+  requireServerSuccess(res.data)
+}
+
+export async function removeVoiceLibraryItem(id: number): Promise<void> {
+  const res = await api.delete(`${BASE}/library/${id}`)
+  requireServerSuccess(res.data)
 }
 
 export async function createSoundEffect(params: {
