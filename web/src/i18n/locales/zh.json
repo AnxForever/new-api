@@ -8021,6 +8021,7 @@
     "Music": "音乐",
     "Voice Design": "音色设计",
     "Audio isolation": "人声分离",
+    "Upload a clip to strip background noise and music, keeping only the voice. The clip must be at least 5 seconds, and cleaning takes one to three minutes.": "上传一段音频，去掉背景噪音和音乐，只保留人声。片段至少 5 秒，处理大约要一到三分钟。",
     "Forced alignment": "强制对齐",
     "Audio file": "音频文件",
     "Background noise removed": "已去除背景噪音",
