@@ -476,6 +476,11 @@ func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 	if newAPIError := ensureVoiceUsable(c, audioReq.Voice); newAPIError != nil {
 		return newAPIError
 	}
+	// Shared-library voices earn their slot by being used; anything outside the
+	// pool is a no-op and the check itself is cached in memory.
+	if info.UsingGroup == model.OfficialCloneGroup {
+		model.TouchVoiceLibraryUsage(audioReq.Voice, common.GetTimestamp())
+	}
 
 	request, err := common.DeepCopy(audioReq)
 	if err != nil {

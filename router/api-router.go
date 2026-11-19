@@ -166,6 +166,12 @@ func SetApiRouter(router *gin.Engine) {
 					// account.
 					voiceTools.POST("/audio-isolation", controller.CreateOfficialAudioIsolation)
 					voiceTools.POST("/alignment", controller.CreateOfficialForcedAlignment)
+					// Curated community voices. Adding one spends an account
+					// voice slot, so only an admin decides what enters the pool.
+					voiceTools.GET("/library", controller.GetVoiceLibraryPool)
+					voiceTools.GET("/library/search", controller.SearchVoiceLibrary)
+					voiceTools.POST("/library", controller.AddVoiceLibraryItem)
+					voiceTools.DELETE("/library/:id", controller.RemoveVoiceLibraryItem)
 				}
 				selfRoute.PUT("/self", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.UpdateSelf)
 				selfRoute.DELETE("/self", middleware.DisableCache(), controller.DeleteSelf)

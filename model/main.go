@@ -382,6 +382,7 @@ func migrateDB() error {
 		&UserAccessToken{},
 		&UserVoice{},
 		&UserPronunciationDict{},
+		&VoiceLibraryItem{},
 		&VoiceCloneOp{},
 		&VoiceGeneration{},
 	)
