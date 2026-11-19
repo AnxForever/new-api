@@ -55,7 +55,6 @@ async function requireAudioBlob(data: Blob): Promise<Blob> {
   throw new Error(message)
 }
 
-
 // ---- curated community voices ------------------------------------------
 
 export async function searchSharedVoices(params: {
@@ -63,7 +62,11 @@ export async function searchSharedVoices(params: {
   page?: number
   language?: string
   gender?: string
-}): Promise<{ voices: SharedVoiceCandidate[]; has_more: boolean; page: number }> {
+}): Promise<{
+  voices: SharedVoiceCandidate[]
+  has_more: boolean
+  page: number
+}> {
   const res = await api.get(`${BASE}/library/search`, {
     params: {
       query: params.query ?? '',
@@ -391,11 +394,13 @@ export async function createDialogue(payload: {
   name?: string
 }): Promise<VoiceTask> {
   const res = await api.post(`${BASE}/dialogue`, payload, { timeout: 60_000 })
+  requireServerSuccess(res.data)
   return res.data?.data as VoiceTask
 }
 
 export async function createTranscription(form: FormData): Promise<VoiceTask> {
   const res = await api.post(`${BASE}/stt`, form, { timeout: 300_000 })
+  requireServerSuccess(res.data)
   return res.data?.data as VoiceTask
 }
 
@@ -425,7 +430,12 @@ export async function uploadDubbingChunk(
   form.append('upload_id', uploadId)
   form.append('index', String(index))
   form.append('chunk', chunk)
-  await api.post(`${BASE}/dubbing/upload/chunk`, form, { timeout: 300_000 })
+  const res = await api.post(`${BASE}/dubbing/upload/chunk`, form, {
+    timeout: 300_000,
+  })
+  // A rejected part leaves the assembled source short, and the failure would
+  // only surface minutes later as a broken dubbing task.
+  requireServerSuccess(res.data)
 }
 
 export async function completeDubbingUpload(
@@ -434,10 +444,14 @@ export async function completeDubbingUpload(
   const res = await api.post(`${BASE}/dubbing/upload/complete`, form, {
     timeout: 300_000,
   })
+  requireServerSuccess(res.data)
   return res.data?.data as VoiceTask
 }
 
 export async function createVoiceChanger(form: FormData): Promise<VoiceTask> {
   const res = await api.post(`${BASE}/changer`, form, { timeout: 300_000 })
+  // The proxy answers 200 with success:false when the provider refuses the
+  // job, so an unchecked response reads as "queued" while nothing was created.
+  requireServerSuccess(res.data)
   return res.data?.data as VoiceTask
 }

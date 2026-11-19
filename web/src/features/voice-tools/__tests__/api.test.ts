@@ -8,7 +8,14 @@ License, or (at your option) any later version.
 */
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 
-import { createUserVoiceJob } from '../api'
+import {
+  completeDubbingUpload,
+  createDialogue,
+  createTranscription,
+  createUserVoiceJob,
+  createVoiceChanger,
+  uploadDubbingChunk,
+} from '../api'
 
 const { post } = vi.hoisted(() => ({ post: vi.fn() }))
 
@@ -102,5 +109,48 @@ describe('createUserVoiceJob', () => {
     await expect(createUserVoiceJob('tts', { text: 'Hello' })).rejects.toThrow(
       'The voice service did not return a task ID.'
     )
+  })
+})
+
+// The proxy answers HTTP 200 with success:false when the upstream refuses a
+// job, so each queue call has to inspect the body or it reports success for a
+// task that was never created.
+describe('queue calls surface a refused job', () => {
+  beforeEach(() => {
+    post.mockReset()
+  })
+
+  const refusal = {
+    data: {
+      success: false,
+      message: '语音服务暂时出错（HTTP 503），请稍后再试',
+    },
+  }
+
+  test('voice changer', async () => {
+    post.mockResolvedValue(refusal)
+    await expect(createVoiceChanger(new FormData())).rejects.toThrow('503')
+  })
+
+  test('transcription', async () => {
+    post.mockResolvedValue(refusal)
+    await expect(createTranscription(new FormData())).rejects.toThrow('503')
+  })
+
+  test('dialogue', async () => {
+    post.mockResolvedValue(refusal)
+    await expect(
+      createDialogue({ text: 'A: hi', speakers: {} })
+    ).rejects.toThrow('503')
+  })
+
+  test('dubbing completion', async () => {
+    post.mockResolvedValue(refusal)
+    await expect(completeDubbingUpload(new FormData())).rejects.toThrow('503')
+  })
+
+  test('dubbing chunk', async () => {
+    post.mockResolvedValue(refusal)
+    await expect(uploadDubbingChunk('up', 0, new Blob())).rejects.toThrow('503')
   })
 })
