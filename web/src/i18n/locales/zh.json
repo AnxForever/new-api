@@ -8901,6 +8901,7 @@
     "Every clip and task you made, newest first. Play it again or download it without hunting through tabs.": "你生成的每条音频和任务都在这里，最新的在前。可以直接重播或下载，不用到处翻页签。",
     "Show more": "显示更多",
     "Delete this task?": "删除这个任务？",
-    "Audio is unavailable": "音频暂时无法加载。"
+    "Audio is unavailable": "音频暂时无法加载。",
+    "No more details for this task.": "这个任务没有更多详情。"
   }
 }

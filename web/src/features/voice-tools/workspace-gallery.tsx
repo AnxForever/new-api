@@ -134,6 +134,8 @@ function JobDetail({ id }: { id: string }) {
     enabled: completed,
   })
   const text = detail.data?.result?.text
+  const failure = detail.data?.error
+  const hasContent = Boolean(text || failure || completed)
 
   return (
     <div className='bg-muted/30 space-y-2 border-t px-3 py-3'>
@@ -146,6 +148,19 @@ function JobDetail({ id }: { id: string }) {
       {detail.error ? (
         <p className='text-destructive text-sm'>
           {(detail.error as Error).message}
+        </p>
+      ) : null}
+      {failure ? (
+        <div className='space-y-1'>
+          <p className='text-sm font-medium'>{t('Failure reason')}</p>
+          <p className='text-destructive text-sm whitespace-pre-wrap'>
+            {failure}
+          </p>
+        </div>
+      ) : null}
+      {!detail.isLoading && !detail.error && !hasContent ? (
+        <p className='text-muted-foreground text-sm'>
+          {t('No more details for this task.')}
         </p>
       ) : null}
       {text ? (
@@ -404,6 +419,10 @@ export function WorkspaceGallery() {
             </p>
           </div>
           <Select
+            items={FILTERS.map((option) => ({
+              value: option.value,
+              label: t(option.label),
+            }))}
             value={filter}
             onValueChange={(value) => {
               if (!value) return
