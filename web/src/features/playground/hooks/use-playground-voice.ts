@@ -614,6 +614,11 @@ export function usePlaygroundVoice({
       ))
   const modelAvailable =
     Boolean(config.model) && models.some((item) => item.value === config.model)
+  // Zero in on the two facts the synthesis guard needs, so the callback's
+  // dependencies stay scalars: the selected voice object itself is rebuilt on
+  // every render when it comes from the library.
+  const currentVoiceIsOfficial = currentVoice?.official === true
+  const currentVoiceIsKnown = currentVoice !== undefined
 
   const synthesize = useCallback(
     async (text: string): Promise<Blob | null> => {
@@ -646,9 +651,8 @@ export function usePlaygroundVoice({
       // flat. Switching to an official voice behind the user's back is worse —
       // they pay for and keep a voice they never chose — so refuse and say why.
       const voiceIsOfficial =
-        currentVoice?.official === true ||
-        config.libraryVoice?.official === true
-      const voiceIsKnown = currentVoice !== undefined
+        currentVoiceIsOfficial || config.libraryVoice?.official === true
+      const voiceIsKnown = currentVoiceIsKnown
       const voiceName = currentVoice?.name ?? config.voiceId
       if (hasAudioTags(content) && group === THIRD_PARTY_VOICE_GROUP) {
         toast.error(
@@ -722,7 +726,8 @@ export function usePlaygroundVoice({
       config.settings,
       config.pronunciations,
       currentVoice?.name,
-      currentVoice?.official,
+      currentVoiceIsOfficial,
+      currentVoiceIsKnown,
       modelAvailable,
       modelProvider,
       providerMismatch,
