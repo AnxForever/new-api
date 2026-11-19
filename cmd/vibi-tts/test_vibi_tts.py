@@ -1885,6 +1885,28 @@ class OfficialLibraryTests(unittest.TestCase):
         self.assertEqual(raised.exception.status, 409)
         self.assertIn("音色位", raised.exception.detail)
 
+    def test_the_catalogue_merges_every_account(self):
+        # A cloned or curated voice lives on one account only; the picker must
+        # still show both halves of the pool.
+        self.client.official_opener = RuledOpener(
+            {
+                ("key-a", "GET", "/v1/voices"): {"voices": [{"voice_id": "voice-a", "name": "A"}]},
+                ("key-b", "GET", "/v1/voices"): {"voices": [{"voice_id": "voice-b", "name": "B"}]},
+            }
+        )
+        listing = self.client.official_voice_list()
+        self.assertEqual(sorted(listing), ["voice-a", "voice-b"])
+
+    def test_one_silent_account_does_not_empty_the_catalogue(self):
+        self.client.official_opener = RuledOpener(
+            {
+                ("key-a", "GET", "/v1/voices"): 500,
+                ("key-b", "GET", "/v1/voices"): {"voices": [{"voice_id": "voice-b", "name": "B"}]},
+            }
+        )
+        listing = self.client.official_voice_list()
+        self.assertEqual(sorted(listing), ["voice-b"])
+
     def test_delete_skips_the_account_that_does_not_hold_the_voice(self):
         self.client.official_opener = RuledOpener(
             {

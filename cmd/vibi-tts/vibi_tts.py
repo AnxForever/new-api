@@ -2075,6 +2075,28 @@ class Client:
         return payload
 
     def official_voice_list(self, key: str | None = None) -> dict[str, dict]:
+        """Every voice the pool can speak: the union of all accounts.
+
+        Clones live on one account and curated community voices are added to
+        whichever account has room, so reading a single account left half of
+        them out of the catalogue. An account that cannot answer is skipped;
+        only a total failure is an error.
+        """
+        if key is not None:
+            return self._official_voice_list_one(key)
+        merged: dict[str, dict] = {}
+        answers = 0
+        for pooled in self.cfg.official_keys:
+            try:
+                merged.update(self._official_voice_list_one(pooled))
+                answers += 1
+            except OfficialAPIError:
+                continue
+        if not answers and self.cfg.official_keys:
+            raise OfficialAPIError()
+        return merged
+
+    def _official_voice_list_one(self, key: str) -> dict[str, dict]:
         payload = self._official_json(
             "GET", "/v1/voices", timeout=OFFICIAL_ELEVENLABS_VOICE_TIMEOUT, key=key
         )
