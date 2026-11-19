@@ -38,11 +38,7 @@ import {
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 
-import {
-  type BYOKVoice,
-  synthesizeBYOK,
-  synthesizeBYOKDialogue,
-} from './api'
+import { type BYOKVoice, synthesizeBYOK, synthesizeBYOKDialogue } from './api'
 
 const MAX_DIALOGUE_CHARS = 2000
 const DIALOGUE_MODEL = 'eleven_v3'
@@ -113,6 +109,9 @@ export function BYOKDialogue({
     () => lines.reduce((sum, line) => sum + [...line.text].length, 0),
     [lines]
   )
+  const missingVoice = speakers.some(
+    (speaker) => !voices.some((voice) => voice.voice_id === voiceMap[speaker])
+  )
 
   useEffect(() => {
     if (voices.length === 0) return
@@ -121,10 +120,7 @@ export function BYOKDialogue({
       const next = { ...current }
       for (const speaker of speakers) {
         const picked = next[speaker]
-        if (
-          !picked ||
-          !voices.some((voice) => voice.voice_id === picked)
-        ) {
+        if (!picked || !voices.some((voice) => voice.voice_id === picked)) {
           next[speaker] = voices[0].voice_id
           changed = true
         }
@@ -281,7 +277,9 @@ export function BYOKDialogue({
         {lines.length > 0 ? (
           <div className='space-y-2'>
             <div className='flex flex-wrap items-center justify-between gap-2'>
-              <p className='text-sm font-medium'>{t('Audition line by line')}</p>
+              <p className='text-sm font-medium'>
+                {t('Audition line by line')}
+              </p>
               <span className='text-muted-foreground text-xs'>
                 {t('Each audition is billed as one speech request.')}
               </span>
@@ -301,7 +299,14 @@ export function BYOKDialogue({
                   <Button
                     size='sm'
                     variant='outline'
-                    disabled={previewing !== null}
+                    disabled={
+                      busy ||
+                      previewing !== null ||
+                      !apiKey ||
+                      !voices.some(
+                        (voice) => voice.voice_id === voiceMap[line.speaker]
+                      )
+                    }
                     onClick={() => void previewLine(line, index)}
                   >
                     {previewing === index ? (
@@ -330,7 +335,9 @@ export function BYOKDialogue({
           className='w-full sm:w-auto'
           disabled={
             busy ||
+            previewing !== null ||
             !apiKey ||
+            missingVoice ||
             lines.length === 0 ||
             totalChars > MAX_DIALOGUE_CHARS
           }
