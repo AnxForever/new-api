@@ -21,6 +21,10 @@ type AudioRequest struct {
 	// similarity_boost, style, use_speaker_boost). Upstreams that do not know
 	// the field ignore it; the speech adapter translates it per provider.
 	VoiceSettings json.RawMessage `json:"voice_settings,omitempty"`
+	// PronunciationDictionaryIDs names the caller's saved pronunciation
+	// dictionaries. They exist only on the official account, so the speech
+	// adapter refuses them on the third-party route.
+	PronunciationDictionaryIDs []string `json:"pronunciation_dictionary_ids,omitempty"`
 	// vllm-omini
 	TaskType                json.RawMessage `json:"task_type,omitempty"`
 	Language                json.RawMessage `json:"language,omitempty"`

@@ -446,6 +446,27 @@ func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 	if !ok {
 		return types.NewError(errors.New("invalid request type"), types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
 	}
+	// Pronunciation dictionaries exist on the official account only, and only
+	// their owner may apply them. Refuse here so neither the third-party route
+	// nor another user's dictionary is silently ignored mid-stream.
+	if len(audioReq.PronunciationDictionaryIDs) > 0 {
+		if info.UsingGroup != model.OfficialCloneGroup {
+			return types.NewError(
+				errors.New("发音词典只能在 语音-官方 分组使用：把令牌分组换成 语音-官方 再试"),
+				types.ErrorCodeInvalidRequest,
+				types.ErrOptionWithStatusCode(http.StatusBadRequest),
+				types.ErrOptionWithSkipRetry(),
+			)
+		}
+		if err := model.VerifyUserPronunciationDicts(c.GetInt("id"), audioReq.PronunciationDictionaryIDs); err != nil {
+			return types.NewError(
+				err,
+				types.ErrorCodeInvalidRequest,
+				types.ErrOptionWithStatusCode(http.StatusBadRequest),
+				types.ErrOptionWithSkipRetry(),
+			)
+		}
+	}
 	audioReq.Voice = mapOfficialVoiceAlias(info.UsingGroup, audioReq.Voice)
 	voice, displayVoice, newAPIError := resolveOwnVoice(c, info.UsingGroup, audioReq.Voice)
 	if newAPIError != nil {

@@ -130,6 +130,12 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.POST("/voices/:id/restore", middleware.UserCriticalRateLimit("voice-clone-official"), controller.RestoreUserVoice)
 				selfRoute.POST("/voices/:id/rename", middleware.UserCriticalRateLimit("voice-rename"), controller.RenameUserVoice)
 				selfRoute.POST("/voices/:id/stow", middleware.UserCriticalRateLimit("voice-stow"), controller.StowUserVoice)
+				// Pronunciation dictionaries are saved on the shared official
+				// account but owned by one site user; only 语音-官方 can use them.
+				selfRoute.GET("/pronunciation-dictionaries", controller.ListPronunciationDictionaries)
+				selfRoute.POST("/pronunciation-dictionaries", middleware.UserCriticalRateLimit("voice-dict"), controller.CreatePronunciationDictionary)
+				selfRoute.POST("/pronunciation-dictionaries/:id/rules", middleware.UserCriticalRateLimit("voice-dict"), controller.UpdatePronunciationDictionary)
+				selfRoute.DELETE("/pronunciation-dictionaries/:id", controller.DeletePronunciationDictionary)
 				// Advanced upstream speech tools. Every task belongs to the
 				// shared provider account, so these stay admin-only until
 				// pricing and per-user ownership exist.
