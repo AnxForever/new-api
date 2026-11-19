@@ -312,7 +312,6 @@ curl -X POST https://anxforever.shop/v1/text-to-speech/Sarah \
   },
   "clone_voice": {"alias": "my-clone", "group": "语音-第三方"},
   "billing": {"quota_per_yuan": 500000, "model_ratio": {"standard": 120.45, "turbo": 60.225}},
-  "human_docs": ["/docs/voice-api-guide.html", "/docs/operit-voice-guide.html"],
-  "voice_previews": "/voices"
+  "human_docs": ["/docs/voice-api-guide.html", "/docs/operit-voice-guide.html"]
 }
 ```
