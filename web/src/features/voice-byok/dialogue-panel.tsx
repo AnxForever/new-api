@@ -296,6 +296,14 @@ export function BYOKDialogue({
         )}
       </p>
 
+      {script.trim() && lines.length === 0 ? (
+        <p className='text-destructive text-sm'>
+          {t(
+            'No line was recognized. Start each line with “Name:” so the text can be read.'
+          )}
+        </p>
+      ) : null}
+
       {speakers.map((speaker) => (
         <div
           className='grid items-center gap-2 rounded-md border p-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]'

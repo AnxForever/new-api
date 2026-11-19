@@ -8958,6 +8958,7 @@
     "Key connected": "Key 已连接",
     "{{used}} / {{limit}} characters used": "已用 {{used}} / {{limit}} 字",
     "Change key": "更换 Key",
+    "No line was recognized. Start each line with “Name:” so the text can be read.": "没有识别到台词。每行要以「名字：」开头才会被朗读。",
     "Voice for {{name}}": "{{name}} 的音色",
     "Write one “Name: line” per turn. Each speaker can use a different voice from your account; the scene renders as one audio file.": "每行按「名字：台词」书写。每个角色可以用你账号里的不同音色，生成后是一整段音频。"
   }

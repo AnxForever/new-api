@@ -63,6 +63,19 @@ it('disables audition and generation when the account has no available voices', 
   ).toBeDisabled()
 })
 
+it('explains a script whose lines have no speaker prefix', () => {
+  render(<BYOKDialogue apiKey='test-only-key' voices={voices} />)
+  fireEvent.change(
+    screen.getByRole('textbox', { name: 'Multi-speaker dialogue' }),
+    { target: { value: '一段没有角色前缀的普通文字。' } }
+  )
+  expect(
+    screen.getByText(
+      'No line was recognized. Start each line with “Name:” so the text can be read.'
+    )
+  ).toBeVisible()
+})
+
 it('enables both actions after a script gets an available speaker voice', async () => {
   const user = userEvent.setup()
   render(<BYOKDialogue apiKey='test-only-key' voices={voices} />)
