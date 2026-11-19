@@ -31,10 +31,7 @@ import {
 } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Slider } from '@/components/ui/slider'
 import { Textarea } from '@/components/ui/textarea'
 
@@ -104,9 +101,7 @@ export function OfficialSoundEffectPanel() {
         text: text.trim(),
         prompt_influence: influence,
         loop,
-        ...(duration === 'auto'
-          ? {}
-          : { duration_seconds: Number(duration) }),
+        ...(duration === 'auto' ? {} : { duration_seconds: Number(duration) }),
       })
       setAudio({ blob, url: URL.createObjectURL(blob) })
       toast.success(t('Sound effect generated'))
@@ -146,9 +141,7 @@ export function OfficialSoundEffectPanel() {
               value={duration}
               onChange={(event) => setDuration(event.target.value)}
             >
-              <NativeSelectOption value='auto'>
-                {t('Auto')}
-              </NativeSelectOption>
+              <NativeSelectOption value='auto'>{t('Auto')}</NativeSelectOption>
               {[1, 3, 5, 10, 15, 22, 30].map((value) => (
                 <NativeSelectOption key={value} value={String(value)}>
                   {value}s
@@ -347,9 +340,7 @@ export function OfficialAudioIsolationPanel() {
         ) : null}
         <Button disabled={!file || busy} onClick={() => void submit()}>
           {busy ? <Loader2 className='size-4 animate-spin' /> : null}
-          {busy
-            ? t('Cleaning, please wait…')
-            : t('Remove background noise')}
+          {busy ? t('Cleaning, please wait…') : t('Remove background noise')}
         </Button>
         {audio ? <AudioResult audio={audio} filename='isolated.mp3' /> : null}
       </CardContent>
@@ -562,6 +553,19 @@ export function OfficialVoiceDesignPanel() {
             value={description}
             onChange={(event) => setDescription(event.target.value)}
           />
+          {/* The server rejects anything under 20 characters; without this
+              line the only symptom is a disabled button with no reason. */}
+          <p
+            className={`text-xs ${
+              [...description.trim()].length >= 20
+                ? 'text-muted-foreground'
+                : 'text-destructive'
+            }`}
+          >
+            {t('At least 20 characters ({{count}}/20)', {
+              count: [...description.trim()].length,
+            })}
+          </p>
         </div>
         <div className='space-y-2'>
           <Label htmlFor='design-sample'>
@@ -632,8 +636,7 @@ export function OfficialVoiceDesignPanel() {
                   className='w-full'
                   size='sm'
                   variant={
-                    selected?.generated_voice_id ===
-                    preview.generated_voice_id
+                    selected?.generated_voice_id === preview.generated_voice_id
                       ? 'default'
                       : 'outline'
                   }
@@ -669,9 +672,7 @@ export function OfficialVoiceDesignPanel() {
 
         {savedVoiceId ? (
           <div className='flex flex-wrap items-center gap-2 rounded-lg border border-dashed p-3 text-sm'>
-            <span>
-              {t('Saved voice ID: {{id}}', { id: savedVoiceId })}
-            </span>
+            <span>{t('Saved voice ID: {{id}}', { id: savedVoiceId })}</span>
             <Button size='sm' variant='outline' onClick={() => void copyId()}>
               <Copy className='size-4' />
               {t('Copy voice ID')}
