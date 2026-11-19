@@ -223,6 +223,39 @@ export async function restoreUserVoice(
   requireServerSuccess(res.data)
 }
 
+/** Rename an official clone. The recording, the voice id and the slot it
+ * holds all stay the same. */
+export async function renameUserVoice(
+  model: string,
+  group: string,
+  voiceId: string,
+  name: string
+): Promise<void> {
+  const res = await api.post(
+    `${API_ENDPOINTS.USER_VOICES}/${encodeURIComponent(voiceId)}/rename`,
+    { name },
+    { params: { model, group } }
+  )
+  requireServerSuccess(res.data)
+}
+
+/**
+ * Put an official clone away. It stops counting against the caller's slots but
+ * keeps its recording, so Enable can bring it back later.
+ */
+export async function stowUserVoice(
+  model: string,
+  group: string,
+  voiceId: string
+): Promise<void> {
+  const res = await api.post(
+    `${API_ENDPOINTS.USER_VOICES}/${encodeURIComponent(voiceId)}/stow`,
+    undefined,
+    { params: { model, group }, timeout: 60_000 }
+  )
+  requireServerSuccess(res.data)
+}
+
 /**
  * Toggle a cloned voice between public and private. Going public carries the
  * owner's consent, which the UI collects before calling this.

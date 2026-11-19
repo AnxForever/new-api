@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 import {
+  Archive,
   ChevronDown,
   Cloud,
   Copy,
@@ -28,6 +29,7 @@ import {
   Loader2,
   Lock,
   Mic,
+  Pencil,
   Play,
   Plus,
   Share2,
@@ -42,6 +44,7 @@ import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import {
   Select,
   SelectContent,
@@ -219,6 +222,11 @@ export function PlaygroundVoice({
   const [pendingDelete, setPendingDelete] = useState<VoiceOption | null>(null)
   const [pendingPublic, setPendingPublic] = useState<VoiceOption | null>(null)
   const [restoringVoiceId, setRestoringVoiceId] = useState<string | null>(null)
+  const [pendingStow, setPendingStow] = useState<VoiceOption | null>(null)
+  const [isStowing, setIsStowing] = useState(false)
+  const [renameTarget, setRenameTarget] = useState<VoiceOption | null>(null)
+  const [renameDraft, setRenameDraft] = useState('')
+  const [isRenaming, setIsRenaming] = useState(false)
   const [pendingGeneration, setPendingGeneration] =
     useState<VoiceGeneration | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
@@ -252,8 +260,10 @@ export function PlaygroundVoice({
     cloneVoice,
     cloneOfficialVoice,
     promoteVoice,
+    renameVoice,
     restoreVoice,
     setVoiceVisibility,
+    stowVoice,
     reloadCatalog,
   } = voice
 
@@ -611,6 +621,29 @@ export function PlaygroundVoice({
     setRestoringVoiceId(voiceId)
     await restoreVoice(voiceId)
     setRestoringVoiceId(null)
+  }
+
+  const openRename = (item: VoiceOption) => {
+    setRenameDraft(item.name)
+    setRenameTarget(item)
+  }
+
+  const handleRename = async () => {
+    if (!renameTarget) return
+    const name = renameDraft.trim()
+    if (!name || name === renameTarget.name) return
+    setIsRenaming(true)
+    const ok = await renameVoice(renameTarget.voice_id, name)
+    setIsRenaming(false)
+    if (ok) setRenameTarget(null)
+  }
+
+  const handleStow = async () => {
+    if (!pendingStow) return
+    setIsStowing(true)
+    const ok = await stowVoice(pendingStow.voice_id)
+    setIsStowing(false)
+    if (ok) setPendingStow(null)
   }
 
   // 公开要先确认声音授权；改回私有不用确认。
@@ -1523,6 +1556,36 @@ export function PlaygroundVoice({
                           : t('Enable')}
                       </Button>
                     ) : null}
+                    {item.owned_by_me &&
+                    isOfficialClone(item) &&
+                    item.status === 'done' ? (
+                      <>
+                        <Button
+                          size='icon'
+                          variant='ghost'
+                          className='size-7 shrink-0'
+                          aria-label={t('Rename')}
+                          title={t(
+                            'Change the name shown here. The recording stays the same.'
+                          )}
+                          onClick={() => openRename(item)}
+                        >
+                          <Pencil className='size-4' />
+                        </Button>
+                        <Button
+                          size='icon'
+                          variant='ghost'
+                          className='size-7 shrink-0'
+                          aria-label={t('Put away')}
+                          title={t(
+                            'Put away. It no longer uses a slot; click Enable to bring it back whenever you like.'
+                          )}
+                          onClick={() => setPendingStow(item)}
+                        >
+                          <Archive className='size-4' />
+                        </Button>
+                      </>
+                    ) : null}
                     <Button
                       size='icon'
                       variant='ghost'
@@ -1659,6 +1722,50 @@ export function PlaygroundVoice({
         confirmText={t('Delete')}
         isLoading={isDeleting}
         handleConfirm={() => void handleDelete()}
+      />
+
+      <ConfirmDialog
+        open={renameTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setRenameTarget(null)
+        }}
+        title={t('Rename this voice')}
+        desc={t(
+          'Only the name shown here changes. The recording and the voice id stay the same.'
+        )}
+        confirmText={t('Save')}
+        isLoading={isRenaming}
+        disabled={
+          !renameDraft.trim() || renameDraft.trim() === renameTarget?.name
+        }
+        handleConfirm={() => void handleRename()}
+      >
+        <Input
+          aria-label={t('Voice name')}
+          maxLength={40}
+          placeholder={t('Voice name')}
+          value={renameDraft}
+          onChange={(event) => setRenameDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter') return
+            event.preventDefault()
+            void handleRename()
+          }}
+        />
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={pendingStow !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingStow(null)
+        }}
+        title={t('Put this voice away?')}
+        desc={t(
+          'It stops using a slot and the recording is kept. Click Enable whenever you want it back.'
+        )}
+        confirmText={t('Put away')}
+        isLoading={isStowing}
+        handleConfirm={() => void handleStow()}
       />
 
       <ConfirmDialog

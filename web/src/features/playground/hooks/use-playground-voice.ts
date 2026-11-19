@@ -33,9 +33,11 @@ import {
   getUserVoices,
   listVoiceGenerations,
   promoteVoiceToOfficial,
+  renameUserVoice,
   restoreUserVoice,
   saveVoiceGeneration,
   shareVoiceGeneration,
+  stowUserVoice,
   synthesizeSpeech,
   unshareVoiceGeneration,
   updateUserVoiceVisibility,
@@ -1138,6 +1140,42 @@ export function usePlaygroundVoice({
     [config.model, group, loadCatalog, t]
   )
 
+  // 改名只改上游和本站的显示名，不花名额也不占每月次数。
+  const renameVoice = useCallback(
+    async (voiceId: string, name: string): Promise<boolean> => {
+      try {
+        await renameUserVoice(config.model, group, voiceId, name)
+        await loadCatalog()
+        toast.success(t('Voice renamed'))
+        return true
+      } catch (error) {
+        toast.error(await describeSpeechError(error))
+        return false
+      }
+    },
+    [config.model, group, loadCatalog, t]
+  )
+
+  // 收起不花每月次数：录音留着，名额让出来，之后点「启用」再重建。
+  const stowVoice = useCallback(
+    async (voiceId: string): Promise<boolean> => {
+      try {
+        await stowUserVoice(config.model, group, voiceId)
+        await loadCatalog()
+        toast.success(
+          t(
+            'Put away. It no longer uses a slot; click Enable to bring it back whenever you like.'
+          )
+        )
+        return true
+      } catch (error) {
+        toast.error(await describeSpeechError(error))
+        return false
+      }
+    },
+    [config.model, group, loadCatalog, t]
+  )
+
   // 切换私有/公开只改本站的记录，不打断上游音色本身。
   const setVoiceVisibility = useCallback(
     async (
@@ -1217,8 +1255,10 @@ export function usePlaygroundVoice({
     cloneVoice,
     cloneOfficialVoice: cloneOfficialVoiceAndSelect,
     promoteVoice,
+    renameVoice,
     restoreVoice,
     setVoiceVisibility,
+    stowVoice,
     reloadCatalog: loadCatalog,
   }
 }
