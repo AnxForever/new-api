@@ -51,6 +51,32 @@ func GroupInUserUsableGroups(userGroup, groupName string) bool {
 	return ok
 }
 
+// SelectableGroups lists the groups the user may pick when creating a key or
+// filtering the model plaza: the usable groups that also carry a ratio, minus
+// the user's own group when that group is private.
+//
+// A private own group exists only to carry a discount — 会员 is the current
+// example: it holds no speech channels, so a key created in it cannot
+// synthesize, and listing it beside the real service groups sends users to a
+// group that fails at the first request. The discount itself is unaffected:
+// the group-group ratio still applies when the user picks 语音-官方.
+func SelectableGroups(userGroup string) map[string]string {
+	publicGroups := setting.GetUserUsableGroupsCopy()
+	selectable := make(map[string]string)
+	for groupName, desc := range GetUserUsableGroups(userGroup) {
+		if !ratio_setting.ContainsGroupRatio(groupName) {
+			continue
+		}
+		if groupName == userGroup {
+			if _, public := publicGroups[groupName]; !public {
+				continue
+			}
+		}
+		selectable[groupName] = desc
+	}
+	return selectable
+}
+
 func IsUserSelectableGroup(userGroup, groupName string) bool {
 	if groupName == "" || groupName == "auto" {
 		return false
