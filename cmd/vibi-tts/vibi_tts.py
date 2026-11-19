@@ -5179,9 +5179,10 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         LOG.info(
-            "speech ok model=%s chars=%d bytes=%d source=%s settings=%s ms=%d",
+            "speech ok model=%s chars=%d bytes=%d source=%s settings=%s dicts=%d ms=%d",
             model, len(text), len(audio), source,
             json.dumps(settings, sort_keys=True) if settings else "-",
+            len(dictionary_ids),
             int((time.time() - started) * 1000),
         )
         self.send_response(200)
