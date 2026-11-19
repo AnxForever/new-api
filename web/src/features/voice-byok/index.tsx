@@ -369,9 +369,7 @@ export function VoiceBYOK() {
       <header className='bg-background/95 z-10 shrink-0 border-b px-3 py-2 supports-backdrop-filter:backdrop-blur sm:px-4'>
         <div className='mx-auto flex w-full max-w-3xl flex-wrap items-center gap-x-2 gap-y-1'>
           <Mic aria-hidden='true' className='size-4' />
-          <h1 className='text-sm font-semibold'>
-            {t('Synthesize with your own ElevenLabs key')}
-          </h1>
+          <h1 className='text-sm font-semibold'>{t('Voice Workbench')}</h1>
           <span className='text-muted-foreground text-xs'>
             {connectionLabel}
           </span>

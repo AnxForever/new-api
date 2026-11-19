@@ -76,7 +76,7 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
           },
           {
             // 用户自带 ElevenLabs Key，本站只转发、不计费
-            title: t('Bring your own key'),
+            title: t('Voice Workbench'),
             url: '/voice-byok',
             icon: KeyRound,
           },
