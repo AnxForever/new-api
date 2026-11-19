@@ -121,15 +121,14 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"DELETE /api/user/oauth/bindings/:provider_id": accessTokenScopeRule("account_security:write"),
 
 	// Custom voice studio routes.
-	"GET /api/user/voice-generations":                     accessTokenScopeRule("profile:read"),
-	"POST /api/user/voice-generations":                    accessTokenScopeRule("profile:write"),
-	"GET /api/user/voice-generations/:id/audio":           accessTokenScopeRule("profile:read"),
-	"DELETE /api/user/voice-generations/:id":              accessTokenScopeRule("profile:write"),
-	"POST /api/user/voice-generations/:id/share":          accessTokenScopeRule("profile:write"),
-	"DELETE /api/user/voice-generations/:id/share":        accessTokenScopeRule("profile:write"),
-	"GET /api/user/voices":                                accessTokenScopeRule("profile:read"),
-	"GET /api/user/voices/library":                        accessTokenScopeRule("profile:read"),
-	"POST /api/user/voices/clone":                         accessTokenScopeRule("profile:write"),
+	"GET /api/user/voice-generations":              accessTokenScopeRule("profile:read"),
+	"POST /api/user/voice-generations":             accessTokenScopeRule("profile:write"),
+	"GET /api/user/voice-generations/:id/audio":    accessTokenScopeRule("profile:read"),
+	"DELETE /api/user/voice-generations/:id":       accessTokenScopeRule("profile:write"),
+	"POST /api/user/voice-generations/:id/share":   accessTokenScopeRule("profile:write"),
+	"DELETE /api/user/voice-generations/:id/share": accessTokenScopeRule("profile:write"),
+	"GET /api/user/voices":                         accessTokenScopeRule("profile:read"),
+	"GET /api/user/voices/library":                 accessTokenScopeRule("profile:read"), "POST /api/user/voices/clone": accessTokenScopeRule("profile:write"),
 	"POST /api/user/voices/official":                      accessTokenScopeRule("profile:write"),
 	"GET /api/user/voices/official/quota":                 accessTokenScopeRule("profile:read"),
 	"DELETE /api/user/voices/:id":                         accessTokenScopeRule("profile:write"),
@@ -150,6 +149,11 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"DELETE /api/user/voice-jobs/:task_id":      accessTokenScopeRule("profile:write"),
 	"GET /api/user/voice-models":                accessTokenScopeRule("profile:read"),
 	"GET /api/user/voices/preview":              accessTokenScopeRule("profile:read"),
+	// Bring-your-own-key proxy. The caller's ElevenLabs key travels in a
+	// request header and is never stored by the site.
+	"GET /api/user/byok/account":           accessTokenScopeRule("profile:read"),
+	"GET /api/user/byok/voices":            accessTokenScopeRule("profile:read"),
+	"POST /api/user/byok/speech/:voice_id": accessTokenScopeRule("profile:write"),
 	// The shared-account speech tools are AdminAuth-only (they spend the
 	// operator's credits), and the /pg/vibi alias refuses access tokens in
 	// VibiPlaygroundSession. Declare both as session routes so a scoped token

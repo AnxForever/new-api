@@ -497,6 +497,16 @@ func SetApiRouter(router *gin.Engine) {
 		}
 		apiRouter.GET("/user/voice-models", middleware.DisableCache(), middleware.UserAuth(), controller.GetUserVoiceCapabilities)
 
+		// Bring-your-own-key synthesis: the caller's ElevenLabs key arrives in
+		// a request header, is used once and is never stored.
+		byokRoute := apiRouter.Group("/user/byok")
+		byokRoute.Use(middleware.DisableCache(), middleware.UserAuth())
+		{
+			byokRoute.GET("/account", controller.GetBYOKAccount)
+			byokRoute.GET("/voices", controller.ListBYOKVoices)
+			byokRoute.POST("/speech/:voice_id", controller.CreateBYOKSpeech)
+		}
+
 		taskRoute := apiRouter.Group("/task")
 		{
 			taskRoute.GET("/self", middleware.UserAuth(), controller.GetUserTask)
