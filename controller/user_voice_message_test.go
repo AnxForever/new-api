@@ -62,6 +62,20 @@ func TestUpstreamVoiceMessageIsWrittenForBeginners(t *testing.T) {
 			payload: ``,
 			want:    "语音服务暂时出错（HTTP 502）",
 		},
+		{
+			name:    "voice changer maintenance uses the machine code and the sentence",
+			status:  503,
+			payload: `{"error":"provider_under_maintenance","message":"Voice changer is temporarily unavailable.","provider":"voice_changer"}`,
+			want:    "变声功能暂时不可用",
+			notWant: []string{"temporarily unavailable", "provider_under_maintenance", "HTTP 503"},
+		},
+		{
+			name:    "other maintenance switch stays generic in Chinese",
+			status:  503,
+			payload: `{"error":"provider_under_maintenance","message":"This feature is under maintenance."}`,
+			want:    "这个语音功能暂时不可用",
+			notWant: []string{"under maintenance", "provider_under_maintenance"},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

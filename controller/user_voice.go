@@ -3,6 +3,7 @@ package controller
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -155,14 +156,32 @@ func voiceAdapterRequest(ctx context.Context, channel *model.Channel, method str
 
 func upstreamVoiceMessage(status int, payload []byte) string {
 	var wrapped struct {
-		Error struct {
-			Message string `json:"message"`
-		} `json:"error"`
-		Message string `json:"message"`
-		Detail  string `json:"detail"`
+		Error   json.RawMessage `json:"error"`
+		Message string          `json:"message"`
+		Detail  string          `json:"detail"`
 	}
 	if err := common.Unmarshal(payload, &wrapped); err == nil {
-		for _, message := range []string{wrapped.Error.Message, wrapped.Message, wrapped.Detail} {
+		candidates := make([]string, 0, 4)
+		// The adapter uses both shapes: {"error":{"message":...}} for upstream
+		// API failures and {"error":"provider_under_maintenance","message":...}
+		// for its own maintenance switch. Read the readable text first so the
+		// machine code never wins over a sentence meant for a person.
+		if len(wrapped.Error) > 0 {
+			var object struct {
+				Message string `json:"message"`
+			}
+			if json.Unmarshal(wrapped.Error, &object) == nil {
+				candidates = append(candidates, object.Message)
+			}
+		}
+		candidates = append(candidates, wrapped.Message, wrapped.Detail)
+		if len(wrapped.Error) > 0 {
+			var code string
+			if json.Unmarshal(wrapped.Error, &code) == nil {
+				candidates = append(candidates, code)
+			}
+		}
+		for _, message := range candidates {
 			if strings.TrimSpace(message) != "" {
 				return translateVoiceUpstreamMessage(message, status)
 			}
@@ -203,6 +222,10 @@ func translateVoiceUpstreamMessage(message string, status int) string {
 		return "额度不够用了，请到「钱包」页面充值后再试"
 	case strings.Contains(text, "rate limit"), strings.Contains(text, "too many requests"):
 		return "操作太频繁了，请等几分钟再试"
+	case strings.Contains(text, "voice changer") && (strings.Contains(text, "unavailable") || strings.Contains(text, "maintenance") || strings.Contains(text, "disabled")):
+		return "变声功能暂时不可用，请稍后再试"
+	case strings.Contains(text, "provider_under_maintenance"), strings.Contains(text, "temporarily unavailable"), strings.Contains(text, "under maintenance"):
+		return "这个语音功能暂时不可用，请稍后再试"
 	case strings.Contains(text, "timeout"), strings.Contains(text, "timed out"):
 		return "语音服务响应太慢，请稍后再试"
 	}
