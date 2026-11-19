@@ -164,7 +164,7 @@ export function ScriptEditor(props: ScriptEditorProps) {
             ) : null}
             <Textarea
               aria-label={props.ariaLabel}
-              className='max-h-[40dvh] min-h-24 resize-none overflow-y-auto rounded-none border-0 bg-transparent px-3 py-2 focus-visible:ring-0 dark:bg-transparent'
+              className='max-h-[30dvh] min-h-24 resize-none overflow-y-auto rounded-none border-0 bg-transparent px-3 py-2 focus-visible:ring-0 sm:max-h-[40dvh] dark:bg-transparent'
               placeholder={props.placeholder}
               value={props.value}
               onChange={(event) => props.onChange(event.target.value)}

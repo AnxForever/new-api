@@ -611,7 +611,7 @@ export function VoiceBYOK() {
                       }
                     >
                       <SelectTrigger
-                        className='h-8 w-36'
+                        className='h-8 w-28 sm:w-36'
                         aria-label={t('Voice')}
                       >
                         <SelectValue placeholder={t('Choose a voice')} />
@@ -635,7 +635,7 @@ export function VoiceBYOK() {
                       disabled={!key}
                     >
                       <SelectTrigger
-                        className='h-8 w-40'
+                        className='h-8 w-32 sm:w-40'
                         aria-label={t('Model')}
                       >
                         <SelectValue />

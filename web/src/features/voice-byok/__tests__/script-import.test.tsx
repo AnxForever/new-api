@@ -118,7 +118,8 @@ describe('ScriptEditor import', () => {
   it('grows with the text up to a scroll cap', () => {
     render(<Harness />)
     expect(editor()).toHaveClass(
-      'max-h-[40dvh]',
+      'max-h-[30dvh]',
+      'sm:max-h-[40dvh]',
       'min-h-24',
       'resize-none',
       'overflow-y-auto'
