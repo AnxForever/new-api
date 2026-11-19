@@ -35,6 +35,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
+import { VoiceLibraryDialog } from '@/features/playground/components/voice/voice-library-dialog'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -482,6 +483,7 @@ function DubbingPanel() {
   const [voiceId, setVoiceId] = useState('')
   const [progress, setProgress] = useState('')
   const [busy, setBusy] = useState(false)
+  const [pickerOpen, setPickerOpen] = useState(false)
 
   const submit = async () => {
     if (!file || !voiceId.trim()) return
@@ -565,7 +567,22 @@ function DubbingPanel() {
             value={voiceId}
             onChange={(event) => setVoiceId(event.target.value)}
           />
+          <Button
+            type='button'
+            variant='outline'
+            onClick={() => setPickerOpen(true)}
+          >
+            {t('Voice library')}
+          </Button>
         </div>
+        <VoiceLibraryDialog
+          open={pickerOpen}
+          onOpenChange={setPickerOpen}
+          model={MODELS[provider] ?? ''}
+          group=''
+          provider={provider as 'elevenlabs' | 'minimax' | 'capcut'}
+          onSelect={(voice) => setVoiceId(voice.voice_id)}
+        />
         <Button
           disabled={!file || !voiceId.trim() || busy}
           onClick={() => void submit()}
@@ -588,6 +605,7 @@ function VoiceChangerPanel() {
   const [model, setModel] = useState('eleven_multilingual_sts_v2')
   const [removeNoise, setRemoveNoise] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [pickerOpen, setPickerOpen] = useState(false)
   const modelsQuery = useQuery({
     queryKey: ['voice-tools-models'],
     queryFn: listVoiceModels,
@@ -640,6 +658,13 @@ function VoiceChangerPanel() {
             value={voiceId}
             onChange={(event) => setVoiceId(event.target.value)}
           />
+          <Button
+            type='button'
+            variant='outline'
+            onClick={() => setPickerOpen(true)}
+          >
+            {t('Voice library')}
+          </Button>
           {conversionModels.length > 0 ? (
             <select
               className='border-input bg-background h-9 w-64 rounded-md border px-2 text-sm'
@@ -676,6 +701,14 @@ function VoiceChangerPanel() {
           {t('Convert voice')}
         </Button>
       </CardContent>
+      <VoiceLibraryDialog
+        open={pickerOpen}
+        onOpenChange={setPickerOpen}
+        model='eleven_multilingual_v2'
+        group=''
+        provider='elevenlabs'
+        onSelect={(voice) => setVoiceId(voice.voice_id)}
+      />
     </Card>
   )
 }
@@ -696,6 +729,7 @@ function DialoguePanel() {
   const [pause, setPause] = useState('0')
   const [config, setConfig] = useState<Record<string, DialogueSpeaker>>({})
   const [busy, setBusy] = useState(false)
+  const [pickerSpeaker, setPickerSpeaker] = useState<string | null>(null)
   const speakers = useMemo(() => parseSpeakers(text), [text])
 
   const speakerConfig = (speaker: string): DialogueSpeaker =>
@@ -803,13 +837,23 @@ function DialoguePanel() {
                   </option>
                 ))}
               </select>
-              <Input
-                placeholder={t('Voice ID')}
-                value={current.voice_id}
-                onChange={(event) =>
-                  update(speaker, { voice_id: event.target.value })
-                }
-              />
+              <div className='flex items-center gap-1'>
+                <Input
+                  placeholder={t('Voice ID')}
+                  value={current.voice_id}
+                  onChange={(event) =>
+                    update(speaker, { voice_id: event.target.value })
+                  }
+                />
+                <Button
+                  type='button'
+                  size='sm'
+                  variant='outline'
+                  onClick={() => setPickerSpeaker(speaker)}
+                >
+                  {t('Voice library')}
+                </Button>
+              </div>
               <Input
                 placeholder={t('Language code')}
                 value={current.language_code}
@@ -825,6 +869,20 @@ function DialoguePanel() {
           {t('Generate dialogue')}
         </Button>
       </CardContent>
+      {pickerSpeaker ? (
+        <VoiceLibraryDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setPickerSpeaker(null)
+          }}
+          model={speakerConfig(pickerSpeaker).model_id}
+          group=''
+          provider={speakerConfig(pickerSpeaker).provider}
+          onSelect={(voice) =>
+            update(pickerSpeaker, { voice_id: voice.voice_id })
+          }
+        />
+      ) : null}
     </Card>
   )
 }
