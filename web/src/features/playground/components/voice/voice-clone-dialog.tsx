@@ -309,6 +309,9 @@ export function VoiceCloneDialog({
     form.append('file', sample)
     form.append('name', name.trim())
     form.append('visibility', visibility)
+    // Display metadata for the clone card; the backend stores it verbatim.
+    form.append('language_tag', language)
+    form.append('gender', gender)
     if (visibility === 'public') form.append('consent', 'true')
     setIsSubmitting(true)
     const ok = await onCloneOfficial(form)
@@ -417,9 +420,7 @@ export function VoiceCloneDialog({
                       variant='outline'
                       size='sm'
                       className='mt-1'
-                      onClick={() =>
-                        onSwitchGroup(THIRD_PARTY_VOICE_GROUP)
-                      }
+                      onClick={() => onSwitchGroup(THIRD_PARTY_VOICE_GROUP)}
                     >
                       {t('Switch to 语音-第三方 and clone for free')}
                     </Button>
@@ -580,49 +581,48 @@ export function VoiceCloneDialog({
         />
       </div>
 
-      {/* 语言、性别、试听文本和降噪只有标准引擎用得上。 */}
-      {isOfficial ? null : (
-        <div className='grid grid-cols-2 gap-3'>
-          <div className='space-y-2'>
-            <Label>{t('Language')}</Label>
-            <Select
-              items={LANGUAGES.map((item) => ({ value: item, label: item }))}
-              value={language}
-              onValueChange={(value) => value && setLanguage(value)}
-            >
-              <SelectTrigger className='w-full'>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {LANGUAGES.map((item) => (
-                  <SelectItem key={item} value={item}>
-                    {item}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className='space-y-2'>
-            <Label>{t('Gender')}</Label>
-            <Select
-              items={[
-                { value: 'Female', label: t('Female') },
-                { value: 'Male', label: t('Male') },
-              ]}
-              value={gender}
-              onValueChange={(value) => value && setGender(value)}
-            >
-              <SelectTrigger className='w-full'>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value='Female'>{t('Female')}</SelectItem>
-                <SelectItem value='Male'>{t('Male')}</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
+      {/* 语言和性别两个引擎都要：官方克隆以前不带这两个字段，列表里永远显示
+          "未知语言"。试听文本和降噪只有标准引擎用得上。 */}
+      <div className='grid grid-cols-2 gap-3'>
+        <div className='space-y-2'>
+          <Label>{t('Language')}</Label>
+          <Select
+            items={LANGUAGES.map((item) => ({ value: item, label: item }))}
+            value={language}
+            onValueChange={(value) => value && setLanguage(value)}
+          >
+            <SelectTrigger className='w-full'>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {LANGUAGES.map((item) => (
+                <SelectItem key={item} value={item}>
+                  {item}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
-      )}
+        <div className='space-y-2'>
+          <Label>{t('Gender')}</Label>
+          <Select
+            items={[
+              { value: 'Female', label: t('Female') },
+              { value: 'Male', label: t('Male') },
+            ]}
+            value={gender}
+            onValueChange={(value) => value && setGender(value)}
+          >
+            <SelectTrigger className='w-full'>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value='Female'>{t('Female')}</SelectItem>
+              <SelectItem value='Male'>{t('Male')}</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
 
       <div className='space-y-2'>
         <Label>{t('Who can use this voice?')}</Label>
