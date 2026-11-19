@@ -1851,10 +1851,15 @@ class Client:
                 self.official_slots_cache.pop(key_id, None)
             self.remember_official_voice_key(voice_id, key)
             return {"voice_id": voice_id, "key_id": key_id}
-        detail = last_error.detail if last_error else ""
+        if last_error is not None:
+            # The accounts were tried and refused. Only a real lack of room may
+            # look like 409, because the gateway answers it by evicting an idle
+            # voice; any other refusal must not cost someone their slot.
+            raise OfficialAPIError(
+                400, detail=last_error.detail or "上游拒绝了这次添加"
+            )
         raise OfficialAPIError(
-            409,
-            detail=detail or "每个官方账号的音色位都留给用户克隆了，先移出几个音色再试",
+            409, detail="每个官方账号的音色位都留给用户克隆了，先移出几个音色再试"
         )
 
     def official_voice_delete(self, voice_id: str) -> dict:
@@ -1875,14 +1880,17 @@ class Client:
                     timeout=OFFICIAL_LIBRARY_TIMEOUT,
                 )
             except OfficialAPIError as exc:
-                if exc.status == 404:
+                # The account that does not hold the voice answers 400
+                # ("voice was not found"), not 404, so both mean "try the next
+                # account" here.
+                if exc.status in (400, 404):
                     last_status = 404
                     continue
                 raise
             with self.official_slots_lock:
                 self.official_slots_cache.pop(self.official_key_id(key), None)
             return {"voice_id": voice_id, "removed": True}
-        raise OfficialAPIError(last_status, detail="这个音色已经不在任何账号上了")
+        raise OfficialAPIError(404, detail="这个音色已经不在任何账号上了")
 
     def official_request(
         self,
@@ -4734,8 +4742,16 @@ class Handler(BaseHTTPRequestHandler):
                 exc.status or "transport",
                 exc.detail[:200],
             )
+            if exc.status == 404:
+                client_status = 404
+            elif exc.status == 409:
+                client_status = 409
+            elif exc.status in (400, 422):
+                client_status = 400
+            else:
+                client_status = 502
             self.send_error_json(
-                409 if exc.status in (400, 409, 422) else 502,
+                client_status,
                 exc.detail or "共享音色池暂时不可用，请稍后重试",
             )
         except ValueError as exc:

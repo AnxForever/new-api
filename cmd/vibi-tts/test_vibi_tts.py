@@ -1858,6 +1858,21 @@ class OfficialLibraryTests(unittest.TestCase):
         result = self.client.official_voice_from_library("owner-1", "voice-1", "Viraj")
         self.assertEqual(result["key_id"], mod.Client.official_key_id("key-b"))
 
+    def test_a_refusal_that_is_not_about_room_does_not_look_like_a_409(self):
+        # 409 tells the gateway to evict an idle voice; an unrelated refusal
+        # must not cost someone their slot.
+        self.client.official_opener = RuledOpener(
+            {
+                ("key-a", "GET", "/v1/user/subscription"): self.subscription(6),
+                ("key-b", "GET", "/v1/user/subscription"): self.subscription(7),
+                ("key-a", "POST", "/v1/voices/add/owner-1/voice-1"): 422,
+                ("key-b", "POST", "/v1/voices/add/owner-1/voice-1"): 422,
+            }
+        )
+        with self.assertRaises(mod.OfficialAPIError) as raised:
+            self.client.official_voice_from_library("owner-1", "voice-1", "Viraj")
+        self.assertEqual(raised.exception.status, 400)
+
     def test_add_refuses_when_only_the_clone_reserve_is_left(self):
         self.client.official_opener = RuledOpener(
             {
