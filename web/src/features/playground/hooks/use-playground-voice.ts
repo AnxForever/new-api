@@ -704,6 +704,12 @@ export function usePlaygroundVoice({
         provider === 'minimax' || provider === 'capcut'
           ? config.libraryVoice?.labels?.language
           : undefined
+      // Dictionaries are applied on the official account only, so they ride
+      // along exactly when the official group is in use.
+      const dictionaryIds =
+        group === OFFICIAL_VOICE_GROUP && config.officialDictionaryId
+          ? [config.officialDictionaryId]
+          : undefined
       try {
         return await synthesizeSpeech(
           model,
@@ -712,7 +718,8 @@ export function usePlaygroundVoice({
           settings,
           language,
           provider,
-          group
+          group,
+          dictionaryIds
         )
       } catch (error) {
         toast.error(await describeSpeechError(error))
@@ -723,6 +730,7 @@ export function usePlaygroundVoice({
       config.libraryVoice?.official,
       config.model,
       config.voiceId,
+      config.officialDictionaryId,
       config.settings,
       config.pronunciations,
       currentVoice?.name,

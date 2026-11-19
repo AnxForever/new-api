@@ -91,6 +91,7 @@ import type {
   VoiceLibraryItem,
   VoiceOption,
 } from '../../types'
+import { OfficialDictionaryPicker } from './official-dictionary-picker'
 import { PronunciationEditor } from './playground-voice-pronunciations'
 import { VoiceCloneDialog } from './voice-clone-dialog'
 import { VoiceLibraryDialog } from './voice-library-dialog'
@@ -1215,6 +1216,16 @@ export function PlaygroundVoice({
                   rules={config.pronunciations}
                   onChange={(rules) => updateConfig('pronunciations', rules)}
                 />
+                {group === OFFICIAL_VOICE_GROUP ? (
+                  <OfficialDictionaryPicker
+                    model={config.model}
+                    group={group}
+                    value={config.officialDictionaryId}
+                    onChange={(dictId) =>
+                      updateConfig('officialDictionaryId', dictId)
+                    }
+                  />
+                ) : null}
                 <div className='flex justify-end'>
                   <Button
                     size='sm'

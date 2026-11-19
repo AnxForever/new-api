@@ -263,8 +263,36 @@ export interface VoiceConfig {
   libraryVoice?: VoiceLibraryItem
   /** Literal replacements applied before synthesis (e.g. GPT → G P T). */
   pronunciations: PronunciationRule[]
+  /**
+   * Site pronunciation dictionary applied on the official account (语音-官方
+   * only). It stores `dict_id`, so the selection survives reloads while the
+   * rules themselves live upstream.
+   */
+  officialDictionaryId?: string
   segmentChars: number
   segmentationMode: SpeechSegmentationMode
+}
+
+/** One rule as the gateway and the speech adapter store it. */
+export interface OfficialPronunciationRule {
+  string_to_replace: string
+  type: 'alias' | 'phoneme'
+  alias?: string
+  phoneme?: string
+  alphabet?: string
+  case_sensitive?: boolean
+  word_boundaries?: boolean
+}
+
+/** A saved dictionary; `dict_id` is the upstream mapping key. */
+export interface PronunciationDictionary {
+  id: number
+  dict_id: string
+  name: string
+  rules: OfficialPronunciationRule[]
+  rule_count: number
+  created_at: number
+  updated_at: number
 }
 
 export interface VoiceGeneration {

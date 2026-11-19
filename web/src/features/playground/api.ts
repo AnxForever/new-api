@@ -26,6 +26,8 @@ import type {
   ModelOption,
   GroupOption,
   OfficialCloneQuota,
+  OfficialPronunciationRule,
+  PronunciationDictionary,
   VoiceCatalog,
   VoiceGenerationRecord,
   VoiceLibraryPage,
@@ -288,6 +290,59 @@ export async function deleteUserVoice(
   requireServerSuccess(res.data)
 }
 
+/**
+ * Site pronunciation dictionaries. Rules are stored on the shared official
+ * account, so the list is fetched from the gateway rather than localStorage.
+ */
+export async function listPronunciationDictionaries(
+  model: string,
+  group: string
+): Promise<PronunciationDictionary[]> {
+  const res = await api.get('/api/user/pronunciation-dictionaries', {
+    params: { model, group },
+    skipErrorHandler: true,
+  })
+  const body = requireServerSuccess(res.data)
+  const data = (body?.data ?? body) as { items?: PronunciationDictionary[] }
+  return Array.isArray(data?.items) ? data.items : []
+}
+
+export async function savePronunciationDictionary(
+  model: string,
+  group: string,
+  payload: {
+    id?: number
+    name: string
+    rules: OfficialPronunciationRule[]
+  }
+): Promise<PronunciationDictionary> {
+  const body = { name: payload.name, rules: payload.rules }
+  const res = payload.id
+    ? await api.post(
+        `/api/user/pronunciation-dictionaries/${payload.id}/rules`,
+        body,
+        { params: { model, group }, timeout: 120_000 }
+      )
+    : await api.post('/api/user/pronunciation-dictionaries', body, {
+        params: { model, group },
+        timeout: 120_000,
+      })
+  const result = requireServerSuccess(res.data)
+  return (result?.data ?? result) as PronunciationDictionary
+}
+
+export async function deletePronunciationDictionary(
+  model: string,
+  group: string,
+  id: number
+): Promise<void> {
+  const res = await api.delete(
+    `/api/user/pronunciation-dictionaries/${id}`,
+    { params: { model, group }, timeout: 60_000 }
+  )
+  requireServerSuccess(res.data)
+}
+
 /** Generate speech through the dashboard session. Returns the audio blob. */
 export async function synthesizeSpeech(
   model: string,
@@ -297,6 +352,7 @@ export async function synthesizeSpeech(
   language?: string,
   provider?: string,
   group?: string,
+  dictionaryIds?: string[],
   signal?: AbortSignal
 ): Promise<Blob> {
   const payload: Record<string, unknown> = {
@@ -308,6 +364,9 @@ export async function synthesizeSpeech(
   if (language) payload.language = language
   if (provider) payload.metadata = { provider }
   if (group) payload.group = group
+  if (dictionaryIds && dictionaryIds.length > 0) {
+    payload.pronunciation_dictionary_ids = dictionaryIds
+  }
   if (settings) {
     const voiceSettings: Record<string, number | boolean> = {}
     if (settings.stability !== undefined) {
