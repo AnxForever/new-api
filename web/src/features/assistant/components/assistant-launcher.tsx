@@ -41,6 +41,8 @@ const LAUNCHER_STORAGE_KEY = 'floating-window:assistant-launcher'
 const LAUNCHER_SIZE = 48
 const LAUNCHER_MARGIN = 8
 const LAUNCHER_DEFAULT_INSET = 24
+/** Tailwind's `sm`: below this the launcher behaves like a phone floating action. */
+const MOBILE_LAUNCHER_WIDTH = 640
 /** Movement past this many pixels is a drag, not a click. */
 const DRAG_THRESHOLD = 4
 
@@ -66,6 +68,46 @@ function clampLauncher(position: LauncherPosition): LauncherPosition {
   }
 }
 
+/**
+ * On a phone, after a drag the button hugs the nearer screen edge. A launcher
+ * parked in the middle of the reading column is exactly the thing that
+ * "blocks" a phone user: it sits on top of whatever they wanted to tap next.
+ * Wider screens keep free placement — a trackpad does not land on it by
+ * accident, and people park it deliberately.
+ */
+function snapToEdge(position: LauncherPosition): LauncherPosition {
+  const clamped = clampLauncher(position)
+  if (window.innerWidth >= MOBILE_LAUNCHER_WIDTH) return clamped
+  const nearLeft = clamped.x + LAUNCHER_SIZE / 2 < window.innerWidth / 2
+  return clampLauncher({
+    x: nearLeft
+      ? LAUNCHER_MARGIN
+      : window.innerWidth - LAUNCHER_SIZE - LAUNCHER_MARGIN,
+    y: clamped.y,
+  })
+}
+
+/**
+ * The home indicator and rounded corners sit inside the layout viewport on
+ * phones, so a fixed 24px inset can park the button half under them.
+ */
+function safeAreaInset(): number {
+  try {
+    const probe = document.createElement('div')
+    probe.style.cssText =
+      'position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;' +
+      'padding:env(safe-area-inset-bottom,0px) env(safe-area-inset-right,0px) 0 0'
+    document.body.appendChild(probe)
+    const style = window.getComputedStyle(probe)
+    const bottom = Number.parseFloat(style.paddingTop) || 0
+    const right = Number.parseFloat(style.paddingRight) || 0
+    probe.remove()
+    return Math.max(bottom, right)
+  } catch {
+    return 0
+  }
+}
+
 function readLauncherPosition(): LauncherPosition | null {
   try {
     const raw = window.localStorage.getItem(LAUNCHER_STORAGE_KEY)
@@ -83,9 +125,10 @@ function readLauncherPosition(): LauncherPosition | null {
 }
 
 function defaultLauncherPosition(): LauncherPosition {
+  const inset = LAUNCHER_DEFAULT_INSET + safeAreaInset()
   return {
-    x: window.innerWidth - LAUNCHER_SIZE - LAUNCHER_DEFAULT_INSET,
-    y: window.innerHeight - LAUNCHER_SIZE - LAUNCHER_DEFAULT_INSET,
+    x: window.innerWidth - LAUNCHER_SIZE - inset,
+    y: window.innerHeight - LAUNCHER_SIZE - inset,
   }
 }
 
@@ -130,6 +173,14 @@ export function AssistantLauncher() {
   const frameRef = useRef(0)
   /** Set when a drag ended, so the click that follows does not open the panel. */
   const suppressClickRef = useRef(false)
+  /**
+   * A finger that lands on the launcher while flicking the page meant to
+   * scroll, not to grab the button. While the page moves the button lets the
+   * gesture through and dims; it also steps aside when a text field has focus
+   * and the on-screen keyboard would otherwise sit under it.
+   */
+  const [passThrough, setPassThrough] = useState(false)
+  const [typing, setTyping] = useState(false)
 
   const close = useCallback(() => {
     setOpen(false)
@@ -157,11 +208,53 @@ export function AssistantLauncher() {
   // Cancel a queued frame if the launcher unmounts mid-drag.
   useEffect(() => () => cancelAnimationFrame(frameRef.current), [])
 
+  // A phone flick often starts on the bottom-right corner, which is where this
+  // button lives. Ignoring pointer events while the page scrolls turns that
+  // gesture back into a scroll instead of a drag of the launcher.
+  useEffect(() => {
+    let idle = 0
+    const onScroll = () => {
+      if (dragRef.current) return
+      setPassThrough(true)
+      window.clearTimeout(idle)
+      idle = window.setTimeout(() => setPassThrough(false), 600)
+    }
+    // Capture: scroll events from inner containers do not bubble to document.
+    document.addEventListener('scroll', onScroll, {
+      passive: true,
+      capture: true,
+    })
+    return () => {
+      document.removeEventListener('scroll', onScroll, { capture: true })
+      window.clearTimeout(idle)
+    }
+  }, [])
+
+  // With a keyboard up there is no useful place for a floating button, and it
+  // tends to land on the field being edited or on the keyboard itself.
+  useEffect(() => {
+    const isTextEntry = (element: Element | null) =>
+      element instanceof HTMLElement &&
+      (element.tagName === 'INPUT' ||
+        element.tagName === 'TEXTAREA' ||
+        element.isContentEditable)
+    const update = () => setTyping(isTextEntry(document.activeElement))
+    // focusout fires before activeElement has moved on; read it next tick.
+    const onFocusOut = () => window.setTimeout(update, 0)
+    document.addEventListener('focusin', update)
+    document.addEventListener('focusout', onFocusOut)
+    return () => {
+      document.removeEventListener('focusin', update)
+      document.removeEventListener('focusout', onFocusOut)
+    }
+  }, [])
+
   const handlePointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (event.button !== 0) return
     // A fresh press starts a fresh interaction, so any leftover suppression
     // from an earlier drag is stale by now.
     suppressClickRef.current = false
+    setPassThrough(false)
     dragRef.current = {
       pointerId: event.pointerId,
       offsetX: event.clientX - position.x,
@@ -215,8 +308,9 @@ export function AssistantLauncher() {
     }
     if (!drag.moved) return
     suppressClickRef.current = true
-    setPosition(drag.latest)
-    persist(drag.latest)
+    const settled = snapToEdge(drag.latest)
+    setPosition(settled)
+    persist(settled)
   }
 
   if (status?.assistant_enabled !== true) return null
@@ -226,10 +320,16 @@ export function AssistantLauncher() {
       <Button
         ref={launcher}
         size='icon'
-        // `transition-none` cancels the Button base `transition-all`, which
-        // would otherwise ease every position change and leave the icon
-        // trailing the cursor. `will-change` keeps it on its own layer.
-        className='fixed top-0 left-0 z-40 size-12 cursor-grab touch-none rounded-full shadow-lg transition-none will-change-transform active:cursor-grabbing print:hidden'
+        className={[
+          // `transition-none` cancels the Button base `transition-all`, which
+          // would otherwise ease every position change and leave the icon
+          // trailing the cursor. `will-change` keeps it on its own layer.
+          'fixed top-0 left-0 z-40 size-12 cursor-grab touch-none rounded-full shadow-lg transition-none will-change-transform active:cursor-grabbing print:hidden',
+          typing ? 'invisible' : '',
+          !typing && passThrough ? 'pointer-events-none opacity-40' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
         style={{ transform: translate(position) }}
         aria-label={t('AI Assistant')}
         aria-expanded={open}
