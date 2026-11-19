@@ -1771,5 +1771,128 @@ class PronunciationDictionaryTests(unittest.TestCase):
                 mod.normalize_dictionary_ids(bad)
 
 
+class OfficialLibraryTests(unittest.TestCase):
+    def setUp(self):
+        for name in ("ELEVENLABS_API_KEY", "ELEVENLABS_API_KEY_FILE", "ELEVENLABS_API_KEYS_FILE"):
+            os.environ.pop(name, None)
+        os.environ["ELEVENLABS_API_KEYS"] = "key-a,key-b"
+        os.environ["VIBI_CACHE_DIR"] = tempfile.mkdtemp()
+        self.client = mod.Client(mod.Config("127.0.0.1:0"))
+
+    def tearDown(self):
+        for name in ("ELEVENLABS_API_KEYS", "VIBI_CACHE_DIR"):
+            os.environ.pop(name, None)
+
+    @staticmethod
+    def subscription(used: int, limit: int = 30) -> dict:
+        return {"voice_slots_used": used, "voice_limit": limit}
+
+    def test_quota_counts_accounts_that_keep_the_clone_reserve(self):
+        self.client.official_opener = RuledOpener(
+            {
+                ("key-a", "GET", "/v1/user/subscription"): self.subscription(6),
+                ("key-b", "GET", "/v1/user/subscription"): self.subscription(28),
+            }
+        )
+        quota = self.client.official_library_quota()
+        self.assertEqual([item["used"] for item in quota["accounts"]], [6, 28])
+        # key-b has two slots left, which the reserve keeps for user clones.
+        self.assertEqual(quota["accounts_with_room"], 1)
+
+    def test_search_normalizes_the_library_payload(self):
+        self.client.official_opener = RuledOpener(
+            {
+                ("key-a", "GET", "/v1/shared-voices"): {
+                    "voices": [
+                        {
+                            "public_owner_id": "owner-1",
+                            "voice_id": "voice-1",
+                            "name": "Viraj",
+                            "language": "hi",
+                            "gender": "male",
+                            "accent": "standard",
+                            "age": "middle_aged",
+                            "use_case": "narration",
+                            "description": "Rich and confident",
+                            "preview_url": "https://example.test/p.mp3",
+                            "image_url": "https://example.test/i.png",
+                            "verified_languages": [{"language": "hi"}],
+                            "is_added_by_user": True,
+                        }
+                    ],
+                    "has_more": True,
+                }
+            }
+        )
+        result = self.client.official_library_search("viraj")
+        self.assertEqual(result["has_more"], True)
+        voice = result["voices"][0]
+        self.assertEqual(voice["public_owner_id"], "owner-1")
+        self.assertEqual(voice["language"], "hi")
+        self.assertEqual(voice["languages"], ["hi"])
+        self.assertTrue(voice["added"])
+
+    def test_add_picks_the_account_with_the_most_room(self):
+        self.client.official_opener = RuledOpener(
+            {
+                ("key-a", "GET", "/v1/user/subscription"): self.subscription(25),
+                ("key-b", "GET", "/v1/user/subscription"): self.subscription(8),
+                ("key-b", "POST", "/v1/voices/add/owner-1/voice-1"): {"voice_id": "voice-1"},
+            }
+        )
+        result = self.client.official_voice_from_library("owner-1", "voice-1", "Viraj")
+        self.assertEqual(result["key_id"], mod.Client.official_key_id("key-b"))
+        # The voice is remembered as living on that account, so the next
+        # synthesis starts there instead of learning it through a 404.
+        self.assertEqual(self.client.official_voice_key("voice-1"), "key-b")
+
+    def test_add_falls_back_when_one_account_refuses(self):
+        self.client.official_opener = RuledOpener(
+            {
+                ("key-a", "GET", "/v1/user/subscription"): self.subscription(6),
+                ("key-b", "GET", "/v1/user/subscription"): self.subscription(7),
+                ("key-a", "POST", "/v1/voices/add/owner-1/voice-1"): 422,
+                ("key-b", "POST", "/v1/voices/add/owner-1/voice-1"): {"voice_id": "voice-1"},
+            }
+        )
+        result = self.client.official_voice_from_library("owner-1", "voice-1", "Viraj")
+        self.assertEqual(result["key_id"], mod.Client.official_key_id("key-b"))
+
+    def test_add_refuses_when_only_the_clone_reserve_is_left(self):
+        self.client.official_opener = RuledOpener(
+            {
+                ("key-a", "GET", "/v1/user/subscription"): self.subscription(27),
+                ("key-b", "GET", "/v1/user/subscription"): self.subscription(28),
+            }
+        )
+        with self.assertRaises(mod.OfficialAPIError) as raised:
+            self.client.official_voice_from_library("owner-1", "voice-1", "Viraj")
+        self.assertEqual(raised.exception.status, 409)
+        self.assertIn("音色位", raised.exception.detail)
+
+    def test_delete_skips_the_account_that_does_not_hold_the_voice(self):
+        self.client.official_opener = RuledOpener(
+            {
+                ("key-a", "DELETE", "/v1/voices/voice-1"): 404,
+                ("key-b", "DELETE", "/v1/voices/voice-1"): {"status": "ok"},
+            }
+        )
+        self.assertEqual(
+            self.client.official_voice_delete("voice-1"),
+            {"voice_id": "voice-1", "removed": True},
+        )
+
+    def test_delete_reports_a_voice_no_account_has(self):
+        self.client.official_opener = RuledOpener(
+            {
+                ("key-a", "DELETE", "/v1/voices/voice-1"): 404,
+                ("key-b", "DELETE", "/v1/voices/voice-1"): 404,
+            }
+        )
+        with self.assertRaises(mod.OfficialAPIError) as raised:
+            self.client.official_voice_delete("voice-1")
+        self.assertEqual(raised.exception.status, 404)
+
+
 if __name__ == "__main__":
     unittest.main()

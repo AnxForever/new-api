@@ -142,6 +142,12 @@ OFFICIAL_DICTIONARY_NAME_MAX = 40
 # Creating a dictionary uploads a lexicon and then a rules update; like the
 # clone upload it must finish well inside the gateway's 90 s proxy budget.
 OFFICIAL_DICTIONARY_TIMEOUT = 60
+# Community voices from the shared library become account voices when added,
+# so each one spends a voice slot shared with user clones. The pool keeps a
+# reserve for clones and refuses to curate past it.
+OFFICIAL_LIBRARY_SLOT_RESERVE = 4
+OFFICIAL_LIBRARY_SLOT_TTL = 30
+OFFICIAL_LIBRARY_TIMEOUT = 60
 DEFAULT_OFFICIAL_CREDITS_PER_CHAR = 0.5
 DEFAULT_OFFICIAL_CREDIT_RESERVE = 2000
 # Measured on the live account (2026-11-17): SFX 0.5s = 6 credits, music 3s =
@@ -1352,6 +1358,10 @@ class Client:
         # not need the account to answer before the first synthesis.
         self.official_dictionary_lock = threading.Lock()
         self.official_dictionaries: dict[str, dict] | None = None
+        # Voice slots per account, so the shared library knows where a new
+        # voice fits without asking the account on every page view.
+        self.official_slots_lock = threading.Lock()
+        self.official_slots_cache: dict[str, tuple[float, int, int]] = {}
 
     def official_voice_key(self, voice_id: str) -> str | None:
         with self.official_voice_key_lock:
@@ -1678,6 +1688,202 @@ class Client:
                 )
         return ",".join(parts)
 
+    # ---- shared voice library (community voices added to the account) ----
+    def official_voice_slots(self, key: str) -> tuple[int, int] | None:
+        """(used, limit) voice slots for one account, cached briefly."""
+        key_id = self.official_key_id(key)
+        now = time.time()
+        with self.official_slots_lock:
+            cached = self.official_slots_cache.get(key_id)
+            if cached and now - cached[0] < OFFICIAL_LIBRARY_SLOT_TTL:
+                return cached[1], cached[2]
+        try:
+            payload = self.official_subscription(key=key)
+        except OfficialAPIError:
+            return None
+        try:
+            used = int(payload.get("voice_slots_used") or 0)
+            limit = int(payload.get("voice_limit") or 0)
+        except (TypeError, ValueError):
+            return None
+        with self.official_slots_lock:
+            self.official_slots_cache[key_id] = (now, used, limit)
+        return used, limit
+
+    def official_library_quota(self) -> dict:
+        """Voice slots across the pool, for the admin page and the add gate."""
+        accounts = []
+        for key in self.cfg.official_keys:
+            slots = self.official_voice_slots(key)
+            if slots is None:
+                accounts.append({"used": None, "limit": None, "reserve": OFFICIAL_LIBRARY_SLOT_RESERVE})
+                continue
+            accounts.append(
+                {"used": slots[0], "limit": slots[1], "reserve": OFFICIAL_LIBRARY_SLOT_RESERVE}
+            )
+        usable = sum(
+            1
+            for item in accounts
+            if item["used"] is not None and item["limit"] - item["used"] > OFFICIAL_LIBRARY_SLOT_RESERVE
+        )
+        return {"accounts": accounts, "accounts_with_room": usable}
+
+    def official_library_search(
+        self,
+        query: str = "",
+        page: int = 0,
+        language: str = "",
+        gender: str = "",
+        page_size: int = 20,
+    ) -> dict:
+        """Browse the community library on the official account itself.
+
+        The reseller mirrors the same catalogue, but only this endpoint knows
+        whether the voice is already on our account, which is what the admin
+        page must show.
+        """
+        params = {
+            "page_size": str(max(1, min(page_size, 50))),
+            "page": str(max(0, page)),
+        }
+        if query:
+            params["search"] = query
+        if language:
+            params["language"] = language
+        if gender:
+            params["gender"] = gender
+        payload = self._official_json(
+            "GET",
+            "/v1/shared-voices?" + urllib.parse.urlencode(params),
+            timeout=OFFICIAL_LIBRARY_TIMEOUT,
+        )
+        voices = payload.get("voices") if isinstance(payload, dict) else None
+        if not isinstance(voices, list):
+            raise OfficialAPIError(502)
+        items = []
+        for voice in voices:
+            if not isinstance(voice, dict):
+                continue
+            owner = str(voice.get("public_owner_id") or "")
+            voice_id = str(voice.get("voice_id") or "")
+            if not owner or not voice_id:
+                continue
+            verified = voice.get("verified_languages")
+            items.append(
+                {
+                    "public_owner_id": owner,
+                    "voice_id": voice_id,
+                    "name": str(voice.get("name") or ""),
+                    "language": str(voice.get("language") or ""),
+                    "gender": str(voice.get("gender") or ""),
+                    "accent": str(voice.get("accent") or ""),
+                    "age": str(voice.get("age") or ""),
+                    "use_case": str(voice.get("use_case") or ""),
+                    "description": str(voice.get("description") or ""),
+                    "preview_url": str(voice.get("preview_url") or ""),
+                    "image_url": str(voice.get("image_url") or ""),
+                    "languages": [
+                        str(item.get("language") or "")
+                        for item in verified
+                        if isinstance(item, dict)
+                    ]
+                    if isinstance(verified, list)
+                    else [],
+                    "added": bool(voice.get("is_added_by_user")),
+                }
+            )
+        return {
+            "voices": items,
+            "has_more": bool(payload.get("has_more")),
+            "page": page,
+        }
+
+    def official_voice_from_library(
+        self,
+        public_owner_id: str,
+        shared_voice_id: str,
+        name: str,
+    ) -> dict:
+        """Add a community voice to the account with the most free slots.
+
+        Adding is what makes the voice speakable everywhere: it becomes a
+        normal account voice, so the catalogue, the picker and synthesis need
+        no further plumbing.
+        """
+        if not self.official_keys:
+            raise OfficialAPIError(503)
+        candidates: list[tuple[int, str]] = []
+        for key in self.cfg.official_keys:
+            slots = self.official_voice_slots(key)
+            if slots is None:
+                continue
+            candidates.append((slots[1] - slots[0], key))
+        # Most free slots first, so the pool spreads over both accounts.
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        last_error: OfficialAPIError | None = None
+        for room, key in candidates:
+            if room <= OFFICIAL_LIBRARY_SLOT_RESERVE:
+                continue
+            key_id = self.official_key_id(key)
+            try:
+                payload = self._official_json(
+                    "POST",
+                    "/v1/voices/add/"
+                    f"{urllib.parse.quote(public_owner_id, safe='')}/"
+                    f"{urllib.parse.quote(shared_voice_id, safe='')}",
+                    {"new_name": name},
+                    key=key,
+                    key_only=True,
+                    timeout=OFFICIAL_LIBRARY_TIMEOUT,
+                )
+            except OfficialAPIError as exc:
+                # A refusal here means "this account cannot take another one".
+                with self.official_slots_lock:
+                    self.official_slots_cache.pop(key_id, None)
+                if exc.status in (400, 409, 422):
+                    last_error = exc
+                    continue
+                raise
+            voice_id = payload.get("voice_id") if isinstance(payload, dict) else ""
+            if not isinstance(voice_id, str) or not voice_id:
+                raise OfficialAPIError(502, detail="add response lacks a voice id")
+            with self.official_slots_lock:
+                self.official_slots_cache.pop(key_id, None)
+            self.remember_official_voice_key(voice_id, key)
+            return {"voice_id": voice_id, "key_id": key_id}
+        detail = last_error.detail if last_error else ""
+        raise OfficialAPIError(
+            409,
+            detail=detail or "每个官方账号的音色位都留给用户克隆了，先移出几个音色再试",
+        )
+
+    def official_voice_delete(self, voice_id: str) -> dict:
+        """Remove a voice from whichever account holds it; 404 elsewhere is fine."""
+        if not self.official_keys:
+            raise OfficialAPIError(503)
+        voice_id = str(voice_id or "").strip()
+        if not VOICE_ID_RE.fullmatch(voice_id):
+            raise OfficialAPIError(400, detail="invalid voice id")
+        last_status = 404
+        for key in self.cfg.official_keys:
+            try:
+                self._official_json(
+                    "DELETE",
+                    f"/v1/voices/{urllib.parse.quote(voice_id, safe='')}",
+                    key=key,
+                    key_only=True,
+                    timeout=OFFICIAL_LIBRARY_TIMEOUT,
+                )
+            except OfficialAPIError as exc:
+                if exc.status == 404:
+                    last_status = 404
+                    continue
+                raise
+            with self.official_slots_lock:
+                self.official_slots_cache.pop(self.official_key_id(key), None)
+            return {"voice_id": voice_id, "removed": True}
+        raise OfficialAPIError(last_status, detail="这个音色已经不在任何账号上了")
+
     def official_request(
         self,
         request: urllib.request.Request | Callable[[str], urllib.request.Request],
@@ -1932,11 +2138,6 @@ class Client:
         if not isinstance(voice_id, str) or not VOICE_ID_RE.fullmatch(voice_id):
             raise OfficialAPIError(502)
         return voice_id
-
-    def official_voice_delete(self, voice_id: str) -> None:
-        self._official_json(
-            "DELETE", f"/v1/voices/{urllib.parse.quote(voice_id, safe='')}"
-        )
 
     def official_voice_edit(self, voice_id: str, name: str) -> None:
         """Rename a voice in place; the id and the sample stay the same."""
@@ -4165,6 +4366,26 @@ class Server:
     def official_dictionary_archive(self, dictionary_id: str) -> dict:
         return self.client.official_dictionary_archive(dictionary_id)
 
+    # The curated community-voice pool lives on the account like a clone, so
+    # these stay next to the pool bookkeeping in the client.
+    def official_library_quota(self) -> dict:
+        return self.client.official_library_quota()
+
+    def official_library_search(
+        self, query: str, page: int, language: str, gender: str
+    ) -> dict:
+        return self.client.official_library_search(query, page, language, gender)
+
+    def official_voice_from_library(
+        self, public_owner_id: str, shared_voice_id: str, name: str
+    ) -> dict:
+        return self.client.official_voice_from_library(
+            public_owner_id, shared_voice_id, name
+        )
+
+    def official_voice_delete(self, voice_id: str) -> dict:
+        return self.client.official_voice_delete(voice_id)
+
 
 class Busy(Exception):
     pass
@@ -4447,6 +4668,80 @@ class Handler(BaseHTTPRequestHandler):
             )
         except (RuntimeError, UnicodeDecodeError):
             self.send_error_json(502, "发音词典服务暂时不可用，请稍后重试")
+        return True
+
+    def handle_official_library(self, route: str) -> bool:
+        """Internal routes for the curated community-voice pool."""
+        prefix = "/v1/official-library"
+        if route != prefix and not route.startswith(prefix + "/"):
+            return False
+        tail = route[len(prefix):].strip("/")
+        parts = tail.split("/") if tail else []
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+
+        def one(name: str, default: str = "") -> str:
+            return ((query.get(name) or [default])[0]).strip()
+
+        def body_object() -> dict:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0 or length > MAX_BODY:
+                raise ValueError("request body is required")
+            body = self.body_bytes(MAX_BODY)
+            if body is None:
+                raise ValueError("request body is too large")
+            payload = json.loads(body)
+            if not isinstance(payload, dict):
+                raise ValueError("request body must be a JSON object")
+            return payload
+
+        try:
+            if self.command in ("GET", "HEAD") and parts == ["quota"]:
+                self.send_json(200, self.app.official_library_quota())
+            elif self.command in ("GET", "HEAD") and parts == ["search"]:
+                try:
+                    page = int(one("page", "0") or 0)
+                except ValueError:
+                    page = 0
+                self.send_json(
+                    200,
+                    self.app.official_library_search(
+                        one("query"), page, one("language"), one("gender")
+                    ),
+                )
+            elif self.command == "POST" and parts == ["add"]:
+                payload = body_object()
+                owner = str(payload.get("public_owner_id") or "").strip()
+                shared_voice_id = str(payload.get("shared_voice_id") or "").strip()
+                name = str(payload.get("name") or "").strip()
+                if not VOICE_ID_RE.fullmatch(owner) or not VOICE_ID_RE.fullmatch(shared_voice_id):
+                    raise ValueError("invalid shared voice id")
+                if not 1 <= len(name) <= 100:
+                    raise ValueError("name must be 1-100 characters")
+                result = self.app.official_voice_from_library(owner, shared_voice_id, name)
+                self.app.invalidate_official_voices(result["voice_id"])
+                self.send_json(200, result)
+            elif self.command == "POST" and parts == ["remove"]:
+                payload = body_object()
+                result = self.app.official_voice_delete(str(payload.get("voice_id") or ""))
+                self.app.invalidate_official_voices(result["voice_id"])
+                self.send_json(200, result)
+            else:
+                self.send_error_json(404, "not found")
+        except OfficialAPIError as exc:
+            LOG.warning(
+                "official library %s failed: status=%s detail=%s",
+                route,
+                exc.status or "transport",
+                exc.detail[:200],
+            )
+            self.send_error_json(
+                409 if exc.status in (400, 409, 422) else 502,
+                exc.detail or "共享音色池暂时不可用，请稍后重试",
+            )
+        except ValueError as exc:
+            self.send_error_json(400, str(exc))
+        except (RuntimeError, UnicodeDecodeError):
+            self.send_error_json(502, "共享音色池暂时不可用，请稍后重试")
         return True
 
     def send_bytes(self, status: int, content_type: str, data: bytes, filename: str | None = None) -> None:
@@ -4766,6 +5061,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.handle_official_clone(route):
             return
+        if self.handle_official_library(route):
+            return
         stt_prefix = "/v1/voice-jobs/stt/"
         if route.startswith(stt_prefix):
             parts = route[len(stt_prefix):].split("/")
@@ -4958,6 +5255,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.handle_official_clone(route):
             return
         if self.handle_official_dictionaries(route):
+            return
+        if self.handle_official_library(route):
             return
         if route == "/v1/voice-jobs/tts":
             body = self.body_bytes(MAX_BODY)
