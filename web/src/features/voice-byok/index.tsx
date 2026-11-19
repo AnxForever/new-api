@@ -44,6 +44,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { cn } from '@/lib/utils'
 
 import {
   type BYOKVoice,
@@ -92,6 +93,78 @@ function voiceMeta(voice: BYOKVoice): string {
   return parts.join(' · ')
 }
 
+function VoiceSelect({
+  voices,
+  value,
+  onChange,
+  disabled,
+  className,
+}: {
+  voices: BYOKVoice[]
+  value: string
+  onChange: (value: string) => void
+  disabled?: boolean
+  className?: string
+}) {
+  const { t } = useTranslation()
+  return (
+    <Select
+      items={voices.map((voice) => ({
+        value: voice.voice_id,
+        label: voice.name,
+      }))}
+      value={value}
+      onValueChange={(next) => next && onChange(next)}
+      disabled={disabled}
+    >
+      <SelectTrigger className={cn('h-8', className)} aria-label={t('Voice')}>
+        <SelectValue placeholder={t('Choose a voice')} />
+      </SelectTrigger>
+      <SelectContent>
+        {voices.map((voice) => (
+          <SelectItem key={voice.voice_id} value={voice.voice_id}>
+            {voice.name}
+            {voiceMeta(voice) ? ` · ${voiceMeta(voice)}` : ''}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
+
+function ModelSelect({
+  value,
+  onChange,
+  disabled,
+  className,
+}: {
+  value: string
+  onChange: (value: string) => void
+  disabled?: boolean
+  className?: string
+}) {
+  const { t } = useTranslation()
+  return (
+    <Select
+      items={MODELS}
+      value={value}
+      onValueChange={(next) => next && onChange(next)}
+      disabled={disabled}
+    >
+      <SelectTrigger className={cn('h-8', className)} aria-label={t('Model')}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {MODELS.map((model) => (
+          <SelectItem key={model.value} value={model.value}>
+            {model.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
+
 /**
  * A ChatGPT-style workspace: finished generations scroll above, and the
  * composer stays docked at the bottom. The key lives only in this browser and
@@ -103,7 +176,7 @@ export function VoiceBYOK() {
   const [mode, setMode] = useState<'single' | 'dialogue'>('single')
   const [draft, setDraft] = useState(() => readStoredKey())
   const [remember, setRemember] = useState(() => readStoredKey() !== '')
-  const [keyExpanded, setKeyExpanded] = useState(() => !readStoredKey())
+  const [keyExpanded, setKeyExpanded] = useState(false)
   const [keyVersion, setKeyVersion] = useState(0)
   const [connecting, setConnecting] = useState(false)
   const [voiceId, setVoiceId] = useState('')
@@ -207,7 +280,7 @@ export function VoiceBYOK() {
     setKey('')
     setDraft('')
     setKeyVersion((value) => value + 1)
-    setKeyExpanded(true)
+    setKeyExpanded(false)
     try {
       window.localStorage.removeItem(STORAGE_KEY)
     } catch {
@@ -374,7 +447,7 @@ export function VoiceBYOK() {
             {connectionLabel}
           </span>
           {usage ? (
-            <span className='text-muted-foreground text-xs'>
+            <span className='text-muted-foreground hidden text-xs sm:inline'>
               {t('{{used}} / {{limit}} characters used', {
                 used: usage.character_count,
                 limit: usage.character_limit,
@@ -434,7 +507,7 @@ export function VoiceBYOK() {
               <div className='mt-2 flex flex-wrap items-center gap-2'>
                 <Input
                   autoComplete='off'
-                  className='min-w-56 flex-1 font-mono'
+                  className='min-w-0 flex-1 font-mono'
                   placeholder='sk_...'
                   type='password'
                   value={draft}
@@ -479,25 +552,32 @@ export function VoiceBYOK() {
           ) : null}
 
           {results.length === 0 ? (
-            <div className='flex min-h-[36dvh] flex-col items-center justify-center gap-3 p-4 text-center'>
-              <div className='bg-muted text-muted-foreground rounded-full p-3'>
+            <div className='flex min-h-[26dvh] flex-col items-center justify-center gap-2 p-3 text-center sm:min-h-[36dvh] sm:gap-3 sm:p-4'>
+              <div className='bg-muted text-muted-foreground hidden rounded-full p-3 sm:block'>
                 <Mic aria-hidden='true' className='size-6' />
               </div>
               <div className='space-y-1'>
                 <h2 className='text-base font-semibold'>
                   {t('Synthesize with your own ElevenLabs key')}
                 </h2>
-                <p className='text-muted-foreground mx-auto max-w-md text-sm'>
+                <p className='text-muted-foreground mx-auto max-w-md text-xs sm:text-sm'>
                   {t(
                     'Your key stays in this browser. The site forwards it once per generation and never stores or logs it; ElevenLabs bills your own account.'
                   )}
                 </p>
               </div>
-              <p className='text-muted-foreground text-xs'>
-                {t(
-                  'Write or import the text below, then press Generate. Files stay on this device.'
-                )}
-              </p>
+              {key ? (
+                <p className='text-muted-foreground text-xs'>
+                  {t(
+                    'Write or import the text below, then press Generate. Files stay on this device.'
+                  )}
+                </p>
+              ) : (
+                <Button size='sm' onClick={() => setKeyExpanded(true)}>
+                  <KeyRound aria-hidden='true' />
+                  {t('Connect your key')}
+                </Button>
+              )}
             </div>
           ) : (
             results.map((result, index) => (
@@ -597,58 +677,27 @@ export function VoiceBYOK() {
                 </div>
                 {mode === 'single' ? (
                   <>
-                    <Select
-                      items={voiceList.map((voice) => ({
-                        value: voice.voice_id,
-                        label: voice.name,
-                      }))}
+                    <VoiceSelect
+                      voices={voiceList}
                       value={voiceId}
-                      onValueChange={(value) => value && setVoiceId(value)}
+                      onChange={setVoiceId}
                       disabled={
                         !key || voices.isLoading || voiceList.length === 0
                       }
-                    >
-                      <SelectTrigger
-                        className='h-8 w-28 sm:w-36'
-                        aria-label={t('Voice')}
-                      >
-                        <SelectValue placeholder={t('Choose a voice')} />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {voiceList.map((voice) => (
-                          <SelectItem
-                            key={voice.voice_id}
-                            value={voice.voice_id}
-                          >
-                            {voice.name}
-                            {voiceMeta(voice) ? ` · ${voiceMeta(voice)}` : ''}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <Select
-                      items={MODELS}
-                      value={modelId}
-                      onValueChange={(value) => value && setModelId(value)}
-                      disabled={!key}
-                    >
-                      <SelectTrigger
-                        className='h-8 w-32 sm:w-40'
-                        aria-label={t('Model')}
-                      >
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {MODELS.map((model) => (
-                          <SelectItem key={model.value} value={model.value}>
-                            {model.label}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                      className='min-w-0 flex-1 sm:w-36 sm:flex-none'
+                    />
+                    <span className='hidden sm:contents'>
+                      <ModelSelect
+                        value={modelId}
+                        onChange={setModelId}
+                        disabled={!key}
+                        className='sm:w-40'
+                      />
+                    </span>
                     <Button
                       size='sm'
                       variant='ghost'
+                      aria-label={t('Voice settings')}
                       onClick={() => setSettingsOpen(true)}
                     >
                       <SlidersHorizontal aria-hidden='true' />
@@ -696,6 +745,27 @@ export function VoiceBYOK() {
           </div>
         }
       >
+        <div className='mb-3 grid gap-3 sm:grid-cols-2'>
+          <div className='space-y-1 text-sm'>
+            <span>{t('Voice')}</span>
+            <VoiceSelect
+              voices={voiceList}
+              value={voiceId}
+              onChange={setVoiceId}
+              disabled={!key || voices.isLoading || voiceList.length === 0}
+              className='w-full'
+            />
+          </div>
+          <div className='space-y-1 text-sm'>
+            <span>{t('Model')}</span>
+            <ModelSelect
+              value={modelId}
+              onChange={setModelId}
+              disabled={!key}
+              className='w-full'
+            />
+          </div>
+        </div>
         <div className='grid gap-3 sm:grid-cols-3'>
           <label className='space-y-1 text-sm'>
             <span>

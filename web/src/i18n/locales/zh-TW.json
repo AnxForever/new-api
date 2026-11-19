@@ -8843,6 +8843,7 @@
     "Dialogue is limited to {{max}} characters.": "對白總字數不能超過 {{max}} 字。",
     "Dialogue generated": "對白已生成",
     "Voice Workbench": "語音工作台",
+    "Connect your key": "連接你的 Key",
     "Not connected": "未連線",
     "Characters and audition": "角色與試聽",
     "{{speakers}} characters · {{lines}} lines": "{{speakers}} 個角色 · {{lines}} 句",

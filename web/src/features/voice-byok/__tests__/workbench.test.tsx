@@ -66,6 +66,14 @@ beforeEach(() => {
 })
 
 describe('BYOK workbench', () => {
+  it('keeps the key form collapsed until it is requested', async () => {
+    const user = userEvent.setup()
+    renderWorkbench()
+    expect(screen.queryByPlaceholderText('sk_...')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Connect your key' }))
+    expect(screen.getByPlaceholderText('sk_...')).toBeVisible()
+  })
+
   it('disables generation until a key is connected', () => {
     renderWorkbench()
     expect(
