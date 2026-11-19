@@ -40,6 +40,7 @@ import {
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 
+import { BYOKDialogue } from './dialogue-panel'
 import {
   type BYOKVoice,
   getBYOKAccount,
@@ -84,6 +85,7 @@ function voiceMeta(voice: BYOKVoice): string {
 export function VoiceBYOK() {
   const { t } = useTranslation()
   const [key, setKey] = useState(readStoredKey)
+  const [mode, setMode] = useState<'single' | 'dialogue'>('single')
   const [draft, setDraft] = useState(() => readStoredKey())
   const [remember, setRemember] = useState(() => readStoredKey() !== '')
   const [keyVersion, setKeyVersion] = useState(0)
@@ -214,7 +216,7 @@ export function VoiceBYOK() {
       : 0
 
   return (
-    <div className='mx-auto w-full max-w-4xl space-y-4 p-4'>
+    <div className='voice-byok-page mx-auto w-full max-w-4xl space-y-4 p-4'>
       <div>
         <h1 className='text-xl font-semibold'>
           {t('Synthesize with your own ElevenLabs key')}
@@ -307,9 +309,26 @@ export function VoiceBYOK() {
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>{t('Step 2 · Pick a voice and model')}</CardTitle>
+      <div className='flex flex-wrap gap-2'>
+        <Button
+          variant={mode === 'single' ? 'default' : 'outline'}
+          onClick={() => setMode('single')}
+        >
+          {t('Single line')}
+        </Button>
+        <Button
+          variant={mode === 'dialogue' ? 'default' : 'outline'}
+          onClick={() => setMode('dialogue')}
+        >
+          {t('Multi-speaker dialogue')}
+        </Button>
+      </div>
+
+      {mode === 'single' ? (
+        <>
+          <Card>
+            <CardHeader>
+              <CardTitle>{t('Step 2 · Pick a voice and model')}</CardTitle>
           <CardDescription>
             {t('Voices come from your own ElevenLabs account.')}
           </CardDescription>
@@ -437,6 +456,7 @@ export function VoiceBYOK() {
             </label>
           </div>
           <Button
+            className='w-full sm:w-auto'
             disabled={busy || !key || !voiceId || !text.trim()}
             onClick={() => void generate()}
           >
@@ -458,6 +478,11 @@ export function VoiceBYOK() {
           ) : null}
         </CardContent>
       </Card>
+
+        </>
+      ) : (
+        <BYOKDialogue apiKey={key} voices={voiceList} />
+      )}
 
       <p className='text-muted-foreground flex items-start gap-2 text-xs'>
         <ShieldCheck className='mt-0.5 size-4 shrink-0' />

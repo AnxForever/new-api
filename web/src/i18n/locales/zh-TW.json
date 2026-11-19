@@ -8838,6 +8838,12 @@
     "Connect your ElevenLabs key first.": "請先連接你的 ElevenLabs Key。",
     "Choose a voice first.": "請先選擇一個音色。",
     "Enter the text first.": "請先輸入要朗讀的文字。",
-    "Speech generated": "語音已生成"
+    "Speech generated": "語音已生成",
+    "Write at least one line first.": "請先寫至少一句台詞。",
+    "Choose a voice for {{name}}.": "請先為「{{name}}」選擇音色。",
+    "Dialogue is limited to {{max}} characters.": "對白總字數不能超過 {{max}} 字。",
+    "Dialogue generated": "對白已生成",
+    "Voice for {{name}}": "{{name}} 的音色",
+    "Write one “Name: line” per turn. Each speaker can use a different voice from your account; the scene renders as one audio file.": "每行按「名字：台詞」書寫。每個角色可以用你帳號裡的不同音色，生成後是一整段音訊。"
   }
 }

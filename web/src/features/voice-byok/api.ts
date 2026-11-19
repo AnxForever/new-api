@@ -116,3 +116,39 @@ export async function synthesizeBYOK(
   }
   return blob
 }
+
+export interface BYOKDialogueTurn {
+  text: string
+  voiceId: string
+}
+
+export async function synthesizeBYOKDialogue(
+  key: string,
+  params: { turns: BYOKDialogueTurn[]; modelId?: string },
+  signal?: AbortSignal
+): Promise<Blob> {
+  const res = await api.post(
+    `${BASE}/dialogue`,
+    {
+      inputs: params.turns.map((turn) => ({
+        text: turn.text,
+        voice_id: turn.voiceId,
+      })),
+      model_id: params.modelId ?? 'eleven_v3',
+    },
+    {
+      headers: keyHeaders(key),
+      responseType: 'blob',
+      skipBusinessError: true,
+      skipErrorHandler: true,
+      disableDuplicate: true,
+      signal,
+      timeout: 180_000,
+    }
+  )
+  const blob = res.data as Blob
+  if (blob.type.includes('json')) {
+    throw await readAudioError(blob)
+  }
+  return blob
+}
