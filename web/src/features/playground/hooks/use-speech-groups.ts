@@ -26,12 +26,20 @@ interface SpeechGroupProbe {
   models: ModelOption[]
 }
 
+export interface SpeechGroupsResult {
+  groups: GroupOption[]
+  /** The probe already fetched each group's audio models; hand them back so
+   * the studio does not request the same list a second time. */
+  modelsByGroup: Record<string, ModelOption[]>
+  isLoading: boolean
+}
+
 /**
  * Groups that actually serve TTS models, in their original order. A site that
  * splits groups by purpose (chat / image / voice) should not offer the groups
  * without speech models in the voice pickers.
  */
-export function useSpeechGroups(groups: GroupOption[]) {
+export function useSpeechGroups(groups: GroupOption[]): SpeechGroupsResult {
   const { data, isLoading } = useQuery({
     queryKey: ['speech-groups', groups.map((item) => item.value).join(',')],
     enabled: groups.length > 0,
@@ -52,11 +60,19 @@ export function useSpeechGroups(groups: GroupOption[]) {
       // Every probe failing is a transport/auth problem, not "no speech
       // groups": throw so react-query retries instead of caching an empty list.
       if (probed.length === 0) throw new Error('speech groups unavailable')
-      return probed
-        .filter((item) => item.models.length > 0)
-        .map((item) => item.group)
+      const serving = probed.filter((item) => item.models.length > 0)
+      return {
+        groups: serving.map((item) => item.group),
+        modelsByGroup: Object.fromEntries(
+          serving.map((item) => [item.group.value, item.models])
+        ),
+      }
     },
   })
 
-  return { groups: data ?? [], isLoading }
+  return {
+    groups: data?.groups ?? [],
+    modelsByGroup: data?.modelsByGroup ?? {},
+    isLoading,
+  }
 }

@@ -291,11 +291,18 @@ async function copyText(text: string): Promise<void> {
 interface UsePlaygroundVoiceOptions {
   group: string
   messages: Message[]
+  /**
+   * Audio models already fetched for each group (the standalone voice studio
+   * gets them from the speech-group probe). When present for the current
+   * group, the hook uses them instead of requesting the same list again.
+   */
+  modelsByGroup?: Record<string, ModelOption[]>
 }
 
 export function usePlaygroundVoice({
   group,
   messages,
+  modelsByGroup,
 }: UsePlaygroundVoiceOptions) {
   const { t } = useTranslation()
   const [mode, setModeState] = useState<PlaygroundMode>(loadMode)
@@ -423,31 +430,50 @@ export function usePlaygroundVoice({
     [stopAudio]
   )
 
+  const applyModels = useCallback((list: ModelOption[]) => {
+    // A caller that builds `modelsByGroup` inline hands over a fresh array on
+    // every render; without this value check the seeding effect would set
+    // state forever.
+    setModels((prev) =>
+      prev.length === list.length &&
+      prev.every((item, index) => item.value === list[index]?.value)
+        ? prev
+        : list
+    )
+    setConfigState((prev) => {
+      // Keep a saved model even if it is no longer in this group's live
+      // list. The UI can explain that it is unavailable without silently
+      // switching the user's selection.
+      if (prev.model) return prev
+      const model =
+        list.find((item) => getVoiceProviderForModel(item.value))?.value ??
+        list[0]?.value ??
+        ''
+      const next = {
+        ...prev,
+        model,
+        provider: getVoiceProviderForModel(model),
+      }
+      saveVoiceConfig(next)
+      return next
+    })
+  }, [])
+
   // Audio model list for the voice picker and the standalone voice studio.
   useEffect(() => {
+    // The speech-group probe already loaded this group's audio models for the
+    // studio; requesting them again would double the first-visit round trips.
+    const seeded = modelsByGroup?.[group]
+    if (seeded) {
+      applyModels(seeded)
+      return
+    }
     let cancelled = false
     void (async () => {
       try {
         const list = await getUserModels(group, 'audio')
         if (cancelled) return
-        setModels(list)
-        setConfigState((prev) => {
-          // Keep a saved model even if it is no longer in this group's live
-          // list. The UI can explain that it is unavailable without silently
-          // switching the user's selection.
-          if (prev.model) return prev
-          const model =
-            list.find((item) => getVoiceProviderForModel(item.value))?.value ??
-            list[0]?.value ??
-            ''
-          const next = {
-            ...prev,
-            model,
-            provider: getVoiceProviderForModel(model),
-          }
-          saveVoiceConfig(next)
-          return next
-        })
+        applyModels(list)
       } catch {
         if (!cancelled) setModels([])
       }
@@ -455,7 +481,7 @@ export function usePlaygroundVoice({
     return () => {
       cancelled = true
     }
-  }, [group])
+  }, [group, modelsByGroup, applyModels])
 
   // Cloud history survives reloads and devices; a failed request (anonymous,
   // offline) just leaves the studio with this session's clips.

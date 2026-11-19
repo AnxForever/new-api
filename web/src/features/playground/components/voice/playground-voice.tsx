@@ -623,7 +623,7 @@ export function PlaygroundVoice({
   }
 
   return (
-    <div className='mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col gap-5 overflow-y-auto px-4 py-6 md:px-8'>
+    <div className='mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col gap-4 overflow-y-auto px-3 py-4 sm:gap-5 sm:px-4 sm:py-6 md:px-8'>
       <div className='space-y-1'>
         <h2 className='flex items-center gap-2 text-lg font-semibold'>
           <Volume2 className='size-5' />
@@ -666,7 +666,10 @@ export function PlaygroundVoice({
           ) : null}
         </div>
       ) : (
-        <div className='bg-background/95 rounded-2xl border p-4 shadow-[0_18px_60px_-32px_rgba(0,0,0,0.45)]'>
+        /* Keep the literal `p-4` class: berry-cream.css keys its frame
+           styling off `.rounded-2xl.border.p-4`, so replacing it with a
+           responsive variant silently drops the theme card. */
+        <div className='bg-background/95 rounded-2xl border p-4 shadow-[0_18px_60px_-32px_rgba(0,0,0,0.45)] max-sm:p-3'>
           <Textarea
             className='min-h-48 resize-none border-0 bg-transparent px-1 text-base shadow-none focus-visible:ring-0 md:min-h-60 md:text-base'
             maxLength={10000}
@@ -676,7 +679,7 @@ export function PlaygroundVoice({
           />
 
           <div className='mt-2 flex flex-wrap items-center gap-2 text-xs'>
-            <span className='text-muted-foreground'>
+            <span className='text-muted-foreground w-full sm:w-auto'>
               {t('Long text segments')}
             </span>
             <Select
@@ -689,7 +692,10 @@ export function PlaygroundVoice({
                 }
               }}
             >
-              <SelectTrigger size='sm' className='w-32'>
+              <SelectTrigger
+                size='sm'
+                className='min-w-0 flex-1 sm:w-32 sm:flex-none'
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -711,7 +717,10 @@ export function PlaygroundVoice({
                 }
               }}
             >
-              <SelectTrigger size='sm' className='w-40'>
+              <SelectTrigger
+                size='sm'
+                className='min-w-0 flex-1 sm:w-40 sm:flex-none'
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -1017,7 +1026,7 @@ export function PlaygroundVoice({
 
           <div className='mt-3 rounded-xl border'>
             <button
-              className='flex w-full items-center gap-2 px-3 py-2 text-left text-sm font-medium'
+              className='flex min-h-10 w-full items-center gap-2 px-3 py-2 text-left text-sm font-medium sm:min-h-0'
               type='button'
               onClick={() => setSettingsOpen((open) => !open)}
             >
@@ -1216,7 +1225,7 @@ export function PlaygroundVoice({
                 ? ` · ${latest.segmentIndex}/${latest.segmentTotal}`
                 : ''}
             </p>
-            <div className='flex items-center gap-1'>
+            <div className='flex flex-wrap items-center justify-end gap-1'>
               <Button
                 size='sm'
                 variant='outline'
@@ -1269,7 +1278,14 @@ export function PlaygroundVoice({
             {latest.text}
           </p>
           {latest.url ? (
-            <audio className='w-full' controls src={latest.url} />
+            /* `metadata` keeps a phone from pulling the whole clip before the
+               user asks to hear it. */
+            <audio
+              className='w-full'
+              controls
+              preload='metadata'
+              src={latest.url}
+            />
           ) : (
             <Button
               size='sm'
@@ -1302,7 +1318,7 @@ export function PlaygroundVoice({
           <div className='space-y-1'>
             {generations.slice(1).map((item) => (
               <div
-                className='hover:bg-muted/40 flex items-center gap-2 rounded-lg border px-3 py-2'
+                className='hover:bg-muted/40 flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2'
                 key={item.key}
               >
                 <Button
@@ -1332,45 +1348,50 @@ export function PlaygroundVoice({
                       : ''}
                   </p>
                 </div>
-                <Button
-                  size='icon'
-                  variant='ghost'
-                  className='size-7 shrink-0'
-                  aria-label={t('Download')}
-                  onClick={() => void downloadGeneration(item)}
-                >
-                  <Download className='size-4' />
-                </Button>
-                <Button
-                  size='icon'
-                  variant='ghost'
-                  className='size-7 shrink-0'
-                  aria-label={t('Copy share link')}
-                  disabled={!item.id}
-                  onClick={() => void shareGeneration(item)}
-                >
-                  <Share2 className='size-4' />
-                </Button>
-                {item.shareToken ? (
+                {/* Five 40px touch targets would leave no room for the clip
+                    text on a phone, so they take their own right-aligned row
+                    below `sm` and collapse back into the row above it. */}
+                <div className='flex w-full items-center justify-end gap-1 sm:contents'>
                   <Button
                     size='icon'
                     variant='ghost'
                     className='size-7 shrink-0'
-                    aria-label={t('Stop sharing')}
-                    onClick={() => void unshareGeneration(item)}
+                    aria-label={t('Download')}
+                    onClick={() => void downloadGeneration(item)}
                   >
-                    <Link2Off className='size-4' />
+                    <Download className='size-4' />
                   </Button>
-                ) : null}
-                <Button
-                  size='icon'
-                  variant='ghost'
-                  className='size-7 shrink-0'
-                  aria-label={t('Delete')}
-                  onClick={() => setPendingGeneration(item)}
-                >
-                  <Trash2 className='size-4' />
-                </Button>
+                  <Button
+                    size='icon'
+                    variant='ghost'
+                    className='size-7 shrink-0'
+                    aria-label={t('Copy share link')}
+                    disabled={!item.id}
+                    onClick={() => void shareGeneration(item)}
+                  >
+                    <Share2 className='size-4' />
+                  </Button>
+                  {item.shareToken ? (
+                    <Button
+                      size='icon'
+                      variant='ghost'
+                      className='size-7 shrink-0'
+                      aria-label={t('Stop sharing')}
+                      onClick={() => void unshareGeneration(item)}
+                    >
+                      <Link2Off className='size-4' />
+                    </Button>
+                  ) : null}
+                  <Button
+                    size='icon'
+                    variant='ghost'
+                    className='size-7 shrink-0'
+                    aria-label={t('Delete')}
+                    onClick={() => setPendingGeneration(item)}
+                  >
+                    <Trash2 className='size-4' />
+                  </Button>
+                </div>
               </div>
             ))}
           </div>
@@ -1385,7 +1406,7 @@ export function PlaygroundVoice({
       ) : null}
 
       <div className='space-y-3'>
-        <div className='flex items-center justify-between gap-2'>
+        <div className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
           <div>
             <p className='text-sm font-medium'>{t('Custom voices')}</p>
             <p className='text-muted-foreground text-xs'>
@@ -1394,12 +1415,17 @@ export function PlaygroundVoice({
               )}
             </p>
           </div>
-          <div className='flex flex-col items-end gap-1'>
-            <Button size='sm' variant='outline' onClick={openCloneDialog}>
+          <div className='flex flex-col items-stretch gap-1 sm:items-end'>
+            <Button
+              size='sm'
+              variant='outline'
+              className='w-full sm:w-auto'
+              onClick={openCloneDialog}
+            >
               <Plus className='size-4' />
               {t('Clone a voice')}
             </Button>
-            <span className='text-muted-foreground text-right text-xs'>
+            <span className='text-muted-foreground text-xs sm:text-right'>
               {canCloneVoice
                 ? t('Upload one clean recording to create it.')
                 : t('No speech model is available for this account yet.')}
@@ -1429,7 +1455,7 @@ export function PlaygroundVoice({
               const status = voiceStatusLabel(item, t)
               return (
                 <div
-                  className='flex items-center gap-3 rounded-xl border p-3'
+                  className='flex flex-wrap items-center gap-2 rounded-xl border p-3 sm:gap-3'
                   key={item.voice_id}
                 >
                   <div className='bg-muted flex size-9 shrink-0 items-center justify-center rounded-full'>
@@ -1474,70 +1500,74 @@ export function PlaygroundVoice({
                   {item.status === 'processing' ? (
                     <Loader2 className='text-muted-foreground size-4 animate-spin' />
                   ) : null}
-                  {item.status === 'stowed' &&
-                  (item.owned_by_me || item.can_delete) ? (
-                    <Button
-                      size='sm'
-                      variant='outline'
-                      className='h-7 shrink-0 px-2'
-                      disabled={restoringVoiceId !== null}
-                      title={t(
-                        'Rebuild this voice from its saved recording. It takes about 10 seconds.'
-                      )}
-                      onClick={() => void handleRestore(item.voice_id)}
-                    >
-                      {restoringVoiceId === item.voice_id ? (
-                        <Loader2 className='size-4 animate-spin' />
-                      ) : null}
-                      {restoringVoiceId === item.voice_id
-                        ? t('Enabling...')
-                        : t('Enable')}
-                    </Button>
-                  ) : null}
-                  <Button
-                    size='icon'
-                    variant='ghost'
-                    className='size-7 shrink-0'
-                    aria-label={t('Copy voice ID')}
-                    title={t('Copy voice ID for API calls')}
-                    onClick={() => void copyVoiceId(item.voice_id)}
-                  >
-                    <Copy className='size-4' />
-                  </Button>
-                  {item.owned_by_me ? (
+                  {/* Same trade as the history rows: keep the name and its
+                      labels readable and give the buttons their own line. */}
+                  <div className='flex w-full items-center justify-end gap-1 sm:contents'>
+                    {item.status === 'stowed' &&
+                    (item.owned_by_me || item.can_delete) ? (
+                      <Button
+                        size='sm'
+                        variant='outline'
+                        className='h-7 shrink-0 px-2'
+                        disabled={restoringVoiceId !== null}
+                        title={t(
+                          'Rebuild this voice from its saved recording. It takes about 10 seconds.'
+                        )}
+                        onClick={() => void handleRestore(item.voice_id)}
+                      >
+                        {restoringVoiceId === item.voice_id ? (
+                          <Loader2 className='size-4 animate-spin' />
+                        ) : null}
+                        {restoringVoiceId === item.voice_id
+                          ? t('Enabling...')
+                          : t('Enable')}
+                      </Button>
+                    ) : null}
                     <Button
                       size='icon'
                       variant='ghost'
                       className='size-7 shrink-0'
-                      aria-label={
-                        item.visibility === 'private'
-                          ? t('Make public')
-                          : t('Make private')
-                      }
-                      title={
-                        item.visibility === 'private'
-                          ? t('Make public')
-                          : t('Make private')
-                      }
-                      onClick={() => toggleVisibility(item)}
+                      aria-label={t('Copy voice ID')}
+                      title={t('Copy voice ID for API calls')}
+                      onClick={() => void copyVoiceId(item.voice_id)}
                     >
-                      {item.visibility === 'private' ? (
-                        <Lock className='size-4' />
-                      ) : (
-                        <Globe className='size-4' />
-                      )}
+                      <Copy className='size-4' />
                     </Button>
-                  ) : null}
-                  {item.can_delete ? (
-                    <Button
-                      size='icon'
-                      variant='ghost'
-                      aria-label={t('Delete voice')}
-                      onClick={() => setPendingDelete(item)}
-                    >
-                      <Trash2 className='size-4' />
-                    </Button>
-                  ) : null}
+                    {item.owned_by_me ? (
+                      <Button
+                        size='icon'
+                        variant='ghost'
+                        className='size-7 shrink-0'
+                        aria-label={
+                          item.visibility === 'private'
+                            ? t('Make public')
+                            : t('Make private')
+                        }
+                        title={
+                          item.visibility === 'private'
+                            ? t('Make public')
+                            : t('Make private')
+                        }
+                        onClick={() => toggleVisibility(item)}
+                      >
+                        {item.visibility === 'private' ? (
+                          <Lock className='size-4' />
+                        ) : (
+                          <Globe className='size-4' />
+                        )}
+                      </Button>
+                    ) : null}
+                    {item.can_delete ? (
+                      <Button
+                        size='icon'
+                        variant='ghost'
+                        aria-label={t('Delete voice')}
+                        onClick={() => setPendingDelete(item)}
+                      >
+                        <Trash2 className='size-4' />
+                      </Button>
+                    ) : null}
+                  </div>
                 </div>
               )
             })}
