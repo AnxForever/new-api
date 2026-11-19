@@ -193,7 +193,7 @@ export function VoiceCloneDialog({
       : t('Official clones are used up this month. Use Standard for now.')
   } else if (quotaLeft.clones === 0) {
     officialBlockedReason = t(
-      'You already have {{max}} official voices. Delete one to make a new one.',
+      'You already have {{max}} official voices. Put one away or delete it to make a new one.',
       { max: quota.user.max_clones }
     )
   } else if (quotaLeft.ops === 0) {

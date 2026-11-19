@@ -211,7 +211,7 @@ func reserveOfficialCloneSlot(ctx context.Context, channel *model.Channel, owner
 				return nil, errors.New("官方克隆记录读不出来，请稍后再试")
 			}
 			if clones >= model.OfficialCloneMaxPerUser {
-				return nil, fmt.Errorf("每人最多 %d 个官方克隆（已收起的也算）：请先在音色工坊（/voice-studio）删掉一个不用的官方克隆，或者先用标准引擎克隆", model.OfficialCloneMaxPerUser)
+				return nil, fmt.Errorf("每人最多 %d 个官方克隆（已收起的也算）：请在音色工坊（/voice-studio）先点「收起」或删掉一个不用的官方克隆，也可以先用标准引擎克隆", model.OfficialCloneMaxPerUser)
 			}
 		}
 		ops, err := model.CountVoiceCloneOpsSince(ownerId, now-model.OfficialCloneOpsWindow)

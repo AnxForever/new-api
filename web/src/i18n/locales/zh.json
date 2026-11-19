@@ -8172,7 +8172,7 @@
     "Check the slots again": "重查名额",
     "Official clones are used up this month. They come back on {{date}}; use Standard for now.": "本月官方克隆次数用完了，{{date}} 恢复，可以先用标准引擎",
     "Official clones are used up this month. Use Standard for now.": "本月官方克隆次数用完了，可以先用标准引擎",
-    "You already have {{max}} official voices. Delete one to make a new one.": "你已经有 {{max}} 个官方音色了，删掉一个才能再建",
+    "You already have {{max}} official voices. Put one away or delete it to make a new one.": "你已经有 {{max}} 个官方音色了：先收起或删掉一个，才能再建",
     "Official voices can be created or enabled {{max}} times in 30 days, and you have used them all. Try again in a few days, or use Standard.": "官方音色 30 天内最多新建或启用 {{max}} 次，你已经用完了，过几天再试，或者先用标准引擎",
     "Upload a clean recording. An official clone is ready in about 10 seconds.": "上传一段干净的录音，官方克隆大约 10 秒就好",
     "Let everyone on this site use this voice?": "让站内所有人都能用这个音色？",
