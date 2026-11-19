@@ -112,6 +112,16 @@ describe('readTextImport', () => {
 })
 
 describe('ScriptEditor import', () => {
+  it('keeps the editor at a large fixed height instead of shrinking to content', () => {
+    render(<Harness />)
+    expect(editor()).toHaveClass(
+      'field-sizing-fixed',
+      'max-h-none',
+      'min-h-[17.5rem]',
+      'sm:min-h-[30rem]'
+    )
+  })
+
   it('fills an empty editor straight from a chosen file', async () => {
     const user = userEvent.setup()
     render(<Harness />)
