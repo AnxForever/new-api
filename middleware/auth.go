@@ -592,6 +592,23 @@ func TokenAuthReadOnly() func(c *gin.Context) {
 	}
 }
 
+// applyElevenLabsKeyAuthorization lets native ElevenLabs clients reach the
+// voice discovery handlers, which authenticate through Authorization only.
+// It is deliberately narrow: the header is honoured for voice discovery and
+// ignored everywhere else, and an explicit Authorization header always wins,
+// so a broken bearer token is not silently rescued by the other header.
+func applyElevenLabsKeyAuthorization(header http.Header, path string) {
+	if !strings.HasPrefix(path, "/v1/voices") &&
+		!strings.HasPrefix(path, "/v1/audio/voices") {
+		return
+	}
+	key := header.Get("xi-api-key")
+	if key == "" || header.Get("Authorization") != "" {
+		return
+	}
+	header.Set("Authorization", "Bearer "+key)
+}
+
 func TokenAuth() func(c *gin.Context) {
 	return func(c *gin.Context) {
 		// 先检测是否为ws
@@ -603,6 +620,12 @@ func TokenAuth() func(c *gin.Context) {
 				c.Request.Header.Set("Authorization", "Bearer "+anthropicKey)
 			}
 		}
+		// ElevenLabs-compatible clients authenticate with xi-api-key, not
+		// Authorization. Voice discovery now reaches this process so the list
+		// can be filtered to the token's group and the caller's own clones can
+		// be appended; without this header both fixes are invisible to native
+		// clients and they keep sending voices their group refuses.
+		applyElevenLabsKeyAuthorization(c.Request.Header, c.Request.URL.Path)
 		// gemini api 从query中获取key
 		if c.Request.URL.Path == "/v1/models" ||
 			strings.HasPrefix(c.Request.URL.Path, "/v1beta/models") ||

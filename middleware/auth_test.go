@@ -668,3 +668,36 @@ func TestApplyWebSocketSubprotocolAuthorizationReadsRepeatedHeaders(t *testing.T
 	assert.True(t, applyWebSocketSubprotocolAuthorization(header))
 	assert.Equal(t, "Bearer sk-later-field", header.Get("Authorization"))
 }
+
+// Native ElevenLabs clients authenticate with xi-api-key. Voice discovery is
+// served here so the catalogue can be filtered to the token's group; the
+// mapping must stay scoped to those paths and must not override an explicit
+// Authorization header.
+func TestApplyElevenLabsKeyAuthorizationIsVoiceOnly(t *testing.T) {
+	apply := func(path string, headers map[string]string) http.Header {
+		header := http.Header{}
+		for name, value := range headers {
+			header.Set(name, value)
+		}
+		applyElevenLabsKeyAuthorization(header, path)
+		return header
+	}
+
+	for _, path := range []string{"/v1/voices", "/v1/audio/voices"} {
+		header := apply(path, map[string]string{"xi-api-key": "sk-voice"})
+		assert.Equal(t, "Bearer sk-voice", header.Get("Authorization"), path)
+	}
+
+	for _, path := range []string{"/v1/chat/completions", "/v1/audio/speech", "/v1/models"} {
+		header := apply(path, map[string]string{"xi-api-key": "sk-voice"})
+		assert.Empty(t, header.Get("Authorization"), path)
+	}
+
+	explicit := apply("/v1/voices", map[string]string{
+		"xi-api-key":    "sk-voice",
+		"Authorization": "Bearer sk-bearer",
+	})
+	assert.Equal(t, "Bearer sk-bearer", explicit.Get("Authorization"))
+
+	assert.Empty(t, apply("/v1/voices", nil).Get("Authorization"))
+}
