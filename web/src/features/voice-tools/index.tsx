@@ -45,6 +45,7 @@ import {
   createVoiceChanger,
   deleteVoiceTask,
   getVoiceTask,
+  getUserVoiceCapabilities,
   initDubbingUpload,
   listVoiceModels,
   listVoiceTasks,
@@ -76,6 +77,27 @@ const MODELS: Record<string, string> = {
   minimax: 'speech-2.8-hd',
   elevenlabs: 'eleven_multilingual_v2',
   capcut: 'capcut',
+}
+
+/**
+ * The library endpoint resolves the speech channel by model name, so the picker
+ * has to use a model this account can actually reach. The hardcoded table above
+ * drifted from the catalogue (`speech-2.8-hd` stopped being served), which made
+ * the default MiniMax picker fail before it could list a single voice.
+ */
+function useVoiceLibraryModel(provider: string): string {
+  const query = useQuery({
+    queryKey: ['voice-tools-capabilities'],
+    queryFn: getUserVoiceCapabilities,
+    staleTime: 5 * 60_000,
+  })
+  const models = query.data?.models ?? []
+  const exact = models.find(
+    (item) => item.provider === provider && item.purpose === 'tts'
+  )
+  // Provider-specific first; any resolvable audio model opens the same adapter
+  // channel when the account's group does not expose that provider's line.
+  return exact?.id ?? models.find((item) => item.purpose === 'tts')?.id ?? ''
 }
 
 const KINDS: Array<{ value: VoiceTaskKind; label: string }> = [
@@ -484,6 +506,7 @@ function DubbingPanel() {
   const [progress, setProgress] = useState('')
   const [busy, setBusy] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
+  const libraryModel = useVoiceLibraryModel(provider)
 
   const submit = async () => {
     if (!file || !voiceId.trim()) return
@@ -570,6 +593,7 @@ function DubbingPanel() {
           <Button
             type='button'
             variant='outline'
+            disabled={!libraryModel}
             onClick={() => setPickerOpen(true)}
           >
             {t('Voice library')}
@@ -578,7 +602,7 @@ function DubbingPanel() {
         <VoiceLibraryDialog
           open={pickerOpen}
           onOpenChange={setPickerOpen}
-          model={MODELS[provider] ?? ''}
+          model={libraryModel}
           group=''
           provider={provider as 'elevenlabs' | 'minimax' | 'capcut'}
           onSelect={(voice) => setVoiceId(voice.voice_id)}
@@ -606,6 +630,7 @@ function VoiceChangerPanel() {
   const [removeNoise, setRemoveNoise] = useState(false)
   const [busy, setBusy] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
+  const libraryModel = useVoiceLibraryModel('elevenlabs')
   const modelsQuery = useQuery({
     queryKey: ['voice-tools-models'],
     queryFn: listVoiceModels,
@@ -661,6 +686,7 @@ function VoiceChangerPanel() {
           <Button
             type='button'
             variant='outline'
+            disabled={!libraryModel}
             onClick={() => setPickerOpen(true)}
           >
             {t('Voice library')}
@@ -704,7 +730,7 @@ function VoiceChangerPanel() {
       <VoiceLibraryDialog
         open={pickerOpen}
         onOpenChange={setPickerOpen}
-        model='eleven_multilingual_v2'
+        model={libraryModel}
         group=''
         provider='elevenlabs'
         onSelect={(voice) => setVoiceId(voice.voice_id)}
@@ -748,6 +774,11 @@ function DialoguePanel() {
     }
     setConfig((prev) => ({ ...prev, [speaker]: next }))
   }
+
+  const pickerProvider = pickerSpeaker
+    ? speakerConfig(pickerSpeaker).provider
+    : 'elevenlabs'
+  const libraryModel = useVoiceLibraryModel(pickerProvider)
 
   const submit = async () => {
     if (speakers.length < 2) {
@@ -849,6 +880,7 @@ function DialoguePanel() {
                   type='button'
                   size='sm'
                   variant='outline'
+                  disabled={!libraryModel}
                   onClick={() => setPickerSpeaker(speaker)}
                 >
                   {t('Voice library')}
@@ -875,7 +907,7 @@ function DialoguePanel() {
           onOpenChange={(open) => {
             if (!open) setPickerSpeaker(null)
           }}
-          model={speakerConfig(pickerSpeaker).model_id}
+          model={libraryModel}
           group=''
           provider={speakerConfig(pickerSpeaker).provider}
           onSelect={(voice) =>
