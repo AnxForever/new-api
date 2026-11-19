@@ -77,13 +77,12 @@ curl -X POST https://anxforever.shop/api/token/123/key \
 
 | 分组 | 倍率 | 每千字（标准 / Turbo） | 能用什么 |
 |---|---:|---|---|
-| `语音-官方`（**默认**） | 0.36 | ¥0.087 / ¥0.043 | **只**合成官方音色；支持 `[laughs]` 这类方括号音频标签 |
+| `语音-官方`（**默认**） | 0.36 | ¥0.087 / ¥0.043 | **只**合成官方音色；支持 `[laughs]` 这类方括号音频标签；会员自动 9 折 |
 | `语音-第三方` | **0** | **免费** | 中文预置音色、自己克隆的音色、MiniMax / CapCut 音色；不支持方括号标签 |
-| `会员` | 语音 0.324 | ¥0.078 / ¥0.039 | 和官方组同路，只是 9 折；**累计消费满 ¥10 自动升级**，不用申请 |
 | `生图` | 1 | ¥0.02 / 张 | `gpt-image` 系列 |
 
-- 用户组是 `会员` 的人，建 Key 时子分组仍选 `语音-官方`。**不要给会员建 `会员` 分组的 Key**
-  ——那个组只挂了生图渠道，语音会报「无可用渠道」。
+- `会员` 是**账号身份，不是分组**：累计消费满 ¥10 自动获得，语音合成自动按 0.324 倍率（9 折）。
+  建 Key 时子分组照常选 `语音-官方` 或 `语音-第三方`；模型广场的分组筛选也只列上面三个服务分组。
 - 分组写错不会扣钱也不会降级：本站直接返回 400 并说明该换哪个组。
 
 ---
@@ -211,6 +210,7 @@ curl -X POST https://anxforever.shop/v1/text-to-speech/Sarah \
 
 4. 保存 → 试一句。语速随便拖，不会报错。
 5. 换过分组或令牌后**必须再点一次刷新音色列表**，Operit 会缓存旧音色。
+6. 列表里除了官方音色，还会出现你自己克隆的音色；公开克隆全站可见，私有克隆只出现在创建者的列表里。第三方引擎克隆的音色要换成 `语音-第三方` 分组的 Key 才能合成。
 
 ### 5.2 SillyTavern / 其它 OpenAI 兼容客户端
 
@@ -283,12 +283,14 @@ curl -X POST https://anxforever.shop/v1/text-to-speech/Sarah \
   "auth": {"header": "Authorization", "scheme": "Bearer", "key_prefix_optional": "sk-"},
   "groups": {
     "语音-官方": {"ratio": 0.36, "yuan_per_1k_chars": {"standard": 0.087, "turbo": 0.043},
-                 "voices": "official==true only", "audio_tags": true, "default": true},
+                 "voices": "official==true only", "audio_tags": true, "default": true,
+                 "member_ratio": 0.324},
     "语音-第三方": {"ratio": 0, "free": true,
                    "voices": "presets + clones + minimax/capcut", "audio_tags": false},
-    "会员": {"ratio": 0.324, "auto_upgrade_at_yuan_spent": 10, "voices": "official==true only"},
     "生图": {"ratio": 1, "yuan_per_image": 0.02}
   },
+  "member_identity": {"auto_upgrade_at_yuan_spent": 10, "discount": "applies to 语音-官方 as ratio 0.324",
+                      "not_a_key_group": true},
   "endpoints": {
     "speech_openai": "POST /v1/audio/speech",
     "speech_eleven": "POST /v1/text-to-speech/{voice_id}",
