@@ -8903,6 +8903,26 @@
     "Dub into": "配成哪種語言",
     "Long text is read in the background. You can close this page; the audio appears under My works when it is done.": "長文在背景朗讀，可以關掉這個頁面；讀完後音訊會出現在「我的作品」裡。",
     "One line per turn: the name, a colon, then the line. After you type, a box appears for each name so you can give them a voice.": "一行一句：先寫名字，加冒號，再寫台詞。寫完後下面會為每個名字出一個框，用來選聲音。",
-    "Dialogue example placeholder": "林晚：你回來了？\n顧言：嗯，路上下雨了。"
+    "Dialogue example placeholder": "林晚：你回來了？\n顧言：嗯，路上下雨了。",
+    "Generation was stopped.": "已停止生成。",
+    "The voice service took too long to answer. Wait a moment and try again; long text is quicker in shorter pieces.": "語音服務太久沒回應。稍等一下再試；長文字分成幾段會快很多。",
+    "Could not reach the server. Check your network connection and try again.": "連不上伺服器。檢查一下網路，再試一次。",
+    "You are signed out. Sign in again and retry.": "登入已失效。重新登入後再試。",
+    "Your balance or permissions do not cover this. Top up or check your token group, then try again.": "餘額或權限不夠。先儲值，或檢查令牌分組，再試一次。",
+    "This text is too long for one go. Split it into shorter pieces.": "這段文字太長了，一次生成不了。分成幾段再生成。",
+    "Too many requests right now. Wait about 10 seconds and try again.": "現在請求太多了。等 10 秒左右再試。",
+    "The voice service had a problem on its side, not yours. Wait about 10 seconds and try again; if it keeps failing, pick another voice.": "語音服務那邊出了問題，不是你操作的問題。等 10 秒左右再試；一直不行就換一個音色。",
+    "The voice service did not accept this request. Make sure the text is not empty, pick the voice from the list, and try again.": "語音服務沒有接受這次請求。確認文字不是空的、音色是從列表裡選的，再試一次。",
+    "The site does not offer this feature right now. Use Single line or Long speech instead.": "本站暫時沒有開放這個功能。可以先用「單句合成」或「長文朗讀」。",
+    "None of your groups include this feature. Contact the site owner in the QQ group to have it opened for your account.": "你的帳號分組裡沒有這個功能。到 QQ 群裡找站長幫你開通。",
+    "This feature has no price set yet, so it cannot be used. Contact the site owner in the QQ group.": "這個功能還沒定價，暫時用不了。到 QQ 群裡找站長。",
+    "This feature is not switched on for the site yet. Contact the site owner in the QQ group.": "這個功能本站還沒打開。到 QQ 群裡找站長。",
+    "Could not check whether this feature is available. Check your network and tap Retry.": "沒查到這個功能能不能用。檢查一下網路，再點「重試」。",
+    "Standard accent": "標準口音",
+    "Mandarin": "普通話",
+    "Beijing accent": "北京口音",
+    "Taiwanese accent": "台灣腔",
+    "Sichuan accent": "四川口音",
+    "Northeastern accent": "東北口音"
   }
 }

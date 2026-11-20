@@ -8794,6 +8794,26 @@
     "Dub into": "Dub into",
     "Long text is read in the background. You can close this page; the audio appears under My works when it is done.": "Long text is read in the background. You can close this page; the audio appears under My works when it is done.",
     "One line per turn: the name, a colon, then the line. After you type, a box appears for each name so you can give them a voice.": "One line per turn: the name, a colon, then the line. After you type, a box appears for each name so you can give them a voice.",
-    "Dialogue example placeholder": "Mia: You're back?\nLeo: Yeah, it started raining."
+    "Dialogue example placeholder": "Mia: You're back?\nLeo: Yeah, it started raining.",
+    "Generation was stopped.": "生成を停止しました。",
+    "The voice service took too long to answer. Wait a moment and try again; long text is quicker in shorter pieces.": "音声サービスの応答に時間がかかりすぎました。少し待ってから再試行してください。長い文章は分けると速くなります。",
+    "Could not reach the server. Check your network connection and try again.": "サーバーに接続できません。ネットワークを確認してもう一度お試しください。",
+    "You are signed out. Sign in again and retry.": "ログインの有効期限が切れました。再ログインしてからお試しください。",
+    "Your balance or permissions do not cover this. Top up or check your token group, then try again.": "残高または権限が足りません。チャージするかトークンのグループを確認して再試行してください。",
+    "This text is too long for one go. Split it into shorter pieces.": "テキストが長すぎて一度に生成できません。短く分けてください。",
+    "Too many requests right now. Wait about 10 seconds and try again.": "リクエストが多すぎます。10 秒ほど待ってから再試行してください。",
+    "The voice service had a problem on its side, not yours. Wait about 10 seconds and try again; if it keeps failing, pick another voice.": "音声サービス側で問題が発生しました（操作ミスではありません）。10 秒ほど待って再試行し、続く場合は別のボイスを選んでください。",
+    "The voice service did not accept this request. Make sure the text is not empty, pick the voice from the list, and try again.": "音声サービスがこのリクエストを受け付けませんでした。テキストが空でないこと、ボイスを一覧から選んだことを確認して再試行してください。",
+    "The site does not offer this feature right now. Use Single line or Long speech instead.": "この機能は現在提供していません。「一文」または「長文」をお使いください。",
+    "None of your groups include this feature. Contact the site owner in the QQ group to have it opened for your account.": "お使いのグループにはこの機能が含まれていません。QQ グループで管理者に開通を依頼してください。",
+    "This feature has no price set yet, so it cannot be used. Contact the site owner in the QQ group.": "この機能はまだ料金が設定されていないため使えません。QQ グループで管理者にご連絡ください。",
+    "This feature is not switched on for the site yet. Contact the site owner in the QQ group.": "この機能はまだ有効になっていません。QQ グループで管理者にご連絡ください。",
+    "Could not check whether this feature is available. Check your network and tap Retry.": "この機能が使えるか確認できませんでした。ネットワークを確認して「再試行」を押してください。",
+    "Standard accent": "標準アクセント",
+    "Mandarin": "標準中国語",
+    "Beijing accent": "北京なまり",
+    "Taiwanese accent": "台湾なまり",
+    "Sichuan accent": "四川なまり",
+    "Northeastern accent": "東北なまり"
   }
 }

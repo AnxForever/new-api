@@ -232,6 +232,40 @@ func TestAnnotateTransportFailureExplainsTheUpstream(t *testing.T) {
 	assert.Contains(t, other.Error(), "speed must be between")
 }
 
+func TestAnnotateUnexplainedNeverLeavesEnglish(t *testing.T) {
+	failure := func(message string, status int) *types.NewAPIError {
+		return types.WithOpenAIError(types.OpenAIError{Message: message, Type: "upstream_error"}, status)
+	}
+
+	// Every English sentence seen in the production error log, with the
+	// status it arrived with.
+	cases := []struct {
+		upstream string
+		status   int
+		want     string
+	}{
+		{"ElevenLabs HTTP 502", http.StatusBadGateway, "不是你填错了"},
+		{"ElevenLabs HTTP 400", http.StatusBadRequest, "文本不要为空"},
+		{"status 400: {\"error\":\"stability must be one of [0.0, 0.5, 1.0] for model eleven_v3\"}", http.StatusBadGateway, "0、0.5、1"},
+		{"status 400: {\"error\":\"invalid model_id 'eleven_v4'. Use GET /v1/models?provider=elevenlabs to see available models\"}", http.StatusBadGateway, "模型名填错了"},
+		{"ElevenLabs HTTP 429: The system is experiencing heavy traffic, please try again.", http.StatusTooManyRequests, "太忙了"},
+		{"ElevenLabs HTTP 401", http.StatusUnauthorized, "不是你的令牌"},
+		{"payload too large", http.StatusRequestEntityTooLarge, "分成几段"},
+	}
+	for _, tc := range cases {
+		apiErr := failure(tc.upstream, tc.status)
+		annotateUnexplained(nil, apiErr)
+		assert.Contains(t, apiErr.Error(), tc.want, tc.upstream)
+		assert.True(t, hasHan(apiErr.ToOpenAIError().Message), tc.upstream)
+		assert.NotContains(t, apiErr.ToOpenAIError().Message, "ElevenLabs HTTP", tc.upstream)
+	}
+
+	// A message that already explains itself in Chinese is left alone.
+	chinese := failure("官方语音这会儿太忙了（ElevenLabs HTTP 429）", http.StatusTooManyRequests)
+	annotateUnexplained(nil, chinese)
+	assert.Equal(t, "官方语音这会儿太忙了（ElevenLabs HTTP 429）", chinese.ToOpenAIError().Message)
+}
+
 func TestAnnotateOfficialVoiceMismatchNamesTheRejectedId(t *testing.T) {
 	rejected := func(message string) *types.NewAPIError {
 		return types.WithOpenAIError(types.OpenAIError{Message: message, Type: "upstream_error"}, http.StatusBadRequest)

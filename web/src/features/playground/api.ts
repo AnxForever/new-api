@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import i18next from 'i18next'
+
 import { api } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
@@ -336,10 +338,10 @@ export async function deletePronunciationDictionary(
   group: string,
   id: number
 ): Promise<void> {
-  const res = await api.delete(
-    `/api/user/pronunciation-dictionaries/${id}`,
-    { params: { model, group }, timeout: 60_000 }
-  )
+  const res = await api.delete(`/api/user/pronunciation-dictionaries/${id}`, {
+    params: { model, group },
+    timeout: 60_000,
+  })
   requireServerSuccess(res.data)
 }
 
@@ -393,41 +395,96 @@ export async function synthesizeSpeech(
   return res.data as Blob
 }
 
-/**
- * Upstream errors arrive as a JSON error blob because the request asks for
- * binary audio. Pull a readable message out of it.
- */
-export async function describeSpeechError(error: unknown): Promise<string> {
-  const response = (error as { response?: { data?: unknown; status?: number } })
-    ?.response
-  const data = response?.data
+const HAN = /[\u4e00-\u9fff]/
 
-  if (data instanceof Blob) {
+function messageFromBody(body: unknown): string {
+  if (typeof body === 'string') {
+    const text = body.trim()
+    if (!text) return ''
     try {
-      const text = await data.text()
-      try {
-        const parsed = JSON.parse(text) as {
-          error?: { message?: string }
-          message?: string
-        }
-        return (
-          parsed.error?.message || parsed.message || text || 'Request failed'
-        )
-      } catch {
-        return text || 'Request failed'
-      }
+      return messageFromBody(JSON.parse(text))
     } catch {
-      return 'Request failed'
+      // An HTML error page (nginx, Cloudflare) is not a message.
+      return text.startsWith('<') ? '' : text
     }
   }
-
-  if (typeof data === 'string' && data) return data
-  if (data && typeof data === 'object') {
-    const parsed = data as { error?: { message?: string }; message?: string }
-    return parsed.error?.message || parsed.message || 'Request failed'
+  if (body && typeof body === 'object') {
+    const parsed = body as {
+      error?: { message?: string } | string
+      message?: string
+    }
+    const nested =
+      typeof parsed.error === 'string' ? parsed.error : parsed.error?.message
+    return (nested || parsed.message || '').trim()
   }
-  if (response?.status) return `Request failed (HTTP ${response.status})`
-  return (error as Error)?.message || 'Request failed'
+  return ''
+}
+
+/**
+ * Status-based wording for errors whose own text is not Chinese. Users are
+ * beginners on phones: say whether it is their fault and what to tap next,
+ * never the upstream English.
+ */
+function speechErrorFallback(status: number | undefined, code: string): string {
+  const t = i18next.t.bind(i18next)
+  if (code === 'ERR_CANCELED') return t('Generation was stopped.')
+  if (code === 'ECONNABORTED' || code === 'ETIMEDOUT') {
+    return t(
+      'The voice service took too long to answer. Wait a moment and try again; long text is quicker in shorter pieces.'
+    )
+  }
+  if (!status) {
+    return t(
+      'Could not reach the server. Check your network connection and try again.'
+    )
+  }
+  if (status === 401) return t('You are signed out. Sign in again and retry.')
+  if (status === 402 || status === 403) {
+    return t(
+      'Your balance or permissions do not cover this. Top up or check your token group, then try again.'
+    )
+  }
+  if (status === 413) {
+    return t('This text is too long for one go. Split it into shorter pieces.')
+  }
+  if (status === 429) {
+    return t(
+      'Too many requests right now. Wait about 10 seconds and try again.'
+    )
+  }
+  if (status >= 500) {
+    return t(
+      'The voice service had a problem on its side, not yours. Wait about 10 seconds and try again; if it keeps failing, pick another voice.'
+    )
+  }
+  return t(
+    'The voice service did not accept this request. Make sure the text is not empty, pick the voice from the list, and try again.'
+  )
+}
+
+/**
+ * Upstream errors arrive as a JSON error blob because the request asks for
+ * binary audio. Pull a readable message out of it; anything that is not
+ * already Chinese is replaced with a plain-language explanation.
+ */
+export async function describeSpeechError(error: unknown): Promise<string> {
+  const err = error as {
+    code?: string
+    message?: string
+    response?: { data?: unknown; status?: number }
+  }
+  const response = err?.response
+  let data = response?.data
+  if (data instanceof Blob) {
+    try {
+      data = await data.text()
+    } catch {
+      data = ''
+    }
+  }
+  const message = messageFromBody(data) || (response ? '' : err?.message || '')
+  if (message && HAN.test(message)) return message
+  return speechErrorFallback(response?.status, err?.code || '')
 }
 
 /**

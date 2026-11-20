@@ -2184,5 +2184,15 @@ class OfficialLibraryTests(unittest.TestCase):
         self.assertEqual(len(opener.calls), 1)
 
 
+class VoiceBlobErrorTests(unittest.TestCase):
+    def test_broken_settings_blob_is_explained_in_chinese(self):
+        for raw in ("Sarah~s~", "Sarah~s~!!!", "Sarah~s~" + "W10"):
+            with self.subTest(raw=raw):
+                with self.assertRaises(ValueError) as ctx:
+                    mod.split_voice_param(raw)
+                self.assertIn("音色", str(ctx.exception))
+                self.assertNotIn("blob", str(ctx.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

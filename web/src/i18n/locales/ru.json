@@ -8794,6 +8794,26 @@
     "Dub into": "Dub into",
     "Long text is read in the background. You can close this page; the audio appears under My works when it is done.": "Long text is read in the background. You can close this page; the audio appears under My works when it is done.",
     "One line per turn: the name, a colon, then the line. After you type, a box appears for each name so you can give them a voice.": "One line per turn: the name, a colon, then the line. After you type, a box appears for each name so you can give them a voice.",
-    "Dialogue example placeholder": "Mia: You're back?\nLeo: Yeah, it started raining."
+    "Dialogue example placeholder": "Mia: You're back?\nLeo: Yeah, it started raining.",
+    "Generation was stopped.": "Генерация остановлена.",
+    "The voice service took too long to answer. Wait a moment and try again; long text is quicker in shorter pieces.": "Голосовой сервис слишком долго не отвечал. Подождите и попробуйте снова; длинный текст лучше разбить на части.",
+    "Could not reach the server. Check your network connection and try again.": "Не удаётся связаться с сервером. Проверьте подключение и попробуйте снова.",
+    "You are signed out. Sign in again and retry.": "Сеанс истёк. Войдите снова и повторите попытку.",
+    "Your balance or permissions do not cover this. Top up or check your token group, then try again.": "Недостаточно баланса или прав. Пополните счёт или проверьте группу токена и попробуйте снова.",
+    "This text is too long for one go. Split it into shorter pieces.": "Текст слишком длинный для одного раза. Разбейте его на части.",
+    "Too many requests right now. Wait about 10 seconds and try again.": "Сейчас слишком много запросов. Подождите около 10 секунд и попробуйте снова.",
+    "The voice service had a problem on its side, not yours. Wait about 10 seconds and try again; if it keeps failing, pick another voice.": "Проблема на стороне голосового сервиса, а не у вас. Подождите около 10 секунд и попробуйте снова; если не помогает, выберите другой голос.",
+    "The voice service did not accept this request. Make sure the text is not empty, pick the voice from the list, and try again.": "Голосовой сервис не принял запрос. Убедитесь, что текст не пустой и голос выбран из списка, и попробуйте снова.",
+    "The site does not offer this feature right now. Use Single line or Long speech instead.": "Сейчас эта функция на сайте недоступна. Используйте «Одна фраза» или «Длинный текст».",
+    "None of your groups include this feature. Contact the site owner in the QQ group to have it opened for your account.": "Ни одна из ваших групп не включает эту функцию. Напишите администратору в QQ-группе, чтобы её открыли.",
+    "This feature has no price set yet, so it cannot be used. Contact the site owner in the QQ group.": "Для этой функции ещё не задана цена, поэтому она недоступна. Напишите администратору в QQ-группе.",
+    "This feature is not switched on for the site yet. Contact the site owner in the QQ group.": "Эта функция на сайте ещё не включена. Напишите администратору в QQ-группе.",
+    "Could not check whether this feature is available. Check your network and tap Retry.": "Не удалось проверить доступность функции. Проверьте подключение и нажмите «Повторить».",
+    "Standard accent": "Стандартный акцент",
+    "Mandarin": "Путунхуа",
+    "Beijing accent": "Пекинский акцент",
+    "Taiwanese accent": "Тайваньский акцент",
+    "Sichuan accent": "Сычуаньский акцент",
+    "Northeastern accent": "Северо-восточный акцент"
   }
 }

@@ -7,8 +7,10 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
@@ -514,6 +516,67 @@ func annotateTransportFailure(apiErr *types.NewAPIError) {
 	}
 }
 
+func hasHan(text string) bool {
+	return strings.ContainsFunc(text, func(r rune) bool { return unicode.Is(unicode.Han, r) })
+}
+
+// unexplainedVoiceMessage picks the plain-Chinese sentence for an upstream
+// error nothing above recognised. Callers are RP players reading a toast or a
+// client popup; an English status line tells them neither whether they did
+// something wrong nor what to press next.
+func unexplainedVoiceMessage(text string, status int) string {
+	lower := strings.ToLower(text)
+	switch {
+	case strings.Contains(lower, "stability must be one of"):
+		return "这个模型的「稳定性」只能选 0、0.5、1 三档，你填的值它不接受。" +
+			"在客户端或「音色工坊」里把稳定性改成 0.5（或者删掉这一项用默认值），再生成一次。"
+	case strings.Contains(lower, "invalid model_id"), strings.Contains(lower, "model not found"):
+		return "模型名填错了，语音服务不认识这个模型。" +
+			"打开「音色工坊」页面（/voice-studio）看模型下拉里有哪些，照着填（例如 eleven-v3、eleven-flash-v2.5）；客户端里请点一次「刷新模型列表」。"
+	case status == http.StatusTooManyRequests:
+		return "语音服务这会儿太忙了（高峰限流，不是你操作的问题）。等 10 秒左右再点一次生成；" +
+			"一直这样的话，可以先把令牌分组换成「语音-第三方（清仓免费）」应急。"
+	case status == http.StatusRequestEntityTooLarge:
+		return "这次的内容太长了，语音服务一次收不下。把文本分成几段（每段几百字以内）分别生成。"
+	case status == http.StatusUnauthorized, status == http.StatusPaymentRequired, status == http.StatusForbidden:
+		return "本站的语音账号这会儿出了问题（不是你的令牌或余额的问题），站长会尽快处理。" +
+			"着急用的话，先把令牌分组换成「语音-第三方（清仓免费）」。"
+	case status >= http.StatusInternalServerError:
+		return "这次没有合成出来：上游语音服务器出错了，不是你填错了。" +
+			"等 10 秒左右再点一次；如果还是不行，把令牌分组换成「语音-第三方（清仓免费）」再试，或者打开「音色工坊」页面（/voice-studio）换一个音色。"
+	default:
+		return "语音服务没有接受这次请求。请检查三件事：文本不要为空；音色从「音色工坊」页面（/voice-studio）的列表里选；" +
+			"语速、稳定性这类参数先改回默认值。改完再生成一次，客户端里记得刷新一次音色列表。"
+	}
+}
+
+// annotateUnexplained is the last annotation in the chain: anything still in
+// English after the specific rewrites above gets a Chinese sentence chosen by
+// keyword and status. The original wording goes to the server log so the
+// operator can still see what upstream said.
+func annotateUnexplained(c *gin.Context, apiErr *types.NewAPIError) {
+	if apiErr == nil {
+		return
+	}
+	original := apiErr.Error()
+	if hasHan(original) {
+		return
+	}
+	if c != nil {
+		logger.LogWarn(c, "voice upstream error rewritten for the user: status=%d message=%s", apiErr.StatusCode, original)
+	}
+	message := unexplainedVoiceMessage(original, apiErr.StatusCode)
+	apiErr.SetMessage(message)
+	switch relayErr := apiErr.RelayError.(type) {
+	case types.OpenAIError:
+		relayErr.Message = message
+		apiErr.RelayError = relayErr
+	case types.ClaudeError:
+		relayErr.Message = message
+		apiErr.RelayError = relayErr
+	}
+}
+
 func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types.NewAPIError) {
 	info.InitChannelMeta(c)
 
@@ -586,6 +649,7 @@ func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 	if err != nil {
 		newAPIError = types.NewOpenAIError(err, types.ErrorCodeDoRequestFailed, http.StatusInternalServerError)
 		annotateTransportFailure(newAPIError)
+		annotateUnexplained(c, newAPIError)
 		return newAPIError
 	}
 	statusCodeMappingStr := c.GetString("status_code_mapping")
@@ -602,6 +666,7 @@ func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 			annotateVoiceMissingOnAccount(newAPIError, displayVoice, ownClone)
 			annotateOfficialVoiceMismatch(newAPIError, displayVoice, audioReq.Model, ownClone)
 			annotateTransportFailure(newAPIError)
+			annotateUnexplained(c, newAPIError)
 			return newAPIError
 		}
 	}
@@ -610,6 +675,7 @@ func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 	if newAPIError != nil {
 		// reset status code 重置状态码
 		service.ResetStatusCode(newAPIError, statusCodeMappingStr)
+		annotateUnexplained(c, newAPIError)
 		return newAPIError
 	}
 	if usage.(*dto.Usage).CompletionTokenDetails.AudioTokens > 0 || usage.(*dto.Usage).PromptTokensDetails.AudioTokens > 0 {

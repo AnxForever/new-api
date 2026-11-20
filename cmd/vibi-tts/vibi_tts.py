@@ -777,6 +777,10 @@ PROXY_ROUTES = {
 
 
 VOICE_BLOB_SEP = "~s~"
+VOICE_BLOB_ERROR = (
+    "音色后面带的设置读不出来（可能复制得不完整）。"
+    "音色那一栏只填音色 ID 或名字，然后再生成一次"
+)
 
 
 def split_voice_param(raw: str) -> tuple[str, dict]:
@@ -785,14 +789,14 @@ def split_voice_param(raw: str) -> tuple[str, dict]:
         return raw, {}
     token, blob = raw.split(VOICE_BLOB_SEP, 1)
     if not token or len(blob) > 1024:
-        raise ValueError("invalid voice settings blob")
+        raise ValueError(VOICE_BLOB_ERROR)
     try:
         padded = blob + "=" * (-len(blob) % 4)
         data = json.loads(base64.urlsafe_b64decode(padded.encode()))
     except (ValueError, TypeError):
-        raise ValueError("invalid voice settings blob")
+        raise ValueError(VOICE_BLOB_ERROR)
     if not isinstance(data, dict):
-        raise ValueError("invalid voice settings blob")
+        raise ValueError(VOICE_BLOB_ERROR)
     return token, data
 
 

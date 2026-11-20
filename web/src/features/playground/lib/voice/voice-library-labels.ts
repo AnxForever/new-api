@@ -63,6 +63,14 @@ const ACCENT: Record<string, string> = {
   african_american: 'African American accent',
   nigerian: 'Nigerian accent',
   kenyan: 'Kenyan accent',
+  // Chinese voices in the community library.
+  standard: 'Standard accent',
+  mandarin: 'Mandarin',
+  beijing: 'Beijing accent',
+  taiwanese: 'Taiwanese accent',
+  cantonese: 'Cantonese',
+  sichuan: 'Sichuan accent',
+  northeastern: 'Northeastern accent',
 }
 
 const LANGUAGE: Record<string, string> = {
@@ -165,14 +173,20 @@ function prettify(value: string): string {
     .join(' ')
 }
 
+// Accent and use-case tags in the community library are free text the voice
+// author typed ("raspy late-night radio"). An unknown one would surface as raw
+// English, so those two drop it instead of prettifying it.
 function translate(
   map: Record<string, string>,
   value: string | undefined,
-  t: TFunction
+  t: TFunction,
+  keepUnknown = true
 ): string {
   if (!value) return ''
-  const display = map[normalize(value)] ?? prettify(value)
-  return t(display)
+  const known = map[normalize(value)]
+  if (known) return t(known)
+  if (/[\u4e00-\u9fff]/.test(value)) return value.trim()
+  return keepUnknown ? t(prettify(value)) : ''
 }
 
 export function translateVoiceGender(
@@ -193,7 +207,7 @@ export function translateVoiceAccent(
   value: string | undefined,
   t: TFunction
 ): string {
-  return translate(ACCENT, value, t)
+  return translate(ACCENT, value, t, false)
 }
 
 export function translateVoiceLanguage(
@@ -207,7 +221,7 @@ export function translateVoiceUseCase(
   value: string | undefined,
   t: TFunction
 ): string {
-  return translate(USE_CASE, value, t)
+  return translate(USE_CASE, value, t, false)
 }
 
 export interface VoiceLabels {

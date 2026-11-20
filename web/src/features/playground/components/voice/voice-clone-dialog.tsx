@@ -45,18 +45,36 @@ import {
 } from '../../lib/voice/voice-model-options'
 import type { OfficialCloneQuota } from '../../types'
 
-const LANGUAGES = [
-  'Chinese',
-  'English',
-  'Japanese',
-  'Korean',
-  'Vietnamese',
-  'Spanish',
-  'French',
-  'German',
-  'Portuguese',
-  'Russian',
+// The value is what the adapter expects in language_tag; the code only feeds
+// Intl.DisplayNames so the picker reads 中文 / 英语 instead of raw English.
+const LANGUAGES: Array<{ value: string; code: string }> = [
+  { value: 'Chinese', code: 'zh' },
+  { value: 'English', code: 'en' },
+  { value: 'Japanese', code: 'ja' },
+  { value: 'Korean', code: 'ko' },
+  { value: 'Vietnamese', code: 'vi' },
+  { value: 'Spanish', code: 'es' },
+  { value: 'French', code: 'fr' },
+  { value: 'German', code: 'de' },
+  { value: 'Portuguese', code: 'pt' },
+  { value: 'Russian', code: 'ru' },
 ]
+
+function languageLabel(
+  code: string,
+  fallback: string,
+  locale: string | undefined
+) {
+  try {
+    return (
+      new Intl.DisplayNames(locale ? [locale] : undefined, {
+        type: 'language',
+      }).of(code) || fallback
+    )
+  } catch {
+    return fallback
+  }
+}
 
 const PREVIEW_TEXT: Record<string, string> = {
   Chinese: '你好，这是我的自定义音色试听。',
@@ -159,6 +177,11 @@ export function VoiceCloneDialog({
     retry: 1,
     retryDelay: 1500,
   })
+  const displayLocale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const languageItems = LANGUAGES.map((item) => ({
+    value: item.value,
+    label: languageLabel(item.code, item.value, displayLocale),
+  }))
   const quota = quotaQuery.data
   const quotaLeft = quota ? officialQuotaLeft(quota) : null
   const quotaUnknown =
@@ -587,7 +610,7 @@ export function VoiceCloneDialog({
         <div className='space-y-2'>
           <Label>{t('Language')}</Label>
           <Select
-            items={LANGUAGES.map((item) => ({ value: item, label: item }))}
+            items={languageItems}
             value={language}
             onValueChange={(value) => value && setLanguage(value)}
           >
@@ -595,9 +618,9 @@ export function VoiceCloneDialog({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {LANGUAGES.map((item) => (
-                <SelectItem key={item} value={item}>
-                  {item}
+              {languageItems.map((item) => (
+                <SelectItem key={item.value} value={item.value}>
+                  {item.label}
                 </SelectItem>
               ))}
             </SelectContent>

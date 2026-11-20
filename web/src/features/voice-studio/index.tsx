@@ -28,6 +28,7 @@ import { usePlaygroundVoice } from '@/features/playground/hooks/use-playground-v
 import { useSpeechGroups } from '@/features/playground/hooks/use-speech-groups'
 import { preferredSpeechGroup } from '@/features/playground/lib/voice/voice-model-options'
 import type { GroupOption, ModelOption } from '@/features/playground/types'
+import { useUserVoiceContext } from '@/features/voice-tools/use-user-voice-context'
 import {
   ActionUnavailable,
   DialogueForm,
@@ -35,7 +36,6 @@ import {
   MediaTaskForm,
   TranscriptionForm,
 } from '@/features/voice-tools/user-voice-jobs'
-import { useUserVoiceContext } from '@/features/voice-tools/use-user-voice-context'
 import { WorkspaceGallery } from '@/features/voice-tools/workspace-gallery'
 
 import { VoiceStudioGuide } from './guide'
@@ -168,6 +168,17 @@ export function VoiceStudio() {
     actionModel,
   } = useUserVoiceContext()
   const formGroup = activeGroup || userGroup
+  // A task the site does not sell (no model, no price, no credit reserve) is
+  // a dead button for everyone; drop it instead of showing an apology page.
+  // Group-only gaps stay visible so the panel can say which group to pick.
+  const visibleModes = MODES.filter((item) => {
+    if (item.value === 'single' || item.value === 'works') return true
+    const reason = actionReason(item.value)
+    return !reason || reason === 'group_unavailable'
+  })
+  useEffect(() => {
+    if (!visibleModes.some((item) => item.value === mode)) setMode('single')
+  }, [mode, visibleModes])
   const models = capabilities.data?.models ?? []
   const voice = usePlaygroundVoice({
     group: activeGroup,
@@ -207,7 +218,7 @@ export function VoiceStudio() {
     <div className='berry-voice-studio flex min-h-0 flex-1 flex-col'>
       <div className='shrink-0 overflow-x-auto border-b px-3 py-2'>
         <div className='flex gap-1'>
-          {MODES.map((item) => (
+          {visibleModes.map((item) => (
             <Button
               key={item.value}
               size='sm'

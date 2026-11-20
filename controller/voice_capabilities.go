@@ -80,12 +80,21 @@ func GetUserVoiceCapabilities(c *gin.Context) {
 	}
 	sttBudgetRate, _ := strconv.ParseFloat(strings.TrimSpace(os.Getenv("VIBI_STT_CREDITS_PER_SECOND")), 64)
 	sttBudgetReady := sttBudgetRate > 0 && sttBudgetRate <= 1000 && !math.IsInf(sttBudgetRate, 0) && !math.IsNaN(sttBudgetRate)
+	// A task the caller cannot use is either one the site does not offer at
+	// all or one their token group leaves out; the page gives different
+	// advice for the two, so tell them apart.
+	offered := make(map[string]bool)
+	for _, name := range model.GetEnabledModels() {
+		offered[name] = true
+	}
 	actions := make([]gin.H, 0, len(vibiVoiceJobModels))
 	for _, kind := range []string{"tts", "dialogue", "stt", "changer", "dubbing"} {
 		name := vibiVoiceJobModels[kind]
 		available := enabled[name]
 		reason := ""
-		if !available {
+		if !available && offered[name] {
+			reason = "group_unavailable"
+		} else if !available {
 			reason = "model_unavailable"
 		} else if expr, _, configured := billing_setting.ResolveTaskBillingExpr("vibi", name, name); !configured || strings.TrimSpace(expr) == "" {
 			available, reason = false, "pricing_not_configured"

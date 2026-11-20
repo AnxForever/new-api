@@ -386,7 +386,9 @@ export function ActionUnavailable(props: {
         <CardHeader>
           <CardTitle>{t(props.action)}</CardTitle>
           <CardDescription>
-            {t('Unable to load voice task availability.')}
+            {t(
+              'Could not check whether this feature is available. Check your network and tap Retry.'
+            )}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -397,12 +399,17 @@ export function ActionUnavailable(props: {
       </Card>
     )
   }
-  let copy = 'This provider or speech model is not enabled for your account.'
-  if (props.reason === 'pricing_not_configured') {
+  let copy =
+    'The site does not offer this feature right now. Use Single line or Long speech instead.'
+  if (props.reason === 'group_unavailable') {
     copy =
-      'Pricing for this task is not configured yet. Please contact support.'
+      'None of your groups include this feature. Contact the site owner in the QQ group to have it opened for your account.'
+  } else if (props.reason === 'pricing_not_configured') {
+    copy =
+      'This feature has no price set yet, so it cannot be used. Contact the site owner in the QQ group.'
   } else if (props.reason === 'preflight_budget_not_configured') {
-    copy = 'A safe provider credit reserve is not configured for this task yet.'
+    copy =
+      'This feature is not switched on for the site yet. Contact the site owner in the QQ group.'
   }
   return (
     <Card>

@@ -46,8 +46,19 @@ describe('formatVoiceLabels', () => {
     ).toBe('Middle-aged · New Zealand accent')
   })
 
-  test('prettifies unknown tokens instead of leaking snake_case', () => {
-    expect(formatVoiceLabels({ use_case: 'asmr_calm' }, t)).toBe('Asmr Calm')
+  test('drops free-text accent and use-case tags it cannot translate', () => {
+    expect(formatVoiceLabels({ use_case: 'asmr_calm' }, t)).toBe('')
+    expect(
+      formatVoiceLabels(
+        { gender: 'female', accent: 'raspy late-night radio' },
+        t
+      )
+    ).toBe('Female')
+  })
+
+  test('keeps Chinese tags and prettifies unknown genders and ages', () => {
+    expect(formatVoiceLabels({ accent: '川渝' }, t)).toBe('川渝')
+    expect(formatVoiceLabels({ age: 'teen_ager' }, t)).toBe('Teen Ager')
   })
 
   test('skips empty labels', () => {

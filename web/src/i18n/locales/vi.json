@@ -8794,6 +8794,26 @@
     "Dub into": "Dub into",
     "Long text is read in the background. You can close this page; the audio appears under My works when it is done.": "Long text is read in the background. You can close this page; the audio appears under My works when it is done.",
     "One line per turn: the name, a colon, then the line. After you type, a box appears for each name so you can give them a voice.": "One line per turn: the name, a colon, then the line. After you type, a box appears for each name so you can give them a voice.",
-    "Dialogue example placeholder": "Mia: You're back?\nLeo: Yeah, it started raining."
+    "Dialogue example placeholder": "Mia: You're back?\nLeo: Yeah, it started raining.",
+    "Generation was stopped.": "Đã dừng tạo.",
+    "The voice service took too long to answer. Wait a moment and try again; long text is quicker in shorter pieces.": "Dịch vụ giọng nói phản hồi quá lâu. Đợi một chút rồi thử lại; văn bản dài nên chia nhỏ.",
+    "Could not reach the server. Check your network connection and try again.": "Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.",
+    "You are signed out. Sign in again and retry.": "Phiên đăng nhập đã hết hạn. Đăng nhập lại rồi thử lại.",
+    "Your balance or permissions do not cover this. Top up or check your token group, then try again.": "Số dư hoặc quyền không đủ. Nạp thêm hoặc kiểm tra nhóm token rồi thử lại.",
+    "This text is too long for one go. Split it into shorter pieces.": "Văn bản quá dài cho một lần tạo. Hãy chia thành các đoạn ngắn hơn.",
+    "Too many requests right now. Wait about 10 seconds and try again.": "Hiện có quá nhiều yêu cầu. Đợi khoảng 10 giây rồi thử lại.",
+    "The voice service had a problem on its side, not yours. Wait about 10 seconds and try again; if it keeps failing, pick another voice.": "Dịch vụ giọng nói gặp sự cố ở phía họ, không phải do bạn. Đợi khoảng 10 giây rồi thử lại; nếu vẫn lỗi, hãy chọn giọng khác.",
+    "The voice service did not accept this request. Make sure the text is not empty, pick the voice from the list, and try again.": "Dịch vụ giọng nói không chấp nhận yêu cầu này. Đảm bảo văn bản không trống và giọng được chọn từ danh sách, rồi thử lại.",
+    "The site does not offer this feature right now. Use Single line or Long speech instead.": "Trang hiện chưa cung cấp tính năng này. Hãy dùng Một câu hoặc Văn bản dài.",
+    "None of your groups include this feature. Contact the site owner in the QQ group to have it opened for your account.": "Không nhóm nào của bạn có tính năng này. Liên hệ quản trị viên trong nhóm QQ để được mở.",
+    "This feature has no price set yet, so it cannot be used. Contact the site owner in the QQ group.": "Tính năng này chưa được định giá nên chưa dùng được. Liên hệ quản trị viên trong nhóm QQ.",
+    "This feature is not switched on for the site yet. Contact the site owner in the QQ group.": "Tính năng này chưa được bật trên trang. Liên hệ quản trị viên trong nhóm QQ.",
+    "Could not check whether this feature is available. Check your network and tap Retry.": "Không kiểm tra được tính năng này có dùng được không. Kiểm tra mạng rồi bấm Thử lại.",
+    "Standard accent": "Giọng chuẩn",
+    "Mandarin": "Tiếng Phổ thông",
+    "Beijing accent": "Giọng Bắc Kinh",
+    "Taiwanese accent": "Giọng Đài Loan",
+    "Sichuan accent": "Giọng Tứ Xuyên",
+    "Northeastern accent": "Giọng Đông Bắc"
   }
 }

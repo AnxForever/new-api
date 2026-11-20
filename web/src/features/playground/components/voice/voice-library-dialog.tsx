@@ -208,6 +208,14 @@ function hasCuratedName(item: VoiceLibraryItem): boolean {
   return item.name.includes(' · ')
 }
 
+/** Community authors write long English blurbs; the translated labels line
+ * below already says gender, age, accent and language. Only a description a
+ * Chinese reader can use is worth the space on a phone. */
+function showDescription(item: VoiceLibraryItem): boolean {
+  if (!item.description || hasCuratedName(item)) return false
+  return /[\u4e00-\u9fff]/.test(item.description)
+}
+
 // The studio already holds the site catalog (presets + visible clones). Reuse
 // it for the catalog tab so the library never offers a voice the current group
 // cannot synthesize.
@@ -761,7 +769,7 @@ export function VoiceLibraryDialog({
                     </span>
                   ) : null}
                 </p>
-                {item.description && !hasCuratedName(item) ? (
+                {showDescription(item) ? (
                   <p className='text-muted-foreground mt-0.5 line-clamp-2 text-xs'>
                     {item.description}
                   </p>
