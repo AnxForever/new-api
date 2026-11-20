@@ -2,6 +2,7 @@ package openai
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"math"
 	"net/http"
@@ -17,17 +18,31 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func OpenaiTTSHandler(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo) *dto.Usage {
-	// the status code has been judged before, if there is a body reading failure,
-	// it should be regarded as a non-recoverable error, so it should not return err for external retry.
-	// Analogous to nginx's load balancing, it will only retry if it can't be requested or
-	// if the upstream returns a specific status code, once the upstream has already written the header,
-	// the subsequent failure of the response body should be regarded as a non-recoverable error,
-	// and can be terminated directly.
+func OpenaiTTSHandler(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo) (*dto.Usage, *types.NewAPIError) {
 	defer service.CloseResponseBodyGracefully(resp)
 	usage := &dto.Usage{}
 	usage.PromptTokens = info.GetEstimatePromptTokens()
 	usage.TotalTokens = info.GetEstimatePromptTokens()
+
+	var bodyBytes []byte
+	if !info.IsStream {
+		common.SetContextKey(c, constant.ContextKeyLocalCountTokens, true)
+		var err error
+		bodyBytes, err = io.ReadAll(resp.Body)
+		if err != nil {
+			// A caller abort does not prove that generation was cancelled upstream.
+			// Preserve existing usage accounting without replaying or reporting 200.
+			if c.Request.Context().Err() != nil {
+				c.Status(499)
+				return usage, nil
+			}
+			logger.LogError(c, common.LogText("failed to read TTS response body: %v", err))
+			return nil, types.NewOpenAIError(errors.New("语音结果没有接收完整，系统已停止自动重试。请稍后查看记录，避免连续重复生成"), types.ErrorCodeReadResponseBodyFailed, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+		}
+		if len(bodyBytes) == 0 {
+			return nil, types.NewOpenAIError(errors.New("本次没有收到语音文件，系统已停止自动重试。请稍后查看记录，避免连续重复生成"), types.ErrorCodeEmptyResponse, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+		}
+	}
 	for k, v := range resp.Header {
 		if !service.ShouldCopyUpstreamHeader(c, k, v) {
 			continue
@@ -54,18 +69,9 @@ func OpenaiTTSHandler(c *gin.Context, resp *http.Response, info *relaycommon.Rel
 			}
 		})
 	} else {
-		common.SetContextKey(c, constant.ContextKeyLocalCountTokens, true)
-		// 读取响应体到缓冲区
-		bodyBytes, err := io.ReadAll(resp.Body)
-		if err != nil {
-			logger.LogError(c, common.LogText("failed to read TTS response body: %v", err))
-			c.Writer.WriteHeaderNow()
-			return usage
-		}
-
-		// 写入响应到客户端
+		// Audio was fully generated even if the client disconnects while receiving it.
 		c.Writer.WriteHeaderNow()
-		_, err = c.Writer.Write(bodyBytes)
+		_, err := c.Writer.Write(bodyBytes)
 		if err != nil {
 			logger.LogError(c, common.LogText("failed to write TTS response: %v", err))
 		}
@@ -111,7 +117,7 @@ func OpenaiTTSHandler(c *gin.Context, resp *http.Response, info *relaycommon.Rel
 		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
 	}
 
-	return usage
+	return usage, nil
 }
 
 func OpenaiSTTHandler(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo, responseFormat string) (*types.NewAPIError, *dto.Usage) {

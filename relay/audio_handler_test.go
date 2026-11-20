@@ -3,18 +3,82 @@ package relay
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestAudioHelperDoesNotReplayAnAcceptedGeneration(t *testing.T) {
+	service.InitHttpClient()
+	previousDB := model.DB
+	model.DB = nil
+	t.Cleanup(func() { model.DB = previousDB })
+	for _, tc := range []struct {
+		name, code, mapping string
+		status              int
+		brokenAudio         bool
+		wantSkip            bool
+	}{
+		{"unknown submit outcome", "speech_result_unknown", "", 504, false, true},
+		{"unknown result cannot be remapped to success", "speech_result_unknown", `{"504":"200"}`, 504, false, true},
+		{"accepted audio body is truncated", "", `{"502":"200"}`, 200, true, true},
+		{"pre-submit unavailability stays eligible for retry", "upstream_unavailable", "", 503, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.brokenAudio {
+					w.Header().Set("Content-Type", "audio/mpeg")
+					w.Header().Set("Content-Length", "100")
+					w.WriteHeader(http.StatusOK)
+					_, _ = io.WriteString(w, "partial")
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, `{"error":{"message":"语音结果尚未确认，请不要重复生成","type":"upstream_error","code":"`+tc.code+`"}}`)
+			}))
+			t.Cleanup(upstream.Close)
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/audio/speech", strings.NewReader(`{}`))
+			common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeOpenAI)
+			common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, upstream.URL)
+			common.SetContextKey(c, constant.ContextKeyOriginalModel, "tts-1")
+			c.Set("status_code_mapping", tc.mapping)
+			info := &relaycommon.RelayInfo{
+				RelayMode:       relayconstant.RelayModeAudioSpeech,
+				RelayFormat:     types.RelayFormatOpenAI,
+				RequestURLPath:  "/v1/audio/speech",
+				OriginModelName: "tts-1",
+				Request:         &dto.AudioRequest{Model: "tts-1", Input: "test", Voice: "alloy"},
+			}
+			info.SetEstimatePromptTokens(4)
+
+			apiErr := AudioHelper(c, info)
+
+			require.NotNil(t, apiErr)
+			assert.GreaterOrEqual(t, apiErr.StatusCode, 400)
+			assert.Equal(t, tc.wantSkip, types.IsSkipRetryError(apiErr))
+			if tc.wantSkip {
+				assert.False(t, service.ShouldRetryRelayError(c, apiErr, 3))
+			}
+			assert.False(t, c.Writer.Written(), "a structured failure must still be writable")
+		})
+	}
+}
 
 func TestResolveOwnVoice(t *testing.T) {
 	database := setupRelayChannelDB(t)

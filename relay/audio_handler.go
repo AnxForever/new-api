@@ -659,6 +659,13 @@ func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 		httpResp = resp.(*http.Response)
 		if httpResp.StatusCode != http.StatusOK {
 			newAPIError = service.RelayErrorHandler(c.Request.Context(), httpResp, false)
+			// The adapter may already have submitted a paid generation. Retrying
+			// this error, even on another channel, would submit another one.
+			if newAPIError.GetErrorCode() == "speech_result_unknown" {
+				types.ErrOptionWithSkipRetry()(newAPIError)
+				annotateUnexplained(c, newAPIError)
+				return newAPIError
+			}
 			// reset status code 重置状态码
 			service.ResetStatusCode(newAPIError, statusCodeMappingStr)
 			ownClone := ownStandardCloneName(c, displayVoice)
@@ -673,8 +680,11 @@ func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 
 	usage, newAPIError := adaptor.DoResponse(c, httpResp, info)
 	if newAPIError != nil {
-		// reset status code 重置状态码
-		service.ResetStatusCode(newAPIError, statusCodeMappingStr)
+		// A local delivery failure must stay a failure, even when a channel
+		// maps upstream errors to 200. It must never trigger another generation.
+		if !types.IsSkipRetryError(newAPIError) {
+			service.ResetStatusCode(newAPIError, statusCodeMappingStr)
+		}
 		annotateUnexplained(c, newAPIError)
 		return newAPIError
 	}
