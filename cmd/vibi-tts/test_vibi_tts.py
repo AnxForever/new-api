@@ -1004,7 +1004,9 @@ class OfficialCloneTests(unittest.TestCase):
 
     def test_official_route_only_suggests_the_third_party_group_for_its_presets(self):
         preset = self.app.cfg.voice_catalog()[0]["voice_id"]
-        with patch.object(self.app, "official_voice_state", return_value="not_official"):
+        with patch.object(self.app, "official_voice_state", return_value="not_official"),              patch.object(
+                 self.app, "official_shared_voice_state", return_value=("missing", {})
+             ):
             with self.assertRaises(mod.SpeechInputError) as raised:
                 self.app.synthesize("eleven-v3", preset, "你好", route_mode="official")
             self.assertIn("语音-第三方", str(raised.exception))
@@ -1012,9 +1014,57 @@ class OfficialCloneTests(unittest.TestCase):
             # route too, so the advice must not send the user there.
             with self.assertRaises(mod.SpeechInputError) as raised:
                 self.app.synthesize("eleven-v3", "9BQwvrYHTX4rWMBcoHBH", "你好", route_mode="official")
-            self.assertIn("本站音色列表里也没有这个编号", str(raised.exception))
-            self.assertIn("不是官方账号的音色", str(raised.exception))
+            self.assertIn("官方音色库里也找不到", str(raised.exception))
             self.assertNotIn("语音-第三方", str(raised.exception))
+
+    def test_a_library_voice_pasted_from_the_official_site_is_accepted(self):
+        # ElevenLabs speaks shared-library voices without adding them to the
+        # account: the account listing cannot see this id, but the official key
+        # can still synthesize it. The gate must stay open.
+        shared = {"voice_id": "9BQwvrYHTX4rWMBcoHBH", "name": "Viraj", "rate": 1.0}
+        with patch.object(
+            self.app, "official_voice_state", return_value="not_official"
+        ), patch.object(
+            self.app, "official_shared_voice_state", return_value=("library", shared)
+        ):
+            with self.assertRaises(mod.OfficialQuotaError):
+                # Past the voice gate: the request moved on to the official
+                # speech call and stopped only at the fixture's empty credits.
+                self.app.synthesize("eleven-v3", "9BQwvrYHTX4rWMBcoHBH", "你好", route_mode="official")
+
+    def test_a_commercial_library_voice_names_its_extra_price(self):
+        shared = {"voice_id": "9BQwvrYHTX4rWMBcoHBH", "name": "Amy", "rate": 3.0}
+        with patch.object(
+            self.app, "official_voice_state", return_value="not_official"
+        ), patch.object(
+            self.app, "official_shared_voice_state", return_value=("commercial", shared)
+        ):
+            with self.assertRaises(mod.SpeechInputError) as raised:
+                self.app.synthesize("eleven-v3", "9BQwvrYHTX4rWMBcoHBH", "你好", route_mode="official")
+        message = str(raised.exception)
+        self.assertIn("「Amy」", message)
+        self.assertIn("商用额外收费", message)
+        self.assertIn("3 倍", message)
+        self.assertIn("Stacy", message)
+
+    def test_a_typed_name_does_not_pay_for_a_library_round_trip(self):
+        with patch.object(
+            self.app, "official_voice_state", return_value="not_official"
+        ), patch.object(self.app, "official_shared_voice_state") as lookup:
+            with self.assertRaises(mod.SpeechInputError) as raised:
+                self.app.synthesize("eleven-v3", "Krueger", "你好", route_mode="official")
+            lookup.assert_not_called()
+        self.assertIn("本站音色列表里也没有这个编号", str(raised.exception))
+
+    def test_an_unreadable_library_reaches_the_speech_call_instead_of_a_400(self):
+        # An outage must not be read as "this voice does not exist".
+        with patch.object(
+            self.app, "official_voice_state", return_value="not_official"
+        ), patch.object(
+            self.app, "official_shared_voice_state", return_value=("unknown", {})
+        ):
+            with self.assertRaises(mod.OfficialQuotaError):
+                self.app.synthesize("eleven-v3", "9BQwvrYHTX4rWMBcoHBH", "你好", route_mode="official")
 
     def test_a_given_name_reaches_the_one_official_voice_it_names(self):
         index = {
@@ -2034,6 +2084,62 @@ class OfficialLibraryTests(unittest.TestCase):
         with self.assertRaises(mod.OfficialAPIError) as raised:
             self.client.official_voice_delete("voice-1")
         self.assertEqual(raised.exception.status, 404)
+
+    def test_shared_voice_lookup_wants_an_exact_id_match(self):
+        # `search` is a text query: near matches are normal and must not be
+        # mistaken for the voice the caller named.
+        self.client.official_opener = RuledOpener(
+            {
+                ("key-a", "GET", "/v1/shared-voices"): {
+                    "voices": [
+                        {"public_owner_id": "owner-1", "voice_id": "BWN0mOtkGHghA3CYFzFY", "name": "BWN"},
+                        {
+                            "public_owner_id": "owner-2",
+                            "voice_id": "BWN0mOtkGHghA3CYFzFK",
+                            "name": "Viraj",
+                            "rate": 1.0,
+                            "fiat_rate": 0,
+                            "free_users_allowed": True,
+                        },
+                    ]
+                }
+            }
+        )
+        voice = self.client.official_shared_voice("BWN0mOtkGHghA3CYFzFK")
+        self.assertEqual(voice["name"], "Viraj")
+
+    def test_shared_voice_lookup_reports_a_miss_as_none(self):
+        self.client.official_opener = RuledOpener(
+            {("key-a", "GET", "/v1/shared-voices"): {"voices": []}}
+        )
+        self.assertIsNone(self.client.official_shared_voice("9BQwvrYHTX4rWMBcoHBH"))
+
+    def test_shared_voice_lookup_asks_once_and_remembers_the_answer(self):
+        opener = RuledOpener(
+            {
+                ("key-a", "GET", "/v1/shared-voices"): {
+                    "voices": [
+                        {
+                            "public_owner_id": "owner-2",
+                            "voice_id": "BWN0mOtkGHghA3CYFzFK",
+                            "name": "Viraj",
+                            "rate": 3.0,
+                            "fiat_rate": 0.25,
+                        }
+                    ]
+                }
+            }
+        )
+        self.client.official_opener = opener
+        server = mod.Server(mod.Config("127.0.0.1:0"))
+        server.client = self.client
+        state, info = server.official_shared_voice_state("BWN0mOtkGHghA3CYFzFK")
+        self.assertEqual(state, "commercial")
+        self.assertEqual(info["name"], "Viraj")
+        self.assertAlmostEqual(info["rate"], 3.0)
+        state, _ = server.official_shared_voice_state("BWN0mOtkGHghA3CYFzFK")
+        self.assertEqual(state, "commercial")
+        self.assertEqual(len(opener.calls), 1)
 
 
 if __name__ == "__main__":

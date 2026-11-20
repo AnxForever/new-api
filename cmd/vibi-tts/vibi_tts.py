@@ -160,6 +160,24 @@ OFFICIAL_DICTIONARY_TIMEOUT = 60
 OFFICIAL_LIBRARY_SLOT_RESERVE = 4
 OFFICIAL_LIBRARY_SLOT_TTL = 30
 OFFICIAL_LIBRARY_TIMEOUT = 60
+# ElevenLabs speaks shared-library voices without adding them to the account:
+# POST /v1/text-to-speech/<id> returns audio while GET /v1/voices/<id> answers
+# 400 and the account listing omits the id. A user pasting an id from
+# elevenlabs.io therefore looks like "not our voice" even though the official
+# key can speak it. Such ids are looked up in the library before the official
+# group rejects them, and the answer is remembered for a while: a hit stays
+# usable, while a miss can flip once the author publishes the voice.
+OFFICIAL_SHARED_VOICE_TTL = 300
+OFFICIAL_SHARED_VOICE_MISS_TTL = 60
+OFFICIAL_SHARED_VOICE_TIMEOUT = 20
+# Library voices carry their creator's commercial-use rate ("rate": 1.0 is
+# normal; custom voices go up to 3.0). This site sells one flat price per
+# character, so anything above the normal rate spends more credits than the
+# price covers and is refused with an explanation instead of sold at a loss.
+OFFICIAL_SHARED_VOICE_MAX_RATE = 1.0001
+# Upstream ids are 20 characters; a shorter string is a name the client typed,
+# and searching the library for it would only add a round trip.
+OFFICIAL_SHARED_VOICE_MIN_ID = 16
 DEFAULT_OFFICIAL_CREDITS_PER_CHAR = 0.5
 DEFAULT_OFFICIAL_CREDIT_RESERVE = 2000
 # Measured on the live account (2026-11-17): SFX 0.5s = 6 credits, music 3s =
@@ -851,6 +869,17 @@ def snap_v3_stability(model: str, settings: dict | None) -> dict | None:
     if snapped == value:
         return settings
     return {**settings, "stability": snapped}
+
+
+def _as_float(raw, default: float) -> float:
+    """Read a JSON number that may arrive as a string or not at all."""
+    if isinstance(raw, bool) or raw is None:
+        return default
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return default
+    return value if math.isfinite(value) else default
 
 
 def clamp_speed(raw, provider: str = "elevenlabs") -> float:
@@ -1853,6 +1882,31 @@ class Client:
             "page": page,
         }
 
+    def official_shared_voice(self, voice_id: str) -> dict | None:
+        """Look one id up in the community library.
+
+        `search` is a text query, so the answer can contain near matches; only
+        an entry whose own `voice_id` equals the requested id counts. A miss is
+        None, while an unreadable library raises OfficialAPIError so the caller
+        can tell "not there" from "could not ask" and not turn an outage into a
+        rejection.
+        """
+        if not VOICE_ID_RE.fullmatch(voice_id or ""):
+            return None
+        params = {"search": voice_id, "page_size": "100"}
+        payload = self._official_json(
+            "GET",
+            "/v1/shared-voices?" + urllib.parse.urlencode(params),
+            timeout=OFFICIAL_SHARED_VOICE_TIMEOUT,
+        )
+        voices = payload.get("voices") if isinstance(payload, dict) else None
+        if not isinstance(voices, list):
+            raise OfficialAPIError(502)
+        for voice in voices:
+            if isinstance(voice, dict) and str(voice.get("voice_id") or "") == voice_id:
+                return voice
+        return None
+
     def official_voice_from_library(
         self,
         public_owner_id: str,
@@ -2580,6 +2634,8 @@ class Server:
         self.official_voice_index_at = 0.0
         self.official_voice_index: dict[str, dict] = {}
         self.official_voice_detail_at = 0.0
+        self.official_shared_lock = threading.Lock()
+        self.official_shared_cache: dict[str, tuple[float, str, dict]] = {}
         self.official_usage_lock = threading.Lock()
         self.official_account_lock = threading.Lock()
         # Per-key: pooled accounts each have their own balance and their own
@@ -2818,6 +2874,47 @@ class Server:
         if self.official_voice_probe(voice_id):
             return "official"
         return "unknown"
+
+    def official_shared_voice_state(self, voice_id: str) -> tuple[str, dict]:
+        """Can the official route speak this id straight from the library?
+
+        Only asked for ids the account does not hold. Answers:
+        "library"    — the library has it and it bills at the normal rate;
+        "commercial" — the author charges extra per character;
+        "missing"    — the library has no such id (deleted, or a typo);
+        "unknown"    — the library could not be read; the speech call decides.
+        """
+        now = time.time()
+        with self.official_shared_lock:
+            cached = self.official_shared_cache.get(voice_id)
+            if cached and cached[0] > now:
+                return cached[1], cached[2]
+        try:
+            voice = self.client.official_shared_voice(voice_id)
+        except OfficialAPIError:
+            state, info = "unknown", {}
+            ttl = OFFICIAL_SHARED_VOICE_MISS_TTL
+        else:
+            if voice is None:
+                state, info = "missing", {}
+                ttl = OFFICIAL_SHARED_VOICE_MISS_TTL
+            else:
+                rate = _as_float(voice.get("rate"), 1.0)
+                info = {
+                    "voice_id": voice_id,
+                    "name": str(voice.get("name") or "")[:64],
+                    "rate": rate,
+                    "fiat_rate": _as_float(voice.get("fiat_rate"), 0.0),
+                }
+                state = (
+                    "library"
+                    if rate <= OFFICIAL_SHARED_VOICE_MAX_RATE
+                    else "commercial"
+                )
+                ttl = OFFICIAL_SHARED_VOICE_TTL
+        with self.official_shared_lock:
+            self.official_shared_cache[voice_id] = (now + ttl, state, info)
+        return state, info
 
     def official_voice_probe(self, voice_id: str) -> bool:
         """One-id existence check used only when the account listing failed."""
@@ -3202,6 +3299,9 @@ class Server:
             # A parked detail sweep must not outlive the voice it was parked
             # for: resuming after an add or delete has to see the new state.
             self.official_voice_detail_at = 0.0
+            # The same goes for a library lookup: a voice just published must
+            # not stay "missing" for its miss window.
+            self.official_shared_cache.clear()
             # A deleted clone's cached detail would otherwise keep answering
             # the single-id probe for another TTL.
             for voice_id in voice_ids:
@@ -4286,18 +4386,55 @@ class Server:
                 # third-party route. An id pasted from the ElevenLabs website
                 # fails there too, so sending the user to switch groups just
                 # trades one error for another.
-                if any(
+                in_site = any(
                     str(item.get("voice_id") or "") == voice
                     for item in self.cfg.voice_catalog()
-                ):
+                )
+                # An id from elevenlabs.io is usually a shared-library voice.
+                # The account can speak it without adding it, so ask the library
+                # before rejecting: the key is official, the user is right.
+                shared_state = "skipped"
+                shared: dict = {}
+                if not in_site and len(voice) >= OFFICIAL_SHARED_VOICE_MIN_ID:
+                    shared_state, shared = self.official_shared_voice_state(voice)
+                if shared_state == "library":
+                    official_state = "official"
+                    official_voice = not non_official_provider
+                    LOG.info(
+                        "official shared-library voice accepted: %s (%s)",
+                        voice,
+                        shared.get("name") or "unnamed",
+                    )
+                elif shared_state == "commercial":
+                    name = shared.get("name") or shown
+                    rate = shared.get("rate") or 0
+                    raise SpeechInputError(
+                        f"「{name}」是 ElevenLabs 音色库里作者上传的音色，"
+                        f"作者给它标了「商用额外收费」（约普通音色的 {rate:g} 倍），"
+                        "本站统一按普通价格收费，承担不了这笔额外费用，所以这个音色用不了。"
+                        "换一个普通音色就行：Stacy、Sage、Yun、Yu、Jason、Evan 都能直接用。"
+                    )
+                elif shared_state == "missing":
+                    raise SpeechInputError(
+                        f"「{shown}」这个编号在 ElevenLabs 官方音色库里也找不到："
+                        "可能已经下架，或者复制的时候少了几位。"
+                        "回 ElevenLabs 网站重新复制完整的一串再试；不想折腾就换本站官方音色，"
+                        "比如 Sarah、Bella、Laura、Adam，都能直接用。"
+                    )
+                elif shared_state == "unknown":
+                    # The library could not be read right now. The speech call
+                    # is the authority; a real 404 there still explains itself.
+                    LOG.info("official library unreadable for %s; asking upstream", voice)
+                elif in_site:
                     raise SpeechInputError(
                         f"「{shown}」不是官方账号的音色，这个分组只合成官方音色。"
                         "要用它请把令牌分组换成 语音-第三方（清仓免费）。"
                     )
-                raise SpeechInputError(
-                    f"「{shown}」不是官方账号的音色（本站音色列表里也没有这个编号），"
-                    "这个分组只合成官方音色。请换一个本站的官方音色，比如 Sarah、Adam、Bella。"
-                )
+                else:
+                    raise SpeechInputError(
+                        f"「{shown}」不是官方账号的音色（本站音色列表里也没有这个编号），"
+                        "这个分组只合成官方音色。请换一个本站的官方音色，比如 Sarah、Adam、Bella。"
+                    )
             direct_official = True
             # The gate used to be a hardcoded three models, which contradicted
             # the account: GET /v1/models lists nine speech engines, and the

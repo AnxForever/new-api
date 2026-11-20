@@ -220,7 +220,9 @@
         <tr><td><code>The selected voice was not found.</code></td><td>Voice 不是本站上游的音色（常见于 MiniMax 官网克隆的 ID）；报错里会写出被拒绝的那个 id</td><td>用 <code>GET /v1/voices?model=&lt;模型&gt;</code> 列出可用 id，或去 <code>/voice-studio</code> 换音色</td></tr>
         <tr><td><code>official voice not found: ...</code></td><td>填了 MiniMax 官方音色 ID 或音色名（如 <code>female-chengshu</code>、<code>presenter_male</code>），共享账号只认纯数字 ID 和站内 UUID</td><td>同上，用站内音色</td></tr>
         <tr><td><code>该音色不可由当前账号使用</code></td><td>用了别人的私有克隆</td><td>用自己账号克隆的音色，或 <code>my-clone</code></td></tr>
-        <tr><td><code>「…」不是官方账号的音色，这个分组只合成官方音色</code></td><td>令牌在「语音-官方」分组，但选了第三方专属音色（Lulu、星河、阿曼、小凡、小宸、婷婷）；如果提示里说「本站音色列表里也没有这个编号」，是填了从别的网站复制来的 ID</td><td>换官方音色（Sarah、Stacy、Evan…）；要第三方专属音色就把令牌分组换成「语音-第三方」（清仓免费）</td></tr>
+        <tr><td><code>「…」不是官方账号的音色，这个分组只合成官方音色</code></td><td>令牌在「语音-官方」分组，但选了第三方专属音色（Lulu、星河、阿曼、小凡、小宸、婷婷）</td><td>换官方音色（Sarah、Stacy、Evan…）；要第三方专属音色就把令牌分组换成「语音-第三方」（清仓免费）</td></tr>
+        <tr><td><code>「…」…在 ElevenLabs 官方音色库里也找不到…</code></td><td>填了 ElevenLabs 公开音色 ID，但这个音色已下架，或复制时少了几位</td><td>回 ElevenLabs 官网重新复制完整 ID；或换本站音色</td></tr>
+        <tr><td><code>「…」…作者给它标了「商用额外收费」…</code></td><td>该音色的作者对商用调用加价（普通音色的 N 倍），本站按统一价格收费，承担不了这份加价</td><td>换一个普通官方音色（Stacy、Sage、Yun、Yu、Jason、Evan…）</td></tr>
         <tr><td><code>还没有可用的克隆音色</code></td><td>用了 <code>my-clone</code>，但本账号还没有完成的克隆</td><td>先克隆；处理中的克隆要等完成</td></tr>
         <tr><td><code>401</code></td><td>Key 错误或令牌不在语音分组</td><td>重新复制令牌，确认分组是「语音-官方」或「语音-第三方」</td></tr>
       </tbody>
