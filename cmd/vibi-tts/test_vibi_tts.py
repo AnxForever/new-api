@@ -2535,5 +2535,167 @@ class VoiceBlobErrorTests(unittest.TestCase):
                 self.assertNotIn("blob", str(ctx.exception))
 
 
+class SequencedOpener:
+    """Answers with a queued sequence of statuses or responses."""
+
+    def __init__(self, answers):
+        self.answers = list(answers)
+        self.calls = []
+
+    def open(self, request, timeout=None):
+        self.calls.append((request.get_method(), request.full_url, timeout))
+        answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        if isinstance(answer, Exception):
+            raise answer
+        if isinstance(answer, int):
+            raise urllib.error.HTTPError(
+                request.full_url, answer, "refused", {}, io.BytesIO(b"{}")
+            )
+        return FakeResponse(answer)
+
+
+class UpstreamAuthRetryTests(unittest.TestCase):
+    """api.vibi.pro intermittently 401s a key it just accepted.
+
+    Only idempotent reads are replayed; a paid submission must never be sent
+    twice, so POST/PUT/DELETE pass the 401 straight back to the caller.
+    """
+
+    def setUp(self):
+        os.environ["VIBI_API_KEY"] = "test-key"
+        os.environ["VIBI_CACHE_DIR"] = tempfile.mkdtemp()
+        sleep = patch("vibi_tts.time.sleep")
+        sleep.start()
+        self.addCleanup(sleep.stop)
+        self.cfg = mod.Config("127.0.0.1:0")
+        self.client = mod.Client(self.cfg)
+
+    def tearDown(self):
+        for key in ("VIBI_API_KEY", "VIBI_CACHE_DIR"):
+            os.environ.pop(key, None)
+
+    def test_a_get_replays_the_401_once(self):
+        opener = SequencedOpener([401, b"{}"])
+        self.client.opener = opener
+        status, _ = self.client.request("GET", "https://api.example/v1/auth/me", "k")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(opener.calls), 2)
+
+    def test_a_second_401_is_returned_not_looped(self):
+        opener = SequencedOpener([401])
+        self.client.opener = opener
+        status, _ = self.client.request("GET", "https://api.example/v1/auth/me", "k")
+        self.assertEqual(status, 401)
+        self.assertEqual(len(opener.calls), 2)
+
+    def test_a_post_is_never_replayed(self):
+        opener = SequencedOpener([401])
+        self.client.opener = opener
+        status, _ = self.client.request(
+            "POST", "https://api.example/v1/text-to-speech/v", "k", {"text": "hi"}
+        )
+        self.assertEqual(status, 401)
+        self.assertEqual(len(opener.calls), 1)
+
+    def test_a_delete_is_never_replayed(self):
+        opener = SequencedOpener([401])
+        self.client.opener = opener
+        status, _ = self.client.raw("DELETE", "https://api.example/v1/voices/v", "k")
+        self.assertEqual(status, 401)
+        self.assertEqual(len(opener.calls), 1)
+
+    def test_retry_auth_false_leaves_the_401_alone(self):
+        opener = SequencedOpener([401])
+        self.client.opener = opener
+        status, _ = self.client.request(
+            "GET", "https://api.example/v1/auth/me", "k", retry_auth=False
+        )
+        self.assertEqual(status, 401)
+        self.assertEqual(len(opener.calls), 1)
+
+    def test_the_replay_stays_inside_the_callers_timeout(self):
+        opener = SequencedOpener([401, b"{}"])
+        self.client.opener = opener
+        self.client.request("GET", "https://api.example/v1/auth/me", "k", timeout=4)
+        for _method, _url, timeout in opener.calls:
+            self.assertLessEqual(timeout, 4)
+            self.assertGreater(timeout, 0)
+
+
+class FakeHealthClient:
+    def __init__(self, statuses):
+        self.statuses = list(statuses)
+        self.calls = []
+
+    def request(self, method, url, key, body=None, timeout=None, *, retry_auth=True):
+        self.calls.append({"method": method, "url": url, "timeout": timeout,
+                           "retry_auth": retry_auth})
+        # The last queued answer repeats, so a test can say "always 401".
+        answer = self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer, b"{}"
+
+
+class HealthProbeTests(unittest.TestCase):
+    """A single 401 must not become an alert: the supplier flaps."""
+
+    def setUp(self):
+        os.environ["VIBI_API_KEY"] = "test-key"
+        os.environ["VIBI_CACHE_DIR"] = tempfile.mkdtemp()
+        self.server = mod.Server(mod.Config("127.0.0.1:0"))
+
+    def tearDown(self):
+        for key in ("VIBI_API_KEY", "VIBI_CACHE_DIR"):
+            os.environ.pop(key, None)
+
+    def _with(self, statuses):
+        client = FakeHealthClient(statuses)
+        self.server.client = client
+        return client
+
+    def test_one_401_then_success_reads_healthy(self):
+        client = self._with([401, 401, 200])
+        self.assertEqual(self.server.health(), (True, ""))
+        self.assertEqual(len(client.calls), 3)
+
+    @patch("vibi_tts.time.sleep")
+    def test_every_attempt_failing_reports_the_last_status(self, _sleep):
+        client = self._with([401])
+        ok, detail = self.server.health()
+        self.assertFalse(ok)
+        self.assertEqual(detail, "status 401")
+        self.assertEqual(len(client.calls), mod.HEALTH_ATTEMPTS)
+
+    @patch("vibi_tts.time.sleep")
+    def test_the_probe_never_asks_for_a_retry_of_its_own(self, _sleep):
+        client = self._with([401, 200])
+        self.server.health()
+        self.assertTrue(all(call["retry_auth"] is False for call in client.calls))
+
+    @patch("vibi_tts.time.sleep")
+    def test_a_failure_is_cached_only_briefly(self, _sleep):
+        client = self._with([401])
+        self.server.health()
+        first = len(client.calls)
+        # Still inside the short failure window: no new upstream call.
+        self.server.health()
+        self.assertEqual(len(client.calls), first)
+        self.server.health_at -= mod.HEALTH_FAILURE_CACHE_SECONDS + 1
+        self.server.health()
+        self.assertGreater(len(client.calls), first)
+
+    def test_a_success_is_cached_for_the_long_window(self):
+        client = self._with([200])
+        self.assertEqual(self.server.health(), (True, ""))
+        first = len(client.calls)
+        self.server.health_at -= mod.HEALTH_FAILURE_CACHE_SECONDS + 1
+        self.assertEqual(self.server.health(), (True, ""))
+        self.assertEqual(len(client.calls), first)
+
+    def test_the_probe_budget_stays_under_the_monitor_timeout(self):
+        self.assertLess(mod.HEALTH_BUDGET_SECONDS, 25)
+
+
 if __name__ == "__main__":
     unittest.main()

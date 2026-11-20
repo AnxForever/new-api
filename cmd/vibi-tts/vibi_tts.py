@@ -45,6 +45,19 @@ TOKEN_GROUP_TTL = 60
 _token_group_lock = threading.Lock()
 _token_group_cache: dict[str, tuple[float, str]] = {}
 
+# api.vibi.pro intermittently answers 401 to a key it accepted a moment earlier,
+# so one idempotent read is retried after this pause. Writes are never replayed.
+AUTH_RETRY_DELAY = 0.5
+
+# The deep health probe is a sample, not a verdict: a single 401 from the
+# supplier says nothing about the account. Probe a few times inside one call,
+# under a budget that stays well inside the monitor's 25 s timeout, and cache a
+# failure only briefly so the next timer run looks again.
+HEALTH_CACHE_SECONDS = 30.0
+HEALTH_FAILURE_CACHE_SECONDS = 5.0
+HEALTH_ATTEMPTS = 3
+HEALTH_BUDGET_SECONDS = 15.0
+
 MODEL_ALIASES = {
     "eleven-v4": "eleven_v4",
     "eleven-v4-turbo": "eleven_v4_turbo",
@@ -2507,15 +2520,49 @@ class Client:
         return audio
 
     def request(self, method: str, url: str, api_key: str, body: dict | None = None,
-                timeout: float | None = None) -> tuple[int, bytes]:
+                timeout: float | None = None, *, retry_auth: bool = True) -> tuple[int, bytes]:
         data = json.dumps(body).encode() if body is not None else None
         return self.raw(
             method, url, api_key, data,
             "application/json" if data is not None else None,
             timeout,
+            retry_auth=retry_auth,
         )
 
     def raw(
+        self,
+        method: str,
+        url: str,
+        api_key: str,
+        body: bytes | None = None,
+        content_type: str | None = None,
+        timeout: float | None = None,
+        *,
+        retry_auth: bool = True,
+    ) -> tuple[int, bytes]:
+        # api.vibi.pro sometimes answers a valid key with 401 "missing or invalid
+        # authentication credentials" -- the exact body a keyless request gets --
+        # and the next call with the same key succeeds. Only an idempotent GET is
+        # replayed; a paid submission must never be sent twice.
+        retryable = retry_auth and method == "GET"
+        deadline = None
+        if retryable:
+            # Anchored before the first attempt so a replay cannot run past the
+            # caller's timeout. Nothing else reads the clock: a submission is
+            # never replayed, so it must not spend budget on arithmetic either.
+            budget = timeout if timeout is not None else self.cfg.request_timeout
+            deadline = time.monotonic() + budget
+        status, payload = self._raw_once(method, url, api_key, body, content_type, timeout)
+        if deadline is not None and status == 401:
+            time.sleep(min(AUTH_RETRY_DELAY, max(0.0, deadline - time.monotonic())))
+            remaining = deadline - time.monotonic()
+            if remaining > 0:
+                status, payload = self._raw_once(
+                    method, url, api_key, body, content_type, remaining
+                )
+        return status, payload
+
+    def _raw_once(
         self,
         method: str,
         url: str,
@@ -3230,16 +3277,37 @@ class Server:
     # ---- upstream --------------------------------------------------------
     def health(self) -> tuple[bool, str]:
         with self.health_lock:
-            if time.time() - self.health_at < 30:
+            ttl = HEALTH_CACHE_SECONDS if self.health_ok else HEALTH_FAILURE_CACHE_SECONDS
+            if time.time() - self.health_at < ttl:
                 return self.health_ok, self.health_detail
-            try:
-                status, _ = self.client.request(
-                    "GET", f"{self.cfg.primary.base_url}/v1/auth/me", self.cfg.primary.api_key
-                )
-                self.health_ok = status == 200
-                self.health_detail = "" if self.health_ok else f"status {status}"
-            except RuntimeError as exc:
-                self.health_ok, self.health_detail = False, str(exc)
+            deadline = time.monotonic() + HEALTH_BUDGET_SECONDS
+            status = 0
+            detail = ""
+            for attempt in range(HEALTH_ATTEMPTS):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                try:
+                    # retry_auth=False: this loop is itself the retry, and the
+                    # read path must not stack a second one on top of it.
+                    status, _ = self.client.request(
+                        "GET",
+                        f"{self.cfg.primary.base_url}/v1/auth/me",
+                        self.cfg.primary.api_key,
+                        timeout=min(self.cfg.request_timeout, remaining),
+                        retry_auth=False,
+                    )
+                    detail = "" if status == 200 else f"status {status}"
+                except RuntimeError as exc:
+                    status, detail = 0, str(exc)
+                if status == 200:
+                    break
+                if attempt + 1 < HEALTH_ATTEMPTS:
+                    pause = min(AUTH_RETRY_DELAY, deadline - time.monotonic())
+                    if pause > 0:
+                        time.sleep(pause)
+            self.health_ok = status == 200
+            self.health_detail = detail
             self.health_at = time.time()
             return self.health_ok, self.health_detail
 
