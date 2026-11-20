@@ -248,6 +248,13 @@ body[data-theme-preset='berry-cream'] {
   padding-inline: 0.85rem;
 }
 
+/* Inputs with a leading icon set their own left padding (pl-8, pl-9…); the
+   capsule padding above would slide the placeholder under the icon. */
+[data-theme-preset='berry-cream'] [data-slot='input'][class*=' pl-'] {
+  padding-inline: revert-layer;
+  padding-inline-end: 0.85rem;
+}
+
 [data-theme-preset='berry-cream'] [data-slot='input']:focus-visible,
 [data-theme-preset='berry-cream'] [data-slot='select-trigger']:focus-visible {
   border-color: var(--berry-stroke);

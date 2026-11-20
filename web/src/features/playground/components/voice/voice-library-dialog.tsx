@@ -567,7 +567,9 @@ export function VoiceLibraryDialog({
     // Language values differ per source (codes vs upstream labels), so a
     // selection made in one tab must not leak into another.
     setGender(ANY)
-    setLanguage(ANY)
+    // The community library opens on its trending list, which is mostly
+    // English and Hindi; the people browsing here want Chinese voices first.
+    setLanguage(next === 'shared' ? 'zh' : ANY)
     setSource(next)
   }
 
@@ -658,7 +660,7 @@ export function VoiceLibraryDialog({
           <div className='flex flex-wrap items-center gap-2'>
             <Input
               aria-label={t('Paste a voice ID from elevenlabs.io')}
-              className='bg-background h-8 min-w-48 flex-1 text-xs'
+              className='bg-background h-8 min-w-0 flex-1 basis-56 text-xs'
               maxLength={40}
               placeholder={t('Paste a voice ID from elevenlabs.io')}
               value={pastedId}
@@ -717,10 +719,7 @@ export function VoiceLibraryDialog({
         </div>
       ) : null}
 
-      <div
-        aria-busy={loading}
-        className='max-h-[55vh] space-y-2 overflow-y-auto overscroll-contain pr-1'
-      >
+      <div aria-busy={loading} className='space-y-2'>
         {voices.map((item) => {
           const active =
             playback.key === item.voice_id &&
@@ -752,8 +751,8 @@ export function VoiceLibraryDialog({
               key={item.voice_id}
             >
               <div className='min-w-0 flex-1'>
-                <p className='flex items-center gap-1.5 text-sm font-medium'>
-                  <span className='truncate'>{item.name}</span>
+                <p className='flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm font-medium'>
+                  <span className='min-w-0 break-words'>{item.name}</span>
                   {isOfficialVoice(item) ||
                   source === 'official' ||
                   source === 'shared' ? (
