@@ -632,8 +632,8 @@ def handle_voice_incident(con: sqlite3.Connection, state: dict, metrics: dict,
         incident["success_streak"] = incident.get("success_streak", 0) + 1
         if incident["success_streak"] < 2:
             return 0
-        subject = "第三方语音鉴权/连接探测已恢复"
-        body = "Vibi 第三方鉴权探测连续两个 timer 轮次成功；这不代表已验证收费语音生成，也不推断官方语音状态。"
+        subject = "官方语音链路已恢复"
+        body = "官方语音账号探测连续两个 timer 轮次成功；这不代表已验证收费语音生成。"
     else:
         incident["success_streak"] = 0
         incident.pop("last_success_run", None)
@@ -643,7 +643,7 @@ def handle_voice_incident(con: sqlite3.Connection, state: dict, metrics: dict,
         last = incident.get("last_sent", 0)
         if last and now-last < thresholds["VOICE_REPEAT_SECONDS"]:
             return 0
-        subject = "第三方语音鉴权/连接探测异常" + ("（持续）" if last else "")
+        subject = "官方语音链路异常" + ("（持续）" if last else "")
         status = metrics["adapter_status"]
         detail = ""
         try:
@@ -662,9 +662,9 @@ def handle_voice_incident(con: sqlite3.Connection, state: dict, metrics: dict,
             upstream = "timeout"
         elif any(word in detail for word in ("connection", "transport", "urlerror", "ssl", "tls", "dns", "network")):
             upstream = "transport"
-        body = ("Vibi 第三方 deep 检查经双探测未确认可用。"
+        body = ("官方语音链路 deep 检查经双探测未确认可用。"
                 f"适配器 HTTP 状态: {status or '无响应'}；上游探测分类: {upstream}。\n"
-                "仅检查第三方鉴权/连接，不等同于官方语音故障；没有进行收费生成探测。")
+                "探测的是用户实际付费走的官方账号读取，没有进行收费生成。")
     body += f"\n本次事故首次发现: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(incident['first_seen']))}"
     if dry:
         print("ALERT voice-incident", subject)
