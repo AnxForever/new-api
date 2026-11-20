@@ -33,6 +33,12 @@ func DecideRelayRetry(c *gin.Context, err *types.NewAPIError, retryTimes int) Po
 	if GetChannelConstraints(c).SuppressesRetry() {
 		return PolicyDecision{Action: "stop", Reason: "pinned_channel", Source: "channel_constraint"}
 	}
+	if isSpeechRequest(c) {
+		switch err.GetErrorCode() {
+		case "speech_input_invalid", "speech_result_unknown", "upstream_auth_failed":
+			return PolicyDecision{Action: "stop", Reason: "speech_non_retryable", Source: "system"}
+		}
+	}
 	if types.IsChannelError(err) {
 		return PolicyDecision{Action: "retry", Reason: "channel_error", Source: "system"}
 	}
@@ -52,8 +58,8 @@ func DecideRelayRetry(c *gin.Context, err *types.NewAPIError, retryTimes int) Po
 	if operation_setting.IsAlwaysSkipRetryCode(err.GetErrorCode()) || operation_setting.IsAlwaysSkipRetryStatusCode(code) {
 		return PolicyDecision{Action: "stop", Reason: "system_retry_exclusion", Source: "system"}
 	}
-	if isAudioClientError(c, code) {
-		return PolicyDecision{Action: "stop", Reason: "audio_client_error", Source: "system"}
+	if isSpeechRequest(c) && code >= 400 && code < 500 && code != http.StatusTooManyRequests {
+		return PolicyDecision{Action: "stop", Reason: "speech_request_rejected", Source: "system"}
 	}
 	if operation_setting.ShouldRetryByStatusCode(code) {
 		return PolicyDecision{Action: "retry", Reason: "retry_status_matched", Source: "global"}
@@ -61,16 +67,16 @@ func DecideRelayRetry(c *gin.Context, err *types.NewAPIError, retryTimes int) Po
 	return PolicyDecision{Action: "stop", Reason: "status_not_retryable", Source: "global"}
 }
 
-// isAudioClientError reports a 4xx on a speech request. The voice adapter
-// answers 4xx only for caller mistakes (an unknown voice, a voice outside the
-// token's group, tags without text), and every voice group has a single
-// channel, so a retry replays the same request against the same adapter.
-// AutomaticRetryStatusCodes keeps 4xx retryable for the image fallback chain.
-func isAudioClientError(c *gin.Context, code int) bool {
-	if code < 400 || code >= 500 || code == http.StatusTooManyRequests {
+// Both API keys and the studio reach the same speech adapter. Replaying a
+// rejected synthesis cannot fix its input or credentials; this does not mean
+// every 4xx is a caller mistake. Keep transcription and image retry policies
+// separate, and keep the adapter's error code for diagnosis.
+func isSpeechRequest(c *gin.Context) bool {
+	if c == nil || c.Request == nil || c.Request.URL == nil {
 		return false
 	}
-	return c != nil && c.Request != nil && strings.HasPrefix(c.Request.URL.Path, "/v1/audio/")
+	path := strings.TrimSuffix(c.Request.URL.Path, "/")
+	return path == "/v1/audio/speech" || path == "/pg/audio/speech"
 }
 
 func ShouldRetryRelayError(c *gin.Context, openaiErr *types.NewAPIError, retryTimes int) bool {

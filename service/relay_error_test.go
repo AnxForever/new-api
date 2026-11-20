@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -70,7 +71,10 @@ func TestDecideRelayRetryStopsAudioClientErrors(t *testing.T) {
 		wantRetry bool
 	}{
 		{name: "speech voice rejected", path: "/v1/audio/speech", status: http.StatusBadRequest, wantRetry: false},
+		{name: "studio voice rejected", path: "/pg/audio/speech", status: http.StatusBadRequest, wantRetry: false},
+		{name: "studio upstream authentication rejected", path: "/pg/audio/speech", status: http.StatusUnauthorized, wantRetry: false},
 		{name: "speech not found", path: "/v1/audio/speech", status: http.StatusNotFound, wantRetry: false},
+		{name: "transcription keeps its policy", path: "/v1/audio/transcriptions", status: http.StatusBadRequest, wantRetry: true},
 		{name: "speech quota exhausted", path: "/v1/audio/speech", status: http.StatusTooManyRequests, wantRetry: true},
 		{name: "speech upstream failure", path: "/v1/audio/speech", status: http.StatusBadGateway, wantRetry: true},
 		{name: "image 400 keeps the fallback chain", path: "/v1/images/generations", status: http.StatusBadRequest, wantRetry: true},
@@ -81,6 +85,30 @@ func TestDecideRelayRetryStopsAudioClientErrors(t *testing.T) {
 			err := types.NewErrorWithStatusCode(errors.New("rejected"), types.ErrorCodeBadResponseStatusCode, test.status)
 			assert.Equal(t, test.wantRetry, ShouldRetryRelayError(c, err, 3))
 		})
+	}
+}
+
+func TestDecideRelayRetryHonorsSpeechErrorCodes(t *testing.T) {
+	orig := operation_setting.AutomaticRetryStatusCodeRanges
+	t.Cleanup(func() { operation_setting.AutomaticRetryStatusCodeRanges = orig })
+	require.NoError(t, operation_setting.AutomaticRetryStatusCodesFromString("400-599"))
+	for _, path := range []string{"/v1/audio/speech", "/pg/audio/speech"} {
+		for _, code := range []string{"speech_input_invalid", "upstream_auth_failed", "speech_result_unknown"} {
+			t.Run(path+"/"+code, func(t *testing.T) {
+				c, _ := gin.CreateTestContext(httptest.NewRecorder())
+				c.Request = httptest.NewRequest(http.MethodPost, path, nil)
+				body, marshalErr := common.Marshal(map[string]any{"error": map[string]any{
+					"message": "语音请求未完成", "type": "upstream_error", "code": code,
+				}})
+				require.NoError(t, marshalErr)
+				response := &http.Response{StatusCode: http.StatusBadGateway, Body: io.NopCloser(strings.NewReader(string(body)))}
+				err := RelayErrorHandler(c.Request.Context(), response, false)
+				assert.False(t, types.IsChannelError(err))
+				decision := DecideRelayRetry(c, err, 3)
+				assert.Equal(t, "stop", decision.Action)
+				assert.Equal(t, types.ErrorCode(code), err.GetErrorCode())
+			})
+		}
 	}
 }
 
