@@ -1,12 +1,15 @@
 package relay
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -156,19 +159,19 @@ func TestResolveCloneName(t *testing.T) {
 	// The whole point: a name copied out of 音色工坊 becomes the id, so the
 	// request succeeds instead of returning "a voice with voice_id 'Krueger'
 	// was not found".
-	assert.Equal(t, "3a6f1d5e-73e9-46b4-8fc8-75864d5b0b72", resolveCloneName(caller(87), "Krueger"))
-	assert.Equal(t, "3a6f1d5e-73e9-46b4-8fc8-75864d5b0b72", resolveCloneName(caller(87), "  krueger "))
+	assert.Equal(t, "3a6f1d5e-73e9-46b4-8fc8-75864d5b0b72", resolveCloneName(caller(87), "", "Krueger"))
+	assert.Equal(t, "3a6f1d5e-73e9-46b4-8fc8-75864d5b0b72", resolveCloneName(caller(87), "", "  krueger "))
 
 	// Only finished clones of the caller are reachable.
-	assert.Equal(t, "Half", resolveCloneName(caller(87), "Half"))
-	assert.Equal(t, "Krueger", resolveCloneName(caller(89), "Krueger"))
+	assert.Equal(t, "Half", resolveCloneName(caller(87), "", "Half"))
+	assert.Equal(t, "Krueger", resolveCloneName(caller(89), "", "Krueger"))
 
 	// Ids, aliases and official voice names keep their existing meaning even
 	// when a clone happens to share the spelling.
 	for _, voice := range []string{"3a6f1d5e-73e9-46b4-8fc8-75864d5b0b72", "my-clone", "alloy", "Sarah", ""} {
-		assert.Equal(t, voice, resolveCloneName(caller(87), voice), voice)
+		assert.Equal(t, voice, resolveCloneName(caller(87), "", voice), voice)
 	}
-	assert.Equal(t, "Krueger~s~speed_0.9", resolveCloneName(caller(87), "Krueger~s~speed_0.9"),
+	assert.Equal(t, "Krueger~s~speed_0.9", resolveCloneName(caller(87), "", "Krueger~s~speed_0.9"),
 		"resolveOwnVoice cuts the tuning suffix before asking, so this only proves the fallback is a no-op")
 }
 
@@ -348,4 +351,102 @@ func TestAnnotateVoiceMissingOnAccountExplainsTheGroup(t *testing.T) {
 	other := rejected("stability must be one of [0.0, 0.5, 1.0] for model eleven_v3")
 	annotateVoiceMissingOnAccount(other, "Sarah", "")
 	assert.Contains(t, other.Error(), "stability must be one of")
+}
+
+func TestResolveCloneNamePrefersTheCloneTheGroupCanSpeak(t *testing.T) {
+	database := setupRelayChannelDB(t)
+	require.NoError(t, database.AutoMigrate(&model.UserVoice{}))
+	require.NoError(t, database.Create(&model.UserVoice{
+		UserId: 87, VoiceId: "standard-krueger", VoiceName: "Krueger", Status: "done", CreatedAt: 100,
+	}).Error)
+	require.NoError(t, database.Create(&model.UserVoice{
+		UserId: 87, VoiceId: "official-krueger", VoiceName: "Krueger", Status: "done", CreatedAt: 200,
+		Engine: model.VoiceEngineOfficial, UpstreamVoiceId: "official-krueger", PromotedFrom: "standard-krueger",
+	}).Error)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Set("id", 87)
+
+	// After 搬到官方 both clones share the name; each group must keep getting
+	// the one it can actually synthesize with.
+	assert.Equal(t, "official-krueger", resolveCloneName(c, model.OfficialCloneGroup, "Krueger"))
+	assert.Equal(t, "standard-krueger", resolveCloneName(c, model.ThirdPartyCloneGroup, "Krueger"))
+	assert.Equal(t, "standard-krueger", resolveCloneName(c, "", "krueger"))
+}
+
+func TestPromoteOwnCloneForOfficial(t *testing.T) {
+	database := setupRelayChannelDB(t)
+	require.NoError(t, database.AutoMigrate(&model.UserVoice{}))
+	for _, voice := range []model.UserVoice{
+		{UserId: 87, VoiceId: "standard-krueger", VoiceName: "Krueger", Status: "done"},
+		{UserId: 87, VoiceId: "standard-busy", VoiceName: "Busy", Status: "processing"},
+		{UserId: 88, VoiceId: "standard-other", VoiceName: "Other", Status: "done", Visibility: model.VoiceVisibilityPublic},
+		{UserId: 87, VoiceId: "official-krueger", VoiceName: "Krueger", Status: "done",
+			Engine: model.VoiceEngineOfficial, UpstreamVoiceId: "upstream-krueger", Visibility: model.VoiceVisibilityPrivate},
+	} {
+		require.NoError(t, database.Create(&voice).Error)
+	}
+
+	var calls []string
+	var promoteErr error
+	previous := PromoteCloneForOfficial
+	PromoteCloneForOfficial = func(_ context.Context, channelId int, source *model.UserVoice, _ bool) (*model.UserVoice, error) {
+		assert.Equal(t, 72, channelId)
+		calls = append(calls, source.VoiceId)
+		if promoteErr != nil {
+			return nil, promoteErr
+		}
+		return model.GetUserVoiceByVoiceId("official-krueger")
+	}
+	t.Cleanup(func() { PromoteCloneForOfficial = previous })
+
+	caller := func() *gin.Context {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/audio/speech", nil)
+		c.Set("id", 87)
+		return c
+	}
+	info := func(group string) *relaycommon.RelayInfo {
+		return &relaycommon.RelayInfo{UsingGroup: group, ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 72}}
+	}
+
+	t.Run("own standard clone in the official group is moved and used", func(t *testing.T) {
+		calls = nil
+		voice, display, apiErr := promoteOwnCloneForOfficial(caller(), info(model.OfficialCloneGroup), "standard-krueger~s~speed_0.9", "standard-krueger~s~speed_0.9")
+		require.Nil(t, apiErr)
+		assert.Equal(t, []string{"standard-krueger"}, calls)
+		assert.Equal(t, "upstream-krueger~s~speed_0.9", voice, "the adapter gets the official upstream id")
+		assert.Equal(t, "official-krueger~s~speed_0.9", display, "error text keeps naming the site id")
+	})
+
+	t.Run("everything else passes through untouched", func(t *testing.T) {
+		calls = nil
+		for _, tc := range []struct {
+			group string
+			voice string
+		}{
+			{model.ThirdPartyCloneGroup, "standard-krueger"},
+			{model.OfficialCloneGroup, "standard-other"},
+			{model.OfficialCloneGroup, "standard-busy"},
+			{model.OfficialCloneGroup, "upstream-krueger"},
+			{model.OfficialCloneGroup, "Sarah"},
+			{model.OfficialCloneGroup, "Krueger"},
+		} {
+			voice, display, apiErr := promoteOwnCloneForOfficial(caller(), info(tc.group), tc.voice, tc.voice)
+			require.Nil(t, apiErr, tc.voice)
+			assert.Equal(t, tc.voice, voice)
+			assert.Equal(t, tc.voice, display)
+		}
+		assert.Empty(t, calls)
+	})
+
+	t.Run("a refused move says why and what still works", func(t *testing.T) {
+		promoteErr = errors.New("本月官方克隆次数已用完，12月14日恢复，可以先用标准引擎克隆")
+		t.Cleanup(func() { promoteErr = nil })
+		_, _, apiErr := promoteOwnCloneForOfficial(caller(), info(model.OfficialCloneGroup), "standard-krueger", "standard-krueger")
+		require.NotNil(t, apiErr)
+		assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
+		assert.Contains(t, apiErr.Error(), "「Krueger」")
+		assert.Contains(t, apiErr.Error(), "本月官方克隆次数已用完")
+		assert.Contains(t, apiErr.Error(), "语音-第三方")
+	})
 }

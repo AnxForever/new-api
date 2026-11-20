@@ -241,3 +241,32 @@ func ListOfficialClonesVisibleTo(userId int, isAdmin bool) ([]UserVoice, error) 
 	err := query.Order("created_at DESC, id DESC").Find(&voices).Error
 	return voices, err
 }
+
+// FindOfficialPromotion returns the official clone already rebuilt from a
+// standard clone, stowed or not. Clones promoted before PromotedFrom existed
+// are recognised by owner and the name 搬到官方 gave them.
+func FindOfficialPromotion(userId int, sourceVoiceId string, promotedName string) (*UserVoice, error) {
+	var voice UserVoice
+	order := "CASE WHEN status = '" + VoiceStatusDone + "' THEN 0 ELSE 1 END, created_at DESC, id DESC"
+	err := DB.Where("user_id = ? AND engine = ? AND promoted_from = ?", userId, VoiceEngineOfficial, sourceVoiceId).
+		Order(order).First(&voice).Error
+	if err == nil {
+		return &voice, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+	if promotedName == "" {
+		return nil, nil
+	}
+	err = DB.Where("user_id = ? AND engine = ? AND (promoted_from IS NULL OR promoted_from = '') AND lower(voice_name) = lower(?)",
+		userId, VoiceEngineOfficial, promotedName).
+		Order(order).First(&voice).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &voice, nil
+}

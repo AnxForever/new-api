@@ -43,6 +43,10 @@ type UserVoice struct {
 	UpstreamVoiceId string `json:"-" gorm:"type:varchar(64);index"`
 	LastUsedAt      int64  `json:"last_used_at,omitempty" gorm:"not null;default:0"`
 	StowedAt        int64  `json:"stowed_at,omitempty" gorm:"not null;default:0"`
+	// PromotedFrom is the standard clone an official clone was rebuilt from
+	// (搬到官方). It lets a later request reuse that official clone instead of
+	// spending another monthly create on the same voice.
+	PromotedFrom string `json:"promoted_from,omitempty" gorm:"type:varchar(64);index;not null;default:''"`
 }
 
 // NormalizeVoiceVisibility maps arbitrary client input onto a stored value.
@@ -107,14 +111,26 @@ func GetUserVoiceByVoiceId(voiceId string) (*UserVoice, error) {
 // instead of failing the request. Matching is case-insensitive because typing
 // the name is already a guess.
 func GetUserVoiceByName(userId int, name string) (*UserVoice, error) {
+	return GetUserVoiceByNameForGroup(userId, name, "")
+}
+
+// GetUserVoiceByNameForGroup is GetUserVoiceByName for a caller whose token
+// group is known. After 搬到官方 the standard clone and its official copy share
+// one name, so the clone that can actually speak in that group wins: the
+// official copy in 语音-官方, the standard one everywhere else.
+func GetUserVoiceByNameForGroup(userId int, name string, group string) (*UserVoice, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || userId <= 0 {
 		return nil, nil
 	}
+	officialRank, standardRank := "1", "0"
+	if group == OfficialCloneGroup {
+		officialRank, standardRank = "0", "1"
+	}
 	var voice UserVoice
 	err := DB.Where("user_id = ? AND lower(voice_name) = lower(?) AND (status IS NULL OR status = '' OR status = ?)",
 		userId, name, "done").
-		Order("created_at DESC, id DESC").
+		Order("CASE WHEN engine = '" + VoiceEngineOfficial + "' THEN " + officialRank + " ELSE " + standardRank + " END, created_at DESC, id DESC").
 		First(&voice).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil

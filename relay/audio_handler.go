@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -25,7 +26,7 @@ import (
 // voice they cannot find because the id is a UUID. Accepting the name keeps
 // that mistake from becoming an error at all. Names are only resolved for the
 // caller's own clones, and only when the string is not already an id.
-func resolveCloneName(c *gin.Context, voice string) string {
+func resolveCloneName(c *gin.Context, group string, voice string) string {
 	voice = strings.TrimSpace(voice)
 	if model.DB == nil || voice == "" || c == nil {
 		return voice
@@ -40,7 +41,7 @@ func resolveCloneName(c *gin.Context, voice string) string {
 	if presetVoiceName(voice) {
 		return voice
 	}
-	record, err := model.GetUserVoiceByName(c.GetInt("id"), voice)
+	record, err := model.GetUserVoiceByNameForGroup(c.GetInt("id"), voice, group)
 	if err != nil || record == nil {
 		return voice
 	}
@@ -76,7 +77,7 @@ func resolveOwnVoice(c *gin.Context, group string, voice string) (string, string
 		return voice, voice, nil
 	}
 	base, tuning, encoded := strings.Cut(voice, "~s~")
-	base = resolveCloneName(c, base)
+	base = resolveCloneName(c, group, base)
 	visible, resolved, err := model.ResolveUserVoiceForGroup(c.GetInt("id"), base, callerIsAdmin(c), group)
 	if err != nil {
 		if errors.Is(err, model.ErrUserVoiceForbidden) {
@@ -93,6 +94,51 @@ func resolveOwnVoice(c *gin.Context, group string, voice string) (string, string
 		return resolved + "~s~" + tuning, visible + "~s~" + tuning, nil
 	}
 	return resolved, visible, nil
+}
+
+// PromoteCloneForOfficial rebuilds one of the caller's standard clones on the
+// official account, or returns the official copy made earlier. The controller
+// owns the official-clone budget and lock, so it installs this at startup; it
+// stays nil in hosts and tests that never reach the official account.
+var PromoteCloneForOfficial func(ctx context.Context, channelId int, source *model.UserVoice, isAdmin bool) (*model.UserVoice, error)
+
+// promoteOwnCloneForOfficial handles the most common 语音-官方 mistake: the
+// caller sends their own standard-engine clone, which the official account
+// cannot speak. Instead of failing with "click 搬到官方", the clone is moved
+// there now and the request continues with the official copy. Anything that is
+// not the caller's own finished standard clone passes through untouched.
+func promoteOwnCloneForOfficial(c *gin.Context, info *relaycommon.RelayInfo, voice, displayVoice string) (string, string, *types.NewAPIError) {
+	if model.DB == nil || info == nil || info.ChannelMeta == nil || info.UsingGroup != model.OfficialCloneGroup || PromoteCloneForOfficial == nil {
+		return voice, displayVoice, nil
+	}
+	// resolveOwnVoice already turned a typed name into an id, so only ids are
+	// looked up here: a name fallback could promote a clone that merely shares
+	// a preset's spelling.
+	base, _, _ := strings.Cut(strings.TrimSpace(displayVoice), "~s~")
+	record, err := model.GetUserVoiceBySpeechId(base)
+	if err != nil || record == nil || record.Engine == model.VoiceEngineOfficial || record.UserId != c.GetInt("id") ||
+		(record.Status != "" && record.Status != model.VoiceStatusDone) {
+		return voice, displayVoice, nil
+	}
+	official, err := PromoteCloneForOfficial(c.Request.Context(), info.ChannelId, record, callerIsAdmin(c))
+	if err != nil {
+		name := strings.TrimSpace(record.VoiceName)
+		if name == "" {
+			name = record.VoiceId
+		}
+		return "", "", types.NewError(
+			fmt.Errorf("你用的「%s」是你自己用标准引擎克隆的音色，语音-官方 分组用不了。我们刚才试着自动把它搬到官方，没成功：%s。想马上用这个音色：把令牌分组换成 语音-第三方 就行", name, strings.TrimRight(err.Error(), "。")),
+			types.ErrorCodeInvalidRequest,
+			types.ErrOptionWithStatusCode(http.StatusBadRequest),
+			types.ErrOptionWithSkipRetry(),
+		)
+	}
+	_, tuning, encoded := strings.Cut(voice, "~s~")
+	target := official.VoiceId
+	if encoded {
+		target += "~s~" + tuning
+	}
+	return resolveOwnVoice(c, info.UsingGroup, target)
 }
 
 // officialOpenAIVoiceAliases maps OpenAI's six built-in voice names to official
@@ -491,6 +537,10 @@ func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 	}
 	audioReq.Voice = mapOfficialVoiceAlias(info.UsingGroup, audioReq.Voice)
 	voice, displayVoice, newAPIError := resolveOwnVoice(c, info.UsingGroup, audioReq.Voice)
+	if newAPIError != nil {
+		return newAPIError
+	}
+	voice, displayVoice, newAPIError = promoteOwnCloneForOfficial(c, info, voice, displayVoice)
 	if newAPIError != nil {
 		return newAPIError
 	}

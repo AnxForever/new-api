@@ -16,6 +16,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relay"
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/system_setting"
@@ -283,6 +284,8 @@ type officialCloneUpload struct {
 	LanguageTag string
 	Gender      string
 	Audio       []byte
+	// PromotedFrom names the standard clone this one was rebuilt from.
+	PromotedFrom string
 }
 
 var officialCloneAudioTypes = map[string]string{
@@ -428,6 +431,7 @@ func createOfficialClone(ctx context.Context, channel *model.Channel, userId int
 		LanguageTag:     upload.LanguageTag,
 		Gender:          upload.Gender,
 		LastUsedAt:      now,
+		PromotedFrom:    upload.PromotedFrom,
 	}
 	if err := model.CreateOfficialClone(record, now); err != nil {
 		common.SysError("failed to record official clone: " + err.Error())
@@ -828,26 +832,86 @@ func PromoteUserVoiceToOfficial(c *gin.Context) {
 		common.ApiErrorMsg(c, err.Error())
 		return
 	}
-	audio, err := synthesizePromoteSample(c.Request.Context(), channel, record.VoiceId)
+	existing, err := model.FindOfficialPromotion(record.UserId, record.VoiceId, promotedCloneName(record))
 	if err != nil {
-		common.ApiErrorMsg(c, err.Error())
+		common.ApiErrorMsg(c, "音色记录读不出来，请刷新页面再试")
 		return
 	}
-	name := strings.TrimSpace(voiceTruncateText(record.VoiceName, maxOfficialCloneNameRunes-1))
-	if name == "" {
-		name = "我的音色"
+	if existing != nil {
+		common.ApiErrorMsg(c, fmt.Sprintf("这个音色已经搬过了，官方那份叫「%s」：在「语音-官方」分组里直接用它就行，不用再搬一次", existing.VoiceName))
+		return
 	}
-	created, err := createOfficialClone(c.Request.Context(), channel, record.UserId, isAdmin, &officialCloneUpload{
-		Name:        name,
-		Filename:    "sample.mp3",
-		ContentType: "audio/mpeg",
-		// 搬到官方只是换个地方用，不等于同意公开：公开要另外走带授权的流程。
-		Visibility: model.VoiceVisibilityPrivate,
-		Audio:      audio,
-	})
+	created, err := promoteStandardClone(c.Request.Context(), channel, record, isAdmin)
 	if err != nil {
 		common.ApiErrorMsg(c, err.Error())
 		return
 	}
 	common.ApiSuccess(c, created)
+}
+
+// promotedCloneName is the name 搬到官方 gives the official copy.
+func promotedCloneName(record *model.UserVoice) string {
+	name := strings.TrimSpace(voiceTruncateText(record.VoiceName, maxOfficialCloneNameRunes-1))
+	if name == "" {
+		name = "我的音色"
+	}
+	return name
+}
+
+// promoteStandardClone synthesizes a sample with the standard clone and
+// clones it on the official account. The caller decides whether an earlier
+// copy should be reused.
+func promoteStandardClone(ctx context.Context, channel *model.Channel, record *model.UserVoice, isAdmin bool) (*model.UserVoice, error) {
+	audio, err := synthesizePromoteSample(ctx, channel, record.VoiceId)
+	if err != nil {
+		return nil, err
+	}
+	return createOfficialClone(ctx, channel, record.UserId, isAdmin, &officialCloneUpload{
+		Name:        promotedCloneName(record),
+		Filename:    "sample.mp3",
+		ContentType: "audio/mpeg",
+		// 搬到官方只是换个地方用，不等于同意公开：公开要另外走带授权的流程。
+		Visibility:   model.VoiceVisibilityPrivate,
+		Audio:        audio,
+		PromotedFrom: record.VoiceId,
+	})
+}
+
+// promoteLocks serializes promotions of one source clone. A client that times
+// out during the ~25 s promotion usually retries at once; without the lock the
+// retry would build a second official copy and spend another monthly create.
+var promoteLocks sync.Map
+
+// promoteCloneForOfficial is installed as relay.PromoteCloneForOfficial: a
+// speech request in 语音-官方 that names the caller's own standard clone moves
+// it to the official account (or reuses the copy made earlier) and continues.
+// The work ignores the caller hanging up, so a client timeout still leaves a
+// finished official copy for the retry to use.
+func promoteCloneForOfficial(ctx context.Context, channelId int, source *model.UserVoice, isAdmin bool) (*model.UserVoice, error) {
+	ctx = context.WithoutCancel(ctx)
+	lock, _ := promoteLocks.LoadOrStore(source.VoiceId, &sync.Mutex{})
+	lock.(*sync.Mutex).Lock()
+	defer lock.(*sync.Mutex).Unlock()
+
+	existing, err := model.FindOfficialPromotion(source.UserId, source.VoiceId, promotedCloneName(source))
+	if err != nil {
+		return nil, errors.New("音色记录读不出来，请稍后再试")
+	}
+	if existing != nil {
+		return existing, nil
+	}
+	channel, err := model.CacheGetChannel(channelId)
+	if err != nil || channel == nil {
+		return nil, errors.New("语音渠道读不出来，请稍后再试")
+	}
+	created, err := promoteStandardClone(ctx, channel, source, isAdmin)
+	if err != nil {
+		return nil, err
+	}
+	common.SysLog(fmt.Sprintf("auto-promoted standard clone %s of user %d to official clone %s", source.VoiceId, source.UserId, created.VoiceId))
+	return created, nil
+}
+
+func init() {
+	relay.PromoteCloneForOfficial = promoteCloneForOfficial
 }

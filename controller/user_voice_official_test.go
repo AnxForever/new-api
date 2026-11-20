@@ -32,6 +32,8 @@ type fakeOfficialAdapter struct {
 	restoreReply string
 	restoreCode  int
 	nextId       int
+	speechRoute  string
+	speechVoice  string
 }
 
 func (f *fakeOfficialAdapter) serve(w http.ResponseWriter, r *http.Request) {
@@ -42,6 +44,15 @@ func (f *fakeOfficialAdapter) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	path := r.URL.Path
 	switch {
+	case r.Method == http.MethodPost && path == "/v1/audio/speech":
+		var req struct {
+			Voice string `json:"voice"`
+		}
+		_ = common.Unmarshal(body, &req)
+		f.speechRoute = r.Header.Get("X-TTS-Route")
+		f.speechVoice = req.Voice
+		w.Header().Set("Content-Type", "audio/mpeg")
+		_, _ = w.Write([]byte("ID3-sample"))
 	case r.Method == http.MethodGet && path == "/v1/official-clones/quota":
 		payload, _ := common.Marshal(f.quota)
 		_, _ = w.Write(payload)
@@ -367,4 +378,60 @@ func TestOfficialClonesInCatalogNeverExposeUpstreamIds(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(view), "up-secret")
 	assert.Contains(t, string(view), `"engine":"official"`)
+}
+
+func TestPromoteCloneForOfficialMovesOnceAndReuses(t *testing.T) {
+	db, adapter, channel, _ := setupOfficialCloneTest(t, officialCloneQuota{SlotsUsed: 3, SlotLimit: 30, EditsUsed: 3, EditLimit: 95})
+	require.NoError(t, db.AutoMigrate(&model.Channel{}))
+	previousCache := common.MemoryCacheEnabled
+	common.MemoryCacheEnabled = false
+	t.Cleanup(func() { common.MemoryCacheEnabled = previousCache })
+	channel.Id = 72
+	channel.Status = common.ChannelStatusEnabled
+	require.NoError(t, db.Create(channel).Error)
+	source := &model.UserVoice{UserId: 87, VoiceId: "standard-krueger", VoiceName: "Krueger", Status: "done"}
+	require.NoError(t, db.Create(source).Error)
+
+	// A client that times out mid-move retries at once; both requests must end
+	// on the same official copy and spend one monthly create, not two.
+	var wg sync.WaitGroup
+	results := make([]*model.UserVoice, 2)
+	errs := make([]error, 2)
+	for i := range results {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			results[i], errs[i] = promoteCloneForOfficial(context.Background(), 72, source, false)
+		}(i)
+	}
+	wg.Wait()
+	require.NoError(t, errs[0])
+	require.NoError(t, errs[1])
+	assert.Equal(t, results[0].VoiceId, results[1].VoiceId)
+	assert.Len(t, adapter.callsWith("POST /v1/official-clones?"), 1)
+	assert.Equal(t, "vibi", adapter.speechRoute, "the sample must come from the third-party route")
+	assert.Equal(t, "standard-krueger", adapter.speechVoice)
+
+	created, err := model.GetUserVoiceByVoiceId(results[0].VoiceId)
+	require.NoError(t, err)
+	assert.Equal(t, model.VoiceEngineOfficial, created.Engine)
+	assert.Equal(t, "standard-krueger", created.PromotedFrom)
+	assert.Equal(t, "Krueger", created.VoiceName)
+	assert.Equal(t, model.VoiceVisibilityPrivate, created.Visibility)
+}
+
+func TestPromoteCloneForOfficialReusesAnEarlierManualMove(t *testing.T) {
+	db, adapter, _, _ := setupOfficialCloneTest(t, officialCloneQuota{SlotsUsed: 3, SlotLimit: 30, EditsUsed: 3, EditLimit: 95})
+	source := &model.UserVoice{UserId: 87, VoiceId: "standard-old", VoiceName: "Old", Status: "done"}
+	require.NoError(t, db.Create(source).Error)
+	// Moved before promoted_from existed: only the owner and name link them.
+	require.NoError(t, db.Create(&model.UserVoice{
+		UserId: 87, VoiceId: "official-old", VoiceName: "Old", Status: model.VoiceStatusDone,
+		Engine: model.VoiceEngineOfficial, UpstreamVoiceId: "official-old",
+	}).Error)
+
+	record, err := promoteCloneForOfficial(context.Background(), 72, source, false)
+	require.NoError(t, err)
+	assert.Equal(t, "official-old", record.VoiceId)
+	assert.Empty(t, adapter.callsWith(""), "reusing must not touch the adapter")
 }
