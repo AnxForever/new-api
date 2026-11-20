@@ -302,5 +302,74 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(state, before)
 
 
+class VibiReenableTests(unittest.TestCase):
+    """Channel 71 is off while Vibi is down; recovery is reported, not acted on."""
+
+    def setUp(self):
+        self.con = sqlite3.connect(":memory:")
+        self.addCleanup(self.con.close)
+        self.con.executescript(
+            "create table channels(id integer primary key, name text, status integer);"
+        )
+        self.con.execute("insert into channels values(71,'vibi-tts-第三方',2)")
+        self.state = {}
+        self.mails = []
+        mail = patch.object(monitor, "send_mail", side_effect=self._mail)
+        mail.start()
+        self.addCleanup(mail.stop)
+
+    def _mail(self, con, subject, body):
+        self.mails.append(subject)
+        return True
+
+    def _probe(self, *results):
+        sequence = list(results)
+
+        def call(timeout=None):
+            return sequence.pop(0) if len(sequence) > 1 else sequence[0]
+
+        patched = patch.object(monitor, "vibi_probe", side_effect=call)
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def test_recovery_is_reported_after_two_rounds(self):
+        self._probe((True, ""))
+        self.assertEqual(monitor.handle_vibi_reenable(self.con, self.state), 0)
+        self.assertEqual(self.mails, [])
+        self.assertEqual(monitor.handle_vibi_reenable(self.con, self.state), 1)
+        self.assertEqual(len(self.mails), 1)
+        # The same outage is reported once, not every timer round.
+        self.assertEqual(monitor.handle_vibi_reenable(self.con, self.state), 0)
+        self.assertEqual(len(self.mails), 1)
+
+    def test_one_failure_resets_the_streak(self):
+        self._probe((True, ""), (False, "timeout"), (True, ""))
+        monitor.handle_vibi_reenable(self.con, self.state)
+        monitor.handle_vibi_reenable(self.con, self.state)
+        self.assertEqual(self.mails, [])
+        self.assertEqual(self.state["vibi_reenable"]["ok_streak"], 0)
+
+    def test_an_enabled_channel_is_not_watched(self):
+        self.con.execute("update channels set status=1 where id=71")
+        probe = patch.object(monitor, "vibi_probe")
+        self.addCleanup(probe.stop)
+        mock = probe.start()
+        self.assertEqual(monitor.handle_vibi_reenable(self.con, self.state), 0)
+        mock.assert_not_called()
+        self.assertEqual(self.mails, [])
+
+    def test_dry_run_reports_without_mailing(self):
+        self._probe((True, ""))
+        monitor.handle_vibi_reenable(self.con, self.state)
+        self.assertEqual(
+            monitor.handle_vibi_reenable(self.con, self.state, dry=True), 0
+        )
+        self.assertEqual(self.mails, [])
+
+    def test_a_missing_channel_row_is_silent(self):
+        self.con.execute("delete from channels where id=71")
+        self.assertEqual(monitor.handle_vibi_reenable(self.con, self.state), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

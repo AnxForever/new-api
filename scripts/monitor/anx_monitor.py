@@ -814,6 +814,84 @@ def handle_orbitix(con: sqlite3.Connection, state: dict, dry: bool = False, test
     )
 
 
+VIBI_REENABLE_KEY = "vibi_reenable"
+VIBI_REENABLE_CHANNEL = 71
+VIBI_REENABLE_STREAK = 2
+VIBI_REENABLE_TIMEOUT = 20.0
+
+
+def vibi_probe(timeout: float = VIBI_REENABLE_TIMEOUT) -> tuple[bool, str]:
+    """Ask the adapter's own third-party probe; read-only, never generates."""
+    url = "http://127.0.0.1:8090/healthz?deep=vibi"
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as response:
+            body = response.read(65536).decode("utf-8", "replace")
+        data = json.loads(body)
+        return (
+            isinstance(data, dict) and data.get("upstream_ok") is True,
+            str((data or {}).get("upstream_detail") or "")[:160],
+        )
+    except urllib.error.HTTPError as exc:
+        # A 503 carries the same JSON verdict as the 200 case.
+        try:
+            data = json.loads(exc.read(65536).decode("utf-8", "replace"))
+            detail = str((data or {}).get("upstream_detail") or "HTTP %s" % exc.code)
+            return False, detail[:160]
+        except (ValueError, OSError):
+            return False, "HTTP %s" % exc.code
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        return False, str(exc)[:160]
+
+
+def handle_vibi_reenable(con: sqlite3.Connection, state: dict, dry: bool = False) -> int:
+    """Tell the owner when the disabled third-party group answers again.
+
+    Channel 71 is switched off while the Vibi upstream is down. It is not
+    re-enabled from here: that path can bill, so recovery is reported and the
+    owner decides. Two healthy timer rounds in a row are required, and the
+    reminder is sent once per outage.
+    """
+    entry = state.get(VIBI_REENABLE_KEY)
+    if not isinstance(entry, dict):
+        entry = {}
+    entry.setdefault("ok_streak", 0)
+    entry.setdefault("notified", False)
+    state[VIBI_REENABLE_KEY] = entry
+    row = con.execute(
+        "select status from channels where id=?", (VIBI_REENABLE_CHANNEL,)
+    ).fetchone()
+    if not row:
+        return 0
+    if row[0] != 2:
+        # Enabled again (by hand or by another tool): watch from scratch.
+        entry.update(ok_streak=0, notified=False)
+        return 0
+    if entry.get("notified"):
+        return 0
+    ok, detail = vibi_probe()
+    if not ok:
+        entry["ok_streak"] = 0
+        entry["last_detail"] = detail
+        return 0
+    entry["ok_streak"] = int(entry.get("ok_streak") or 0) + 1
+    if entry["ok_streak"] < VIBI_REENABLE_STREAK:
+        return 0
+    subject = "第三方语音渠道已恢复，可重新启用 71 号"
+    body = (
+        "Vibi 第三方探测连续 %d 个 timer 轮次返回可用，71 号「语音-第三方」仍是停用状态。\n"
+        "它不会自动启用：确认后到后台「渠道」里启用 71 号即可，\n"
+        "或调用 /api/channel/status/batch 传 {\"ids\":[71],\"status\":1}。\n"
+        "没有进行收费生成探测。" % VIBI_REENABLE_STREAK
+    )
+    if dry:
+        print("ALERT vibi-recovered", subject)
+        return 0
+    if not send_mail(con, subject, body):
+        return 0
+    entry["notified"] = True
+    return 1
+
+
 def send_mail(con: sqlite3.Connection, subject: str, body: str) -> bool:
     host = option(con, "SMTPServer")
     port = int(option(con, "SMTPPort", "465") or 465)
@@ -901,6 +979,9 @@ def main() -> int:
     alerts = evaluate(metrics, thresholds)
     state = load_state()
     handle_orbitix(con, copy.deepcopy(state) if dry else state, dry=dry, test=test)
+    vibi_sent = handle_vibi_reenable(
+        con, copy.deepcopy(state) if dry else state, dry=dry
+    )
 
     if dry:
         handle_voice_incident(con, state, metrics, thresholds, dry=True)
@@ -920,7 +1001,7 @@ def main() -> int:
         return 0 if ok else 1
 
     now = metrics["now"]
-    sent = handle_voice_incident(con, state, metrics, thresholds)
+    sent = handle_voice_incident(con, state, metrics, thresholds) + vibi_sent
     for alert in alerts:
         last = state["alerts"].get(alert["key"], 0)
         if now - last < alert["cooldown"]:
