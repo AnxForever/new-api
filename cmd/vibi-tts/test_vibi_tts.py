@@ -1104,6 +1104,23 @@ class OfficialCloneTests(unittest.TestCase):
             item = self.app.official_voice_item(index["adamli000001"], "preset")
             self.assertTrue(item["name"].startswith("Adam Li ·"))
 
+    def test_a_name_typed_without_its_space_reaches_the_same_voice(self):
+        # Some RP clients will not take a space in the voice field, so users
+        # send "AdamLi"; that used to be refused as "not an official voice".
+        index = {
+            "jamesgao0001": {"voice_id": "jamesgao0001", "name": "James ", "category": "professional"},
+            "adamli000001": {"voice_id": "adamli000001", "name": "Adam Li – Deep, Steady and Calm", "category": "professional"},
+            "adam00000001": {"voice_id": "adam00000001", "name": "Adam - Dominant, Firm", "category": "premade"},
+            "adamlicln001": {"voice_id": "adamlicln001", "name": "Adam_Li", "category": "cloned"},
+        }
+        with patch.object(self.app, "official_voice_map", return_value=(index, None)):
+            for typed in ("AdamLi", "adamli", "Adam-Li", "Adam_Li"):
+                self.assertEqual(self.app.resolve_voice(typed), "adamli000001", typed)
+            self.assertEqual(self.app.resolve_voice("JamesGao"), "jamesgao0001")
+            # The exact name still wins, and a bare id passes through untouched.
+            self.assertEqual(self.app.resolve_voice("Adam"), mod.OFFICIAL_VOICE_ALIAS_LOWER["adam"])
+            self.assertEqual(self.app.resolve_voice("adamli000001"), "adamli000001")
+
     def test_rejected_sample_leaves_no_staging_directory(self):
         self.upstream.add_status = 400
         status, payload = self.create()

@@ -3421,11 +3421,32 @@ class Server:
         name = str(raw or "").strip()
         if not name:
             return self.cfg.resolve_voice(raw)
-        key = name.lower()
+        found = self._resolve_display_name(name, lambda value: value.lower())
+        known = (
+            name in self.cfg.official_voice_ids
+            or name.lower() in OFFICIAL_VOICE_ALIAS_LOWER
+            or name.lower() in self.cfg.voice_map
+        )
+        if found is None and not known and " " not in name:
+            # Many RP clients refuse spaces in a voice field, so users type
+            # "AdamLi" for "Adam Li" and were told the voice is not official.
+            # Only after every exact match failed, so a spaced name keeps
+            # winning over a squeezed one that happens to collide.
+            found = self._resolve_display_name(
+                name, lambda value: re.sub(r"[\s_.\-]+", "", value.lower())
+            )
+        if found:
+            return found
+        return self.cfg.resolve_voice(raw)
+
+    def _resolve_display_name(self, name: str, fold) -> str | None:
+        key = fold(name)
+        if not key:
+            return None
 
         def matches(display: str, *extra: str) -> bool:
-            candidates = {display.lower()}
-            candidates.update(value.lower() for value in extra if value)
+            candidates = {fold(display)}
+            candidates.update(fold(value) for value in extra if value)
             return key in candidates
 
         # Display names are matched first, and deliberately before the
@@ -3473,7 +3494,7 @@ class Server:
                             given.setdefault(first, set()).add(voice_id)
             if len(given.get(key, ())) == 1:
                 return next(iter(given[key]))
-        return self.cfg.resolve_voice(raw)
+        return None
 
     # ---- official media (internal endpoints, never exposed by nginx) ----
     def sound_generation(
