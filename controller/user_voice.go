@@ -132,6 +132,11 @@ func resolveVoiceChannel(c *gin.Context, modelName string) (*model.Channel, erro
 }
 
 func voiceAdapterRequest(ctx context.Context, channel *model.Channel, method string, path string, body []byte, contentType string) (int, []byte, error) {
+	if method != http.MethodGet {
+		// Whatever the write did, the shared voice listings may now be out of
+		// date; clear them once the adapter has answered.
+		defer invalidateVoiceCatalogCache()
+	}
 	baseURL := strings.TrimRight(channel.GetBaseURL(), "/")
 	req, err := http.NewRequestWithContext(ctx, method, baseURL+path, bytes.NewReader(body))
 	if err != nil {
@@ -274,14 +279,7 @@ func GetUserVoiceLibrary(c *gin.Context) {
 			query.Set(key, value)
 		}
 	}
-	status, payload, err := voiceAdapterRequest(
-		c.Request.Context(),
-		channel,
-		http.MethodGet,
-		"/v1/voices/library?"+query.Encode(),
-		nil,
-		"",
-	)
+	status, payload, err := cachedVoiceAdapterGet(c.Request.Context(), channel, "/v1/voices/library?"+query.Encode())
 	if err != nil {
 		common.ApiErrorMsg(c, "音色库暂时打不开，请稍后再试")
 		return
@@ -356,7 +354,7 @@ func GetUserVoices(c *gin.Context) {
 		common.ApiErrorMsg(c, err.Error())
 		return
 	}
-	status, payload, err := voiceAdapterRequest(c.Request.Context(), channel, http.MethodGet, "/v1/voices", nil, "")
+	status, payload, err := cachedVoiceAdapterGet(c.Request.Context(), channel, "/v1/voices")
 	if err != nil {
 		common.ApiErrorMsg(c, "音色列表暂时加载不出来，请刷新页面再试")
 		return
@@ -519,7 +517,7 @@ func fetchVoiceCatalog(c *gin.Context, candidates []string) (voiceCatalogPayload
 			continue
 		}
 		resolveErr = nil
-		status, payload, err := voiceAdapterRequest(c.Request.Context(), channel, http.MethodGet, "/v1/voices", nil, "")
+		status, payload, err := cachedVoiceAdapterGet(c.Request.Context(), channel, "/v1/voices")
 		if err != nil {
 			lastStatus, lastBody = 0, nil
 			continue
