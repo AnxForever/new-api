@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Operit 接入本站语音</title>
+<meta name="description" content="在 Operit 里把文本转语音换成 anxforever.shop 的声音，从填哪个格子到报错怎么办。">
+<style>
+  :root {
+    --bg: #fbfaf8;
+    --panel: #ffffff;
+    --ink: #1c1917;
+    --muted: #6b6560;
+    --line: #e7e2dc;
+    --accent: #b4472c;
+    --accent-soft: #fdf0ec;
+    --code-bg: #f4f1ed;
+    --ok: #2f7a4f;
+    --warn: #a4620c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #161412;
+      --panel: #1f1c19;
+      --ink: #ece7e1;
+      --muted: #a49c94;
+      --line: #332e29;
+      --accent: #e8836a;
+      --accent-soft: #2a201c;
+      --code-bg: #262220;
+      --ok: #6fbf8e;
+      --warn: #e0a24d;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    line-height: 1.75;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { max-width: 780px; margin: 0 auto; padding: 56px 20px 96px; }
+  header { margin-bottom: 40px; }
+  .kicker {
+    display: inline-block; font-size: 12px; letter-spacing: .14em;
+    text-transform: uppercase; color: var(--accent); font-weight: 600;
+    margin-bottom: 14px;
+  }
+  h1 { font-size: clamp(28px, 5vw, 40px); line-height: 1.25; margin: 0 0 14px; letter-spacing: -.02em; }
+  .lede { font-size: 17px; color: var(--muted); margin: 0; max-width: 62ch; }
+  h2 {
+    font-size: 21px; margin: 52px 0 14px; padding-top: 26px;
+    border-top: 1px solid var(--line); letter-spacing: -.01em;
+  }
+  h2:first-of-type { border-top: none; padding-top: 0; margin-top: 36px; }
+  h3 { font-size: 16px; margin: 26px 0 8px; }
+  p { margin: 0 0 14px; }
+  ul, ol { margin: 0 0 16px; padding-left: 22px; }
+  li { margin: 6px 0; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    font-size: .88em; background: var(--code-bg);
+    padding: 2px 6px; border-radius: 5px; word-break: break-all;
+  }
+  .card {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 14px; padding: 22px 24px; margin: 22px 0;
+  }
+  .card.alert { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); background: var(--accent-soft); }
+  .card h3 { margin-top: 0; }
+  .card p:last-child, .card ul:last-child { margin-bottom: 0; }
+  table { width: 100%; border-collapse: collapse; margin: 0 0 18px; font-size: 14.5px; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  td code { font-size: 13px; }
+  .scroll { overflow-x: auto; }
+  .step { display: flex; gap: 14px; margin: 22px 0; }
+  .step .n {
+    flex: 0 0 28px; height: 28px; border-radius: 50%;
+    background: var(--accent); color: #fff; font-size: 14px; font-weight: 600;
+    display: flex; align-items: center; justify-content: center; margin-top: 3px;
+  }
+  .step > div:last-child { flex: 1; min-width: 0; }
+  .step h3 { margin: 0 0 6px; font-size: 16.5px; }
+  .tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); margin-left: 6px; vertical-align: 2px; }
+  .muted { color: var(--muted); }
+  .footnote { font-size: 13.5px; color: var(--muted); border-top: 1px solid var(--line); margin-top: 46px; padding-top: 18px; }
+  a { color: var(--accent); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); }
+  .copyrow { display: flex; gap: 8px; flex-wrap: wrap; align-items: stretch; margin: 8px 0 4px; }
+  .copyrow code {
+    flex: 1 1 240px;
+    min-width: 0;
+    padding: 9px 12px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--bg);
+    font-size: 14px;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+  button.copy {
+    font: inherit;
+    font-size: 14px;
+    padding: 8px 14px;
+    border-radius: 8px;
+    border: 1px solid var(--accent);
+    background: var(--accent);
+    color: #fff;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  button.copy.done { background: var(--ok); border-color: var(--ok); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="kicker">anxforever.shop · 客户端教程</div>
+    <h1>让 Operit 用本站的声音说话</h1>
+    <p class="lede">Operit 能接「兼容 OpenAI」的语音接口，本站正好提供。照着填五个格子就能出声。</p>
+  </header>
+
+  <div class="card alert">
+    <h3>先记住一个坑</h3>
+    <p>「服务类型」一定要选 <strong>OpenAI 语音 (HTTP)</strong>，不要选 <strong>OpenAI Realtime (WebSocket)</strong>。Realtime 是另一套协议，本站不提供，选了会一直转圈然后超时。</p>
+  </div>
+
+  <div class="card">
+    <h3>懒得自己看？让 AI 带着你做</h3>
+    <p>复制下面这段话，发给你常用的 AI（Operit 里的助手、ChatGPT、豆包、Kimi 都行）。它会读本站专门给 AI 写的说明书，一步一步告诉你点哪里。</p>
+    <div class="copyrow"><code>请先读 https://anxforever.shop/llms.txt ，然后一步步带我在手机上的 Operit 里把这个网站的语音配好。每一步只告诉我点哪里、填什么，等我做完再说下一步。</code><button class="copy" data-copy-text="请先读 https://anxforever.shop/llms.txt ，然后一步步带我在手机上的 Operit 里把这个网站的语音配好。每一步只告诉我点哪里、填什么，等我做完再说下一步。">复制这段话</button></div>
+    <p class="muted">只想要文档链接：<code>https://anxforever.shop/llms.txt</code>。令牌（sk- 开头那串）不用发给 AI，到了填密钥那一步自己粘贴进 Operit 就行。</p>
+  </div>
+
+  <h2>一、先准备两样东西</h2>
+
+  <div class="step">
+    <div class="n">1</div>
+    <div>
+      <h3>令牌（API 密钥）</h3>
+      <p>在浏览器打开 <code>anxforever.shop</code>，登录后点左边「令牌」 → 「新建令牌」。<strong>分组保持默认的「语音-官方」就行</strong>，不用改。建好后点开那条令牌，复制 <code>sk-</code> 开头的一整串。</p>
+      <p class="muted">自己克隆的音色两个分组都能用（标准引擎克隆的在「语音-官方」第一次用时会自动搬到官方，多等半分钟）；想用第三方专属的中文音色（Lulu、星河、阿曼等），把这条令牌的分组改成「语音-第三方」——清仓阶段免费。<strong>「会员」是账号身份不是分组</strong>：消费满 ¥10 自动获得，语音自动 9 折，建令牌时仍然选「语音-官方」或「语音-第三方」。</p>
+    </div>
+  </div>
+
+  <div class="step">
+    <div class="n">2</div>
+    <div>
+      <h3>想好要谁的声音</h3>
+      <p>用名字就行，不用查 ID：<code>Nina</code>、<code>珊珊</code>、<code>Sarah</code>、<code>Rachel</code>……完整清单一会能自动拉出来。</p>
+    </div>
+  </div>
+
+  <h2>二、在 Operit 里一步步填</h2>
+
+  <div class="step">
+    <div class="n">1</div>
+    <div>
+      <h3>打开语音设置</h3>
+      <p>Operit 左下角「设置」（齿轮） → <strong>语音服务</strong> → <strong>文本转语音 (TTS) 设置</strong>。</p>
+    </div>
+  </div>
+
+  <div class="step">
+    <div class="n">2</div>
+    <div>
+      <h3>新建一个 TTS 配置档案</h3>
+      <p>点「TTS 配置档案」 → <strong>新建配置档案</strong>，起个名字，比如「站内语音」，然后确认它被选为「当前档案」。</p>
+    </div>
+  </div>
+
+  <div class="step">
+    <div class="n">3</div>
+    <div>
+      <h3>服务类型选「OpenAI 语音 (HTTP)」</h3>
+      <p>下拉框里选这一项。选完下面会出现 URL、API 密钥、model、音色四块格子。</p>
+    </div>
+  </div>
+
+  <div class="step">
+    <div class="n">4</div>
+    <div>
+      <h3>把四块格子填成下面这样</h3>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>格子</th><th>填什么</th></tr></thead>
+          <tbody>
+            <tr><td>URL</td><td><code>https://anxforever.shop/v1/audio/speech</code></td></tr>
+            <tr><td>API 密钥</td><td>你的 <code>sk-</code> 令牌（整串复制，别带空格）</td></tr>
+            <tr><td>model</td><td><code>tts-1</code>（想更快就填 <code>eleven-flash-v2.5</code>）</td></tr>
+            <tr><td>音色 / voice</td><td>先点「刷新音色列表」自动拉；拉不出来就点「自定义音色」直接填 <code>Nina</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="muted">URL 必须写到 <code>/audio/speech</code> 为止。只填 <code>https://anxforever.shop</code> 或只填 <code>https://anxforever.shop/v1</code>，Operit 不会自己补全，会直接报错——这是 Operit 上最常见的失败原因。</p>
+      <p class="muted">刷新出来的列表会按令牌分组过滤，并且包含<strong>你自己克隆的音色</strong>（私有克隆只出现在创建者自己的列表里）。换过令牌或分组之后，一定要重新点一次「刷新音色列表」，否则 Operit 还会用缓存里的旧列表。</p>
+    </div>
+  </div>
+
+  <div class="step">
+    <div class="n">5</div>
+    <div>
+      <h3>语速随便调，不会报错</h3>
+      <p>先放 1.0。往大往小拖都行：本站会把超出范围的数值自动夹到能用的边界，照样出声，不弹错误。</p>
+      <p class="muted">音调（pitch）本站用不上，保持默认即可。</p>
+    </div>
+  </div>
+
+  <div class="step">
+    <div class="n">6</div>
+    <div>
+      <h3>试一句</h3>
+      <p>点页面上的播放/测试按钮，或者回到聊天里让它说一句话。能听到人声就说明通了。</p>
+    </div>
+  </div>
+
+  <h2>三、音色列表拉不出来怎么办</h2>
+  <p>点「刷新音色列表」后如果提示获取失败或一片空白，不用折腾：点「自定义音色」，在 voice 格里直接打名字。</p>
+  <ul>
+    <li><strong>中文</strong>：<code>Nina</code>、<code>Lulu</code>、<code>星河</code>、<code>珊珊</code></li>
+    <li><strong>英文</strong>：<code>Sarah</code>、<code>Rachel</code>、<code>Adam</code>、<code>Jessica</code></li>
+    <li><strong>兼容名</strong>：<code>alloy</code>、<code>nova</code>、<code>onyx</code>、<code>shimmer</code>、<code>echo</code></li>
+    <li><strong>自己的克隆</strong>：填 <code>my-clone</code>，自动用你账号里最新的那个克隆音色</li>
+  </ul>
+  <p class="muted">名字不区分大小写，写 <code>nina</code> 和 <code>Nina</code> 一样。另外，<code>星河</code>、<code>阿曼</code>、<code>小凡</code>、<code>Yun</code>、<code>Jason</code>、<code>小宸</code>、<code>婷婷</code>、<code>Lulu</code> 这些只有「语音-第三方」分组能合成，默认的「语音-官方」会明确告诉你换分组。</p>
+
+  <h2>四、报错对照</h2>
+  <div class="scroll">
+    <table>
+      <thead><tr><th>看到的提示</th><th>真正的原因</th><th>怎么改</th></tr></thead>
+      <tbody>
+        <tr><td><code>404</code> / <code>Invalid URL</code> / 一直转圈</td><td>URL 没写到 <code>/audio/speech</code>，或者服务类型选成了 Realtime (WebSocket)</td><td>服务类型改回「OpenAI 语音 (HTTP)」，URL 按规定补全</td></tr>
+        <tr><td><code>401</code></td><td>密钥复制漏了字符，或者令牌分组不是语音</td><td>重新复制整串 <code>sk-</code>；令牌分组保持「语音-官方」</td></tr>
+        <tr><td><code>403</code> 令牌没有模型权限</td><td>这个令牌在站内被限制了可用模型</td><td>换一个没限制模型的新令牌</td></tr>
+        <tr><td><code>404</code> <code>model_not_found</code></td><td>令牌所属分组没有语音渠道（常见：拿「生图」或「会员」身份建的令牌）</td><td>新建一把分组为「语音-官方」或「语音-第三方」的令牌</td></tr>
+        <tr><td><code>The selected voice was not found</code></td><td>音色写成了 MiniMax 官网的克隆 ID（形如 <code>clone_voice_1794274052016</code>）</td><td>改用站内音色；要自己的声音就在站内 <code>/voice-studio</code> 重新克隆</td></tr>
+        <tr><td><code>该音色不可由当前账号使用</code></td><td>用了别人的私有克隆</td><td>用自己账号的克隆，或 <code>my-clone</code></td></tr>
+        <tr><td><code>429</code> / 服务器繁忙</td><td>同时合成太多</td><td>等几秒重试</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>五、几个小提醒</h2>
+  <ul>
+    <li>想在朗读时加情绪，就在正文里写方括号标签：<code>[laughs]</code>、<code>[whispers]</code>，中文写法 <code>【大笑】</code>、<code>【低语】</code> 也认——但只有「语音-官方」分组的官方音色生效；「语音-第三方」的音色会把标签自动去掉、只念正文，不会报错。不认识的括号（如 <code>[旁白]</code>）一律当普通文字念。</li>
+    <li>Operit 里「TTS 清理正则」默认会删掉 <code>*斜体*</code>、<code>**加粗**</code> 和括号里的内容。如果你用的是第三方分组的音色，保留这些规则没问题；想用上面那些情绪标签，就得把对应规则关掉，否则会被清理掉。</li>
+    <li>本站的模型不只有 <code>tts-1</code>：默认的 <code>tts-1</code> 走最快的档，<code>tts-1-hd</code> 更自然但单价高一点。</li>
+    <li>价格按字数计：默认的「语音-官方」分组标准音色每千字 ¥0.087、Turbo 档 ¥0.043；「语音-第三方」清仓阶段免费。</li>
+    <li>合成失败不扣额度，配置填错时放心反复试，先看报错再改。</li>
+  </ul>
+
+  <p class="footnote">本文对应 2026-11-20 的线上配置。若之后调整了分组、模型或音色，以站内「音色工坊」和价格页显示为准。</p>
+</main>
+<script>
+(function () {
+  document.addEventListener('click', function (event) {
+    var btn = event.target.closest('button.copy');
+    if (!btn) return;
+    var text = btn.getAttribute('data-copy-text') || '';
+    function flash(ok) {
+      var old = btn.textContent;
+      btn.textContent = ok ? '已复制' : '复制失败，请长按文字复制';
+      btn.classList.add('done');
+      setTimeout(function () { btn.textContent = old; btn.classList.remove('done'); }, 1500);
+    }
+    function fallback() {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta);
+      flash(ok);
+    }
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(function () { flash(true); }, fallback);
+    } else {
+      fallback();
+    }
+  });
+})();
+</script>
+</body>
+</html>
