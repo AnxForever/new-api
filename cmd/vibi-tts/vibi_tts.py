@@ -2916,6 +2916,107 @@ class Server:
             self.official_shared_cache[voice_id] = (now + ttl, state, info)
         return state, info
 
+    def official_shared_library(
+        self,
+        search: str = "",
+        page: int = 0,
+        page_size: int = 30,
+        gender: str = "",
+        language: str = "",
+    ) -> dict:
+        """One page of the ElevenLabs community library, sellable voices only.
+
+        Voices whose author charges extra per character are dropped instead of
+        shown and then refused: a picker should only offer what will speak.
+        Every voice listed here is also remembered as speakable, so choosing
+        one does not cost another library lookup at synthesis time.
+        """
+        params = {
+            "page_size": str(max(1, min(page_size, 100))),
+            "page": str(max(0, page)),
+            "sort": "trending",
+        }
+        if search:
+            params["search"] = search
+        if gender:
+            params["gender"] = gender
+        if language:
+            params["language"] = language
+        query = urllib.parse.urlencode(sorted(params.items()))
+        cache_key = f"official-shared?{query}"
+        now = time.time()
+        with self.library_lock:
+            cached = self.library_cache.get(cache_key)
+        if cached and cached[0] > now:
+            return cached[1]
+        try:
+            payload = self.client._official_json(
+                "GET",
+                "/v1/shared-voices?" + query,
+                timeout=OFFICIAL_LIBRARY_TIMEOUT,
+            )
+        except OfficialAPIError as exc:
+            if cached:
+                return cached[1]
+            raise RuntimeError(f"official library status {exc.status}") from None
+        raw = payload.get("voices") if isinstance(payload, dict) else None
+        if not isinstance(raw, list):
+            raise RuntimeError("unexpected official library payload")
+        voices = []
+        speakable: dict[str, dict] = {}
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            voice_id = str(item.get("voice_id") or "")
+            if not VOICE_ID_RE.fullmatch(voice_id):
+                continue
+            rate = _as_float(item.get("rate"), 1.0)
+            if rate > OFFICIAL_SHARED_VOICE_MAX_RATE:
+                continue
+            name = str(item.get("name") or voice_id)
+            voices.append(
+                {
+                    "voice_id": voice_id,
+                    "name": name,
+                    "description": str(item.get("description") or ""),
+                    "preview_url": str(item.get("preview_url") or ""),
+                    "labels": {
+                        "gender": str(item.get("gender") or ""),
+                        "language": str(item.get("language") or ""),
+                        "accent": str(item.get("accent") or ""),
+                        "age": str(item.get("age") or ""),
+                        "use_case": str(item.get("use_case") or ""),
+                    },
+                    "source": "library",
+                    "provider": "elevenlabs",
+                    "official": True,
+                }
+            )
+            speakable[voice_id] = {
+                "voice_id": voice_id,
+                "name": name[:64],
+                "rate": rate,
+                "fiat_rate": _as_float(item.get("fiat_rate"), 0.0),
+            }
+        result = {
+            "voices": voices,
+            "page": page,
+            "has_more": bool(payload.get("has_more")),
+            "source": "shared",
+        }
+        with self.official_shared_lock:
+            until = now + OFFICIAL_SHARED_VOICE_TTL
+            for voice_id, info in speakable.items():
+                self.official_shared_cache[voice_id] = (until, "library", info)
+        with self.library_lock:
+            if len(self.library_cache) >= LIBRARY_CACHE_MAX:
+                oldest = min(
+                    self.library_cache, key=lambda key: self.library_cache[key][0]
+                )
+                self.library_cache.pop(oldest, None)
+            self.library_cache[cache_key] = (now + LIBRARY_CACHE_TTL, result)
+        return result
+
     def official_voice_probe(self, voice_id: str) -> bool:
         """One-id existence check used only when the account listing failed."""
         if not VOICE_ID_RE.fullmatch(voice_id or ""):
@@ -4004,6 +4105,13 @@ class Server:
         the same shape as the local catalog so the frontend has one renderer.
         A short cache keeps search keystrokes from turning into upstream calls.
         """
+        if source == "shared" and self.cfg.official_keys:
+            # The official group can speak a community voice straight from
+            # the library, so browse the library on the official account: it
+            # reports each voice's commercial rate, which the mirror omits.
+            return self.official_shared_library(
+                search, page, page_size, gender, language
+            )
         base = LIBRARY_SOURCES[source]
         params = {"page_size": str(page_size)}
         if search:

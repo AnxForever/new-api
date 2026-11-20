@@ -2141,6 +2141,48 @@ class OfficialLibraryTests(unittest.TestCase):
         self.assertEqual(state, "commercial")
         self.assertEqual(len(opener.calls), 1)
 
+    def test_the_shared_library_lists_only_voices_the_flat_price_covers(self):
+        opener = RuledOpener(
+            {
+                ("key-a", "GET", "/v1/shared-voices"): {
+                    "voices": [
+                        {
+                            "public_owner_id": "owner-1",
+                            "voice_id": "sharednormal0001",
+                            "name": "Normal",
+                            "gender": "female",
+                            "language": "zh",
+                            "rate": 1.0,
+                        },
+                        {
+                            "public_owner_id": "owner-2",
+                            "voice_id": "sharedpaid000001",
+                            "name": "Paid",
+                            "rate": 3.0,
+                            "fiat_rate": 0.25,
+                        },
+                    ],
+                    "has_more": True,
+                }
+            }
+        )
+        self.client.official_opener = opener
+        server = mod.Server(mod.Config("127.0.0.1:0"))
+        server.client = self.client
+        result = server.library("shared", search="", page=0, page_size=30)
+        self.assertEqual([item["voice_id"] for item in result["voices"]], ["sharednormal0001"])
+        item = result["voices"][0]
+        self.assertTrue(item["official"])
+        self.assertEqual(item["labels"]["language"], "zh")
+        self.assertTrue(result["has_more"])
+        # Picking a listed voice must not cost another lookup when it speaks.
+        state, _ = server.official_shared_voice_state("sharednormal0001")
+        self.assertEqual(state, "library")
+        self.assertEqual(len(opener.calls), 1)
+        # The same page is served from cache.
+        server.library("shared", search="", page=0, page_size=30)
+        self.assertEqual(len(opener.calls), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
