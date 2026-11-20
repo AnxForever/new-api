@@ -87,6 +87,17 @@ SUPPORTED_MP3_FORMATS = {
     "mp3_44100_192",
 }
 DEFAULT_MP3_FORMAT = "mp3_44100_128"
+# Browser RP games ask for raw PCM first and only fall back to MP3 after
+# two refusals per line. ElevenLabs' pcm_* is 16-bit little-endian mono
+# with no header, which ffmpeg produces from the relay's MP3.
+PCM_FORMATS = {
+    "pcm_8000": 8000,
+    "pcm_16000": 16000,
+    "pcm_22050": 22050,
+    "pcm_24000": 24000,
+    "pcm_44100": 44100,
+    "pcm_48000": 48000,
+}
 DEFAULT_DIALOGUE_MODEL = "eleven-v3"
 MAX_DIALOGUE_INPUTS = 20
 MAX_DIALOGUE_VOICES = 10
@@ -161,6 +172,30 @@ def concat_audio(parts: list[bytes]) -> bytes:
                 LOG.warning("audio concat failed: %s", exc)
                 break
     return b"".join(parts)
+
+
+def pcm_available() -> bool:
+    return shutil.which("ffmpeg") is not None
+
+
+def to_pcm(audio: bytes, rate: int) -> bytes:
+    """Decode MP3 to the raw s16le mono stream ElevenLabs calls pcm_<rate>."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise OSError("ffmpeg is not installed")
+    result = subprocess.run(
+        [
+            ffmpeg, "-loglevel", "error", "-i", "pipe:0",
+            "-f", "s16le", "-acodec", "pcm_s16le", "-ac", "1", "-ar", str(rate),
+            "pipe:1",
+        ],
+        input=audio,
+        capture_output=True,
+        timeout=120,
+    )
+    if result.returncode != 0 or not result.stdout:
+        raise OSError(f"ffmpeg exited {result.returncode}")
+    return result.stdout
 
 
 def env(name: str, default: str = "") -> str:
@@ -429,21 +464,38 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return request
 
-    def check_mp3_output_format(self, parsed) -> bool:
+    def check_output_format(self, parsed) -> str | None:
         query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
         formats = query.get("output_format", [DEFAULT_MP3_FORMAT])
-        if len(formats) != 1 or formats[0] not in SUPPORTED_MP3_FORMATS:
-            self.fail(400, "目前只能输出 MP3：output_format 请删掉，或填 mp3_44100_128")
-            return False
-        return True
+        if len(formats) == 1 and formats[0] in SUPPORTED_MP3_FORMATS:
+            return formats[0]
+        if len(formats) == 1 and formats[0] in PCM_FORMATS and pcm_available():
+            return formats[0]
+        self.fail(400, "不支持这个音频格式：output_format 请删掉，或填 mp3_44100_128 / pcm_44100")
+        return None
 
-    def send_audio(self, audio: bytes) -> None:
+    def send_audio(self, audio: bytes, output_format: str = DEFAULT_MP3_FORMAT) -> None:
+        content_type = "audio/mpeg"
+        rate = PCM_FORMATS.get(output_format)
+        if rate:
+            try:
+                audio = to_pcm(audio, rate)
+            except (OSError, subprocess.SubprocessError) as exc:
+                LOG.warning("pcm conversion failed: %s", exc)
+                self.fail(502, "音频转换失败：请把 output_format 改成 mp3_44100_128 再试", "upstream_error")
+                return
+            content_type = "audio/pcm"
         self.send_response(200)
-        self.send_header("Content-Type", "audio/mpeg")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(audio)))
         self.send_cors_headers()
         self.end_headers()
-        self.wfile.write(audio)
+        try:
+            self.wfile.write(audio)
+        except (BrokenPipeError, ConnectionResetError):
+            # The game gave up waiting (it retries on its own); a traceback
+            # per abandoned line only buried the real warnings.
+            LOG.info("client left before the audio was sent")
 
     def relay_speech(self, token: str, payload: dict) -> bytes:
         relay = self.newapi.rstrip("/") + "/v1/audio/speech"
@@ -491,7 +543,8 @@ class Handler(BaseHTTPRequestHandler):
         request = self.read_json_object()
         if request is None:
             return
-        if not self.check_mp3_output_format(parsed):
+        output_format = self.check_output_format(parsed)
+        if output_format is None:
             return
 
         model_id = request.get("model_id")
@@ -564,7 +617,7 @@ class Handler(BaseHTTPRequestHandler):
         if len(audio) > MAX_AUDIO:
             self.fail(502, "生成的音频太大了：请把文字分成几段，分几次生成", "upstream_error")
             return
-        self.send_audio(audio)
+        self.send_audio(audio, output_format)
 
     def do_POST(self) -> None:  # noqa: N802
         parsed = urllib.parse.urlsplit(self.path)
@@ -616,7 +669,8 @@ class Handler(BaseHTTPRequestHandler):
         if language is not None and not isinstance(language, str):
             self.fail(400, "语言代码要写成文字，比如 \"zh\"、\"en\"、\"ja\"，不确定就删掉这一项")
             return
-        if not self.check_mp3_output_format(parsed):
+        output_format = self.check_output_format(parsed)
+        if output_format is None:
             return
 
         translated = {"model": model, "input": text, "voice": voice_id}
@@ -631,7 +685,7 @@ class Handler(BaseHTTPRequestHandler):
         except RelayError as exc:
             self.fail(exc.status, exc.message, exc.kind)
             return
-        self.send_audio(audio)
+        self.send_audio(audio, output_format)
 
 
 class AppServer(ThreadingHTTPServer):

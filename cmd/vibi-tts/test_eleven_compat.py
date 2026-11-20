@@ -428,7 +428,7 @@ class ElevenCompatHTTPTests(unittest.TestCase):
         self.assertEqual(status, 401)
 
         status, _headers, _payload = self.request(
-            "POST", "/v1/text-to-dialogue?output_format=pcm_16000",
+            "POST", "/v1/text-to-dialogue?output_format=ulaw_8000",
             {"inputs": [{"text": "hi", "voice_id": "preset-00"}]},
             headers,
         )
@@ -474,7 +474,7 @@ class ElevenCompatHTTPTests(unittest.TestCase):
                 self.assertRegex(body["detail"]["message"], HAN)
         self.state.status = 200
 
-        for output_format in ("pcm_16000", "mp3_44100_777", "unknown"):
+        for output_format in ("pcm_12345", "mp3_44100_777", "unknown"):
             with self.subTest(output_format=output_format):
                 status, _headers, _body = self.request(
                     "POST",
@@ -483,6 +483,35 @@ class ElevenCompatHTTPTests(unittest.TestCase):
                     headers,
                 )
                 self.assertEqual(status, 400)
+
+        # A browser game asks for raw PCM first; it gets PCM, not a 400.
+        with mock.patch.object(compat, "pcm_available", return_value=True), mock.patch.object(
+            compat, "to_pcm", return_value=b"\x00\x01" * 8
+        ) as convert:
+            status, pcm_headers, body = self.request(
+                "POST", "/v1/text-to-speech/voice-123456?output_format=pcm_48000",
+                {"text": "hello"}, headers,
+            )
+        self.assertEqual((status, body), (200, b"\x00\x01" * 8))
+        self.assertEqual(pcm_headers.get("Content-Type"), "audio/pcm")
+        self.assertEqual(convert.call_args.args[1], 48000)
+        # Without ffmpeg the refusal still says what to send instead.
+        with mock.patch.object(compat, "pcm_available", return_value=False):
+            status, _headers, body = self.request_json(
+                "POST", "/v1/text-to-speech/voice-123456?output_format=pcm_48000",
+                {"text": "hello"}, headers,
+            )
+        self.assertEqual(status, 400)
+        self.assertIn("mp3_44100_128", body["detail"]["message"])
+        with mock.patch.object(compat, "pcm_available", return_value=True), mock.patch.object(
+            compat, "to_pcm", side_effect=OSError("bad mp3")
+        ):
+            status, _headers, body = self.request_json(
+                "POST", "/v1/text-to-speech/voice-123456?output_format=pcm_44100",
+                {"text": "hello"}, headers,
+            )
+        self.assertEqual(status, 502)
+        self.assertRegex(body["detail"]["message"], HAN)
 
         status, headers, _body = self.request(
             "OPTIONS",
