@@ -38,7 +38,7 @@ import {
   Trash2,
   Volume2,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -208,6 +208,67 @@ function voiceTuningNote(
   )
 }
 
+// Chinese RP players pick a voice by "中文女声 / 中文男声" long before they care
+// about the name, so the preset list is split that way instead of being one
+// 80-row column. The catalog marks language with a code (zh, en) and the
+// curated official names carry it in brackets (（中文）、（粤语）).
+type PresetSection = 'zh-female' | 'zh-male' | 'en-female' | 'en-male' | 'other'
+
+const PRESET_SECTION_ORDER: PresetSection[] = [
+  'zh-female',
+  'zh-male',
+  'en-female',
+  'en-male',
+  'other',
+]
+
+const PRESET_SECTION_LABELS: Record<PresetSection, string> = {
+  'zh-female': 'Chinese female voices',
+  'zh-male': 'Chinese male voices',
+  'en-female': 'English female voices',
+  'en-male': 'English male voices',
+  other: 'Other voices',
+}
+
+function presetSection(item: VoiceOption): PresetSection {
+  const language = (item.labels?.language ?? '').toLowerCase()
+  const gender = (item.labels?.gender ?? '').toLowerCase()
+  const name = item.name
+  const chinese =
+    language.startsWith('zh') ||
+    language === 'chinese' ||
+    /（中文|（粤语|台湾腔|中文）/.test(name)
+  const english =
+    !chinese && (language.startsWith('en') || language === 'english')
+  const female = gender === 'female' || name.includes('女声')
+  const male = !female && (gender === 'male' || name.includes('男声'))
+  if (chinese && female) return 'zh-female'
+  if (chinese && male) return 'zh-male'
+  if (english && female) return 'en-female'
+  if (english && male) return 'en-male'
+  return 'other'
+}
+
+/** Curated names read "Evan · 男声 · 温暖可信"; raw account names read
+ * "Matt - Deep Authoritative Narrator". Curated ones go first in a section. */
+function isCuratedVoiceName(name: string): boolean {
+  return name.includes(' · ')
+}
+
+// Tags the official engine acts on; the adapter maps the Chinese spelling to
+// the English tag, so the button inserts what the user can read.
+const EMOTION_TAGS = [
+  '笑',
+  '咯咯笑',
+  '叹气',
+  '低语',
+  '哭',
+  '大喊',
+  '尖叫',
+  '喘气',
+  '清嗓子',
+] as const
+
 export function PlaygroundVoice({
   voice,
   groups,
@@ -217,6 +278,7 @@ export function PlaygroundVoice({
   const { t, i18n } = useTranslation()
   const intlLocale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const [text, setText] = useState('')
+  const textRef = useRef<HTMLTextAreaElement>(null)
   const [cloneOpen, setCloneOpen] = useState(false)
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -455,6 +517,16 @@ export function PlaygroundVoice({
   const selectableMyCloned = myCloned.filter(matchesSelectedProvider)
   const selectableSharedCloned = sharedCloned.filter(matchesSelectedProvider)
   const selectablePresets = presets.filter(matchesSelectedProvider)
+  const presetSections = PRESET_SECTION_ORDER.map((section) => ({
+    section,
+    items: selectablePresets
+      .filter((item) => presetSection(item) === section)
+      .sort(
+        (a, b) =>
+          Number(isCuratedVoiceName(b.name)) -
+          Number(isCuratedVoiceName(a.name))
+      ),
+  })).filter((entry) => entry.items.length > 0)
   const hasVoices =
     selectableMyCloned.length > 0 ||
     selectableSharedCloned.length > 0 ||
@@ -516,11 +588,16 @@ export function PlaygroundVoice({
     ) {
       items.push({
         value: config.voiceId,
+        // A bare upstream id ("xZh7yav…") tells a beginner nothing. Say that
+        // the saved voice is not in this list and that picking again fixes it.
         label: voiceProviderMismatch
           ? t('{{name}} · select a matching provider first', {
               name: currentVoice?.name ?? config.voiceId,
             })
-          : (currentVoice?.name ?? config.voiceId),
+          : (currentVoice?.name ??
+            (isCatalogLoading
+              ? t('Loading voices…')
+              : t('Saved voice not in this list · pick another'))),
         disabled: voiceProviderMismatch,
       })
     }
@@ -528,6 +605,7 @@ export function PlaygroundVoice({
   }, [
     config.voiceId,
     currentVoice?.name,
+    isCatalogLoading,
     selectableMyCloned,
     selectablePresets,
     selectableSharedCloned,
@@ -647,6 +725,36 @@ export function PlaygroundVoice({
     if (ok) setPendingStow(null)
   }
 
+  // Insert a delivery tag where the cursor is, so the user never has to type
+  // brackets or remember which words the engine understands.
+  const insertEmotionTag = (tag: string) => {
+    const insertion = `[${tag}]`
+    const element = textRef.current
+    const start = element?.selectionStart ?? text.length
+    const end = element?.selectionEnd ?? text.length
+    const next = (text.slice(0, start) + insertion + text.slice(end)).slice(
+      0,
+      10000
+    )
+    setText(next)
+    requestAnimationFrame(() => {
+      if (!element) return
+      element.focus()
+      const caret = Math.min(start + insertion.length, next.length)
+      element.setSelectionRange(caret, caret)
+    })
+  }
+  const showEmotionTags =
+    group === OFFICIAL_VOICE_GROUP &&
+    modelSupportsOfficialTags(config.model) &&
+    selectedVoiceIsOfficial
+  // Segmenting only matters for text longer than one clip; a beginner typing a
+  // line of dialogue should not have to read about it.
+  const showSegmentControls =
+    text.length > Math.min(...SEGMENT_CHAR_OPTIONS) ||
+    segments.length > 1 ||
+    config.segmentationMode === 'line'
+
   // 公开要先确认声音授权；改回私有不用确认。
   const toggleVisibility = (item: VoiceOption) => {
     if (item.visibility === 'private') {
@@ -705,6 +813,7 @@ export function PlaygroundVoice({
            responsive variant silently drops the theme card. */
         <div className='bg-background/95 rounded-2xl border p-4 shadow-[0_18px_60px_-32px_rgba(0,0,0,0.45)] max-sm:p-3'>
           <Textarea
+            ref={textRef}
             className='min-h-48 resize-none border-0 bg-transparent px-1 text-base shadow-none focus-visible:ring-0 md:min-h-60 md:text-base'
             maxLength={10000}
             placeholder={t('Enter the text you want to hear...')}
@@ -712,68 +821,88 @@ export function PlaygroundVoice({
             onChange={(event) => setText(event.target.value)}
           />
 
-          <div className='mt-2 flex flex-wrap items-center gap-2 text-xs'>
-            <span className='text-muted-foreground w-full sm:w-auto'>
-              {t('Long text segments')}
-            </span>
-            <Select
-              items={segmentCharItems}
-              value={String(config.segmentChars)}
-              onValueChange={(value) => {
-                const parsed = Number(value)
-                if (Number.isFinite(parsed)) {
-                  updateConfig('segmentChars', parsed)
-                }
-              }}
-            >
-              <SelectTrigger
-                size='sm'
-                className='min-w-0 flex-1 sm:w-32 sm:flex-none'
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {SEGMENT_CHAR_OPTIONS.map((value) => (
-                  <SelectItem key={value} value={String(value)}>
-                    {t('{{value}} characters', {
-                      value: value.toLocaleString(),
-                    })}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select
-              items={segmentationModeItems}
-              value={config.segmentationMode}
-              onValueChange={(value) => {
-                if (value && isSpeechSegmentationMode(value)) {
-                  updateConfig('segmentationMode', value)
-                }
-              }}
-            >
-              <SelectTrigger
-                size='sm'
-                className='min-w-0 flex-1 sm:w-40 sm:flex-none'
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {segmentationModeItems.map((item) => (
-                  <SelectItem key={item.value} value={item.value}>
-                    {item.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <span className='text-muted-foreground tabular-nums'>
-              {t('Segments')}: {segments.length}
-            </span>
-            {segments.length > 1 ? (
-              <span className='text-muted-foreground'>
-                {t('Each segment becomes a separate audio clip.')}
+          {showEmotionTags ? (
+            <div className='mt-2 flex flex-wrap items-center gap-1.5 text-xs'>
+              <span className='text-muted-foreground w-full sm:w-auto'>
+                {t('Add emotion (click to insert):')}
               </span>
-            ) : null}
-          </div>
+              {EMOTION_TAGS.map((tag) => (
+                <button
+                  key={tag}
+                  type='button'
+                  className='hover:bg-muted rounded-full border px-2.5 py-0.5 transition-colors'
+                  onClick={() => insertEmotionTag(tag)}
+                >
+                  [{tag}]
+                </button>
+              ))}
+            </div>
+          ) : null}
+
+          {showSegmentControls ? (
+            <div className='mt-2 flex flex-wrap items-center gap-2 text-xs'>
+              <span className='text-muted-foreground w-full sm:w-auto'>
+                {t('Long text segments')}
+              </span>
+              <Select
+                items={segmentCharItems}
+                value={String(config.segmentChars)}
+                onValueChange={(value) => {
+                  const parsed = Number(value)
+                  if (Number.isFinite(parsed)) {
+                    updateConfig('segmentChars', parsed)
+                  }
+                }}
+              >
+                <SelectTrigger
+                  size='sm'
+                  className='min-w-0 flex-1 sm:w-32 sm:flex-none'
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {SEGMENT_CHAR_OPTIONS.map((value) => (
+                    <SelectItem key={value} value={String(value)}>
+                      {t('{{value}} characters', {
+                        value: value.toLocaleString(),
+                      })}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Select
+                items={segmentationModeItems}
+                value={config.segmentationMode}
+                onValueChange={(value) => {
+                  if (value && isSpeechSegmentationMode(value)) {
+                    updateConfig('segmentationMode', value)
+                  }
+                }}
+              >
+                <SelectTrigger
+                  size='sm'
+                  className='min-w-0 flex-1 sm:w-40 sm:flex-none'
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {segmentationModeItems.map((item) => (
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <span className='text-muted-foreground tabular-nums'>
+                {t('Segments')}: {segments.length}
+              </span>
+              {segments.length > 1 ? (
+                <span className='text-muted-foreground'>
+                  {t('Each segment becomes a separate audio clip.')}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
 
           <div className='mt-3 flex flex-wrap items-center gap-2 border-t pt-3'>
             {groups.length > 1 && (
@@ -870,7 +999,7 @@ export function PlaygroundVoice({
               value={config.voiceId}
               onValueChange={(value) => value && updateConfig('voiceId', value)}
             >
-              <SelectTrigger size='sm' className='w-full sm:w-52'>
+              <SelectTrigger size='sm' className='w-full sm:w-72'>
                 <SelectValue placeholder={t('Voice')} />
               </SelectTrigger>
               <SelectContent>
@@ -905,10 +1034,12 @@ export function PlaygroundVoice({
                     ))}
                   </SelectGroup>
                 )}
-                {selectablePresets.length > 0 && (
-                  <SelectGroup>
-                    <SelectLabel>{t('Preset voices')}</SelectLabel>
-                    {selectablePresets.map((item) => (
+                {presetSections.map(({ section, items }) => (
+                  <SelectGroup key={section}>
+                    <SelectLabel>
+                      {t(PRESET_SECTION_LABELS[section])}
+                    </SelectLabel>
+                    {items.map((item) => (
                       <SelectItem key={item.voice_id} value={item.voice_id}>
                         {item.official
                           ? `${item.name} · ${t('Official')}`
@@ -916,7 +1047,7 @@ export function PlaygroundVoice({
                       </SelectItem>
                     ))}
                   </SelectGroup>
-                )}
+                ))}
                 {selectableSharedCloned.length > 0 && (
                   <SelectGroup>
                     <SelectLabel>{t('Cloned voices')}</SelectLabel>

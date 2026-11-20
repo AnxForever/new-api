@@ -8969,6 +8969,27 @@
     "Change key": "更换 Key",
     "No line was recognized. Start each line with “Name:” so the text can be read.": "没有识别到台词。每行要以「名字：」开头才会被朗读。",
     "Voice for {{name}}": "{{name}} 的音色",
-    "Write one “Name: line” per turn. Each speaker can use a different voice from your account; the scene renders as one audio file.": "每行按「名字：台词」书写。每个角色可以用你账号里的不同音色，生成后是一整段音频。"
+    "Write one “Name: line” per turn. Each speaker can use a different voice from your account; the scene renders as one audio file.": "每行按「名字：台词」书写。每个角色可以用你账号里的不同音色，生成后是一整段音频。",
+    "Chinese female voices": "中文女声",
+    "Chinese male voices": "中文男声",
+    "English female voices": "英文女声",
+    "English male voices": "英文男声",
+    "Other voices": "其他音色",
+    "Loading voices…": "正在加载音色…",
+    "Saved voice not in this list · pick another": "之前选的音色不在列表里 · 请重新选一个",
+    "Add emotion (click to insert):": "加情绪（点一下插入到光标处）：",
+    "ElevenLabs community library": "ElevenLabs 公开音色库",
+    "Thousands of voices shared on ElevenLabs. They play on the official engine at the same price as other official voices; voices whose author charges extra are hidden.": "ElevenLabs 上大家分享的上千个音色，走官方引擎，价格和其他官方音色一样；作者额外收费的音色已经自动隐藏。",
+    "Paste a voice ID from elevenlabs.io": "粘贴 ElevenLabs 官网的音色 ID",
+    "Use this ID": "用这个 ID",
+    "ElevenLabs voice {{id}}": "官网音色 {{id}}",
+    "ASMR": "ASMR",
+    "Other (type it in)": "其他（自己填）",
+    "Spoken language": "录音里说的语言",
+    "Original language": "原视频的语言",
+    "Dub into": "配成哪种语言",
+    "Long text is read in the background. You can close this page; the audio appears under My works when it is done.": "长文在后台朗读，可以关掉这个页面；读完后音频会出现在「我的作品」里。",
+    "One line per turn: the name, a colon, then the line. After you type, a box appears for each name so you can give them a voice.": "一行一句：先写名字，加冒号，再写台词。写完后下面会给每个名字出一个框，用来选声音。",
+    "Dialogue example placeholder": "林晚：你回来了？\n顾言：嗯，路上下雨了。"
   }
 }

@@ -36,6 +36,7 @@ export type VoiceProvider = (typeof VOICE_PROVIDERS)[number]
  * separate tab because selecting one switches synthesis to that channel. */
 export const LIBRARY_SOURCES = [
   'official',
+  'shared',
   'default',
   'catalog',
   'minimax',
@@ -425,10 +426,10 @@ export function librarySourcesForProvider(
 ): LibrarySource[] {
   if (provider === 'minimax') return ['minimax']
   if (provider === 'capcut') return ['capcut']
-  // Both tabs read the same `default` upstream list: `official` keeps the
-  // account voices, `catalog` keeps the Vibi presets that the third-party
-  // route can synthesize. The community shared library is intentionally not
-  // offered because those voices are not usable on this site without being
-  // added to the account first.
-  return ['official', 'catalog']
+  // `official` and `catalog` read the same `default` upstream list: `official`
+  // keeps the account voices, `catalog` keeps the Vibi presets that the
+  // third-party route can synthesize. `shared` is the ElevenLabs community
+  // library: the official key speaks those voices without adding them to the
+  // account, so the official group can offer every one at the flat price.
+  return ['official', 'shared', 'catalog']
 }

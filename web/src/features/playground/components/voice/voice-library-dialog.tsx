@@ -132,7 +132,9 @@ interface LibraryQueryParams {
   language?: string
 }
 
-function apiSourceFor(source: LibrarySource): 'default' | 'minimax' | 'capcut' {
+function apiSourceFor(
+  source: LibrarySource
+): 'default' | 'shared' | 'minimax' | 'capcut' {
   // The official and catalog tabs both read the adapter's `default` list and
   // split it by the `official` flag in the browser.
   if (source === 'official' || source === 'catalog' || source === 'default') {
@@ -188,6 +190,24 @@ function labelLine(item: VoiceLibraryItem, t: TFunction): string {
   return formatVoiceLabels(item.labels, t)
 }
 
+// An id copied from elevenlabs.io ("Copy ID") is 20 letters and digits.
+const PASTED_VOICE_ID = /^[A-Za-z0-9]{16,40}$/
+
+function isChineseVoice(item: VoiceLibraryItem): boolean {
+  const language = (item.labels?.language ?? '').toLowerCase()
+  return (
+    language.startsWith('zh') ||
+    language === 'chinese' ||
+    /（中文|（粤语|台湾腔/.test(item.name)
+  )
+}
+
+/** "Evan · 男声 · 温暖可信" has a Chinese summary; its English upstream
+ * description adds nothing a Chinese beginner can read. */
+function hasCuratedName(item: VoiceLibraryItem): boolean {
+  return item.name.includes(' · ')
+}
+
 // The studio already holds the site catalog (presets + visible clones). Reuse
 // it for the catalog tab so the library never offers a voice the current group
 // cannot synthesize.
@@ -222,7 +242,7 @@ export function VoiceLibraryDialog({
     // route accepts account voices; the third-party route accepts the Vibi
     // catalog; the smart route accepts both.
     if (group === OFFICIAL_VOICE_GROUP) {
-      return sources.filter((item) => item === 'official')
+      return sources.filter((item) => item === 'official' || item === 'shared')
     }
     if (group === THIRD_PARTY_VOICE_GROUP) {
       return sources.filter(
@@ -238,10 +258,12 @@ export function VoiceLibraryDialog({
   const [gender, setGender] = useState<string>(ANY)
   const [language, setLanguage] = useState<string>(ANY)
   const [error, setError] = useState('')
+  const [pastedId, setPastedId] = useState('')
   const { playback, play, stop: stopPreview } = useAudioPlayback()
 
   const sourceLabels: Record<LibrarySource, string> = {
     official: 'Official voices',
+    shared: 'ElevenLabs community library',
     default: 'ElevenLabs premade',
     catalog: 'Site voices',
     minimax: 'MiniMax system voices',
@@ -268,10 +290,11 @@ export function VoiceLibraryDialog({
   const localCatalog =
     source === 'default' || source === 'official' || source === 'catalog'
   const librarySearch = localCatalog ? '' : query
-  const libraryGender =
-    !localCatalog && gender !== ANY ? gender : undefined
+  const libraryGender = !localCatalog && gender !== ANY ? gender : undefined
   const libraryLanguage =
     !localCatalog && language !== ANY ? language : undefined
+  // The official tab is one small list, so its filters run in the browser.
+  const localFilters = source === 'official'
   const queryKey = useMemo(
     () =>
       libraryQueryKey({
@@ -425,6 +448,27 @@ export function VoiceLibraryDialog({
     } else if (source === 'catalog') {
       scoped = unique.filter((item) => !isOfficialVoice(item))
     }
+    if (localFilters && gender !== ANY) {
+      scoped = scoped.filter(
+        (item) => (item.labels?.gender ?? '').toLowerCase() === gender
+      )
+    }
+    if (localFilters && language !== ANY) {
+      scoped = scoped.filter((item) =>
+        language === 'zh'
+          ? isChineseVoice(item)
+          : (item.labels?.language ?? '').toLowerCase().startsWith(language)
+      )
+    }
+    if (localCatalog) {
+      // Chinese voices first, curated names before raw account names: the
+      // people browsing here are Chinese RP players.
+      scoped = [...scoped].sort(
+        (a, b) =>
+          Number(isChineseVoice(b)) - Number(isChineseVoice(a)) ||
+          Number(hasCuratedName(b)) - Number(hasCuratedName(a))
+      )
+    }
     if (!localCatalog || !term) return scoped
     return scoped.filter((item) =>
       [item.name, item.description, ...Object.values(item.labels ?? {})]
@@ -433,7 +477,17 @@ export function VoiceLibraryDialog({
         .toLocaleLowerCase()
         .includes(term)
     )
-  }, [catalogVoices, library.data, localCatalog, provider, source, search])
+  }, [
+    catalogVoices,
+    gender,
+    language,
+    library.data,
+    localCatalog,
+    localFilters,
+    provider,
+    source,
+    search,
+  ])
   const loading = library.isFetching
 
   useEffect(() => {
@@ -485,8 +539,25 @@ export function VoiceLibraryDialog({
     stopPreview()
     onSelect({
       ...item,
-      official: isOfficialVoice(item) || source === 'official',
+      official:
+        isOfficialVoice(item) || source === 'official' || source === 'shared',
     })
+    onOpenChange(false)
+  }
+
+  const pastedVoiceId = pastedId.trim()
+  const pastedIdValid = PASTED_VOICE_ID.test(pastedVoiceId)
+  const applyPastedId = () => {
+    if (!pastedIdValid) return
+    stopPreview()
+    onSelect({
+      voice_id: pastedVoiceId,
+      name: t('ElevenLabs voice {{id}}', { id: pastedVoiceId.slice(0, 6) }),
+      source: 'library',
+      provider: 'elevenlabs',
+      official: true,
+    })
+    setPastedId('')
     onOpenChange(false)
   }
 
@@ -577,8 +648,33 @@ export function VoiceLibraryDialog({
         </p>
       ) : null}
 
+      {source === 'shared' ? (
+        <div className='space-y-2 rounded-lg bg-emerald-50 px-3 py-2 text-xs leading-relaxed text-emerald-800 dark:bg-emerald-300/10 dark:text-emerald-200'>
+          <p>
+            {t(
+              'Thousands of voices shared on ElevenLabs. They play on the official engine at the same price as other official voices; voices whose author charges extra are hidden.'
+            )}
+          </p>
+          <div className='flex flex-wrap items-center gap-2'>
+            <Input
+              aria-label={t('Paste a voice ID from elevenlabs.io')}
+              className='bg-background h-8 min-w-48 flex-1 text-xs'
+              maxLength={40}
+              placeholder={t('Paste a voice ID from elevenlabs.io')}
+              value={pastedId}
+              onChange={(event) => setPastedId(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') applyPastedId()
+              }}
+            />
+            <Button size='sm' disabled={!pastedIdValid} onClick={applyPastedId}>
+              {t('Use this ID')}
+            </Button>
+          </div>
+        </div>
+      ) : null}
 
-      {!localCatalog ? (
+      {!localCatalog || localFilters ? (
         <div className='flex flex-wrap items-center gap-2'>
           <Select
             items={genderItems.map((item) => ({
@@ -658,13 +754,15 @@ export function VoiceLibraryDialog({
               <div className='min-w-0 flex-1'>
                 <p className='flex items-center gap-1.5 text-sm font-medium'>
                   <span className='truncate'>{item.name}</span>
-                  {isOfficialVoice(item) || source === 'official' ? (
+                  {isOfficialVoice(item) ||
+                  source === 'official' ||
+                  source === 'shared' ? (
                     <span className='shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300'>
                       {t('Official · emotion tags')}
                     </span>
                   ) : null}
                 </p>
-                {item.description ? (
+                {item.description && !hasCuratedName(item) ? (
                   <p className='text-muted-foreground mt-0.5 line-clamp-2 text-xs'>
                     {item.description}
                   </p>

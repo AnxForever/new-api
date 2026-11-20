@@ -8,13 +8,7 @@ License, or (at your option) any later version.
 */
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Loader2, Play } from 'lucide-react'
-import {
-  type ReactNode,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -437,26 +431,81 @@ function useOwnedTaskSubmission() {
   }
 }
 
+// Beginners do not know that Chinese is "zh" (or "Chinese (Mandarin)" for
+// MiniMax). Offer the common languages by name; "Other" keeps a free field for
+// the rare case the list misses.
+const LANGUAGE_CHOICES = [
+  { code: 'zh', minimax: 'Chinese (Mandarin)', label: 'Chinese' },
+  { code: 'en', minimax: 'English', label: 'English' },
+  { code: 'ja', minimax: 'Japanese', label: 'Japanese' },
+  { code: 'ko', minimax: 'Korean', label: 'Korean' },
+  { code: 'yue', minimax: 'Cantonese', label: 'Cantonese' },
+  { code: 'es', minimax: 'Spanish', label: 'Spanish' },
+  { code: 'fr', minimax: 'French', label: 'French' },
+  { code: 'de', minimax: 'German', label: 'German' },
+  { code: 'ru', minimax: 'Russian', label: 'Russian' },
+] as const
+const OTHER_LANGUAGE = '__other__'
+
 function LanguageInput(props: {
-  provider: Provider
+  provider?: Provider
   value: string
   onChange: (value: string) => void
   label: string
+  maxLength?: number
 }) {
   const { t } = useTranslation()
-  const sample = props.provider === 'minimax' ? 'English' : 'en'
+  const minimax = props.provider === 'minimax'
+  const valueOf = (choice: (typeof LANGUAGE_CHOICES)[number]) =>
+    minimax ? choice.minimax : choice.code
+  const known = LANGUAGE_CHOICES.some(
+    (choice) => valueOf(choice) === props.value
+  )
+  const [other, setOther] = useState(!known && props.value !== '')
+  const selected = known && !other ? props.value : OTHER_LANGUAGE
+  const items = [
+    ...LANGUAGE_CHOICES.map((choice) => ({
+      value: valueOf(choice),
+      label: t(choice.label),
+    })),
+    { value: OTHER_LANGUAGE, label: t('Other (type it in)') },
+  ]
   return (
     <label className='space-y-1 text-sm'>
-      <span>
-        {t(props.provider === 'minimax' ? 'Language name' : props.label)}
-      </span>
-      <Input
-        autoComplete='off'
-        maxLength={20}
-        placeholder={sample}
-        value={props.value}
-        onChange={(event) => props.onChange(event.target.value)}
-      />
+      <span>{t(props.label)}</span>
+      <Select
+        items={items}
+        value={selected}
+        onValueChange={(value) => {
+          if (!value) return
+          if (value === OTHER_LANGUAGE) {
+            setOther(true)
+            return
+          }
+          setOther(false)
+          props.onChange(value)
+        }}
+      >
+        <SelectTrigger className='w-full'>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {items.map((item) => (
+            <SelectItem key={item.value} value={item.value}>
+              {item.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {selected === OTHER_LANGUAGE ? (
+        <Input
+          autoComplete='off'
+          maxLength={props.maxLength ?? 20}
+          placeholder={minimax ? 'English' : 'en'}
+          value={props.value}
+          onChange={(event) => props.onChange(event.target.value)}
+        />
+      ) : null}
     </label>
   )
 }
@@ -666,7 +715,7 @@ export function LongTtsForm(props: {
         <CardTitle>{t('Long speech and subtitles')}</CardTitle>
         <CardDescription>
           {t(
-            'Long synthesis runs as a task. Provider credits are reserved before submission and reconciled when Vibi finishes.'
+            'Long text is read in the background. You can close this page; the audio appears under My works when it is done.'
           )}
         </CardDescription>
       </CardHeader>
@@ -674,7 +723,7 @@ export function LongTtsForm(props: {
         <ProviderModelAndVoice
           group={props.group}
           models={props.models}
-          label='Speech engine and voice'
+          label='Voice'
           model={model}
           setModel={setModel}
           voice={voice}
@@ -689,17 +738,13 @@ export function LongTtsForm(props: {
             if (voiceLanguage) setLanguage(voiceLanguage)
           }}
         />
-        <label className='space-y-1 text-sm'>
-          <span>
-            {t(provider === 'minimax' ? 'Language name' : 'Language code')}
-          </span>
-          <Input
-            value={language}
-            maxLength={64}
-            placeholder={provider === 'minimax' ? 'English' : 'en'}
-            onChange={(event) => setLanguage(event.target.value)}
-          />
-        </label>
+        <LanguageInput
+          provider={provider}
+          label='Language'
+          value={language}
+          maxLength={64}
+          onChange={setLanguage}
+        />
         <label className='space-y-1 text-sm'>
           <span>{t('Text to synthesize')}</span>
           <Textarea
@@ -817,14 +862,12 @@ export function TranscriptionForm(props: {
           })}
         </p>
         <div className='grid gap-3 sm:grid-cols-2'>
-          <label className='space-y-1 text-sm'>
-            <span>{t('Language code (required)')}</span>
-            <Input
-              maxLength={3}
-              value={language}
-              onChange={(event) => setLanguage(event.target.value)}
-            />
-          </label>
+          <LanguageInput
+            label='Spoken language'
+            value={language}
+            maxLength={3}
+            onChange={setLanguage}
+          />
           <label className='space-y-1 text-sm'>
             <span>{t('Timestamps')}</span>
             <Select
@@ -1041,24 +1084,18 @@ export function MediaTaskForm(props: {
         ) : null}
         {props.kind === 'dubbing' ? (
           <div className='grid gap-3 sm:grid-cols-3'>
-            <label className='space-y-1 text-sm'>
-              <span>{t('Source language code')}</span>
-              <Input
-                required
-                maxLength={3}
-                value={sourceLanguage}
-                onChange={(event) => setSourceLanguage(event.target.value)}
-              />
-            </label>
-            <label className='space-y-1 text-sm'>
-              <span>{t('Target language code')}</span>
-              <Input
-                required
-                maxLength={3}
-                value={targetLanguage}
-                onChange={(event) => setTargetLanguage(event.target.value)}
-              />
-            </label>
+            <LanguageInput
+              label='Original language'
+              value={sourceLanguage}
+              maxLength={3}
+              onChange={setSourceLanguage}
+            />
+            <LanguageInput
+              label='Dub into'
+              value={targetLanguage}
+              maxLength={3}
+              onChange={setTargetLanguage}
+            />
             <label className='space-y-1 text-sm'>
               <span>{t('Speech engine')}</span>
               <Select
@@ -1393,7 +1430,7 @@ export function DialogueForm(props: {
         <CardTitle>{t('Multi-speaker dialogue')}</CardTitle>
         <CardDescription>
           {t(
-            'Write one “Speaker: line” per turn. Each speaker can use a different enabled provider and voice.'
+            'One line per turn: the name, a colon, then the line. After you type, a box appears for each name so you can give them a voice.'
           )}
         </CardDescription>
       </CardHeader>
@@ -1402,7 +1439,7 @@ export function DialogueForm(props: {
           rows={8}
           maxLength={100_000}
           aria-label={t('Multi-speaker dialogue')}
-          placeholder={'Alice: 你好\nBob: Hi'}
+          placeholder={t('Dialogue example placeholder')}
           value={script}
           onChange={(event) => setScript(event.target.value)}
         />
@@ -1436,10 +1473,7 @@ export function DialogueForm(props: {
                   <span className='text-muted-foreground w-16 shrink-0 truncate'>
                     {line.speaker}
                   </span>
-                  <span
-                    className='min-w-0 flex-1 truncate'
-                    title={line.text}
-                  >
+                  <span className='min-w-0 flex-1 truncate' title={line.text}>
                     {line.text}
                   </span>
                   <Button
@@ -1581,7 +1615,7 @@ export function DialogueForm(props: {
                 </div>
                 <LanguageInput
                   provider={current.provider}
-                  label='Language code'
+                  label='Language'
                   value={current.language_code}
                   onChange={(language_code) =>
                     setSpeakerConfigs((previous) => ({

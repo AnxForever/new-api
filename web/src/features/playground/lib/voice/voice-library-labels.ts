@@ -66,6 +66,27 @@ const ACCENT: Record<string, string> = {
 }
 
 const LANGUAGE: Record<string, string> = {
+  // Library voices carry ISO codes ("en", "zh"); prettify() would print "En".
+  en: 'English',
+  zh: 'Chinese',
+  yue: 'Cantonese',
+  ja: 'Japanese',
+  ko: 'Korean',
+  es: 'Spanish',
+  fr: 'French',
+  de: 'German',
+  it: 'Italian',
+  pt: 'Portuguese',
+  ru: 'Russian',
+  ar: 'Arabic',
+  hi: 'Hindi',
+  vi: 'Vietnamese',
+  th: 'Thai',
+  id: 'Indonesian',
+  ms: 'Malay',
+  tr: 'Turkish',
+  nl: 'Dutch',
+  pl: 'Polish',
   english: 'English',
   chinese: 'Chinese',
   japanese: 'Japanese',
@@ -119,6 +140,13 @@ const USE_CASE: Record<string, string> = {
   animation: 'Animation',
   corporate: 'Corporate',
   meditation: 'Meditation',
+  // The shared library pairs a category with a sub-type.
+  informative_educational: 'Educational',
+  entertainment_tv: 'Entertainment',
+  characters_animation: 'Characters',
+  advertisement_commercial: 'Advertisement',
+  conversational_assistant: 'Conversational',
+  asmr: 'ASMR',
 }
 
 /** Lowercase and unify separators so "middle-aged" and "Middle Aged" match. */

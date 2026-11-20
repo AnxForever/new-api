@@ -8773,6 +8773,27 @@
     "Only PNG, JPEG or WebP images are supported.": "Поддерживаются только изображения PNG, JPEG или WebP.",
     "Each screenshot must be under 2 MB.": "Размер каждого скриншота не должен превышать 2 МБ.",
     "You can attach up to 2 screenshots.": "Можно прикрепить не более 2 скриншотов.",
-    "This image could not be read. Try another screenshot.": "Не удалось прочитать изображение. Попробуйте другой скриншот."
+    "This image could not be read. Try another screenshot.": "Не удалось прочитать изображение. Попробуйте другой скриншот.",
+    "Chinese female voices": "Chinese female voices",
+    "Chinese male voices": "Chinese male voices",
+    "English female voices": "English female voices",
+    "English male voices": "English male voices",
+    "Other voices": "Other voices",
+    "Loading voices…": "Loading voices…",
+    "Saved voice not in this list · pick another": "Saved voice not in this list · pick another",
+    "Add emotion (click to insert):": "Add emotion (click to insert):",
+    "ElevenLabs community library": "ElevenLabs community library",
+    "Thousands of voices shared on ElevenLabs. They play on the official engine at the same price as other official voices; voices whose author charges extra are hidden.": "Thousands of voices shared on ElevenLabs. They play on the official engine at the same price as other official voices; voices whose author charges extra are hidden.",
+    "Paste a voice ID from elevenlabs.io": "Paste a voice ID from elevenlabs.io",
+    "Use this ID": "Use this ID",
+    "ElevenLabs voice {{id}}": "ElevenLabs voice {{id}}",
+    "ASMR": "ASMR",
+    "Other (type it in)": "Other (type it in)",
+    "Spoken language": "Spoken language",
+    "Original language": "Original language",
+    "Dub into": "Dub into",
+    "Long text is read in the background. You can close this page; the audio appears under My works when it is done.": "Long text is read in the background. You can close this page; the audio appears under My works when it is done.",
+    "One line per turn: the name, a colon, then the line. After you type, a box appears for each name so you can give them a voice.": "One line per turn: the name, a colon, then the line. After you type, a box appears for each name so you can give them a voice.",
+    "Dialogue example placeholder": "Mia: You're back?\nLeo: Yeah, it started raining."
   }
 }

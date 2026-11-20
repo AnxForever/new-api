@@ -182,6 +182,7 @@ describe('speech provider and persisted selection', () => {
   test('limits library tabs to voices the selected provider can use', () => {
     expect(librarySourcesForProvider('elevenlabs')).toEqual([
       'official',
+      'shared',
       'catalog',
     ])
     expect(librarySourcesForProvider('minimax')).toEqual(['minimax'])
