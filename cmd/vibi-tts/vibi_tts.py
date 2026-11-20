@@ -1015,6 +1015,46 @@ def multipart_form(
     return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
 
 
+def official_base_name(name: str) -> str:
+    """The person's name in an account voice name: "Adam Li – Deep…" -> "Adam Li".
+
+    Account names separate the description with a hyphen, an en dash or an em
+    dash depending on who created the voice; only splitting on " - " left
+    "Adam Li – Deep, Steady and Calm" unmatched and undisplayable.
+    """
+    text = str(name or "").strip()
+    for dash in (" - ", " – ", " — "):
+        if dash in text:
+            text = text.split(dash, 1)[0]
+    return text.strip()
+
+
+def official_display_name(voice: dict) -> str:
+    """The picker name for an account voice, or "" when none is curated.
+
+    Tries every name the voice has across the pooled accounts. An account that
+    renamed a voice to "James " or "Yun Elegant" still gets the curated label
+    when the first word points at exactly one curated voice.
+    """
+    names = [str(voice.get("name") or ""), *(str(n) for n in voice.get("alt_names") or [])]
+    for raw in names:
+        label = OFFICIAL_VOICE_DISPLAY_NAMES.get(official_base_name(raw))
+        if label:
+            return label
+    for raw in names:
+        words = official_base_name(raw).split()
+        if not words:
+            continue
+        hits = [
+            label
+            for key, label in OFFICIAL_VOICE_DISPLAY_NAMES.items()
+            if key.split()[0].lower() == words[0].lower()
+        ]
+        if len(hits) == 1:
+            return hits[0]
+    return ""
+
+
 class OfficialAPIError(RuntimeError):
     """A sanitized error from the optional official ElevenLabs source."""
 
@@ -2120,10 +2160,26 @@ class Client:
         answers = 0
         for pooled in self.cfg.official_keys:
             try:
-                merged.update(self._official_voice_list_one(pooled))
-                answers += 1
+                listing = self._official_voice_list_one(pooled)
             except OfficialAPIError:
                 continue
+            answers += 1
+            # The same voice can carry a different name on each account
+            # ("James Gao - Calm…" on one, "James " on the other). Letting the
+            # later account overwrite the earlier one renamed voices in the
+            # picker whenever both accounts happened to answer, and broke the
+            # names users had already typed. Keep the first account's entry
+            # and remember the other names so they still resolve.
+            for voice_id, item in listing.items():
+                kept = merged.get(voice_id)
+                if kept is None:
+                    merged[voice_id] = dict(item)
+                    continue
+                other = str(item.get("name") or "").strip()
+                names = list(kept.get("alt_names") or [])
+                if other and other != str(kept.get("name") or "").strip() and other not in names:
+                    names.append(other)
+                    kept["alt_names"] = names
         if not answers and self.cfg.official_keys:
             raise OfficialAPIError()
         return merged
@@ -2793,8 +2849,8 @@ class Server:
         voice_id = str(voice.get("voice_id") or "")
         labels = voice.get("labels")
         raw_name = str(voice.get("name") or voice_id)
-        base_name = raw_name.split(" - ", 1)[0].strip()
-        display_name = OFFICIAL_VOICE_DISPLAY_NAMES.get(base_name, raw_name)
+        base_name = official_base_name(raw_name)
+        display_name = official_display_name(voice) or raw_name
         return {
             "voice_id": voice_id,
             "name": display_name,
@@ -3179,10 +3235,12 @@ class Server:
                 # caller types; it is only reachable by its id.
                 if voice.get("category") == "cloned":
                     continue
-                display = str(voice.get("name") or "")
-                base = display.split(" - ")[0].strip()
-                short = OFFICIAL_VOICE_DISPLAY_NAMES.get(base, "")
-                if matches(display, base, short):
+                curated = official_display_name(voice)
+                labels = [curated, curated.split("·")[0].strip()]
+                for account_name in [voice.get("name"), *(voice.get("alt_names") or [])]:
+                    display = str(account_name or "")
+                    labels += [display, official_base_name(display)]
+                if matches(*labels):
                     return str(voice.get("voice_id") or "")
             for item in self.cfg.voice_catalog():
                 display = str(item.get("name") or "")
@@ -3201,12 +3259,13 @@ class Server:
                 if voice.get("category") == "cloned":
                     continue
                 voice_id = str(voice.get("voice_id") or "")
-                base = str(voice.get("name") or "").split(" - ")[0].strip()
-                short = OFFICIAL_VOICE_DISPLAY_NAMES.get(base, "").split("·")[0].strip()
-                for label in (base, short):
-                    first = label.split()[0].lower() if label.split() else ""
-                    if first:
-                        given.setdefault(first, set()).add(voice_id)
+                for account_name in [voice.get("name"), *(voice.get("alt_names") or [])]:
+                    base = official_base_name(str(account_name or ""))
+                    short = OFFICIAL_VOICE_DISPLAY_NAMES.get(base, "").split("·")[0].strip()
+                    for label in (base, short):
+                        first = label.split()[0].lower() if label.split() else ""
+                        if first:
+                            given.setdefault(first, set()).add(voice_id)
             if len(given.get(key, ())) == 1:
                 return next(iter(given[key]))
         return self.cfg.resolve_voice(raw)

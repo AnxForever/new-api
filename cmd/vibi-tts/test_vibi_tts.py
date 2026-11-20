@@ -1040,6 +1040,20 @@ class OfficialCloneTests(unittest.TestCase):
             alias = preset["aliases"][0]
             self.assertEqual(self.app.resolve_voice(alias), preset["voice_id"])
 
+    def test_names_typed_from_the_picker_reach_renamed_account_voices(self):
+        index = {
+            "jamesgao0001": {"voice_id": "jamesgao0001", "name": "James ", "category": "professional"},
+            "adamli000001": {"voice_id": "adamli000001", "name": "Adam Li – Deep, Steady and Calm", "category": "professional"},
+            "yunelegant01": {"voice_id": "yunelegant01", "name": "Yun Elegant", "category": "professional",
+                             "alt_names": ["Yun - Elegant, Sweet and Gentle"]},
+        }
+        with patch.object(self.app, "official_voice_map", return_value=(index, None)):
+            self.assertEqual(self.app.resolve_voice("James Gao"), "jamesgao0001")
+            self.assertEqual(self.app.resolve_voice("Adam Li"), "adamli000001")
+            self.assertEqual(self.app.resolve_voice("Yun"), "yunelegant01")
+            item = self.app.official_voice_item(index["adamli000001"], "preset")
+            self.assertTrue(item["name"].startswith("Adam Li ·"))
+
     def test_rejected_sample_leaves_no_staging_directory(self):
         self.upstream.add_status = 400
         status, payload = self.create()
@@ -1530,6 +1544,33 @@ class OfficialKeyPoolTests(unittest.TestCase):
         self.assertIn("官方语音这会儿太忙了", str(raised.exception))
         self.assertIn("语音-第三方", str(raised.exception))
         self.assertNotIn("heavy traffic", str(raised.exception))
+
+    def test_a_voice_renamed_on_the_second_account_keeps_its_first_name(self):
+        opener = PooledOpener({
+            "key-a": b'{"voices": [{"voice_id": "jamesgao0001", "name": "James Gao - Calm, Friendly and Warm"}]}',
+            "key-b": b'{"voices": [{"voice_id": "jamesgao0001", "name": "James "}, {"voice_id": "onlyb0000001", "name": "Only B"}]}',
+        })
+        self.client.official_opener = opener
+        merged = self.client.official_voice_list()
+        self.assertEqual(merged["jamesgao0001"]["name"], "James Gao - Calm, Friendly and Warm")
+        self.assertEqual(merged["jamesgao0001"]["alt_names"], ["James"])
+        self.assertIn("onlyb0000001", merged)
+
+    def test_curated_names_survive_odd_account_names(self):
+        self.assertEqual(mod.official_base_name("Adam Li – Deep, Steady and Calm"), "Adam Li")
+        self.assertEqual(mod.official_base_name("Evan Zhao - Warm"), "Evan Zhao")
+        # Renamed to a bare first name or a different suffix: the curated
+        # label is still found when that first word is unambiguous.
+        self.assertTrue(mod.official_display_name({"name": "James "}).startswith("James Gao ·"))
+        self.assertTrue(mod.official_display_name({"name": "Yun Elegant"}).startswith("Yun ·"))
+        self.assertTrue(mod.official_display_name({"name": "Adam Li – Deep"}).startswith("Adam Li ·"))
+        self.assertTrue(
+            mod.official_display_name({"name": "James ", "alt_names": ["James Gao - Calm"]}).startswith("James Gao ·")
+        )
+        # "Adam" alone is ambiguous between Adam and Adam Li only by first word;
+        # the exact key still wins.
+        self.assertTrue(mod.official_display_name({"name": "Adam - Dominant, Firm"}).startswith("Adam ·"))
+        self.assertEqual(mod.official_display_name({"name": "Nobody Known"}), "")
 
     def test_a_404_with_a_single_key_is_still_an_error(self):
         os.environ["ELEVENLABS_API_KEYS"] = "key-a"
