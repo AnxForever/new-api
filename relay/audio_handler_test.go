@@ -252,6 +252,14 @@ func TestAnnotateOfficialVoiceMismatchNamesTheRejectedId(t *testing.T) {
 	assert.Contains(t, chinese.Error(), "Lulu")
 	assert.Contains(t, chinese.Error(), "语音-第三方")
 
+	// An id the site never had fails on the third-party route too, so the
+	// advice must not send the user there.
+	external := rejected("「9BQwvrYHTX4rWMBcoHBH」不是官方账号的音色（本站音色列表里也没有这个编号），这个分组只合成官方音色。")
+	annotateOfficialVoiceMismatch(external, "9BQwvrYHTX4rWMBcoHBH", "eleven-v4", "")
+	assert.Contains(t, external.Error(), "本站没有收录")
+	assert.Contains(t, external.Error(), "Sarah")
+	assert.NotContains(t, external.Error(), "换成 语音-第三方")
+
 	// The caller's own standard-engine clone has a one-click fix, so the
 	// message must name the clone and that button instead of a raw UUID.
 	own := rejected("「3a6f1d5e-73e9-46b4-8fc8-75864d5b0b72」不是官方账号的音色，这个分组只合成官方音色。")
@@ -449,4 +457,37 @@ func TestPromoteOwnCloneForOfficial(t *testing.T) {
 		assert.Contains(t, apiErr.Error(), "本月官方克隆次数已用完")
 		assert.Contains(t, apiErr.Error(), "语音-第三方")
 	})
+}
+
+func TestPromotedOfficialCopyFallsBackOutsideTheOfficialGroup(t *testing.T) {
+	database := setupRelayChannelDB(t)
+	require.NoError(t, database.AutoMigrate(&model.UserVoice{}))
+	require.NoError(t, database.Create(&model.UserVoice{UserId: 87, VoiceId: "standard-krueger", VoiceName: "Krueger", Status: "done"}).Error)
+	require.NoError(t, database.Create(&model.UserVoice{
+		UserId: 87, VoiceId: "official-krueger", VoiceName: "Krueger", Status: "done",
+		Engine: model.VoiceEngineOfficial, UpstreamVoiceId: "upstream-krueger", PromotedFrom: "standard-krueger",
+	}).Error)
+	require.NoError(t, database.Create(&model.UserVoice{
+		UserId: 87, VoiceId: "official-only", VoiceName: "Only", Status: "done",
+		Engine: model.VoiceEngineOfficial, UpstreamVoiceId: "upstream-only",
+	}).Error)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Set("id", 87)
+
+	// A client that cached the official copy's id keeps working after the
+	// token moves to 语音-第三方: the standard clone it came from speaks there.
+	voice, display, apiErr := resolveOwnVoice(c, model.ThirdPartyCloneGroup, "official-krueger")
+	require.Nil(t, apiErr)
+	assert.Equal(t, "standard-krueger", voice)
+	assert.Equal(t, "standard-krueger", display)
+
+	voice, _, apiErr = resolveOwnVoice(c, model.OfficialCloneGroup, "official-krueger")
+	require.Nil(t, apiErr)
+	assert.Equal(t, "upstream-krueger", voice)
+
+	// An official clone with no standard origin still explains where it works.
+	_, _, apiErr = resolveOwnVoice(c, model.ThirdPartyCloneGroup, "official-only")
+	require.NotNil(t, apiErr)
+	assert.Contains(t, apiErr.Error(), "API 密钥")
+	assert.Contains(t, apiErr.Error(), "语音-官方")
 }

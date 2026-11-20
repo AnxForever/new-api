@@ -21,7 +21,7 @@ distributor.channel_disabled: "这个模型正在维护，暂时用不了，请�
 distributor.token_no_model_access: "这个密钥还不能使用任何模型：请打开「API 密钥」页面检查分组设置"
 distributor.token_model_forbidden: "这个密钥不能使用模型 {{.Model}}：请打开「API 密钥」页面检查模型限制，或换一个密钥"
 distributor.model_name_required: "请求里没有写模型名：请填写要用的模型，完整名称可以在「模型广场」复制"
-distributor.image_endpoint_required: "该图片模型不能使用聊天接口。生图请使用 POST /v1/images/generations，传入 model 和 prompt；图片编辑请使用 POST /v1/images/edits。请修改接口后再试。"
+distributor.image_endpoint_required: "这是生图模型，不能在聊天里用。想直接出图：打开「生图工作台」（https://anxforever.shop/studio/），登录后写一句描述就能生成；在自己的软件里用，要选软件里的「图片生成」功能，Key 用「生图」分组的（开发者：请求 POST /v1/images/generations，改图用 POST /v1/images/edits）。"
 distributor.invalid_playground_request: "请求内容不对，请检查后重试（{{.Error}}）"
 distributor.group_access_denied: "你的账号不能使用这个分组：请打开「API 密钥」页面改选一个可用的分组"
 distributor.get_channel_failed: "「{{.Group}}」分组下的模型 {{.Model}} 暂时查不到可用线路，请过几分钟再试；一直这样请到「模型广场」换一个模型（{{.Error}}）"

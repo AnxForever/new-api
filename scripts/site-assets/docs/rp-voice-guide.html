@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>给角色配声音</title>
+<meta name="description" content="RP 新手教程：三步让酒馆（SillyTavern）里的角色开口说话，含推荐音色、克隆自己的声音和常见报错。" />
+<style>
+  :root {
+    --bg: #ffffff;
+    --fg: #1f2328;
+    --muted: #656d76;
+    --line: #d8dee4;
+    --code-bg: #f6f8fa;
+    --accent: #0969da;
+    --accent-soft: #ddf4ff;
+    --ok: #1a7f37;
+    --warn: #bf8700;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0d1117;
+      --fg: #e6edf3;
+      --muted: #9198a1;
+      --line: #2f343b;
+      --code-bg: #161b22;
+      --accent: #4493f8;
+      --accent-soft: #121d2f;
+      --ok: #3fb950;
+      --warn: #d29922;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 16px/1.75 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 44px 20px 96px; }
+  h1 { font-size: 28px; margin: 0 0 6px; }
+  h2 { font-size: 21px; margin: 48px 0 12px; padding-top: 14px; border-top: 1px solid var(--line); }
+  h3 { font-size: 17px; margin: 26px 0 8px; }
+  .lead { color: var(--muted); margin: 0 0 22px; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code {
+    background: var(--code-bg);
+    border-radius: 5px;
+    padding: 1px 6px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 14px;
+    word-break: break-all;
+  }
+  table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 15px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  .note {
+    border-left: 3px solid var(--accent);
+    background: var(--code-bg);
+    padding: 10px 14px;
+    border-radius: 0 8px 8px 0;
+    margin: 16px 0;
+    font-size: 15px;
+  }
+  .warn { border-left-color: var(--warn); }
+  .good { border-left-color: var(--ok); }
+  .summary {
+    border: 1px solid var(--line);
+    background: var(--accent-soft);
+    border-radius: 14px;
+    padding: 18px 20px;
+    margin: 6px 0 26px;
+  }
+  .summary ol { margin: 6px 0 0; padding-left: 22px; }
+  .summary li { margin: 4px 0; }
+  ol.steps { counter-reset: step; list-style: none; padding: 0; margin: 12px 0; }
+  ol.steps > li { position: relative; padding-left: 40px; margin: 14px 0; }
+  ol.steps > li::before {
+    counter-increment: step;
+    content: counter(step);
+    position: absolute; left: 0; top: 2px;
+    width: 26px; height: 26px; border-radius: 50%;
+    background: var(--accent); color: #fff;
+    font-size: 14px; line-height: 26px; text-align: center; font-weight: 600;
+  }
+  b.btn {
+    display: inline-block;
+    border: 1px solid var(--line);
+    border-bottom-width: 2px;
+    border-radius: 6px;
+    padding: 0 7px;
+    background: var(--code-bg);
+    font-weight: 600;
+    font-size: 15px;
+    white-space: nowrap;
+  }
+  .copyrow { display: flex; gap: 8px; flex-wrap: wrap; align-items: stretch; margin: 8px 0 4px; }
+  .copyrow code {
+    flex: 1 1 260px;
+    display: flex;
+    align-items: center;
+    padding: 9px 12px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    font-size: 15px;
+  }
+  button.copy {
+    font: inherit;
+    font-size: 14px;
+    padding: 8px 14px;
+    border-radius: 8px;
+    border: 1px solid var(--accent);
+    background: var(--accent);
+    color: #fff;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  button.copy.done { background: var(--ok); border-color: var(--ok); }
+  .toc { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 15px; margin: 0 0 8px; }
+  .muted { color: var(--muted); font-size: 14px; }
+  @media (max-width: 560px) {
+    main { padding: 30px 16px 72px; }
+    body { font-size: 15px; }
+    th, td { padding: 8px 6px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <p class="muted"><a href="/docs/">← 回到文档首页</a></p>
+  <h1>给角色配声音</h1>
+  <p class="lead">写给玩 RP 的新手：不用懂技术，照着点，十分钟让酒馆里的角色开口说话。</p>
+
+  <div class="summary">
+    <b>一共三步：</b>
+    <ol>
+      <li>在本站建一把「钥匙」（Key）。</li>
+      <li>把钥匙和网址填进酒馆。</li>
+      <li>给每个角色挑一个声音。</li>
+    </ol>
+  </div>
+
+  <nav class="toc">
+    <a href="#words">先认识两个词</a>
+    <a href="#step1">① 建 Key</a>
+    <a href="#step2">② 填进酒馆</a>
+    <a href="#step3">③ 给角色选声音</a>
+    <a href="#voices">推荐声音</a>
+    <a href="#clone">用自己的声音</a>
+    <a href="#emotion">让角色笑、叹气</a>
+    <a href="#errors">出错了怎么办</a>
+    <a href="#price">要花多少钱</a>
+  </nav>
+
+  <h2 id="words">先认识两个词（各一句话）</h2>
+  <table>
+    <tr><th>词</th><th>是什么</th></tr>
+    <tr><td><b>Key</b>（密钥）</td><td>一串以 <code>sk-</code> 开头的字母，相当于钥匙。酒馆拿着它来本站要声音。<b>别发给别人。</b></td></tr>
+    <tr><td><b>分组</b></td><td>这把钥匙走哪条线路。语音只有两条：<br>
+      <b>语音-官方</b>：声音最好听，能笑、能叹气，按字数收费，很便宜（见文末）。<b>新手选这个。</b><br>
+      <b>语音-第三方</b>：免费，但不能加情绪，音色少一些。</td></tr>
+  </table>
+
+  <h2 id="step1">第 ① 步：在本站建一把 Key</h2>
+  <ol class="steps">
+    <li>登录本站，点左边菜单里的 <b class="btn">API 密钥</b>（手机要先点左上角展开菜单）。</li>
+    <li>点右上角的 <b class="btn">创建 API 密钥</b>。</li>
+    <li><b>名称</b>随便写，比如「酒馆」。</li>
+    <li><b>分组</b>点开，选 <b class="btn">语音-官方</b>。<br>
+      <span class="muted">千万别选「生图」——那是画图用的，选了声音会出不来。</span></li>
+    <li><b>过期时间</b>选「永不过期」，其他都不用动，点右下角 <b class="btn">保存更改</b>。</li>
+    <li>列表里多了一行。点那一行「API 密钥」那一格后面的<b>小复制图标</b>（两个方块叠在一起的样子），完整的 <code>sk-</code> 那串就复制好了。先贴到记事本里存着。<br>
+      <span class="muted">列表里显示的是 <code>sk-LdBS****ngnS</code> 这种带星号的，<b>别手抄</b>，一定用复制图标。</span></li>
+  </ol>
+  <div class="note">
+    选错分组也不要紧：在「API 密钥」页点那一行右边的<b>铅笔图标</b>（编辑），把分组改掉、点「保存更改」即可。Key 本身不用换，酒馆里也不用改。
+  </div>
+
+  <h2 id="step2">第 ② 步：把 Key 填进酒馆（SillyTavern）</h2>
+  <ol class="steps">
+    <li>打开酒馆，点顶部那排图标里长得像<b>三块积木</b>的 <b class="btn">扩展</b>（Extensions）。</li>
+    <li>找到 <b class="btn">TTS</b> 这一栏，点开。<span class="muted">（中文界面可能写「文本转语音」）</span></li>
+    <li><b>TTS Provider</b>（选择服务商）选 <b class="btn">OpenAI Compatible</b>。<br>
+      <span class="muted">注意是带 Compatible 的那个，不是单独的「OpenAI」。</span></li>
+    <li>勾上 <b class="btn">Enabled</b>（启用）。想让角色每次回复自动念出来，再勾上 <b class="btn">Auto Generation</b>。</li>
+    <li>下面会出现四个格子，照着填：
+      <table>
+        <tr><th>格子</th><th>填什么</th></tr>
+        <tr><td>Provider Endpoint</td><td>
+          <div class="copyrow"><code>https://anxforever.shop/v1/audio/speech</code><button class="copy" data-copy-text="https://anxforever.shop/v1/audio/speech">复制</button></div>
+          <span class="muted">要一字不差，结尾的 <code>/v1/audio/speech</code> 不能少。</span></td></tr>
+        <tr><td>API Key</td><td>第 ① 步复制的 <code>sk-</code> 那串</td></tr>
+        <tr><td>Model</td><td>
+          <div class="copyrow"><code>eleven-v4-turbo</code><button class="copy" data-copy-text="eleven-v4-turbo">复制</button></div></td></tr>
+        <tr><td>Available Voices</td><td>
+          <div class="copyrow"><code>Stacy,Sage,Yun,Yu,Jason,Evan,James Gao,Harry,Sarah</code><button class="copy" data-copy-text="Stacy,Sage,Yun,Yu,Jason,Evan,James Gao,Harry,Sarah">复制</button></div>
+          <span class="muted">这是一串声音的名字，中间用英文逗号隔开。想换哪些声音见下面的<a href="#voices">推荐表</a>。</span></td></tr>
+      </table>
+    </li>
+    <li>点 <b class="btn">Apply</b>（应用）。<b>每次改完都要点一下它</b>，不点等于没改。</li>
+  </ol>
+  <div class="note warn">
+    酒馆的这个服务商<b>不会自己把声音列表拉下来</b>，所以必须手动填 Available Voices。填了列表里没有的名字，后面就选不到。
+  </div>
+
+  <h2 id="step3">第 ③ 步：给每个角色选一个声音</h2>
+  <ol class="steps">
+    <li>先打开和角色的聊天窗口。</li>
+    <li>回到刚才的 TTS 设置，往下拉到 <b class="btn">Voice Map</b>（声音分配）。这里会列出当前聊天里的角色名。</li>
+    <li>每个角色名后面有个下拉框，选一个声音。<b>[Default Voice]</b> 那行是「没单独设置的角色都用它」。</li>
+    <li>点 <b class="btn">Apply</b>。</li>
+    <li>试听：点角色任意一条消息右上角的<b>小喇叭</b>图标。几秒后就能听到。</li>
+  </ol>
+  <div class="note good">
+    听到声音就成功了。之后角色每回一句，开了 Auto Generation 的话会自动念出来。
+  </div>
+
+  <h2 id="voices">推荐声音（都实测能用）</h2>
+  <p>名字<b>照抄</b>就行，不分大小写。下面这些在「语音-官方」分组都能用：</p>
+  <h3>中文女声</h3>
+  <table>
+    <tr><th>填这个</th><th>听起来</th></tr>
+    <tr><td><code>Stacy</code></td><td>甜美可爱，少女</td></tr>
+    <tr><td><code>Sage</code></td><td>舒缓治愈，温柔姐姐</td></tr>
+    <tr><td><code>Yun</code></td><td>优雅温柔</td></tr>
+    <tr><td><code>Helen</code></td><td>知性成熟</td></tr>
+    <tr><td><code>Jamy</code></td><td>温柔讲故事</td></tr>
+  </table>
+  <h3>中文男声</h3>
+  <table>
+    <tr><th>填这个</th><th>听起来</th></tr>
+    <tr><td><code>Yu</code></td><td>阳光少年（台湾腔）</td></tr>
+    <tr><td><code>Evan</code></td><td>温暖可靠，青年</td></tr>
+    <tr><td><code>Jason</code></td><td>低沉磁性，成熟</td></tr>
+    <tr><td><code>James Gao</code></td><td>沉稳亲和，大叔</td></tr>
+    <tr><td><code>Adam Li</code></td><td>低沉稳重</td></tr>
+  </table>
+  <h3>英文声音（角色说英文时更自然）</h3>
+  <table>
+    <tr><th>填这个</th><th>听起来</th></tr>
+    <tr><td><code>Harry</code></td><td>男，粗犷战士感</td></tr>
+    <tr><td><code>Liam</code> / <code>Will</code></td><td>男，青年，活力 / 随和</td></tr>
+    <tr><td><code>Sarah</code></td><td>女，成熟安心</td></tr>
+    <tr><td><code>Jessica</code> / <code>Laura</code></td><td>女，活泼甜美 / 俏皮</td></tr>
+  </table>
+  <p>想先听听再决定：在本站左边菜单点 <b class="btn">音色工坊</b>，在下面的音色框里挑一个，输入一句台词点 <b class="btn">生成语音</b> 就能试听。音色框里显示「Evan · 男声 · 温暖可信」这样的，填进酒馆时只写点前面的 <code>Evan</code>。</p>
+
+  <h2 id="clone">用自己的声音（克隆）</h2>
+  <ol class="steps">
+    <li>准备一段录音：<b>安静的房间，一个人说话，30 秒到 1 分钟</b>。手机自带的录音机就行。不要背景音乐，不要两个人一起说。</li>
+    <li>在本站点左边菜单的 <b class="btn">音色工坊</b>，页面往下拉到「自定义音色」，点右边的 <b class="btn">克隆音色</b>。</li>
+    <li>引擎选 <b class="btn">官方（效果更好，支持情绪标签）</b>。</li>
+    <li>点「选择文件」上传录音，起个名字（比如 <code>MyVoice</code>，用英文或拼音最省事），点 <b class="btn">开始克隆</b>。大约 10 秒就好。</li>
+    <li>回到酒馆，在 Available Voices 后面加上 <code>,MyVoice</code>（前面有个英文逗号），点 Apply，再去 Voice Map 里给角色选它。</li>
+  </ol>
+  <div class="note">
+    <b>以前用「标准」引擎克隆过、Key 又是「语音-官方」的？</b>直接把那个音色的名字填进酒馆就行。第一次念的时候本站会自动把它搬到官方，<b>那一次要等半分钟左右</b>，之后就和别的声音一样快。不用去点什么按钮。
+  </div>
+  <p class="muted">克隆出来不像？基本都是录音的问题：有杂音、有回声、太短，或者中间换了人说话。换一段干净点的重新克隆。每人最多 2 个官方克隆，30 天内能新建或启用 5 次；7 天没用的会被暂时「收起」，在音色工坊点 <b>启用</b> 就回来。</p>
+
+  <h2 id="emotion">让角色笑、叹气、小声说话</h2>
+  <p>在「语音-官方」分组，台词里加方括号，声音就会带上情绪：</p>
+  <table>
+    <tr><th>写法</th><th>效果</th></tr>
+    <tr><td><code>[笑]</code> 或 <code>[laughs]</code></td><td>笑着说</td></tr>
+    <tr><td><code>[叹气]</code> 或 <code>[sighs]</code></td><td>叹一口气</td></tr>
+    <tr><td><code>[低语]</code> 或 <code>[whispers]</code></td><td>小声说悄悄话</td></tr>
+    <tr><td><code>[哭]</code>、<code>[喊]</code>、<code>[喘气]</code></td><td>哭腔、大喊、喘气</td></tr>
+  </table>
+  <p>想让角色自己加：在角色卡或系统提示词里写一句「说话时可以在台词前用 [笑] [叹气] [低语] 表示语气」。不认识的方括号会被当成普通字念出来，不会报错。</p>
+  <p class="muted">「语音-第三方」分组不支持情绪，方括号会被自动去掉、只念台词。</p>
+
+  <h2 id="errors">出错了怎么办</h2>
+  <p>先看酒馆右上角弹出的提示，或本站 <b class="btn">使用日志</b> 里的红字，对照下面找：</p>
+  <table>
+    <tr><th>看到的字</th><th>怎么办</th></tr>
+    <tr><td>API 密钥无效 / Invalid token</td><td>Key 没复制全，或者手抄了带星号的那串。回「API 密钥」页，点 Key 后面的小复制图标重新复制，粘进酒馆。</td></tr>
+    <tr><td>不能在「语音-官方」分组使用</td><td>声音名字填错了，或者是从别的网站抄来的编号。从上面的<a href="#voices">推荐表</a>里抄一个名字换上。</td></tr>
+    <tr><td>官方语音这会儿太忙了</td><td>官方高峰期，不是你的问题。等 10 秒再点一次小喇叭。</td></tr>
+    <tr><td>余额不足</td><td>去本站 <b class="btn">钱包</b> 充值。</td></tr>
+    <tr><td>没有可用线路 / model_not_found</td><td>Key 的分组选成了「生图」。在「API 密钥」页点那一行的铅笔图标，分组改成「语音-官方」保存。</td></tr>
+    <tr><td>自动搬到官方没成功</td><td>官方克隆名额满了。在「API 密钥」页点铅笔图标，把分组改成「语音-第三方」，这个声音马上就能用（免费）。</td></tr>
+    <tr><td>没报错，但就是没声音</td><td>依次检查：<b>Enabled</b> 勾了没；Voice Map 里给这个角色选声音了没；改完点 <b>Apply</b> 了没；电脑或手机是不是静音了。</td></tr>
+    <tr><td>404 / Not Found</td><td>Provider Endpoint 填错了。复制上面那个完整网址重新粘贴，结尾必须是 <code>/v1/audio/speech</code>。</td></tr>
+  </table>
+  <div class="note">
+    还是不行：点本站右下角的 <b>AI 客服</b>，把报错原文贴给它。或者加群问，记得带上报错时间和 Key 的<b>最后四位</b>，<b>不要发完整的 Key</b>。
+  </div>
+
+  <h2 id="price">要花多少钱</h2>
+  <ul>
+    <li><b>语音-官方</b>：按你让它念的字数算。用上面填的 <code>eleven-v4-turbo</code>，<b>一千字大约 4 分钱</b>，一条 200 字的回复不到 1 分钱。</li>
+    <li>累计消费满 ¥10 自动变成会员，语音再打 9 折，不用做任何设置。</li>
+    <li><b>语音-第三方</b>：免费。</li>
+    <li>花了多少都能在本站 <b class="btn">使用日志</b> 里看到，余额在 <b class="btn">钱包</b>。</li>
+  </ul>
+
+  <h2>别的软件</h2>
+  <p>不用酒馆？只要软件支持「OpenAI 兼容的语音（TTS）」，填法都是一样的四样：网址、Key、模型、声音名字。</p>
+  <ul>
+    <li>安卓 <b>Operit</b>：看 <a href="/docs/operit-voice-guide.html">Operit 分步教程</a>。</li>
+    <li>其他客户端：看 <a href="/docs/voice-api-guide.html">站外语音接入</a>。</li>
+    <li>懒得自己填：把 <code>https://anxforever.shop/llms.txt</code> 发给你常用的 AI（ChatGPT、豆包、Kimi 都行），跟它说「帮我按这个文档在酒馆里配好语音」，它会一步步告诉你。</li>
+  </ul>
+</main>
+<script>
+(function () {
+  document.addEventListener('click', function (event) {
+    var btn = event.target.closest('button.copy');
+    if (!btn) return;
+    var text = btn.getAttribute('data-copy-text') || '';
+    function flash(ok) {
+      var old = btn.textContent;
+      btn.textContent = ok ? '已复制' : '复制失败';
+      btn.classList.add('done');
+      setTimeout(function () { btn.textContent = old; btn.classList.remove('done'); }, 1500);
+    }
+    function fallback() {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta);
+      flash(ok);
+    }
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(function () { flash(true); }, fallback);
+    } else {
+      fallback();
+    }
+  });
+})();
+</script>
+</body>
+</html>

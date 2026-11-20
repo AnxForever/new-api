@@ -8184,7 +8184,7 @@
     "It only works in the 语音-官方 group. Unused for 7 days, it is put away; click Enable to bring it back.": "只能在 语音-官方 分组使用；7 天没用会被暂时收起，点「启用」就能恢复",
     "Engine": "引擎",
     "Standard (unlimited)": "标准（不限数量）",
-    "Standard clones are third-party voices, and the 语音-官方 group refuses them. To keep this group, clone with the official engine. To clone free, switch the group to 语音-第三方 first.": "标准引擎做出的是第三方音色，「语音-官方」分组不认它。要留在这个分组，请用官方引擎克隆；想免费用标准克隆，先把分组切到「语音-第三方」。",
+    "In the 语音-官方 group, clone with the official engine: it learns from your real recording, so it sounds closer. To clone free with the standard engine, switch the group to 语音-第三方 first.": "在「语音-官方」分组请用下面的官方引擎克隆：它直接用你的原始录音，声音更像。想免费用标准引擎克隆，先把分组切到「语音-第三方」。",
     "Move to official": "搬到官方",
     "Move this voice to the official account?": "把这个音色搬到官方账号？",
     "It speaks a sample itself, then a new official clone is built from it, so you do not need to record again. This uses 1 of your 2 official voices and 1 of the 5 monthly creates or enables. The sound is close but not identical to the original, because it is cloned from a recording of this voice.": "系统会让这个音色自己念一段样本，再用它建一个新的官方克隆，你不用重新录音。这会占用你 2 个官方音色里的 1 个、本月 5 次新建/启用里的 1 次。因为是用这个音色的录音再克隆一次，声音接近但不会和原来完全一样。",

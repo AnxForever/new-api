@@ -202,12 +202,12 @@ export function VoiceCloneDialog({
       { max: quota.user.max_ops }
     )
   }
-  // 标准引擎在本站固定做第三方音色，做出来的音色「语音-官方」分组拒绝合成：
-  // 用户会看到克隆成功，却在自己的分组里一点就报错。干脆在这个分组里不给这个选项。
+  // 官方分组里只给官方引擎：标准克隆虽然会在第一次合成时自动搬到官方，
+  // 但那是用合成样本二次克隆，不如直接拿原始录音做官方克隆像。
   const standardBlockedReason =
     group === OFFICIAL_VOICE_GROUP
       ? t(
-          'Standard clones are third-party voices, and the 语音-官方 group refuses them. To keep this group, clone with the official engine. To clone free, switch the group to 语音-第三方 first.'
+          'In the 语音-官方 group, clone with the official engine: it learns from your real recording, so it sounds closer. To clone free with the standard engine, switch the group to 语音-第三方 first.'
         )
       : ''
   const isOfficial = engine === 'official'

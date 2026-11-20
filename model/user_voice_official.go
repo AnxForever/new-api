@@ -38,7 +38,7 @@ const (
 )
 
 var (
-	ErrOfficialCloneWrongGroup = errors.New("官方克隆只能在 语音-官方 分组使用：把令牌分组换成 语音-官方 再试")
+	ErrOfficialCloneWrongGroup = errors.New("这是官方引擎克隆的音色，只能在 语音-官方 分组用：打开「API 密钥」页面，点这把 Key 右边的铅笔图标，把分组改成「语音-官方」保存，再试一次就行（Key 本身不用换）")
 	ErrNoUsableOfficialClone   = errors.New("在 语音-官方 分组里，my-clone 指你自己的官方克隆，但你还没有能用的：打开音色工坊（/voice-studio），克隆时选「官方」引擎；想用标准引擎克隆的音色，把令牌分组换成 语音-第三方 再试")
 	// ErrOfficialCloneStowed matches every *OfficialCloneStowedError via
 	// errors.Is, so callers can classify without caring who is asking.

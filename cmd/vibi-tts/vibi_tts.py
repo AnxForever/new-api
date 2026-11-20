@@ -124,6 +124,18 @@ OFFICIAL_KEY_FAILURE_STATUSES = frozenset({401, 402, 403})
 # creation) answers 404 on the other. That is not a broken key, so try the
 # next account without resting it.
 OFFICIAL_KEY_SWITCH_STATUSES = frozenset({404})
+# 429 is ElevenLabs shedding load ("The system is experiencing heavy traffic")
+# or one account's concurrency cap. The call was refused before it ran, so it
+# is not charged: try the other account, and when every account is busy wait a
+# moment and go round once more. Users used to get the English 429 verbatim on
+# a request that usually succeeds a second later.
+OFFICIAL_KEY_BUSY_STATUSES = frozenset({429})
+OFFICIAL_BUSY_RETRY_DELAY = 1.5
+OFFICIAL_BUSY_MESSAGE = (
+    "官方语音这会儿太忙了（ElevenLabs 高峰限流，不是你操作的问题），"
+    "已经自动换号重试过一轮。请等 10 秒左右再点一次生成；一直这样的话，"
+    "可以先把令牌分组换成「语音-第三方」（免费）应急"
+)
 # eleven_v3 only accepts 0 / 0.5 / 1 for stability and answers 400 otherwise.
 OFFICIAL_V3_STABILITY_STEPS = (0.0, 0.5, 1.0)
 # Keep the last account voice listing across restarts: a restart during an
@@ -1018,13 +1030,16 @@ class OfficialAPIError(RuntimeError):
         self.generation_request = generation_request
         self.submit_unknown = submit_unknown
         self.detail = detail
-        message = (
-            f"ElevenLabs HTTP {status}"
-            if status
-            else "ElevenLabs request failed"
-        )
-        if detail:
-            message += f": {detail}"
+        if status == 429:
+            message = f"{OFFICIAL_BUSY_MESSAGE}（ElevenLabs HTTP 429）"
+        else:
+            message = (
+                f"ElevenLabs HTTP {status}"
+                if status
+                else "ElevenLabs request failed"
+            )
+            if detail:
+                message += f": {detail}"
         super().__init__(message)
 
     @property
@@ -1918,6 +1933,8 @@ class Client:
         Returns the body, its Content-Type and the key that served it.
         """
         tried: set[str] = set()
+        busy_rounds = 0
+        preferred = key
         while True:
             chosen = self.pick_official_key(prefer=key, skip=frozenset(tried), only=key_only)
             key = None
@@ -1958,6 +1975,21 @@ class Client:
                         if other not in tried
                     ]
                     if untried:
+                        continue
+                if status in OFFICIAL_KEY_BUSY_STATUSES:
+                    untried = [
+                        other
+                        for other in self.official_keys_available()
+                        if other not in tried
+                    ]
+                    if untried and not key_only:
+                        continue
+                    if busy_rounds < 1:
+                        busy_rounds += 1
+                        LOG.info("official upstream busy (429); retrying after %.1fs", OFFICIAL_BUSY_RETRY_DELAY)
+                        time.sleep(OFFICIAL_BUSY_RETRY_DELAY)
+                        tried.clear()
+                        key = preferred
                         continue
                 raise OfficialAPIError(status, detail=detail) from None
             except (urllib.error.URLError, socket.timeout, TimeoutError):
@@ -3157,6 +3189,26 @@ class Server:
                 aliases = [str(value) for value in item.get("aliases") or []]
                 if matches(display, display.split("·")[0].strip(), *aliases):
                     return str(item.get("voice_id") or "")
+            # The picker labels a voice "Evan · 男声 · 温暖可信（中文）" while
+            # the account calls it "Evan Zhao - …", so a user copying the
+            # name before the dot sent "Evan" and got "not an official voice"
+            # for a voice that is. Accept a given name when it points at
+            # exactly one official voice; an ambiguous one still falls through.
+            # This runs after the site presets so "Nina" keeps meaning the
+            # Chinese preset rather than the official "Nina Yu".
+            given: dict[str, set[str]] = {}
+            for voice in index.values():
+                if voice.get("category") == "cloned":
+                    continue
+                voice_id = str(voice.get("voice_id") or "")
+                base = str(voice.get("name") or "").split(" - ")[0].strip()
+                short = OFFICIAL_VOICE_DISPLAY_NAMES.get(base, "").split("·")[0].strip()
+                for label in (base, short):
+                    first = label.split()[0].lower() if label.split() else ""
+                    if first:
+                        given.setdefault(first, set()).add(voice_id)
+            if len(given.get(key, ())) == 1:
+                return next(iter(given[key]))
         return self.cfg.resolve_voice(raw)
 
     # ---- official media (internal endpoints, never exposed by nginx) ----
@@ -4171,9 +4223,21 @@ class Server:
             # speech call is the authority in that case.
             if official_state == "not_official":
                 shown = self.voice_label(voice)
+                # Only the site's own presets are known to work on the
+                # third-party route. An id pasted from the ElevenLabs website
+                # fails there too, so sending the user to switch groups just
+                # trades one error for another.
+                if any(
+                    str(item.get("voice_id") or "") == voice
+                    for item in self.cfg.voice_catalog()
+                ):
+                    raise SpeechInputError(
+                        f"「{shown}」不是官方账号的音色，这个分组只合成官方音色。"
+                        "要用它请把令牌分组换成 语音-第三方（清仓免费）。"
+                    )
                 raise SpeechInputError(
-                    f"「{shown}」不是官方账号的音色，这个分组只合成官方音色。"
-                    "要用它请把令牌分组换成 语音-第三方（清仓免费）。"
+                    f"「{shown}」不是官方账号的音色（本站音色列表里也没有这个编号），"
+                    "这个分组只合成官方音色。请换一个本站的官方音色，比如 Sarah、Adam、Bella。"
                 )
             direct_official = True
             # The gate used to be a hardcoded three models, which contradicted

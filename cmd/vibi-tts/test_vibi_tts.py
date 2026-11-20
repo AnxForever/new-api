@@ -1002,6 +1002,44 @@ class OfficialCloneTests(unittest.TestCase):
         self.assertEqual(self.app.official_voice_state("ivcclone0001"), "official")
         self.assertTrue(self.app.official_only_voice("ivcclone0001"))
 
+    def test_official_route_only_suggests_the_third_party_group_for_its_presets(self):
+        preset = self.app.cfg.voice_catalog()[0]["voice_id"]
+        with patch.object(self.app, "official_voice_state", return_value="not_official"):
+            with self.assertRaises(mod.SpeechInputError) as raised:
+                self.app.synthesize("eleven-v3", preset, "你好", route_mode="official")
+            self.assertIn("语音-第三方", str(raised.exception))
+            # An id pasted from the ElevenLabs website fails on the third-party
+            # route too, so the advice must not send the user there.
+            with self.assertRaises(mod.SpeechInputError) as raised:
+                self.app.synthesize("eleven-v3", "9BQwvrYHTX4rWMBcoHBH", "你好", route_mode="official")
+            self.assertIn("本站音色列表里也没有这个编号", str(raised.exception))
+            self.assertIn("不是官方账号的音色", str(raised.exception))
+            self.assertNotIn("语音-第三方", str(raised.exception))
+
+    def test_a_given_name_reaches_the_one_official_voice_it_names(self):
+        index = {
+            "evanzhao00001": {"voice_id": "evanzhao00001", "name": "Evan Zhao - Warm, Calm and Trustworthy", "category": "professional"},
+            "adamli0000001": {"voice_id": "adamli0000001", "name": "Adam Li -  Deep, Steady and Calm", "category": "professional"},
+            "adamfirm00001": {"voice_id": "adamfirm00001", "name": "Adam - Dominant, Firm", "category": "premade"},
+            "kaili00000001": {"voice_id": "kaili00000001", "name": "Kai Li", "category": "professional"},
+            "kaiwang000001": {"voice_id": "kaiwang000001", "name": "Kai Wang", "category": "professional"},
+            "evanclone0001": {"voice_id": "evanclone0001", "name": "Evan", "category": "cloned"},
+        }
+        with patch.object(self.app, "official_voice_map", return_value=(index, None)):
+            # The picker shows "Evan · 男声 …"; copying "Evan" must work.
+            self.assertEqual(self.app.resolve_voice("Evan"), "evanzhao00001")
+            self.assertEqual(self.app.resolve_voice("evan"), "evanzhao00001")
+            # A full name still picks that voice, not the other "Adam".
+            self.assertEqual(self.app.resolve_voice("Adam Li"), "adamli0000001")
+            # Two voices share "Kai": guessing would pick a stranger's voice.
+            with self.assertRaises(mod.SpeechInputError):
+                self.app.resolve_voice("Kai Zhang")
+            self.assertEqual(self.app.resolve_voice("Kai"), "Kai")
+            # The site's own Chinese preset keeps its name.
+            preset = self.app.cfg.voice_catalog()[0]
+            alias = preset["aliases"][0]
+            self.assertEqual(self.app.resolve_voice(alias), preset["voice_id"])
+
     def test_rejected_sample_leaves_no_staging_directory(self):
         self.upstream.add_status = 400
         status, payload = self.create()
@@ -1420,6 +1458,8 @@ class PooledOpener:
         )
         self.used.append(key)
         answer = self.answers[key]
+        if isinstance(answer, list):
+            answer = answer.pop(0) if len(answer) > 1 else answer[0]
         if isinstance(answer, int):
             raise urllib.error.HTTPError(
                 request.full_url, answer, "refused", {}, io.BytesIO(b"{}")
@@ -1466,6 +1506,30 @@ class OfficialKeyPoolTests(unittest.TestCase):
         self.assertEqual(voice["voice_id"], "voice-1")
         self.assertEqual(opener.used, ["key-a", "key-b"])
         self.assertEqual(self.client.official_keys_available(), ["key-a", "key-b"])
+
+    def test_a_busy_account_hands_the_call_to_the_other_without_resting(self):
+        opener = PooledOpener({"key-a": 429, "key-b": b'{"ok": 1}'})
+        self.client.official_opener = opener
+        self.assertEqual(self.client._official_json("GET", "/v1/user"), {"ok": 1})
+        self.assertEqual(opener.used, ["key-a", "key-b"])
+        self.assertEqual(self.client.official_keys_available(), ["key-a", "key-b"])
+
+    def test_when_every_account_is_busy_it_waits_and_tries_once_more(self):
+        opener = PooledOpener({"key-a": [429, b'{"ok": 2}'], "key-b": 429})
+        self.client.official_opener = opener
+        with patch.object(mod, "OFFICIAL_BUSY_RETRY_DELAY", 0):
+            self.assertEqual(self.client._official_json("GET", "/v1/user"), {"ok": 2})
+        self.assertEqual(len(opener.used), 3)
+
+    def test_a_lasting_overload_is_explained_in_chinese(self):
+        self.client.official_opener = PooledOpener({"key-a": 429, "key-b": 429})
+        with patch.object(mod, "OFFICIAL_BUSY_RETRY_DELAY", 0):
+            with self.assertRaises(mod.OfficialAPIError) as raised:
+                self.client._official_json("GET", "/v1/user")
+        self.assertEqual(raised.exception.status, 429)
+        self.assertIn("官方语音这会儿太忙了", str(raised.exception))
+        self.assertIn("语音-第三方", str(raised.exception))
+        self.assertNotIn("heavy traffic", str(raised.exception))
 
     def test_a_404_with_a_single_key_is_still_an_error(self):
         os.environ["ELEVENLABS_API_KEYS"] = "key-a"

@@ -173,7 +173,7 @@
   -H "Content-Type: application/json" \
   -d '{"model":"tts-1","voice":"Sarah","input":"你好，这是一次测试。","speed":1.0}' \
   -o out.mp3</code></pre>
-  <p>返回 <code>200</code> 且 <code>out.mp3</code> 能播放，就说明链路通了；客户端里报错多半只是字段名或地址填法不同。想用自己克隆的音色，把 <code>voice</code> 换成 <code>my-clone</code>，同时把令牌分组换成「语音-第三方」（官方分组不合成克隆音色）。</p>
+  <p>返回 <code>200</code> 且 <code>out.mp3</code> 能播放，就说明链路通了；客户端里报错多半只是字段名或地址填法不同。想用自己克隆的音色，把 <code>voice</code> 换成克隆时起的名字或 <code>my-clone</code> 即可，两个分组都能用（标准引擎克隆的在「语音-官方」第一次用时会自动搬到官方，多等半分钟）。</p>
 
   <h2>四、语速：填多少都不报错</h2>
   <p>客户端给的语速超出范围也不会失败，服务端会按最接近的边界值合成：</p>
@@ -220,7 +220,7 @@
         <tr><td><code>The selected voice was not found.</code></td><td>Voice 不是本站上游的音色（常见于 MiniMax 官网克隆的 ID）；报错里会写出被拒绝的那个 id</td><td>用 <code>GET /v1/voices?model=&lt;模型&gt;</code> 列出可用 id，或去 <code>/voice-studio</code> 换音色</td></tr>
         <tr><td><code>official voice not found: ...</code></td><td>填了 MiniMax 官方音色 ID 或音色名（如 <code>female-chengshu</code>、<code>presenter_male</code>），共享账号只认纯数字 ID 和站内 UUID</td><td>同上，用站内音色</td></tr>
         <tr><td><code>该音色不可由当前账号使用</code></td><td>用了别人的私有克隆</td><td>用自己账号克隆的音色，或 <code>my-clone</code></td></tr>
-        <tr><td><code>「…」不是官方账号的音色，这个分组只合成官方音色</code></td><td>令牌在「语音-官方」分组，但选了第三方专属音色（Lulu、星河、阿曼、小凡、Yun、Jason、小宸、婷婷）或克隆音色</td><td>要这些音色就把令牌分组换成「语音-第三方」（清仓免费）</td></tr>
+        <tr><td><code>「…」不是官方账号的音色，这个分组只合成官方音色</code></td><td>令牌在「语音-官方」分组，但选了第三方专属音色（Lulu、星河、阿曼、小凡、小宸、婷婷）；如果提示里说「本站音色列表里也没有这个编号」，是填了从别的网站复制来的 ID</td><td>换官方音色（Sarah、Stacy、Evan…）；要第三方专属音色就把令牌分组换成「语音-第三方」（清仓免费）</td></tr>
         <tr><td><code>还没有可用的克隆音色</code></td><td>用了 <code>my-clone</code>，但本账号还没有完成的克隆</td><td>先克隆；处理中的克隆要等完成</td></tr>
         <tr><td><code>401</code></td><td>Key 错误或令牌不在语音分组</td><td>重新复制令牌，确认分组是「语音-官方」或「语音-第三方」</td></tr>
       </tbody>

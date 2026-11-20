@@ -205,6 +205,17 @@ func ResolveUserVoiceForGroup(userId int, voiceId string, isAdmin bool, group st
 		return "", "", ErrUserVoiceForbidden
 	}
 	if record.Engine == VoiceEngineOfficial {
+		// An official copy made by 搬到官方 cannot speak outside 语音-官方,
+		// but the standard clone it came from can. Use that instead of making
+		// the user go back and pick the other entry with the same name.
+		if group != OfficialCloneGroup && record.PromotedFrom != "" {
+			source, err := GetUserVoiceByVoiceId(record.PromotedFrom)
+			if err == nil && source != nil && source.Engine != VoiceEngineOfficial &&
+				(source.Status == "" || source.Status == VoiceStatusDone) &&
+				(isAdmin || source.UserId == userId) {
+				return source.VoiceId, source.VoiceId, nil
+			}
+		}
 		upstream, err := resolveOfficialCloneForSpeech(record, userId, group)
 		if err != nil {
 			return "", "", err

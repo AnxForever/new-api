@@ -440,6 +440,13 @@ func annotateOfficialVoiceMismatch(apiErr *types.NewAPIError, voice, modelName, 
 		// 读侧卡住时它会回「名额读不出来」，所以放在后面并预先说明。
 		advice = "这是你自己克隆的音色，最快能用的办法是把令牌分组换成 语音-第三方（清仓免费），换完立刻就能合成；" +
 			"想继续用「语音-官方」，打开「音色工坊」页面（/voice-studio），在这个音色上点「搬到官方」，大约 10 秒后就能在官方分组用了（如果提示名额读不出来，等一两分钟再点一次）。"
+	} else if strings.Contains(text, "本站音色列表里也没有") {
+		// An id the site never had — usually copied from the ElevenLabs
+		// website. Switching groups would fail the same way, so only offer
+		// voices that work.
+		advice = "这个编号本站没有收录（常见原因：从 ElevenLabs 官网或别的网站复制来的，本站用不了），换分组也没用。" +
+			"最简单的办法：音色那一栏改填 Sarah、Adam、Bella、Laura、Jessica、George 里任意一个；" +
+			"想挑别的，打开「音色工坊」页面（/voice-studio），在音色下拉里选一个标着「官方」的。"
 	} else {
 		advice = "直接换个官方音色重新提交即可：Sarah、Adam、Bella、Laura、Jessica、George，或者 alloy、echo、nova 这类名字；" +
 			"要保留现在这个音色，把令牌分组换成 语音-第三方（清仓免费）即可，第三方通道也能合成这些音色。"

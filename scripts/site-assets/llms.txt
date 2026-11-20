@@ -111,7 +111,7 @@ curl -X POST https://anxforever.shop/v1/audio/speech \
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `model` | string | `tts-1`（默认，= Turbo 档）、`tts-1-hd`（标准档）、`eleven-v4`、`eleven-flash-v2.5` 等 |
-| `voice` | string | 音色名（`Sarah`、`Nina`）、`/v1/voices` 里的 `id`，或 `my-clone`（仅第三方组） |
+| `voice` | string | 音色名（`Sarah`、`Nina`、`Evan`）、自己克隆的名字、`/v1/voices` 里的 `id`，或 `my-clone`（最新的克隆） |
 | `input` | string | 要读的文本，必填 |
 | `speed` | number | 可选，默认 1.0；超出范围会夹到边界，不报错 |
 | `response_format` | string | 可选，默认 `mp3`；建议客户端写死 `mp3` |
@@ -163,15 +163,21 @@ curl -X POST https://anxforever.shop/v1/text-to-speech/Sarah \
    `「Lulu」不是官方账号的音色，这个分组只合成官方音色。要用它请把令牌分组换成 语音-第三方（清仓免费）。`
 2. **第三方组也能合成官方音色**（同一套音色库，免费），但没有情绪标签，
    音质取决于第三方通道。只有 `语音-官方` 组按官方引擎、官方价合成。
-3. **第三方专属的中文音色**：`Lulu`、`星河`、`阿曼`、`小凡`、`Yun`、`Jason`、`小宸`、`婷婷`
-   只能走 `语音-第三方`。`Nina`、`珊珊` 两边都有，哪个组都能用。
+3. **第三方专属的中文音色**：`Lulu`、`星河`、`阿曼`、`小凡`、`小宸`、`婷婷`
+   只能走 `语音-第三方`。`Nina`、`珊珊`、`Yun`、`Jason` 两边都有，哪个组都能用。
+   **官方组也有中文音色**（男女都有），实测可用：男 `Yu`、`Jason`、`Evan`、`James Gao`、`Adam Li`；
+   女 `Stacy`、`Sage`、`Yun`、`Helen`、`Jamy`。只写名字（空格前那个词）即可，例如 `Evan`。
 4. **OpenAI 内置名**（`alloy` `nova` `onyx` `shimmer` `echo` `fable` `ash` `ballad` `coral` `sage` `verse`）
    两边都接受，但映射到不同音色：官方组映射到官方音色，第三方组映射到中文预置；具体见 `/v1/voices` 的 `aliases`。
-5. **克隆音色只能在 `语音-第三方` 组用**：先在 `/voice-studio` 上传 10 秒–5 分钟录音克隆，
-   然后在第三方组 Key 里填克隆的 Voice ID 或 `my-clone`（自动取最新一个）。
-   在官方组用克隆会 400 并提示换组。
-6. **名字不区分大小写**；写错但"像 ID"的字符串会被当音色 ID 透传，最终报
+5. **克隆音色两个组都能用**：在 `/voice-studio` 上传 10 秒–5 分钟录音克隆。
+   - 官方引擎克隆：只在 `语音-官方` 组用；填克隆名字、Voice ID，或 `my-clone`（官方组里指最新的官方克隆）。
+   - 标准引擎克隆：在 `语音-第三方` 组直接用；**在 `语音-官方` 组用时，服务端会在第一次请求时
+     自动把它搬成官方克隆**（这次请求多等约 30 秒，之后直接复用，不会重复搬），无需人工操作。
+     受名额限制搬不了时返回 400，原因和"改用 `语音-第三方`"的办法都在 message 里。
+   - 克隆名字可以直接当 `voice` 填（不区分大小写，只匹配自己的克隆）。
+6. **名字不区分大小写**，官方音色可以只写名（`Evan` = `Evan Zhao`）；写错但"像 ID"的字符串会被当音色 ID 透传，最终报
    `The selected voice was not found.`——这时让人类去 `/v1/voices` 里挑真实名字。
+   从 ElevenLabs 官网复制来的音色 ID 本站一般没有收录，两个组都用不了，换 `/v1/voices` 里的音色。
 
 ### 4.1 音色与模型必须匹配
 
@@ -210,14 +216,15 @@ curl -X POST https://anxforever.shop/v1/text-to-speech/Sarah \
 
 4. 保存 → 试一句。语速随便拖，不会报错。
 5. 换过分组或令牌后**必须再点一次刷新音色列表**，Operit 会缓存旧音色。
-6. 列表里除了官方音色，还会出现你自己克隆的音色；公开克隆全站可见，私有克隆只出现在创建者的列表里。第三方引擎克隆的音色要换成 `语音-第三方` 分组的 Key 才能合成。
+6. 列表里除了官方音色，还会出现你自己克隆的音色；公开克隆全站可见，私有克隆只出现在创建者的列表里。标准引擎克隆的音色在 `语音-官方` 组第一次用时会自动搬到官方，多等半分钟即可。
 
 ### 5.2 SillyTavern / 其它 OpenAI 兼容客户端
 
 - Base URL：`https://anxforever.shop/v1`（客户端若要求完整端点，填 `https://anxforever.shop/v1/audio/speech`）
 - API Key：整串 `sk-…`
 - 模型：`tts-1`
-- 音色：`Sarah`（官方组）或 `Lulu` / 克隆 ID（第三方组）
+- 音色：`Sarah`、`Evan`、`Stacy`（官方组）或 `Lulu`（第三方组）；自己的克隆两个组都能填名字
+- SillyTavern 的 OpenAI Compatible 不会自动拉音色：`Available Voices` 要手动填，英文逗号分隔，例如 `Stacy,Sage,Yu,Jason,Evan,Sarah`；再在 Voice Map 里给每个角色选一个，点 Apply。人类分步教程：`/docs/rp-voice-guide.html`
 
 ---
 
@@ -239,14 +246,17 @@ curl -X POST https://anxforever.shop/v1/text-to-speech/Sarah \
 |---|---|---|
 | `401 Invalid token` | Key 不完整/已删/不是本站的 | 重新复制整串 |
 | `404 model_not_found`：「X」分组下的模型 Y 暂时没有可用线路 | 这个分组的 Key 没有该模型的路由（语音 Key 建成了 `会员` 或 `生图` 分组时最常见） | 把 Key 分组改成 `语音-官方` 或 `语音-第三方` |
-| `400 「X」不是官方账号的音色，这个分组只合成官方音色…` | 官方组选了第三方音色/克隆 | 换官方音色，或把 Key 分组改成 `语音-第三方` |
+| `400 「X」不是官方账号的音色，这个分组只合成官方音色…` | 官方组选了第三方专属音色 | 换官方音色，或把 Key 分组改成 `语音-第三方` |
+| `400 …（本站音色列表里也没有这个编号）…` | 填了本站没有的 ID（常见于 ElevenLabs 官网复制来的） | 换 `/v1/voices` 里的音色；换组也没用 |
+| `400 …我们刚才试着自动把它搬到官方，没成功：…` | 官方组用了自己的标准克隆，但官方名额/次数不够 | 把 Key 分组改成 `语音-第三方` 就能直接用这个克隆 |
+| `400 这是官方引擎克隆的音色，只能在 语音-官方 分组用…` | 第三方组用了官方克隆 | 把 Key 分组改成 `语音-官方` |
 | `400 这个音色不是官方音色（MiniMax / CapCut 音色不能走官方通道）…` | 同上，MiniMax/CapCut 音色 | 换组 |
 | `400 The selected voice was not found.` | Voice 名/ID 不是本站上游的（常见于别的平台复制来的 ID） | 用 `GET /v1/voices` 里的 `id` |
 | `400 该音色不可由当前账号使用` | 用了别人的私有克隆 | 用自己账号的克隆，或 `my-clone` |
 | `400 还没有可用的克隆音色` | 用了 `my-clone` 但账号没有已完成克隆 | 先克隆 |
 | `400 Audio tags require an official voice` | 文本里有 `[标签]` 但音色不是官方音色 | 换官方音色或去掉标签 |
 | `404` / `Invalid URL` | 客户端 URL 没写到 `/audio/speech` | 补全 URL |
-| `429` | 官方共享额度用完或并发过高 | 等额度每月重置；或改用 `语音-第三方`（免费） |
+| `429 官方语音这会儿太忙了…` | ElevenLabs 高峰限流（服务端已自动换号重试过一轮） | 等 10 秒再试；持续出现可临时改用 `语音-第三方`（免费） |
 | `503 system cpu overloaded` | 站点临时过载保护 | 等 1 分钟重试 |
 
 ---
@@ -312,8 +322,8 @@ curl -X POST https://anxforever.shop/v1/text-to-speech/Sarah \
     "third_party": "stripped, request still succeeds",
     "tag_only_text": "400 Audio tags need text to speak"
   },
-  "clone_voice": {"alias": "my-clone", "group": "语音-第三方"},
+  "clone_voice": {"alias": "my-clone", "groups": ["语音-官方", "语音-第三方"], "standard_clone_in_official_group": "auto-promoted on first use (~30 s once)"},
   "billing": {"quota_per_yuan": 500000, "model_ratio": {"standard": 120.45, "turbo": 60.225}},
-  "human_docs": ["/docs/voice-api-guide.html", "/docs/operit-voice-guide.html"]
+  "human_docs": ["/docs/rp-voice-guide.html", "/docs/voice-api-guide.html", "/docs/operit-voice-guide.html"]
 }
 ```
