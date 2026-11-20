@@ -301,7 +301,7 @@ curl -X POST https://anxforever.shop/v1/text-to-speech/Sarah \
 | `401 没有填令牌：请在客户端的 API Key 里填…` | ElevenLabs 形状接口（§3.2）没带 `xi-api-key` / `Authorization` | 填本站 `sk-` 令牌 |
 | `400 不认识这个模型：model_id 请填…` | §3.2 的 `model_id` 写成了别的名字 | 照提示填下划线写法，或干脆不填 |
 | `400 音色 ID 不对：请在「语音工作台 → 音色库」里点「复制 ID」…` | 音色 ID 带了空格或特殊字符 | 重新复制，只留字母数字 |
-| `400 目前只能输出 MP3…` | §3.2 的 `output_format` 填了 pcm/wav 等 | 删掉 `output_format`，或填 `mp3_44100_128` |
+| `400 不支持这个音频格式…` | §3.2 的 `output_format` 填了 wav/opus/ulaw 等（支持 `mp3_*` 和 `pcm_8000`～`pcm_48000`） | 删掉 `output_format`，或填 `mp3_44100_128` / `pcm_44100` |
 | `400 不认识这个模型：model 请填 speech-2.8-hd…` | §3.3 MiniMax 形状的 `model` 写错了 | 照提示填 |
 | `400 还没有选音色：请在 voice_setting.voice_id 里填音色 ID` | §3.3 漏了 `voice_setting.voice_id` | 补上音色 ID |
 
