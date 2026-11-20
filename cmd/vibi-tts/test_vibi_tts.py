@@ -10,7 +10,7 @@ from email import policy
 from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
-from unittest.mock import PropertyMock, patch
+from unittest.mock import Mock, PropertyMock, patch
 import urllib.error
 from urllib.request import Request, urlopen
 
@@ -24,7 +24,7 @@ class FakeClient:
         self.submits = []
         self.calls = []
 
-    def submit(self, target, provider, model, voice, text, settings=None, language=None):
+    def submit(self, target, provider, model, voice, text, settings=None, language=None, **_kwargs):
         self.submits.append(target.base_url)
         self.calls.append(
             {
@@ -37,13 +37,13 @@ class FakeClient:
         )
         return f"task-{len(self.submits)}"
 
-    def poll(self, target, task_id):
+    def poll(self, target, task_id, **_kwargs):
         result = self.poll_results.pop(0) if self.poll_results else None
         if isinstance(result, Exception):
             raise result
         return "http://audio.example/task.mp3", 3
 
-    def audio(self, audio_url):
+    def audio(self, audio_url, **_kwargs):
         return self.audio_bytes
 
 
@@ -66,7 +66,7 @@ class GenerateRetryTests(unittest.TestCase):
 
     def test_transient_task_failure_is_retried(self):
         server, client = make_server(
-            [mod.TaskFailed("Generation failed, please try again."), None]
+            [mod.TaskFailed("Generation failed, please try again.", retry_safe=True), None]
         )
         data, source = server.generate(
             "elevenlabs", "eleven_v4", "testvoice", "hello"
@@ -84,8 +84,8 @@ class GenerateRetryTests(unittest.TestCase):
     def test_falls_back_after_primary_retries_are_exhausted(self):
         server, client = make_server(
             [
-                mod.TaskFailed("Generation failed, please try again."),
-                mod.TaskFailed("Generation failed, please try again."),
+                mod.TaskFailed("Generation failed, please try again.", retry_safe=True),
+                mod.TaskFailed("Generation failed, please try again.", retry_safe=True),
                 None,
             ]
         )
@@ -96,14 +96,14 @@ class GenerateRetryTests(unittest.TestCase):
         self.assertEqual(len(client.submits), 3)
 
     def test_timeout_is_not_retried(self):
-        server, client = make_server([TimeoutError("timed out after 120s")])
-        with self.assertRaises(TimeoutError):
+        server, client = make_server([TimeoutError("timed out after 120s")], retries=0)
+        with self.assertRaises(mod.SpeechResultUnknown):
             server.generate("elevenlabs", "eleven_v4", "testvoice", "hello")
         self.assertEqual(len(client.submits), 1)
 
     def test_synthesize_uses_retry_path_and_caches(self):
         server, client = make_server(
-            [mod.TaskFailed("Generation failed, please try again."), None]
+            [mod.TaskFailed("Generation failed, please try again.", retry_safe=True), None]
         )
         data, source = server.synthesize("eleven-v4", "testvoice", "same line")
         self.assertEqual(data, b"mp3-bytes")
@@ -114,10 +114,188 @@ class GenerateRetryTests(unittest.TestCase):
         self.assertEqual(len(client.submits), 2)
 
 
+class PaidGenerationBoundaryTests(unittest.TestCase):
+    def make_server(self, responses, retries=1):
+        cache = tempfile.TemporaryDirectory(prefix="vibi-retry-test-")
+        self.addCleanup(cache.cleanup)
+        values = {
+            "VIBI_API_KEY": "synthetic-key",
+            "VIBI_BASE_URL": "http://upstream.invalid",
+            "VIBI_FALLBACK_API_KEY": "synthetic-fallback-key",
+            "VIBI_FALLBACK_BASE_URL": "http://fallback.invalid",
+            "VIBI_CACHE_DIR": cache.name,
+            "VIBI_PROXY_URL": "", "HTTPS_PROXY": "",
+        }
+        with patch.dict(os.environ, values):
+            server = mod.Server(mod.Config("127.0.0.1:0"))
+        server.cfg.task_retries = retries
+        server.cfg.task_retry_delay = 0
+        server.cfg.poll_interval = 0
+        server.cfg.poll_timeout = 1
+        server.client.opener.open = Mock(side_effect=responses)
+        return server, server.client.opener.open
+
+    def response(self, status=200, body=None, audio=False):
+        payload = body if audio else json.dumps(body).encode()
+        response = io.BytesIO(payload)
+        response.status = status
+        response.headers = {"Content-Type": "audio/mpeg" if audio else "application/json"}
+        return response
+
+    def completed(self):
+        return self.response(body={"status": "completed", "credits_deducted": 3,
+                                   "result": {"audio_url": "http://upstream.invalid/audio.mp3"}})
+
+    def generate(self, server):
+        return server.generate("elevenlabs", "eleven_v4", "testvoice", "hello")
+
+    def calls(self, opened):
+        return [(call.args[0].get_method(), call.args[0].full_url)
+                for call in opened.call_args_list]
+
+    def test_poll_503_recovers_same_task_without_another_paid_post(self):
+        server, opened = self.make_server([
+            self.response(202, {"id": "original-task"}),
+            self.response(503, {"error": "busy"}), self.completed(),
+            self.response(body=b"mp3-bytes", audio=True),
+        ])
+        audio, _ = self.generate(server)
+        self.assertEqual(audio, b"mp3-bytes")
+        self.assertEqual(self.calls(opened), [
+            ("POST", "http://upstream.invalid/v1/text-to-speech/testvoice"),
+            ("GET", "http://upstream.invalid/v1/history/original-task"),
+            ("GET", "http://upstream.invalid/v1/history/original-task"),
+            ("GET", "http://upstream.invalid/audio.mp3"),
+        ])
+
+    def test_download_transport_error_retries_only_the_original_url(self):
+        server, opened = self.make_server([
+            self.response(202, {"id": "original-task"}), self.completed(),
+            urllib.error.URLError("read failed"),
+            self.response(body=b"mp3-bytes", audio=True),
+        ])
+        audio, _ = self.generate(server)
+        self.assertEqual(audio, b"mp3-bytes")
+        self.assertEqual([method for method, _ in self.calls(opened)], ["POST", "GET", "GET", "GET"])
+        self.assertEqual(self.calls(opened)[-1], self.calls(opened)[-2])
+
+    def test_ambiguous_submit_never_retries_or_switches_target(self):
+        for result in (urllib.error.URLError("connection dropped"), TimeoutError("timed out"),
+                       self.response(503, {"error": "unknown"}), self.response(202, {}),
+                       self.response(202, ["unexpected"])):
+            with self.subTest(result=type(result).__name__):
+                server, opened = self.make_server([result])
+                with self.assertRaises(RuntimeError) as raised:
+                    self.generate(server)
+                self.assertEqual(getattr(raised.exception, "code", None), "speech_result_unknown")
+                self.assertEqual(len(opened.call_args_list), 1)
+
+    def test_terminal_failure_without_zero_charge_evidence_never_resubmits(self):
+        for state in ("failed", "cancelled", "canceled"):
+            for credits in ((None, 1, "0", False) if state == "failed" else (None, 0, 1, "0", False)):
+                with self.subTest(state=state, credits=credits):
+                    task = {"status": state, "error": "Generation failed, please try again."}
+                    if credits is not None:
+                        task["credits_deducted"] = credits
+                    server, opened = self.make_server([
+                        self.response(202, {"id": "original-task"}), self.response(body=task),
+                    ])
+                    with self.assertRaises(Exception) as raised:
+                        self.generate(server)
+                    self.assertEqual(getattr(raised.exception, "code", None), "speech_result_unknown")
+                    self.assertEqual(len(opened.call_args_list), 2)
+
+    def test_proven_connect_failure_still_allows_bounded_submit_retry(self):
+        server, opened = self.make_server([
+            urllib.error.URLError(ConnectionRefusedError("connection refused")),
+            self.response(202, {"id": "accepted-task"}), self.completed(),
+            self.response(body=b"mp3-bytes", audio=True),
+        ])
+        audio, _ = self.generate(server)
+        self.assertEqual(audio, b"mp3-bytes")
+        self.assertEqual([method for method, _ in self.calls(opened)], ["POST", "POST", "GET", "GET"])
+
+    def test_explicit_429_rejection_still_allows_bounded_submit_retry(self):
+        server, opened = self.make_server([
+            self.response(429, {"error": "busy"}),
+            self.response(202, {"id": "accepted-task"}), self.completed(),
+            self.response(body=b"mp3-bytes", audio=True),
+        ])
+        audio, _ = self.generate(server)
+        self.assertEqual(audio, b"mp3-bytes")
+        self.assertEqual([method for method, _ in self.calls(opened)], ["POST", "POST", "GET", "GET"])
+
+    def test_zero_charge_terminal_failure_allows_same_model_resubmit(self):
+        server, opened = self.make_server([
+            self.response(202, {"id": "failed-task"}),
+            self.response(body={"status": "failed", "credits_deducted": 0,
+                                "error": "Generation failed, please try again."}),
+            self.response(202, {"id": "replacement-task"}), self.completed(),
+            self.response(body=b"mp3-bytes", audio=True),
+        ])
+        audio, _ = self.generate(server)
+        self.assertEqual(audio, b"mp3-bytes")
+        posts = [call.args[0] for call in opened.call_args_list
+                 if call.args[0].get_method() == "POST"]
+        self.assertEqual(len(posts), 2)
+        self.assertEqual(posts[0].data, posts[1].data)
+        self.assertEqual(posts[0].full_url, posts[1].full_url)
+
+    def test_safe_retry_still_allows_fallback_without_model_downgrade(self):
+        server, opened = self.make_server([
+            self.response(429, {}), self.response(429, {}),
+            self.response(202, {"id": "fallback-task"}), self.completed(),
+            self.response(body=b"mp3-bytes", audio=True),
+        ])
+        audio, _ = self.generate(server)
+        self.assertEqual(audio, b"mp3-bytes")
+        posts = [call.args[0] for call in opened.call_args_list
+                 if call.args[0].get_method() == "POST"]
+        self.assertEqual(posts[-1].full_url, "http://fallback.invalid/v1/text-to-speech/testvoice")
+        self.assertEqual(posts[0].data, posts[-1].data)
+
+    def test_deadline_is_shared_across_submit_poll_retry_and_download(self):
+        server, opened = self.make_server([
+            self.response(202, {"id": "original-task"}),
+            self.response(503, {}), self.completed(),
+        ])
+        clock = [0.0]
+        responses = opened.side_effect
+
+        def open_with_time(_request, **_kwargs):
+            clock[0] += 0.4
+            return next(responses)
+
+        opened.side_effect = open_with_time
+        with patch.object(mod.time, "monotonic", side_effect=lambda: clock[0]):
+            with self.assertRaises(mod.SpeechResultUnknown):
+                self.generate(server)
+        self.assertEqual([method for method, _ in self.calls(opened)], ["POST", "GET", "GET"])
+        self.assertEqual([round(call.kwargs["timeout"], 2) for call in opened.call_args_list],
+                         [1.0, 0.6, 0.2])
+
+    def test_expired_budget_cannot_start_fallback_after_safe_rejection(self):
+        server, opened = self.make_server([self.response(429, {})], retries=0)
+        with patch.object(mod.time, "monotonic", side_effect=[0, 0, 0, 2, 2]):
+            with self.assertRaises(mod.SubmitRejected):
+                self.generate(server)
+        self.assertEqual(len(opened.call_args_list), 1)
+
+    def test_exhausted_poll_failures_cannot_fall_back_to_a_new_paid_task(self):
+        server, opened = self.make_server([
+            self.response(202, {"id": "original-task"}),
+            self.response(503, {}), self.response(503, {}),
+        ])
+        with self.assertRaises(RuntimeError) as raised:
+            self.generate(server)
+        self.assertEqual(getattr(raised.exception, "code", None), "speech_result_unknown")
+        self.assertEqual([method for method, _ in self.calls(opened)], ["POST", "GET", "GET"])
+
+
 class PollDetailErrorTests(unittest.TestCase):
     def poll_failure(self, payload):
         client = object.__new__(mod.Client)
-        client.cfg = SimpleNamespace(poll_timeout=1, poll_interval=0.001)
+        client.cfg = SimpleNamespace(poll_timeout=1, poll_interval=0.001, request_timeout=1)
         client.request = lambda *_args, **_kwargs: (200, json.dumps(payload).encode())
         with self.assertRaises(mod.TaskFailed) as raised:
             client.poll(mod.Upstream("http://upstream.invalid", "synthetic-key"), "task-1")
@@ -146,6 +324,129 @@ class PollDetailErrorTests(unittest.TestCase):
         )
 
 
+class SpeechErrorClassificationTests(unittest.TestCase):
+    def handler(self, error=None, payload=None, route="auto"):
+        handler = object.__new__(mod.Handler)
+        handler.path = "/v1/audio/speech"
+        handler.command = "POST"
+        body = json.dumps(payload if payload is not None else {
+            "model": "eleven-v4", "input": "hello", "voice": "syntheticvoiceid",
+        }).encode()
+        handler.headers = {"Content-Length": str(len(body)), "X-TTS-Route": route}
+        handler.rfile = io.BytesIO(body)
+        handler.send_json = Mock()
+        app = Mock()
+        app.resolve_voice.return_value = "syntheticvoiceid"
+        app.synthesize.side_effect = error
+        handler.server = SimpleNamespace(app=app)
+        return handler
+
+    def test_official_speech_errors_use_semantics_not_http_status(self):
+        cases = [
+            (mod.OfficialAPIError(401, generation_request=True), 400, "upstream_auth_failed"),
+            (mod.OfficialAPIError(403, generation_request=True), 400, "upstream_auth_failed"),
+            (mod.OfficialAPIError(400, generation_request=True), 400, "speech_upstream_failed"),
+            (mod.OfficialAPIError(404, generation_request=True), 400, "speech_upstream_failed"),
+            (mod.OfficialAPIError(404, generation_request=True, detail="resource not found"),
+             400, "speech_upstream_failed"),
+            (mod.OfficialAPIError(404, generation_request=True, detail="voice_not_found"),
+             400, "speech_input_invalid"),
+            (mod.OfficialAPIError(400, generation_request=True,
+                                  detail="A voice with the voice_id syntheticvoiceid was not found."),
+             400, "speech_input_invalid"),
+            (mod.OfficialAPIError(404, generation_request=True,
+                                  detail="A voice for the voice_id syntheticvoiceid was not found."),
+             400, "speech_input_invalid"),
+            (mod.OfficialAPIError(404, generation_request=True,
+                                  detail="voice service was not found"),
+             400, "speech_upstream_failed"),
+            (mod.OfficialAPIError(429, generation_request=True), 429, "speech_upstream_failed"),
+            (mod.OfficialAPIError(503), 502, "speech_upstream_failed"),
+            (mod.OfficialAPIError(503, generation_request=True), 504, "speech_result_unknown"),
+            (mod.OfficialAPIError(0, generation_request=True), 502, "speech_result_unknown"),
+            (mod.OfficialAPIError(404, generation_request=True, submit_unknown=True),
+             504, "speech_result_unknown"),
+            (mod.OfficialAPIError(502, generation_request=True, submit_unknown=True),
+             504, "speech_result_unknown"),
+            (mod.OfficialAPIError(0, generation_request=True, submit_unknown=True),
+             504, "speech_result_unknown"),
+        ]
+        for exception, status, code in cases:
+            with self.subTest(status=exception.status, detail=exception.detail):
+                handler = self.handler(exception)
+                handler.do_POST()
+                actual_status, response = handler.send_json.call_args.args
+                self.assertEqual(actual_status, status)
+                self.assertEqual(response["error"]["code"], code)
+                self.assertEqual(response["error"]["type"], "upstream_error")
+                handler.app.synthesize.assert_called_once()
+
+    def test_auth_failure_never_echoes_provider_payload_or_credentials(self):
+        secret_detail = "xi-api-key: synthetic-secret Authorization: Bearer synthetic-token"
+        for status in (401, 403):
+            for exception in (
+                mod.OfficialAPIError(status, generation_request=True, detail=secret_detail),
+                mod.SubmitRejected(status, secret_detail.encode()),
+            ):
+                with self.subTest(exception=type(exception).__name__, status=status):
+                    handler = self.handler(exception)
+                    with self.assertLogs(mod.LOG, level="WARNING") as logs:
+                        handler.do_POST()
+                    _, response = handler.send_json.call_args.args
+                    error = response["error"]
+                    self.assertEqual(error["code"], "upstream_auth_failed")
+                    self.assertIn("认证", error["message"])
+                    self.assertIn("不是", error["message"])
+                    for secret in ("synthetic-secret", "synthetic-token", "xi-api-key", "Authorization"):
+                        self.assertNotIn(secret, json.dumps(response))
+                        self.assertNotIn(secret, "\n".join(logs.output))
+
+    def test_task_and_submission_errors_keep_unknown_results_distinct(self):
+        cases = [
+            (mod.SpeechInputError("请选择可用音色"), 400, "speech_input_invalid"),
+            (mod.TaskFailed("The selected voice was not found."), 400, "speech_input_invalid"),
+            (mod.TaskFailed("voice not found"), 502, "speech_result_unknown"),
+            (mod.TaskFailed("Generation failed", retry_safe=True), 502, "speech_upstream_failed"),
+            (mod.SpeechResultUnknown(), 502, "speech_result_unknown"),
+            (mod.SubmitRejected(429, b"busy"), 502, "speech_upstream_failed"),
+            (mod.SubmitRejected(400, b"unknown rejection"), 400, "speech_upstream_failed"),
+            (mod.SubmitRejected(404, b"unknown rejection"), 400, "speech_upstream_failed"),
+            (mod.Busy("busy"), 429, "speech_upstream_failed"),
+            (TimeoutError("timeout"), 504, "speech_upstream_failed"),
+            (RuntimeError("upstream unavailable"), 502, "speech_upstream_failed"),
+        ]
+        for exception, status, code in cases:
+            with self.subTest(exception=type(exception).__name__, message=str(exception)):
+                handler = self.handler(exception)
+                handler.do_POST()
+                actual_status, response = handler.send_json.call_args.args
+                self.assertEqual(actual_status, status)
+                self.assertEqual(response["error"]["code"], code)
+                handler.app.synthesize.assert_called_once()
+
+    def test_local_input_errors_are_classified_before_generation(self):
+        for payload, route in (
+            ({"model": "missing", "input": "hello"}, "auto"),
+            ({"model": "eleven-v4", "input": ""}, "auto"),
+            ({"model": "eleven-v4", "input": "hello", "metadata": []}, "auto"),
+            ({"model": "eleven-v4", "input": "hello"}, "invalid"),
+        ):
+            with self.subTest(payload=payload, route=route):
+                handler = self.handler(payload=payload, route=route)
+                handler.do_POST()
+                status, response = handler.send_json.call_args.args
+                self.assertEqual(status, 400)
+                self.assertEqual(response["error"]["code"], "speech_input_invalid")
+                handler.app.synthesize.assert_not_called()
+        handler = self.handler()
+        handler.app.resolve_voice.side_effect = mod.SpeechInputError("请选择可用音色")
+        handler.do_POST()
+        status, response = handler.send_json.call_args.args
+        self.assertEqual(status, 400)
+        self.assertEqual(response["error"]["code"], "speech_input_invalid")
+        handler.app.synthesize.assert_not_called()
+
+
 class FakeSpeechUpstreamState:
     def __init__(self, mode):
         self.mode = mode
@@ -170,6 +471,9 @@ class FakeSpeechUpstreamHandler(BaseHTTPRequestHandler):
         self.server.state.submissions.append(
             json.loads(self.rfile.read(length))
         )
+        if self.server.state.mode == "submit_unknown":
+            self.send_json(503, {"error": "unknown"})
+            return
         self.send_json(202, {"id": f"task-{len(self.server.state.submissions)}"})
 
     def do_GET(self):  # noqa: N802
@@ -180,6 +484,12 @@ class FakeSpeechUpstreamHandler(BaseHTTPRequestHandler):
             }})
             return
         if self.path.startswith("/v1/history/"):
+            if self.server.state.mode == "poll_unavailable":
+                self.send_json(503, {"error": "busy"})
+                return
+            if self.server.state.mode == "terminal_unknown":
+                self.send_json(200, {"status": "failed", "error": "Generation failed, please try again."})
+                return
             if self.server.state.mode == "missing_voice":
                 self.send_json(
                     200,
@@ -286,6 +596,20 @@ class SpeechHttpContractTests(unittest.TestCase):
                 return response.status, response.headers, response.read()
         except urllib.error.HTTPError as error:
             return error.code, error.headers, error.read()
+
+    def test_ambiguous_paid_result_carries_a_gateway_no_retry_code(self):
+        for mode in ("submit_unknown", "poll_unavailable", "terminal_unknown"):
+            with self.subTest(mode=mode):
+                adapter_url, upstream = self.make_adapter(mode)
+                status, _headers, body = self.request_speech(adapter_url, {
+                    "model": "eleven-v4", "input": "hello", "voice": "syntheticvoiceid",
+                })
+                self.assertEqual(status, 502)
+                error = json.loads(body)["error"]
+                self.assertEqual(error["code"], "speech_result_unknown")
+                self.assertEqual(error["type"], "upstream_error")
+                self.assertIn("避免重复扣费", error["message"])
+                self.assertEqual(len(upstream.submissions), 1)
 
     def test_http_language_field_reaches_upstream_as_language_code(self):
         adapter_url, upstream = self.make_adapter("complete")
@@ -411,7 +735,7 @@ class SpeechHttpContractTests(unittest.TestCase):
                 "model": "eleven-v4", "input": "hello", "voice": "syntheticvoiceid",
             })
         self.assertEqual(status, 502)
-        self.assertIn(b"use an asynchronous voice job", body)
+        self.assertEqual(json.loads(body)["error"]["code"], "speech_result_unknown")
 
     def test_stt_inline_attachment_supports_get_and_head(self):
         adapter_url, _ = self.make_adapter("complete")

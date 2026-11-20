@@ -407,6 +407,8 @@ class DubbingJobManager:
         lock = self._lock_for(job_id)
         if not lock.acquire(blocking=False):
             return False
+        queued = False
+        started = False
         try:
             state = self._read(job_id)
             if state["stage"] not in {"accepted", "initializing", "uploading"} or state["submission_started"] or state["outcome_unknown"]:
@@ -420,17 +422,24 @@ class DubbingJobManager:
                 )
                 self._discard_source(job_id)
                 return False
-            if not self.queue.acquire(blocking=False):
+            queued = self.queue.acquire(blocking=False)
+            if not queued:
                 return False
-            state["stage"] = "initializing"
+            if state["stage"] == "accepted":
+                state["stage"] = "initializing"
             state["updated_at"] = int(self.clock())
             self._write(state)
-        except Exception:
-            lock.release()
-            raise
-        thread = threading.Thread(target=self._run, args=(job_id, lock), daemon=True, name="vibi-dubbing-" + job_id[:8])
-        thread.start()
-        return True
+            thread = threading.Thread(target=self._run, args=(job_id, lock), daemon=True, name="vibi-dubbing-" + job_id[:8])
+            thread.start()
+            started = True
+            return True
+        finally:
+            # The worker owns both resources only after it was started. Queue
+            # pressure or a failed state write/thread launch must remain retryable.
+            if not started:
+                if queued:
+                    self.queue.release()
+                lock.release()
 
     def _raw(self, method: str, path: str, body: bytes | None = None, content_type: str | None = None, timeout: float = 120) -> tuple[int, bytes]:
         target = self.target
@@ -575,7 +584,7 @@ class DubbingJobManager:
                 or isinstance(chunks, bool)
                 or not 1 <= chunk_size <= MAX_CHUNK_BYTES
                 or not 1 <= chunks <= MAX_CHUNKS
-                or not 0 <= state["uploaded_chunks"] < chunks
+                or not 0 <= state["uploaded_chunks"] <= chunks
                 or not self._paths(job_id)[1].is_file()
             ):
                 raise RuntimeError("the upload session cannot be safely resumed")
@@ -623,7 +632,7 @@ class DubbingJobManager:
             message = payload.get("error")
             if not isinstance(message, str):
                 message = "supplier rejected the dubbing request"
-            raise VibiReject(status, safe_error(message))
+            raise VibiReject(status, "supplier_rejected", safe_error(message))
         if not 200 <= status < 300:
             raise RuntimeError("supplier response did not confirm whether dubbing was charged")
         payload = self._decode_json(status, body)
@@ -766,7 +775,35 @@ class DubbingJobManager:
 
     def get(self, job_id: str, *, trigger: bool = True) -> dict:
         state = self._read(job_id)
-        if state["stage"] == "accepted" and trigger:
+        if (
+            trigger
+            and state.get("submission_started")
+            and not state.get("supplier_task_id")
+            and not state.get("outcome_unknown")
+            and state["status"] not in {"completed", "failed"}
+        ):
+            # A running worker owns this lock while awaiting completion. After
+            # a restart no worker remains, and the durable marker is ambiguous.
+            lock = self._lock_for(job_id)
+            if lock.acquire(blocking=False):
+                try:
+                    state = self._read(job_id)
+                    if (
+                        state.get("submission_started")
+                        and not state.get("supplier_task_id")
+                        and not state.get("outcome_unknown")
+                        and state["status"] not in {"completed", "failed"}
+                    ):
+                        self._update(
+                            state,
+                            stage="outcome_unknown",
+                            outcome_unknown=True,
+                            status="processing",
+                            detail_error="Dubbing submission outcome could not be confirmed; support must reconcile it before retrying",
+                        )
+                finally:
+                    lock.release()
+        if trigger and state["stage"] in {"accepted", "initializing", "uploading"}:
             self.start(job_id)
             state = self._read(job_id)
         if state.get("supplier_task_id"):

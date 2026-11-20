@@ -33,6 +33,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable
@@ -900,8 +901,34 @@ def clamp_speed(raw, provider: str = "elevenlabs") -> float:
     return round(min(maximum, max(minimum, speed)), 3)
 
 
-class TaskFailed(Exception):
-    """The upstream reported a failed task; it refunds credits for those."""
+class SpeechResultUnknown(RuntimeError):
+    """A paid request may have completed; callers must not submit it again."""
+
+    code = "speech_result_unknown"
+
+    def __init__(self):
+        super().__init__("语音请求已发送，但暂时无法确认结果。为避免重复扣费，已停止自动重试，请先查看生成记录。")
+
+
+class SubmitNotSent(RuntimeError):
+    """DNS or connection refusal proves no generation request was transmitted."""
+
+
+class SubmitRejected(RuntimeError):
+    """The supplier explicitly rejected the request before accepting a task."""
+
+    def __init__(self, status: int, payload: bytes):
+        self.status = status
+        super().__init__(f"status {status}: {trim(payload)}")
+
+
+class TaskFailed(RuntimeError):
+    """A terminal task failure, with explicit evidence when no credits were used."""
+
+    def __init__(self, message: str, *, retry_safe: bool = False):
+        self.retry_safe = retry_safe
+        self.code = "" if retry_safe else SpeechResultUnknown.code
+        super().__init__(message)
 
 
 class OfficialQuotaError(RuntimeError):
@@ -1358,8 +1385,8 @@ class Config:
         self.poll_interval = env_seconds("VIBI_POLL_INTERVAL", 0.4)
         self.poll_timeout = env_seconds("VIBI_POLL_TIMEOUT", 120)
         self.request_timeout = env_seconds("VIBI_REQUEST_TIMEOUT", 20)
-        # Failed tasks are refunded by the upstream, so a bounded resubmit is
-        # safe. Timeouts are never retried: the task may still finish and bill.
+        # Bound recovery attempts; a paid resubmit additionally requires an
+        # explicit rejection or terminal zero-charge evidence.
         self.task_retries = min(env_int("VIBI_TASK_RETRIES", 1), 5)
         self.task_retry_delay = env_seconds("VIBI_TASK_RETRY_DELAY", 1)
         self.proxy = env("VIBI_PROXY_URL") or env("HTTPS_PROXY")
@@ -2514,7 +2541,15 @@ class Client:
         except (urllib.error.URLError, socket.timeout) as exc:
             raise RuntimeError(str(exc)) from exc
 
-    def submit(self, target: Upstream, provider: str, model: str, voice: str, text: str, settings: dict | None = None, language: str | None = None) -> str:
+    def speech_request_timeout(self, deadline: float | None) -> float:
+        if deadline is None:
+            return self.cfg.request_timeout
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("speech recovery budget exhausted")
+        return min(self.cfg.request_timeout, remaining)
+
+    def submit(self, target: Upstream, provider: str, model: str, voice: str, text: str, settings: dict | None = None, language: str | None = None, *, deadline: float | None = None) -> str:
         url = f"{target.base_url}/v1/text-to-speech/{urllib.parse.quote(voice)}"
         body = {
             "text": text,
@@ -2535,45 +2570,76 @@ class Client:
                 tuning = {key: settings[key] for key in allowed if key in settings}
                 if tuning:
                     body["voice_settings"] = tuning
-        status, payload = self.request("POST", url, target.api_key, body)
+        timeout = self.speech_request_timeout(deadline)
+        try:
+            status, payload = self.request("POST", url, target.api_key, body, timeout=timeout)
+        except (RuntimeError, ValueError, OSError, HTTPException) as exc:
+            transport_error = exc.__cause__ or exc
+            if isinstance(transport_error, urllib.error.URLError):
+                transport_error = transport_error.reason
+            if isinstance(transport_error, (socket.gaierror, ConnectionRefusedError)):
+                raise SubmitNotSent("upstream connection was not established") from exc
+            raise SpeechResultUnknown() from exc
         if status != 202:
-            raise RuntimeError(f"status {status}: {trim(payload)}")
-        task_id = json.loads(payload or b"{}").get("id")
-        if not task_id:
-            raise RuntimeError("submit response lacks a task id")
+            # These are explicit request rejections, not a timeout/conflict or
+            # server error that could have happened after accepting the task.
+            if status in (400, 401, 402, 403, 404, 405, 413, 415, 422, 429):
+                raise SubmitRejected(status, payload)
+            raise SpeechResultUnknown()
+        try:
+            task = json.loads(payload or b"{}")
+            task_id = task.get("id") if isinstance(task, dict) else None
+            if not isinstance(task_id, str) or not task_id.strip():
+                raise ValueError("submit response lacks a task id")
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise SpeechResultUnknown() from exc
         return task_id
 
-    def poll(self, target: Upstream, task_id: str) -> tuple[str, int]:
+    def poll(self, target: Upstream, task_id: str, *, deadline: float | None = None) -> tuple[str, int]:
         url = f"{target.base_url}/v1/history/{urllib.parse.quote(task_id)}"
-        deadline = time.time() + self.cfg.poll_timeout
+        if deadline is None:
+            deadline = time.monotonic() + self.cfg.poll_timeout
         interval = self.cfg.poll_interval
         while True:
-            status, payload = self.request("GET", url, target.api_key)
+            timeout = self.speech_request_timeout(deadline)
+            status, payload = self.request("GET", url, target.api_key, timeout=timeout)
             if status != 200:
                 raise RuntimeError(f"status {status}: {trim(payload)}")
             task = json.loads(payload or b"{}")
+            if not isinstance(task, dict):
+                raise ValueError("unexpected task payload")
             state = task.get("status")
             if state == "completed":
-                audio_url = (task.get("result") or {}).get("audio_url")
-                if not audio_url:
+                result = task.get("result")
+                audio_url = result.get("audio_url") if isinstance(result, dict) else None
+                if not isinstance(audio_url, str) or not audio_url:
                     raise RuntimeError("completed without audio_url")
-                return audio_url, int(task.get("credits_deducted") or 0)
-            if state == "failed":
+                try:
+                    credits = int(task.get("credits_deducted") or 0)
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise ValueError("invalid task credits") from exc
+                return audio_url, credits
+            if state in ("failed", "cancelled", "canceled"):
                 detail_error = task.get("detail_error")
                 if not isinstance(detail_error, str) or not detail_error.strip():
                     detail_error = task.get("error")
                 if not isinstance(detail_error, str) or not detail_error.strip():
                     detail_error = "unknown error"
-                raise TaskFailed(detail_error.strip())
-            if time.time() > deadline:
-                raise TimeoutError(f"timed out after {self.cfg.poll_timeout}s (status {state!r})")
-            time.sleep(interval)
+                credits = task.get("credits_deducted")
+                raise TaskFailed(
+                    detail_error.strip(),
+                    retry_safe=(state == "failed" and type(credits) in (int, float) and credits == 0),
+                )
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("speech recovery budget exhausted")
+            time.sleep(min(interval, remaining))
             interval = min(interval * 1.5, 2.0)
 
-    def audio(self, audio_url: str) -> bytes:
+    def audio(self, audio_url: str, *, deadline: float | None = None) -> bytes:
         req = urllib.request.Request(audio_url)
         req.add_header("User-Agent", USER_AGENT)
-        with self.opener.open(req, timeout=self.cfg.request_timeout) as resp:
+        with self.opener.open(req, timeout=self.speech_request_timeout(deadline)) as resp:
             content_type = resp.headers.get("Content-Type", "")
             if not content_type.startswith("audio/"):
                 raise RuntimeError(f"unexpected content type {content_type!r}")
@@ -4374,9 +4440,29 @@ class Server:
 
     @staticmethod
     def transient_request_error(exc: Exception) -> bool:
-        return isinstance(exc, urllib.error.URLError) or bool(
-            TRANSIENT_STATUS_RE.search(str(exc))
-        )
+        if isinstance(exc, urllib.error.HTTPError):
+            return exc.code == 429 or exc.code >= 500
+        return isinstance(exc, (OSError, HTTPException)) or isinstance(
+            exc.__cause__, (OSError, HTTPException)
+        ) or bool(TRANSIENT_STATUS_RE.search(str(exc)))
+
+    def recover_speech_result(self, operation: Callable, *args, deadline: float):
+        """Retry only a read of the original task or its result, never submit."""
+        for attempt in range(self.cfg.task_retries + 1):
+            try:
+                return operation(*args, deadline=deadline)
+            except TaskFailed:
+                raise
+            except (RuntimeError, ValueError, OSError, HTTPException) as exc:
+                remaining = deadline - time.monotonic()
+                if (
+                    not self.transient_request_error(exc)
+                    or attempt >= self.cfg.task_retries
+                    or remaining <= self.cfg.task_retry_delay
+                ):
+                    raise SpeechResultUnknown() from exc
+                time.sleep(self.cfg.task_retry_delay)
+        raise SpeechResultUnknown()
 
     def generate(
         self,
@@ -4387,68 +4473,49 @@ class Server:
         settings: dict | None = None,
         language: str | None = None,
     ) -> tuple[bytes, str]:
-        """Submit, poll and download, retrying transient failures.
+        """Keep paid submission separate from recoverable task/result reads.
 
-        The upstream refunds failed tasks, so resubmitting is safe; each retry
-        waits ``task_retry_delay``. A configured fallback upstream is used
-        once the primary exhausts its retries, which also covers failures that
-        happen after submission. Timeouts propagate immediately: the task may
-        still finish and charge credits, and a duplicate would bill twice.
+        One deadline covers all targets and attempts. Never infer a refund from
+        an error message: only explicit rejection or terminal zero-charge
+        evidence allows another paid submission.
         """
+        deadline = time.monotonic() + self.cfg.poll_timeout
         last_error: Exception | None = None
-        targets = self.targets()
-        for target_index, target in enumerate(targets):
-            attempt = 0
-            while True:
+        for target in self.targets():
+            for attempt in range(self.cfg.task_retries + 1):
+                if time.monotonic() >= deadline:
+                    if last_error is not None:
+                        raise last_error
+                    raise TimeoutError("speech recovery budget exhausted before submit")
                 try:
                     task_id = self.client.submit(
-                        target, provider, model, voice, text, settings, language
+                        target, provider, model, voice, text, settings, language,
+                        deadline=deadline,
                     )
-                    audio_url, credits = self.client.poll(target, task_id)
-                    return (
-                        self.client.audio(audio_url),
-                        f"upstream provider={provider} credits={credits}",
+                    audio_url, credits = self.recover_speech_result(
+                        self.client.poll, target, task_id, deadline=deadline,
                     )
-                except TimeoutError:
-                    raise
+                    audio = self.recover_speech_result(
+                        self.client.audio, audio_url, deadline=deadline,
+                    )
+                    return audio, f"upstream provider={provider} credits={credits}"
+                except SubmitNotSent as exc:
+                    last_error = exc
+                except SubmitRejected as exc:
+                    if exc.status not in (401, 403, 429):
+                        raise
+                    last_error = exc
                 except TaskFailed as exc:
+                    if not exc.retry_safe or not self.transient_task_error(exc):
+                        raise
                     last_error = exc
-                    if self.transient_task_error(exc) and attempt < self.cfg.task_retries:
-                        attempt += 1
-                        LOG.warning(
-                            "transient task failure on %s (%s); retry %d/%d in %.1fs",
-                            target.base_url,
-                            exc,
-                            attempt,
-                            self.cfg.task_retries,
-                            self.cfg.task_retry_delay,
-                        )
-                        time.sleep(self.cfg.task_retry_delay)
-                        continue
-                    LOG.warning("task failed on %s: %s", target.base_url, exc)
-                    break
-                except (RuntimeError, ValueError, urllib.error.URLError) as exc:
-                    last_error = exc
-                    if (
-                        self.transient_request_error(exc)
-                        and attempt < self.cfg.task_retries
-                    ):
-                        attempt += 1
-                        LOG.warning(
-                            "transient upstream request failure on %s (%s); "
-                            "retry %d/%d in %.1fs",
-                            target.base_url,
-                            exc,
-                            attempt,
-                            self.cfg.task_retries,
-                            self.cfg.task_retry_delay,
-                        )
-                        time.sleep(self.cfg.task_retry_delay)
-                        continue
-                    LOG.warning("upstream request failed on %s: %s", target.base_url, exc)
-                    break
-            if target_index + 1 < len(targets):
-                LOG.warning("switching to fallback upstream after %s", last_error)
+                # Ambiguous submit and post-submit read errors propagate, so
+                # neither this target nor a fallback can create a second task.
+                remaining = deadline - time.monotonic()
+                if attempt < self.cfg.task_retries:
+                    if remaining <= self.cfg.task_retry_delay:
+                        raise last_error
+                    time.sleep(self.cfg.task_retry_delay)
         if last_error is not None:
             raise last_error
         raise RuntimeError("no upstream configured")
@@ -4922,8 +4989,11 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
-    def send_error_json(self, status: int, message: str) -> None:
-        self.send_json(status, {"error": {"message": message, "type": "upstream_error"}})
+    def send_error_json(self, status: int, message: str, code: str = "") -> None:
+        error = {"message": message, "type": "upstream_error"}
+        if code:
+            error["code"] = code
+        self.send_json(status, {"error": error})
 
     def send_error_code(self, status: int, code: str, message: str) -> None:
         # The official-clone routes carry a machine code the gateway branches
@@ -5789,29 +5859,29 @@ class Handler(BaseHTTPRequestHandler):
             return
         route_mode = (self.headers.get("X-TTS-Route") or "auto").strip().lower()
         if route_mode not in ("auto", "vibi", "official"):
-            self.send_error_json(400, "invalid X-TTS-Route")
+            self.send_error_json(400, "invalid X-TTS-Route", "speech_input_invalid")
             return
         length = int(self.headers.get("Content-Length") or 0)
         if length <= 0 or length > MAX_BODY:
-            self.send_error_json(400, "invalid request body")
+            self.send_error_json(400, "invalid request body", "speech_input_invalid")
             return
         try:
             req = json.loads(self.rfile.read(length))
         except (ValueError, UnicodeDecodeError):
-            self.send_error_json(400, "invalid JSON body")
+            self.send_error_json(400, "invalid JSON body", "speech_input_invalid")
             return
 
         alias = str(req.get("model") or "")
         model = MODEL_ALIASES.get(alias.lower().strip())
         if not model:
-            self.send_error_json(400, f"unknown model {alias!r}")
+            self.send_error_json(400, f"unknown model {alias!r}", "speech_input_invalid")
             return
         text = str(req.get("input") or "")
         if not text.strip():
-            self.send_error_json(400, "input is required")
+            self.send_error_json(400, "input is required", "speech_input_invalid")
             return
         if len(text) > MODEL_LIMITS.get(model, 10000):
-            self.send_error_json(400, f"input exceeds {MODEL_LIMITS[model]} characters for {model}")
+            self.send_error_json(400, f"input exceeds {MODEL_LIMITS[model]} characters for {model}", "speech_input_invalid")
             return
         raw_voice = str(req.get("voice") or "")
         try:
@@ -5853,12 +5923,12 @@ class Handler(BaseHTTPRequestHandler):
                 req.get("pronunciation_dictionary_ids")
             )
         except ValueError as exc:
-            self.send_error_json(400, str(exc))
+            self.send_error_json(400, str(exc), "speech_input_invalid")
             return
         try:
             voice = self.app.resolve_voice(voice_token)
         except SpeechInputError as exc:
-            self.send_error_json(400, str(exc))
+            self.send_error_json(400, str(exc), "speech_input_invalid")
             return
 
         started = time.time()
@@ -5866,14 +5936,14 @@ class Handler(BaseHTTPRequestHandler):
             audio, source = self.app.synthesize(alias, voice, text, settings, language or None, provider_hint or None, route_mode, dictionary_ids)
 
         except Busy as exc:
-            self.send_error_json(429, str(exc))
+            self.send_error_json(429, str(exc), "speech_upstream_failed")
             return
         except SpeechInputError as exc:
-            self.send_error_json(400, str(exc))
+            self.send_error_json(400, str(exc), "speech_input_invalid")
             return
         except OfficialQuotaError as exc:
             LOG.warning("official monthly budget exhausted: %s", exc)
-            self.send_error_json(429, str(exc))
+            self.send_error_json(429, str(exc), "speech_upstream_failed")
             return
         except OfficialAPIError as exc:
             LOG.warning(
@@ -5881,7 +5951,29 @@ class Handler(BaseHTTPRequestHandler):
                 model,
                 exc.status or "transport",
             )
-            self.send_error_json(exc.client_status, str(exc))
+            code = "speech_upstream_failed"
+            message = str(exc)
+            if exc.submit_unknown or (
+                exc.generation_request and (exc.status == 0 or exc.status >= 500)
+            ):
+                code = SpeechResultUnknown.code
+                message = str(SpeechResultUnknown())
+            elif exc.status in (401, 403):
+                code = "upstream_auth_failed"
+                message = "官方语音服务的上游账号认证失败，不是你的站内令牌有误，请联系站长处理。"
+            elif exc.status in (400, 404) and (
+                exc.detail.strip().rstrip(".").casefold() in (
+                    "voice_not_found", "voice not found", "voice was not found",
+                    "the selected voice was not found",
+                )
+                or re.fullmatch(
+                    r"a voice (?:with|for) (?:the )?voice_id [A-Za-z0-9_-]+ was not found\.?",
+                    exc.detail.strip(), re.IGNORECASE,
+                )
+            ):
+                code = "speech_input_invalid"
+                message = "所选音色不存在或当前不可用，请刷新音色列表后重新选择，不要反复重试同一个音色。"
+            self.send_error_json(exc.client_status, message, code)
             return
         except TaskFailed as exc:
             # The voice id is what support needs to answer "voice not found":
@@ -5895,17 +5987,37 @@ class Handler(BaseHTTPRequestHandler):
                     400,
                     f"{str(exc).strip()} 该音色不在本站账号的可用列表里，"
                     "请先调用 GET /v1/voices 取一个可用音色 id，不要反复重试同一个 id。",
+                    "speech_input_invalid",
                 )
                 return
-            self.send_error_json(502, f"upstream generation failed: {exc}")
+            if not exc.retry_safe:
+                self.send_error_json(502, str(SpeechResultUnknown()), exc.code)
+            else:
+                self.send_error_json(502, f"upstream generation failed: {exc}", "speech_upstream_failed")
+            return
+        except SpeechResultUnknown as exc:
+            LOG.warning("speech result unknown model=%s", model)
+            self.send_error_json(502, str(exc), exc.code)
+            return
+        except SubmitRejected as exc:
+            LOG.warning("speech submit rejected model=%s status=%s", model, exc.status)
+            status = 502 if exc.status in (401, 403, 429) else 400
+            if exc.status in (401, 403):
+                self.send_error_json(
+                    status,
+                    "第三方语音服务的上游账号认证失败，不是你的站内令牌有误，请联系站长处理。",
+                    "upstream_auth_failed",
+                )
+            else:
+                self.send_error_json(status, str(exc), "speech_upstream_failed")
             return
         except TimeoutError as exc:
             LOG.warning("task timed out model=%s err=%s", model, exc)
-            self.send_error_json(504, f"upstream generation did not finish: {exc}")
+            self.send_error_json(504, f"upstream generation did not finish: {exc}", "speech_upstream_failed")
             return
         except (RuntimeError, ValueError, urllib.error.URLError) as exc:
             LOG.warning("speech failed model=%s err=%s", model, exc)
-            self.send_error_json(502, str(exc))
+            self.send_error_json(502, str(exc), "speech_upstream_failed")
             return
 
         LOG.info(

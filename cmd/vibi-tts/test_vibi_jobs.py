@@ -9,7 +9,9 @@ import io
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 import shutil
+import tempfile
 import socket
 import threading
 import unittest
@@ -500,6 +502,181 @@ class VibiJobsTests(unittest.TestCase):
             self.assertTrue(source_path.exists())
             self.assertEqual(list(self.manager.directory.glob("*.source")), [source_path])
             self.assertEqual(self.supplier.state.events, [])
+
+
+class DubbingRecoveryTests(unittest.TestCase):
+    """Exercise submit/get/start without opening supplier or loopback sockets."""
+
+    def setUp(self):
+        work = tempfile.TemporaryDirectory(prefix="vibi-recovery-")
+        self.addCleanup(work.cleanup)
+        self.directory = work.name
+        self.now = 1000
+        self.calls = []
+        self.workers = []
+        self.completion = (202, {"task_id": "synthetic-task-0001"})
+        self.manager = self.new_manager()
+        thread = mock.patch.object(vibi_jobs.threading, "Thread", side_effect=self.worker)
+        thread.start()
+        self.addCleanup(thread.stop)
+        network = mock.patch.object(socket, "create_connection", side_effect=AssertionError("network forbidden"))
+        network.start()
+        self.addCleanup(network.stop)
+
+    def new_manager(self):
+        manager = vibi_jobs.DubbingJobManager(
+            SimpleNamespace(base_url="https://supplier.example.invalid", api_key=FAKE_KEY),
+            SimpleNamespace(), self.directory, queue_limit=1, clock=lambda: self.now,
+        )
+        manager.inspect_media = lambda *_args, **_kwargs: 1.0
+        manager._raw = self.supplier_request
+        return manager
+
+    def worker(self, *, target, args, **_kwargs):
+        return SimpleNamespace(start=lambda: self.workers.append((target, args)))
+
+    def supplier_request(self, method, path, body=None, content_type=None, **_kwargs):
+        action = path.rsplit("/", 1)[-1]
+        if method == "GET":
+            self.calls.append(("history", None))
+            return 200, b'{"status":"completed","credits_deducted":2}'
+        index = None
+        if action == "chunk":
+            envelope = b"Content-Type: " + content_type.encode() + b"\r\nMIME-Version: 1.0\r\n\r\n"
+            message = email.parser.BytesParser(policy=email.policy.default).parsebytes(envelope + body)
+            fields = {part.get_param("name", header="content-disposition"): part.get_payload(decode=True) for part in message.iter_parts()}
+            index = int(fields["index"])
+        self.calls.append((action, index))
+        if action == "init":
+            return 200, b'{"upload_id":"synthetic-upload-0001","chunk_size":4}'
+        if action == "chunk":
+            return 200, b'{}'
+        if action == "complete":
+            if isinstance(self.completion, Exception):
+                raise self.completion
+            status, payload = self.completion
+            return status, json.dumps(payload).encode()
+        self.fail("unexpected supplier request")
+
+    def submit(self):
+        return self.manager.submit(
+            io.BytesIO(b"abcdefgh"), file_size=8, filename="sample.mp3",
+            content_type="audio/mpeg", source_language="en", target_language="zh",
+            voice_id="Wise_Woman",
+        )["id"]
+
+    def finish(self, job_id):
+        self.manager.get(job_id)
+        while self.workers:
+            target, args = self.workers.pop(0)
+            target(*args)
+        return self.manager.get(job_id, trigger=False)
+
+    def test_full_queue_releases_job_lock_for_the_next_poll(self):
+        job_id = self.submit()
+        self.assertTrue(self.manager.queue.acquire(blocking=False))
+        self.assertEqual(self.manager.get(job_id)["status"], "pending")
+        self.manager.queue.release()
+        self.assertEqual(self.finish(job_id)["status"], "completed")
+        self.assertEqual(self.calls.count(("complete", None)), 1)
+
+    def test_start_failures_release_job_lock_and_queue_permit(self):
+        for failure in ("state_write", "thread_construct", "thread_start"):
+            with self.subTest(failure=failure):
+                self.manager = self.new_manager()
+                job_id = self.submit()
+                if failure == "state_write":
+                    patch = mock.patch.object(self.manager, "_write", side_effect=OSError("synthetic disk failure"))
+                elif failure == "thread_construct":
+                    patch = mock.patch.object(vibi_jobs.threading, "Thread", side_effect=RuntimeError("synthetic thread failure"))
+                else:
+                    patch = mock.patch.object(vibi_jobs.threading, "Thread", return_value=SimpleNamespace(start=mock.Mock(side_effect=RuntimeError("synthetic start failure"))))
+                with patch, self.assertRaises((OSError, RuntimeError)):
+                    self.manager.get(job_id)
+                self.assertEqual(self.finish(job_id)["status"], "completed")
+
+    def test_restart_resumes_confirmed_upload_progress_via_get(self):
+        for stage, uploaded in (("initializing", 0), ("uploading", 1), ("uploading", 2)):
+            with self.subTest(stage=stage, uploaded=uploaded):
+                job_id = self.submit()
+                state = self.manager._read(job_id)
+                state.update(stage=stage, status="processing", supplier_upload_id="synthetic-upload-0001",
+                             chunk_size=4, chunk_count=2, uploaded_chunks=uploaded)
+                self.manager._write(state)
+                self.manager = self.new_manager()
+                self.calls.clear()
+                self.assertEqual(self.finish(job_id)["status"], "completed")
+                expected = [("init", None)] if stage == "initializing" else []
+                expected += [("chunk", index) for index in range(uploaded, 2)]
+                expected.append(("complete", None))
+                self.assertEqual([call for call in self.calls if call[0] != "history"], expected)
+
+    def test_repeated_poll_does_not_start_an_active_upload_twice(self):
+        job_id = self.submit()
+        self.manager.get(job_id)
+        self.manager.get(job_id)
+        self.assertEqual(len(self.workers), 1)
+        self.assertEqual(self.finish(job_id)["status"], "completed")
+        self.assertEqual(self.calls.count(("complete", None)), 1)
+
+    def test_explicit_completion_rejection_is_failed_and_deletable(self):
+        self.completion = (400, {"error": "synthetic supplier rejection"})
+        job_id = self.submit()
+        result = self.finish(job_id)
+        self.assertEqual(result["status"], "failed")
+        self.assertFalse(result["outcome_unknown"])
+        self.assertEqual(result["detail_error"], "synthetic supplier rejection")
+        self.manager.get(job_id)
+        self.assertEqual(self.calls.count(("complete", None)), 1)
+        self.manager.delete(job_id)
+        with self.assertRaises(vibi_jobs.DubbingJobError):
+            self.manager.get(job_id)
+
+    def test_unknown_completion_is_never_replayed_after_restart(self):
+        for completion in (RuntimeError("synthetic lost response"), (408, {}), (425, {}), (429, {}), (500, {})):
+            with self.subTest(completion=completion):
+                job_id = self.submit()
+                self.completion = completion
+                self.calls.clear()
+                result = self.finish(job_id)
+                self.assertTrue(result["outcome_unknown"])
+                self.manager = self.new_manager()
+                self.manager.get(job_id)
+                self.assertEqual(self.calls.count(("complete", None)), 1)
+                self.assertEqual(self.workers, [])
+                for action in (self.manager.retry, self.manager.delete):
+                    with self.assertRaises(vibi_jobs.DubbingJobError) as raised:
+                        action(job_id)
+                    self.assertEqual(raised.exception.status, 409)
+
+    def test_crash_after_submission_marker_never_replays_complete(self):
+        for stage in ("submission_started", "uploading", "initializing"):
+            with self.subTest(stage=stage):
+                job_id = self.submit()
+                state = self.manager._read(job_id)
+                self.manager._update(state, stage=stage, status="processing", submission_started=True)
+                # A live worker may still be waiting for its completion response.
+                with self.manager._lock_for(job_id):
+                    self.assertFalse(self.manager.get(job_id)["outcome_unknown"])
+                self.manager = self.new_manager()
+                self.assertTrue(self.manager.get(job_id)["outcome_unknown"])
+                self.assertEqual(self.workers, [])
+                self.assertEqual(self.calls, [])
+
+    def test_rejected_start_releases_lock_for_expired_and_terminal_jobs(self):
+        for stage in ("expired", "submitted"):
+            with self.subTest(stage=stage):
+                job_id = self.submit()
+                state = self.manager._read(job_id)
+                if stage == "expired":
+                    state["expires_at"] = self.now - 1
+                else:
+                    state.update(stage=stage, submission_started=True)
+                self.manager._write(state)
+                self.assertFalse(self.manager.start(job_id))
+                self.assertFalse(self.manager._lock_for(job_id).locked())
+                self.assertTrue(self.manager.queue.acquire(blocking=False))
+                self.manager.queue.release()
 
 
 if __name__ == "__main__":
