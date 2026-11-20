@@ -248,3 +248,14 @@ export function formatVoiceLabels(
     .filter(Boolean)
     .join(' · ')
 }
+
+/** Community names are "Danyu Zhao - Clear, Calm and Pleasant": the part
+ * after the dash is the author's English pitch, which the label line already
+ * says in Chinese. Keep the name, drop the pitch; a Chinese tail stays. */
+export function shortVoiceName(name: string): string {
+  if (name.includes(' · ')) return name
+  const match = /^(.+?)\s+[-–—|]\s+(.+)$/.exec(name.trim())
+  if (!match || /[\u4e00-\u9fff]/.test(match[2])) return name
+  const head = match[1].trim()
+  return head.length >= 2 ? head : name
+}

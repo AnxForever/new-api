@@ -93,6 +93,27 @@ MAX_DIALOGUE_VOICES = 10
 MAX_DIALOGUE_CHARS = 20000
 
 
+CATALOG_DOWN = "音色列表暂时拉不到：请过一两分钟再刷新，一直不行请到 QQ 群找站长"
+HAN_RE = re.compile(r"[\u4e00-\u9fff]")
+RELAY_FALLBACK = {
+    400: "这次请求没通过：请检查音色 ID、模型名和文字后再试",
+    403: "这个令牌不能用语音：请到「令牌」页面把分组改成「语音-官方」，或新建一个语音令牌",
+    404: "找不到这个音色或模型：请在「语音工作台 → 音色库」里复制音色 ID 再填",
+    429: "请求太快了：请等几秒再试",
+    504: "生成超时了：请稍后再试，或把文字分短一点",
+}
+UPSTREAM_FALLBACK = "语音服务暂时出错了：请稍后再试，一直不行请到 QQ 群找站长"
+
+
+def plain_relay_message(status: int, detail: str) -> str:
+    """Keep the relay's Chinese explanation; replace a raw English one."""
+    if HAN_RE.search(detail):
+        return detail
+    if 400 <= status < 500:
+        return RELAY_FALLBACK.get(status, RELAY_FALLBACK[400])
+    return RELAY_FALLBACK.get(status, UPSTREAM_FALLBACK)
+
+
 class InvalidQuery(ValueError):
     pass
 
@@ -282,7 +303,7 @@ class Handler(BaseHTTPRequestHandler):
             if values is None:
                 return default
             if len(values) != 1:
-                raise InvalidQuery(f"invalid {name}")
+                raise InvalidQuery(f"参数 {name} 只能写一次，请删掉重复的那个")
             return values[0]
 
         page_size_raw = single("page_size", "10")
@@ -291,15 +312,15 @@ class Handler(BaseHTTPRequestHandler):
         try:
             page_size = int(page_size_raw)
         except ValueError as exc:
-            raise InvalidQuery("page_size must be an integer from 1 to 100") from exc
+            raise InvalidQuery("page_size 要填 1 到 100 之间的整数") from exc
         if not 1 <= page_size <= 100:
-            raise InvalidQuery("page_size must be an integer from 1 to 100")
+            raise InvalidQuery("page_size 要填 1 到 100 之间的整数")
         if (
             not page_token.isascii()
             or not page_token.isdecimal()
             or len(page_token) > 10
         ):
-            raise InvalidQuery("invalid next_page_token")
+            raise InvalidQuery("翻页标记 next_page_token 不对，请从第一页重新拉音色列表")
         offset = int(page_token)
 
         voices = self.fetch_voices(include_my_clone=bool(self.token()))["voices"]
@@ -319,7 +340,7 @@ class Handler(BaseHTTPRequestHandler):
 
         total_count = len(voices)
         if offset > total_count:
-            raise InvalidQuery("invalid next_page_token")
+            raise InvalidQuery("翻页标记 next_page_token 不对，请从第一页重新拉音色列表")
         page = voices[offset : offset + page_size]
         has_more = offset + len(page) < total_count
         return {
@@ -337,7 +358,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(200, self.fetch_voices(include_my_clone=bool(self.token())))
             except (OSError, ValueError) as exc:
                 LOG.warning("voice catalog unavailable: %s", exc)
-                self.fail(503, "voice catalog unavailable", "service_unavailable")
+                self.fail(503, CATALOG_DOWN, "service_unavailable")
             return
         if path == "/v2/voices":
             try:
@@ -347,7 +368,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             except (OSError, ValueError, RuntimeError) as exc:
                 LOG.warning("voice catalog unavailable: %s", exc)
-                self.fail(503, "voice catalog unavailable", "service_unavailable")
+                self.fail(503, CATALOG_DOWN, "service_unavailable")
                 return
             self.send_json(200, page)
             return
@@ -356,13 +377,14 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 catalog = self.fetch_voices(include_my_clone=bool(self.token()))
             except (OSError, ValueError) as exc:
-                self.fail(503, f"voice catalog unavailable: {exc}", "service_unavailable")
+                LOG.warning("voice catalog unavailable: %s", exc)
+                self.fail(503, CATALOG_DOWN, "service_unavailable")
                 return
             for voice in catalog["voices"]:
                 if voice["voice_id"] == voice_id or voice_id in voice.get("aliases", []):
                     self.send_json(200, voice)
                     return
-            self.fail(404, "voice not found", "not_found")
+            self.fail(404, "找不到这个音色：请在「语音工作台 → 音色库」里复制音色 ID 再填，或换一个音色", "not_found")
             return
         if path == "/v1/models":
             self.send_json(
@@ -376,7 +398,7 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/healthz"):
             self.send_json(200, {"ok": True})
             return
-        self.fail(404, "not found", "not_found")
+        self.fail(404, "没有这个接口：配音请用 /v1/text-to-speech/音色ID，多人对白用 /v1/text-to-dialogue", "not_found")
 
     def do_OPTIONS(self) -> None:  # noqa: N802
         self.send_response(204)
@@ -389,21 +411,21 @@ class Handler(BaseHTTPRequestHandler):
         try:
             length = int(raw_length or "")
         except ValueError:
-            self.fail(400, "invalid request body length")
+            self.fail(400, "请求内容是空的：请把要读的文字放进请求里再发")
             return None
         if length <= 0:
-            self.fail(400, "invalid request body length")
+            self.fail(400, "请求内容是空的：请把要读的文字放进请求里再发")
             return None
         if length > MAX_BODY:
-            self.fail(413, "request body is too large")
+            self.fail(413, "一次发的内容太多了：请把文字分成几段，分几次生成")
             return None
         try:
             request = json.loads(self.rfile.read(length))
         except (ValueError, UnicodeDecodeError):
-            self.fail(400, "invalid JSON body")
+            self.fail(400, "请求格式不对：请求内容要是 JSON，检查一下引号和逗号有没有漏")
             return None
         if not isinstance(request, dict):
-            self.fail(400, "request body must be a JSON object")
+            self.fail(400, "请求格式不对：最外层要用大括号 { } 包起来")
             return None
         return request
 
@@ -411,7 +433,7 @@ class Handler(BaseHTTPRequestHandler):
         query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
         formats = query.get("output_format", [DEFAULT_MP3_FORMAT])
         if len(formats) != 1 or formats[0] not in SUPPORTED_MP3_FORMATS:
-            self.fail(400, "only supported MP3 output formats are available")
+            self.fail(400, "目前只能输出 MP3：output_format 请删掉，或填 mp3_44100_128")
             return False
         return True
 
@@ -436,7 +458,7 @@ class Handler(BaseHTTPRequestHandler):
             body = exc.read(4096)
             LOG.warning("relay status=%s", exc.code)
             if exc.code == 401:
-                raise RelayError(401, "invalid API key", "invalid_api_key") from exc
+                raise RelayError(401, "令牌不对或已失效：请到本站「令牌」页面复制 sk- 开头的令牌重新填", "invalid_api_key") from exc
             try:
                 error_payload = json.loads(body)
             except ValueError:
@@ -445,7 +467,7 @@ class Handler(BaseHTTPRequestHandler):
             detail = error.get("message") if isinstance(error, dict) else None
             if not isinstance(detail, str) or not detail:
                 detail = body.decode("utf-8", "replace") or "upstream request failed"
-            detail = str(detail)
+            detail = plain_relay_message(exc.code, str(detail))
             if exc.code == 403:
                 raise RelayError(403, detail[:300], "forbidden") from exc
             if exc.code == 404:
@@ -458,12 +480,13 @@ class Handler(BaseHTTPRequestHandler):
                 raise RelayError(exc.code, detail[:300], "invalid_request") from exc
             raise RelayError(502, detail[:300], "upstream_error") from exc
         except (urllib.error.URLError, socket.timeout) as exc:
-            raise RelayError(504, str(exc), "timeout") from exc
+            LOG.warning("relay unreachable: %s", exc)
+            raise RelayError(504, RELAY_FALLBACK[504], "timeout") from exc
 
     def handle_dialogue(self, parsed) -> None:
         token = self.token()
         if not token:
-            self.fail(401, "missing xi-api-key", "invalid_api_key")
+            self.fail(401, "没有填令牌：请在客户端的 API Key 里填本站的 sk- 开头的令牌", "invalid_api_key")
             return
         request = self.read_json_object()
         if request is None:
@@ -476,24 +499,24 @@ class Handler(BaseHTTPRequestHandler):
             model = DEFAULT_DIALOGUE_MODEL
         else:
             if not isinstance(model_id, str) or not model_id.strip():
-                self.fail(400, "invalid model_id")
+                self.fail(400, "模型名不对：model_id 请填 eleven_v4、eleven_turbo_v2_5 或 eleven_flash_v2_5（下划线写法），不填就用默认模型")
                 return
             model = SUPPORTED_MODEL_MAP.get(model_id.strip())
             if model is None:
-                self.fail(400, "unknown model_id")
+                self.fail(400, "不认识这个模型：model_id 请填 eleven_v4、eleven_turbo_v2_5 或 eleven_flash_v2_5（下划线写法），不填就用默认模型")
                 return
 
         language = request.get("language_code")
         if language is not None and not isinstance(language, str):
-            self.fail(400, "language_code must be a string")
+            self.fail(400, "语言代码要写成文字，比如 \"zh\"、\"en\"、\"ja\"，不确定就删掉这一项")
             return
 
         inputs = request.get("inputs")
         if not isinstance(inputs, list) or not inputs:
-            self.fail(400, "inputs are required")
+            self.fail(400, "多人对白里还没有台词：inputs 里至少要放一句")
             return
         if len(inputs) > MAX_DIALOGUE_INPUTS:
-            self.fail(400, "too many inputs")
+            self.fail(400, f"台词太多了：一次最多 {MAX_DIALOGUE_INPUTS} 句，请分几次生成")
             return
 
         segments = []
@@ -501,25 +524,25 @@ class Handler(BaseHTTPRequestHandler):
         total_chars = 0
         for item in inputs:
             if not isinstance(item, dict):
-                self.fail(400, "each input must be an object")
+                self.fail(400, "台词格式不对：每一句都要写成 {\"text\": \"台词\", \"voice_id\": \"音色ID\"}")
                 return
             text = item.get("text")
             if not isinstance(text, str) or not text.strip():
-                self.fail(400, "text is required for each input")
+                self.fail(400, "有一句台词是空的：请给每一句都填上文字")
                 return
             voice_id = item.get("voice_id")
             if not isinstance(voice_id, str) or not VOICE_ID_RE.match(voice_id):
-                self.fail(400, "invalid voice id")
+                self.fail(400, "音色 ID 不对：请在「语音工作台 → 音色库」里点「复制 ID」再粘贴，别带空格")
                 return
             voices.add(voice_id)
             total_chars += len(text)
             segments.append({"text": text, "voice_id": voice_id})
 
         if len(voices) > MAX_DIALOGUE_VOICES:
-            self.fail(400, "too many distinct voices")
+            self.fail(400, f"角色太多了：一次对白最多 {MAX_DIALOGUE_VOICES} 个不同音色")
             return
         if total_chars > MAX_DIALOGUE_CHARS:
-            self.fail(400, "dialogue text is too long")
+            self.fail(400, f"对白太长了：一次最多 {MAX_DIALOGUE_CHARS} 字，请分几次生成")
             return
 
         parts = []
@@ -539,7 +562,7 @@ class Handler(BaseHTTPRequestHandler):
 
         audio = concat_audio(parts)
         if len(audio) > MAX_AUDIO:
-            self.fail(502, "upstream audio is too large", "upstream_error")
+            self.fail(502, "生成的音频太大了：请把文字分成几段，分几次生成", "upstream_error")
             return
         self.send_audio(audio)
 
@@ -550,19 +573,19 @@ class Handler(BaseHTTPRequestHandler):
             self.handle_dialogue(parsed)
             return
         if not path.startswith("/v1/text-to-speech/"):
-            self.fail(404, "not found", "not_found")
+            self.fail(404, "没有这个接口：配音请用 /v1/text-to-speech/音色ID，多人对白用 /v1/text-to-dialogue", "not_found")
             return
         rest = path[len("/v1/text-to-speech/") :].strip("/")
         if rest.endswith("/stream"):
             rest = rest[: -len("/stream")]
         voice_id = rest
         if not VOICE_ID_RE.match(voice_id):
-            self.fail(400, "invalid voice id")
+            self.fail(400, "音色 ID 不对：请在「语音工作台 → 音色库」里点「复制 ID」再粘贴，别带空格")
             return
 
         token = self.token()
         if not token:
-            self.fail(401, "missing xi-api-key", "invalid_api_key")
+            self.fail(401, "没有填令牌：请在客户端的 API Key 里填本站的 sk- 开头的令牌", "invalid_api_key")
             return
 
         request = self.read_json_object()
@@ -571,27 +594,27 @@ class Handler(BaseHTTPRequestHandler):
 
         text = request.get("text")
         if not isinstance(text, str) or not text.strip():
-            self.fail(400, "text is required")
+            self.fail(400, "还没有填要读的文字：请在 text 里写上内容")
             return
         if "model_id" not in request:
             model = DEFAULT_MODEL
         else:
             model_id = request.get("model_id")
             if not isinstance(model_id, str) or not model_id.strip():
-                self.fail(400, "invalid model_id")
+                self.fail(400, "模型名不对：model_id 请填 eleven_v4、eleven_turbo_v2_5 或 eleven_flash_v2_5（下划线写法），不填就用默认模型")
                 return
             model = SUPPORTED_MODEL_MAP.get(model_id.strip())
             if model is None:
-                self.fail(400, "unknown model_id")
+                self.fail(400, "不认识这个模型：model_id 请填 eleven_v4、eleven_turbo_v2_5 或 eleven_flash_v2_5（下划线写法），不填就用默认模型")
                 return
 
         settings = request.get("voice_settings")
         if settings is not None and not isinstance(settings, dict):
-            self.fail(400, "voice_settings must be an object")
+            self.fail(400, "voice_settings 格式不对：要用大括号写，比如 {\"stability\": 0.5}，不确定就删掉这一项")
             return
         language = request.get("language_code")
         if language is not None and not isinstance(language, str):
-            self.fail(400, "language_code must be a string")
+            self.fail(400, "语言代码要写成文字，比如 \"zh\"、\"en\"、\"ja\"，不确定就删掉这一项")
             return
         if not self.check_mp3_output_format(parsed):
             return

@@ -228,7 +228,14 @@ class MiniMaxNativeHTTPTests(unittest.TestCase):
         self.newapi.state.status = 403
         status, _, payload = self.post("/v1/t2a_v2", {"model": "speech-2.8-hd", "text": "hi", "voice_setting": {"voice_id": "validVoice123"}})
         self.assertEqual(status, 403)
-        self.assertIn(b"synthetic auth", payload)
+        # Raw English from the relay becomes a Chinese next step for beginners.
+        message = json.loads(payload)["base_resp"]["status_msg"]
+        self.assertNotIn("synthetic auth", message)
+        self.assertRegex(message, r"[一-鿿]")
+
+        status, _, payload = self.post("/v1/t2a_v2", {"model": "nope", "text": "hi", "voice_setting": {"voice_id": "validVoice123"}})
+        self.assertEqual(status, 400)
+        self.assertIn("speech-2.8-hd", json.loads(payload)["base_resp"]["status_msg"])
 
 
 if __name__ == "__main__":

@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import type { TFunction } from 'i18next'
 import { describe, expect, test } from 'vitest'
 
-import { formatVoiceLabels } from './voice-library-labels'
+import { formatVoiceLabels, shortVoiceName } from './voice-library-labels'
 
 // Identity translator: display keys double as the English copy.
 const t = ((key: string) => key) as TFunction
@@ -64,5 +64,20 @@ describe('formatVoiceLabels', () => {
   test('skips empty labels', () => {
     expect(formatVoiceLabels({}, t)).toBe('')
     expect(formatVoiceLabels(undefined, t)).toBe('')
+  })
+})
+
+describe('shortVoiceName', () => {
+  test.each([
+    ['Danyu Zhao - Clear, Calm and Pleasant', 'Danyu Zhao'],
+    ['Kuo Yu - Taiwan', 'Kuo Yu'],
+    ['Heidi – Warm Calm Narrator', 'Heidi'],
+    ['Nina', 'Nina'],
+    ['Evan · 男声 · 温暖可信', 'Evan · 男声 · 温暖可信'],
+    ['小雨 - 温柔女声', '小雨 - 温柔女声'],
+    ['A - Deep voice', 'A - Deep voice'],
+    ['Mary-Jane', 'Mary-Jane'],
+  ])('%s -> %s', (input, expected) => {
+    expect(shortVoiceName(input)).toBe(expected)
   })
 })

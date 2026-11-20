@@ -13,6 +13,8 @@ from urllib.request import Request, urlopen
 
 import eleven_compat as compat
 
+HAN = r"[\u4e00-\u9fff]"
+
 
 LEGACY_MODEL_IDS = {
     "eleven_monolingual_v1",
@@ -411,10 +413,12 @@ class ElevenCompatHTTPTests(unittest.TestCase):
             {"inputs": [{"text": "hi", "voice_id": "preset-00"}] * 21},
         ):
             with self.subTest(body=str(body)[:80]):
-                status, _headers, _payload = self.request(
+                status, _headers, payload = self.request_json(
                     "POST", "/v1/text-to-dialogue", body, headers
                 )
                 self.assertEqual(status, 400)
+                # Users are beginners; every refusal explains itself in Chinese.
+                self.assertRegex(payload["detail"]["message"], HAN)
 
         status, _headers, _payload = self.request(
             "POST", "/v1/text-to-dialogue",
@@ -438,7 +442,18 @@ class ElevenCompatHTTPTests(unittest.TestCase):
             headers,
         )
         self.assertEqual(status, 400)
-        self.assertEqual(payload["detail"]["message"], "upstream rejected the voice")
+        # Raw English from the relay is replaced, the relay's Chinese is kept.
+        self.assertRegex(payload["detail"]["message"], HAN)
+        self.assertNotIn("upstream", payload["detail"]["message"])
+
+        self.state.message = "音色不在你的分组里"
+        status, _headers, payload = self.request_json(
+            "POST", "/v1/text-to-dialogue",
+            {"inputs": [{"text": "hi", "voice_id": "preset-00"}]},
+            headers,
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(payload["detail"]["message"], "音色不在你的分组里")
 
     def test_auth_downstream_status_format_errors_and_preflight(self):
         headers = {"xi-api-key": "synthetic-client-key", "Content-Type": "application/json"}
@@ -452,10 +467,11 @@ class ElevenCompatHTTPTests(unittest.TestCase):
         for upstream_status, expected in ((401, 401), (403, 403), (404, 404), (429, 429), (500, 502), (504, 504)):
             with self.subTest(upstream_status=upstream_status):
                 self.state.status = upstream_status
-                status, _headers, _body = self.request(
+                status, _headers, body = self.request_json(
                     "POST", "/v1/text-to-speech/voice-123456", {"text": "hello"}, headers
                 )
                 self.assertEqual(status, expected)
+                self.assertRegex(body["detail"]["message"], HAN)
         self.state.status = 200
 
         for output_format in ("pcm_16000", "mp3_44100_777", "unknown"):

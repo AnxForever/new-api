@@ -37,7 +37,10 @@ import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { describeSpeechError, getUserVoiceLibrary } from '../../api'
-import { formatVoiceLabels } from '../../lib/voice/voice-library-labels'
+import {
+  formatVoiceLabels,
+  shortVoiceName,
+} from '../../lib/voice/voice-library-labels'
 import {
   getVoiceProviderForVoice,
   isOfficialVoice,
@@ -547,6 +550,7 @@ export function VoiceLibraryDialog({
     stopPreview()
     onSelect({
       ...item,
+      name: shortVoiceName(item.name),
       official:
         isOfficialVoice(item) || source === 'official' || source === 'shared',
     })
@@ -760,7 +764,9 @@ export function VoiceLibraryDialog({
             >
               <div className='min-w-0 flex-1'>
                 <p className='flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm font-medium'>
-                  <span className='min-w-0 break-words'>{item.name}</span>
+                  <span className='min-w-0 break-words' title={item.name}>
+                    {shortVoiceName(item.name)}
+                  </span>
                   {isOfficialVoice(item) ||
                   source === 'official' ||
                   source === 'shared' ? (

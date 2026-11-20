@@ -8,6 +8,7 @@ account-wide clone records.
 from __future__ import annotations
 
 import json
+import re
 import logging
 import os
 import shutil
@@ -33,6 +34,71 @@ FFMPEG_TIMEOUT_SECONDS = 30
 
 class NativeRequestError(ValueError):
     pass
+
+
+HAN_RE = re.compile(r"[\u4e00-\u9fff]")
+# Users are beginners driving this from Operit or a chat client; an English
+# refusal reads as "broken". Match the messages raised above by prefix and say
+# what to change; anything else falls back to a Chinese line by status.
+PLAIN_MESSAGES = (
+    ("Bearer New API key is required", "没有填令牌：请在请求头写 Authorization: Bearer sk-你的令牌"),
+    ("unknown MiniMax TTS model", "不认识这个模型：model 请填 speech-2.8-hd 或 speech-2.8-turbo"),
+    ("text is required", "还没有填要读的文字：请在 text 里写上内容"),
+    ("text exceeds", "文字太长了：一次最多 1 万字，请分几次生成"),
+    ("voice_setting object is required", "缺少音色设置：请加上 voice_setting，例如 {\"voice_id\": \"音色ID\"}"),
+    ("voice_setting.voice_id is required", "还没有选音色：请在 voice_setting.voice_id 里填音色 ID"),
+    ("voice_setting.pitch", "音调 pitch 要填 -12 到 12 之间的整数"),
+    ("voice_setting.vol", "音量 vol 要填 0.01 到 10 之间的数字"),
+    ("voice_setting.", "voice_setting 里的数字填得不对：speed、vol、pitch 都要写数字，不确定就删掉"),
+    ("unsupported voice_setting field", "voice_setting 里有不认识的设置：只保留 voice_id、speed、vol、pitch、emotion"),
+    ("unsupported request field", "请求里有本站不支持的字段：请删掉它再试"),
+    ("unsupported audio_setting field", "audio_setting 里有不认识的设置：请删掉它再试"),
+    ("only MP3 output", "目前只能输出 MP3：audio_setting.format 请填 mp3"),
+    ("unsupported MP3 sample rate", "采样率不支持：sample_rate 请删掉，或填 32000"),
+    ("unsupported MP3 bitrate", "码率不支持：bitrate 请删掉，或填 128000"),
+    ("audio_setting.channel", "声道 channel 只能填 1 或 2"),
+    ("audio_setting", "audio_setting 格式不对：要用大括号写，例如 {\"format\": \"mp3\"}"),
+    ("output_format must be hex or url", "output_format 请填 hex，或者删掉这一项"),
+    ("URL output is unavailable", "本站不能返回音频链接：output_format 请填 hex"),
+    ("language_boost", "language_boost 要写成文字，比如 \"Chinese\"，不确定就删掉"),
+    ("stream must be boolean", "stream 只能填 true 或 false"),
+    ("unsupported stream_options", "stream_options 本站不支持：请删掉这一项"),
+    ("buffered streaming", "这种流式写法本站不支持：请把 stream 改成 false"),
+    ("JSON object required", "请求格式不对：最外层要用大括号 { } 包起来"),
+    ("JSON body is required", "请求内容是空的：请把要读的文字放进请求里再发"),
+    ("invalid Content-Length", "请求内容是空的：请把要读的文字放进请求里再发"),
+    ("request body exceeds", "一次发的内容太多了：请把文字分成几段，分几次生成"),
+    ("invalid JSON body", "请求格式不对：请求内容要是 JSON，检查一下引号和逗号有没有漏"),
+    ("voice_type must be", "voice_type 请填 system、voice_cloning 或 all"),
+    ("unsupported voice query parameter", "查音色时带了不支持的参数：请删掉它再试"),
+    ("only MiniMax system voices", "这里只能查系统音色：voice_type 请填 system"),
+    ("MiniMax voice library is unavailable", "音色列表暂时拉不到：请过一两分钟再刷新"),
+    ("route not found", "没有这个接口：配音请用 /v1/t2a_v2，查音色用 /v1/get_voice"),
+    ("FFmpeg is unavailable", "语音服务暂时出错了：请稍后再试，一直不行请到 QQ 群找站长"),
+    ("New API TTS request timed out", "生成超时了：请稍后再试，或把文字分短一点"),
+    ("Requested MP3 output", "音频转换失败了：请把 audio_setting 删掉用默认设置再试"),
+)
+STATUS_FALLBACK = {
+    400: "这次请求没通过：请检查音色 ID、模型名和文字后再试",
+    401: "令牌不对或已失效：请到本站「令牌」页面复制 sk- 开头的令牌重新填",
+    402: "余额不够了：请先到「钱包」充值再试",
+    403: "这个令牌不能用语音：请到「令牌」页面把分组改成「语音-官方」，或新建一个语音令牌",
+    404: "找不到这个音色或模型：请换一个音色 ID 再试",
+    409: "这个操作和正在进行的任务冲突了：请等一会儿再试",
+    413: "一次发的内容太多了：请把文字分成几段，分几次生成",
+    429: "请求太快了：请等几秒再试",
+    504: "生成超时了：请稍后再试，或把文字分短一点",
+}
+SERVER_FALLBACK = "语音服务暂时出错了：请稍后再试，一直不行请到 QQ 群找站长"
+
+
+def plain_message(status: int, message: str) -> str:
+    if HAN_RE.search(message):
+        return message
+    for prefix, plain in PLAIN_MESSAGES:
+        if message.startswith(prefix):
+            return plain
+    return STATUS_FALLBACK.get(status, SERVER_FALLBACK if status >= 500 else STATUS_FALLBACK[400])
 
 
 def native_error(message: str) -> dict:
@@ -248,6 +314,7 @@ class MiniMaxCompatHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def fail(self, status: int, message: str) -> None:
+        message = plain_message(status, message)
         self.respond(status, json.dumps(native_error(message), ensure_ascii=False).encode())
 
     def bearer_token(self) -> str:
