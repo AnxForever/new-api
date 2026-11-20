@@ -2697,5 +2697,89 @@ class HealthProbeTests(unittest.TestCase):
         self.assertLess(mod.HEALTH_BUDGET_SECONDS, 25)
 
 
+class OfficialHealthTests(unittest.TestCase):
+    """The deep probe reports the account path paid traffic actually uses.
+
+    The Vibi primary only backs the 第三方 group; probing it turned an outage
+    users never saw into repeating alerts on 2026-11-20. The probe is a read:
+    it never submits a generation and never charges.
+    """
+
+    def setUp(self):
+        os.environ["VIBI_API_KEY"] = "test-key"
+        os.environ["VIBI_CACHE_DIR"] = tempfile.mkdtemp()
+        self._keys = os.environ.get("ELEVENLABS_API_KEYS")
+        os.environ["ELEVENLABS_API_KEYS"] = "key-a,key-b"
+        self.server = mod.Server(mod.Config("127.0.0.1:0"))
+        self.calls = []
+
+    def tearDown(self):
+        for key in ("VIBI_API_KEY", "VIBI_CACHE_DIR"):
+            os.environ.pop(key, None)
+        if self._keys is None:
+            os.environ.pop("ELEVENLABS_API_KEYS", None)
+        else:
+            os.environ["ELEVENLABS_API_KEYS"] = self._keys
+
+    def _answers(self, *answers):
+        def official_user(key=None):
+            self.calls.append(key)
+            index = min(len(self.calls), len(answers)) - 1
+            answer = answers[index]
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        self.server.client.official_user = official_user
+
+    def test_a_readable_subscription_is_healthy(self):
+        self._answers({"subscription": {"character_count": 1, "character_limit": 131000}})
+        self.assertEqual(self.server.official_health(), (True, ""))
+
+    def test_a_refused_key_moves_to_the_next_before_the_verdict(self):
+        self._answers(mod.OfficialAPIError(401), {"subscription": {"character_limit": 131000}})
+        self.assertEqual(self.server.official_health(), (True, ""))
+        self.assertEqual(len(self.calls), 2)
+
+    def test_every_key_refused_reports_the_status(self):
+        self._answers(mod.OfficialAPIError(401))
+        self.assertEqual(self.server.official_health(), (False, "status 401"))
+
+    def test_a_transport_failure_is_named_not_echoed(self):
+        self._answers(mod.OfficialAPIError())
+        self.assertEqual(self.server.official_health(), (False, "transport"))
+
+    def test_a_response_without_a_subscription_is_not_healthy(self):
+        self._answers({"detail": "something"})
+        self.assertEqual(
+            self.server.official_health(),
+            (False, "no subscription in account response"),
+        )
+
+    def test_a_failure_is_cached_only_briefly(self):
+        self._answers(mod.OfficialAPIError(503))
+        self.server.official_health_cached()
+        first = len(self.calls)
+        self.server.official_health_cached()
+        self.assertEqual(len(self.calls), first)
+        self.server.official_health_at -= mod.HEALTH_FAILURE_CACHE_SECONDS + 1
+        self.server.official_health_cached()
+        self.assertGreater(len(self.calls), first)
+
+    def test_a_success_is_cached_for_the_long_window(self):
+        self._answers({"subscription": {"character_limit": 131000}})
+        self.server.official_health_cached()
+        first = len(self.calls)
+        self.server.official_health_at -= mod.HEALTH_FAILURE_CACHE_SECONDS + 1
+        self.assertEqual(self.server.official_health_cached(), (True, ""))
+        self.assertEqual(len(self.calls), first)
+
+    def test_an_empty_pool_is_unhealthy_not_silently_ok(self):
+        os.environ.pop("ELEVENLABS_API_KEYS", None)
+        os.environ.pop("ELEVENLABS_API_KEY", None)
+        server = mod.Server(mod.Config("127.0.0.1:0"))
+        self.assertEqual(server.official_health(), (False, "official key pool is empty"))
+
+
 if __name__ == "__main__":
     unittest.main()

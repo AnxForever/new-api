@@ -2736,6 +2736,13 @@ class Server:
         self.health_at = 0.0
         self.health_ok = False
         self.health_detail = ""
+        # The deep probe reports the account path real traffic uses; the Vibi
+        # primary only serves the 第三方 group, so its outages are not user
+        # outages. Both caches stay separate so one probe cannot overwrite the
+        # other's verdict.
+        self.official_health_at = 0.0
+        self.official_health_ok = False
+        self.official_health_detail = ""
         self.voice_lock = threading.Lock()
         self.voice_at = 0.0
         self.voice_cache: list[dict] = []
@@ -3310,6 +3317,47 @@ class Server:
             self.health_detail = detail
             self.health_at = time.time()
             return self.health_ok, self.health_detail
+
+    def official_health(self) -> tuple[bool, str]:
+        """Probe the path real traffic uses: the official account read.
+
+        The Vibi primary only backs the 第三方 group, so probing it raised an
+        outage users never saw (2026-11-20: Vibi unreadable for hours while
+        every paid synthesis went through the official account).
+
+        One key is enough to say whether the official side answers. A refused
+        key moves to the next before the verdict: one resting account is not an
+        outage. Reads only — a probe never generates audio and never charges.
+        """
+        if not self.cfg.official_keys:
+            return False, "official key pool is empty"
+        available = self.client.official_keys_available()
+        if not available:
+            return False, "no official key available"
+        detail = ""
+        for key in available[:2]:
+            try:
+                payload = self.client.official_user(key=key)
+            except OfficialAPIError as exc:
+                detail = f"status {exc.status}" if exc.status else "transport"
+                continue
+            subscription = payload.get("subscription")
+            if isinstance(subscription, dict) and subscription.get("character_limit") is not None:
+                return True, ""
+            detail = "no subscription in account response"
+        return False, detail or "official account unreadable"
+
+    def official_health_cached(self) -> tuple[bool, str]:
+        with self.health_lock:
+            if self.official_health_at and time.time() - self.official_health_at < (
+                HEALTH_CACHE_SECONDS if self.official_health_ok else HEALTH_FAILURE_CACHE_SECONDS
+            ):
+                return self.official_health_ok, self.official_health_detail
+            ok, detail = self.official_health()
+            self.official_health_ok = ok
+            self.official_health_detail = detail
+            self.official_health_at = time.time()
+            return ok, detail
 
     # ---- cloned voices ---------------------------------------------------
     def cloned_voices(self, force: bool = False) -> tuple[list[dict], str]:
@@ -5768,8 +5816,18 @@ class Handler(BaseHTTPRequestHandler):
                 "upstream": self.app.cfg.primary.base_url,
                 "fallback": self.app.cfg.fallback.configured,
             }
-            if "deep=1" in self.path or "deep=true" in self.path:
+            if "deep=vibi" in self.path:
                 ok, detail = self.app.health()
+                payload["probe"] = "vibi"
+                payload["upstream_ok"] = ok
+                payload["upstream_detail"] = detail
+                self.send_json(200 if ok else 503, payload)
+                return
+            if "deep=1" in self.path or "deep=true" in self.path:
+                # Deep means the account path paid traffic uses, not the
+                # third-party fallback that most requests never touch.
+                ok, detail = self.app.official_health_cached()
+                payload["probe"] = "official"
                 payload["upstream_ok"] = ok
                 payload["upstream_detail"] = detail
                 self.send_json(200 if ok else 503, payload)
