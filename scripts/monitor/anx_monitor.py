@@ -8,14 +8,17 @@ when something needs attention. Alerts are de-duplicated with cooldowns.
 
 from __future__ import annotations
 
+import copy
 import json
 import os
+import re
 import shutil
 import smtplib
 import sqlite3
 import ssl
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -35,6 +38,14 @@ DEFAULTS = {
     "ERRORS_10M": "25",
     "DISK_PERCENT": "85",
     "COOLDOWN_SECONDS": "1800",
+    "VOICE_REPEAT_SECONDS": "3600",
+    # 滚动窗口整体后移，给重试/异步日志留出结算时间；历史回看有界，非确定终态会标注。
+    "REQUEST_SETTLE_SECONDS": "180",
+    "REQUEST_HISTORY_SECONDS": "86400",
+    # 生图链路：30 分钟窗口。免费站有每日图片额度（429）和按请求预扣（403），
+    # 单渠道连续失败是常态级噪音，只有「整条链路零成功」或单渠道全灭才值得叫醒人。
+    "IMAGE_ERRORS_30M": "3",
+    "IMAGE_CHANNEL_ERRORS_30M": "4",
 }
 
 # /healthz?deep=1 会同步探测上游，适配器自身允许等待 20 秒。监控若只等 5 秒，
@@ -70,14 +81,31 @@ def log(message: str) -> None:
 
 def load_state() -> dict:
     try:
-        return json.loads(STATE.read_text(encoding="utf-8"))
+        state = json.loads(STATE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {"alerts": {}, "last_summary": ""}
+        state = {}
+    if not isinstance(state, dict):
+        state = {}
+    if not isinstance(state.get("alerts"), dict):
+        state["alerts"] = {}
+    state.setdefault("last_summary", "")
+    return state
 
 
 def save_state(state: dict) -> None:
     STATE.parent.mkdir(parents=True, exist_ok=True)
-    STATE.write_text(json.dumps(state), encoding="utf-8")
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=STATE.parent,
+                                         prefix=STATE.name + ".", delete=False) as handle:
+            temporary = Path(handle.name)
+            json.dump(state, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, STATE)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def option(con: sqlite3.Connection, key: str, default: str = "") -> str:
@@ -97,14 +125,14 @@ def probe(url: str, timeout: float) -> tuple[bool, int, str]:
     try:
         with urllib.request.urlopen(url, timeout=timeout) as response:
             body = response.read(4096)
-        return response.status == 200, response.status, body.decode("utf-8", "replace")[:200]
+        return response.status == 200, response.status, body.decode("utf-8", "replace")
     except urllib.error.HTTPError as exc:
         # 503 的响应体里带着 upstream_ok / upstream_detail，比 "HTTP Error 503" 有用。
         try:
             body = exc.read(2048).decode("utf-8", "replace")
         except OSError:
             body = ""
-        return False, exc.code, (body or f"HTTP {exc.code}")[:200]
+        return False, exc.code, body or f"HTTP {exc.code}"
     except (urllib.error.URLError, OSError, ValueError) as exc:
         return False, 0, str(exc)[:200]
 
@@ -115,26 +143,162 @@ def http_ok(url: str, timeout: float = 5.0) -> tuple[bool, str]:
 
 
 def deep_probe(url: str) -> tuple[bool, int, str]:
-    """Probe the adapter's deep health once, retrying once before alerting."""
-    ok, status, detail = probe(url, HEALTH_TIMEOUT_SECONDS)
-    if ok:
-        return ok, status, detail
-    log(
-        f"deep check failed ({status or 'no response'}): {detail}; "
-        f"retrying once in {ADAPTER_RETRY_SECONDS:.0f}s"
-    )
-    time.sleep(ADAPTER_RETRY_SECONDS)
-    ok, status, detail = probe(url, HEALTH_TIMEOUT_SECONDS)
-    if ok:
-        log("deep check retry ok")
-    else:
-        log(f"deep check retry failed ({status or 'no response'}): {detail}")
-    return ok, status, detail
+    """Require authenticated upstream health, retrying once before alerting."""
+    for attempt in range(2):
+        ok, status, detail = probe(url, HEALTH_TIMEOUT_SECONDS)
+        try:
+            health = json.loads(detail)
+            ok = ok and isinstance(health, dict) and health.get("upstream_ok") is True
+        except (ValueError, TypeError):
+            ok = False
+        if ok:
+            if attempt:
+                log("deep check retry ok")
+            return True, status, detail
+        # 不把未经信任的上游响应/鉴权详情写入监控日志或邮件。
+        log(f"deep check failed ({status or 'no response'}), attempt {attempt+1}/2")
+        if not attempt:
+            time.sleep(ADAPTER_RETRY_SECONDS)
+    return False, status, detail
 
 
-def collect(con: sqlite3.Connection) -> dict:
+def request_failure(row: dict) -> str:
+    other = row["other"]
+    code = other.get("error_code")
+    if code == "speech_input_invalid":
+        return "input"
+    if code in ("upstream_auth_failed", "speech_upstream_failed"):
+        return "upstream"
+    if code in ("speech_result_unknown", "speech_submit_unknown"):
+        return "unknown"
+    # 仅兼容已确认的旧音色错误；站内工作台用 /pg 路径。不能仅凭 HTTP 400 分类。
+    content = row["content"] or ""
+    if (other.get("request_path") in ("/pg/audio/speech", "/v1/audio/speech")
+            and content.startswith("status_code=400, ")
+            and any(fragment in content for fragment in LEGACY_VOICE_INPUT_ERRORS)):
+        return "input"
+    try:
+        status = int(other.get("status_code") or 0)
+    except (TypeError, ValueError):
+        status = 0
+    if row["channel_id"] and (status in (401, 403, 408, 429) or 500 <= status <= 599):
+        return "upstream"
+    return "unknown"
+
+
+LEGACY_VOICE_INPUT_ERRORS = (
+    "在这个账号用不了：找不到这个音色。",
+    "这个编号在 ElevenLabs 官方音色库里也找不到：",
+)
+
+
+def collect_requests(con: sqlite3.Connection, now: int, settle: int, history: int) -> dict:
+    end = now - settle
+    start = end - 3600
+    columns = 'id,request_id,created_at,type,channel_id,"group",content,other'
+    # created_at 和 request_id 均有现成索引；不扫描整个日志表，也不修改表结构。
+    rows = con.execute(
+        f"select {columns} from logs where created_at>=? and created_at<=? and type in (2,5)",
+        (start, now),
+    ).fetchall()
+    request_ids = sorted({row[1] for row in rows if row[1]})
+    by_id = {row[0]: row for row in rows}
+    for offset in range(0, len(request_ids), 400):
+        batch = request_ids[offset:offset+400]
+        marks = ",".join("?" for _ in batch)
+        for row in con.execute(
+            f"select {columns} from logs where request_id in ({marks})"
+            " and created_at>=? and created_at<=? and type in (2,5)",
+            (*batch, start-history, now),
+        ):
+            by_id[row[0]] = row
+    traces: dict[tuple, list] = {}
+    for raw in by_id.values():
+        row = dict(zip(("id", "request_id", "created_at", "type", "channel_id", "group", "content", "other"), raw))
+        try:
+            other = json.loads(row["other"] or "{}")
+        except (ValueError, TypeError):
+            other = {}
+        row["other"] = other if isinstance(other, dict) else {}
+        key = ("request", row["request_id"]) if row["request_id"] else ("log", row["id"])
+        traces.setdefault(key, []).append(row)
+    windows = {}
+    for name, seconds in (("10m", 600), ("60m", 3600)):
+        counts = dict.fromkeys(("total", "success", "failed", "input", "upstream", "unknown",
+                               "pending", "approximate", "attempt_errors", "attempt_upstream"), 0)
+        groups = {}
+        attempts = {}
+        for trace in traces.values():
+            trace.sort(key=lambda row: (row["created_at"], row["id"]))
+            if trace[-1]["created_at"] > end:
+                counts["pending"] += 1
+                continue
+            successes = [row for row in trace if row["type"] == 2]
+            final = successes[-1] if successes else trace[-1]
+            if not end-seconds <= final["created_at"] <= end:
+                continue
+            outcome = "success" if successes else request_failure(final)
+            admin = final["other"].get("admin_info")
+            events = admin.get("request_policy") if isinstance(admin, dict) else None
+            last_event = events[-1] if isinstance(events, list) and events else None
+            decision = last_event.get("decision") if isinstance(last_event, dict) else None
+            terminal = isinstance(decision, dict) and decision.get("action") == "stop"
+            approximate = not successes and not terminal
+            group_key = (final["channel_id"] or 0, final["group"] or "(空)")
+            group = groups.setdefault(group_key, {
+                "channel_id": group_key[0], "group": group_key[1],
+                **dict.fromkeys(("total", "success", "failed", "input", "upstream", "unknown", "approximate"), 0),
+            })
+            for target in (counts, group):
+                target["total"] += 1
+                target[outcome] += 1
+                target["failed"] += int(not successes)
+                target["approximate"] += int(approximate)
+            for row in trace:
+                if row["type"] != 5:
+                    continue
+                category = request_failure(row)
+                attempt_key = (row["channel_id"] or 0, row["group"] or "(空)")
+                attempt = attempts.setdefault(attempt_key, {
+                    "channel_id": attempt_key[0], "group": attempt_key[1],
+                    "input": 0, "upstream": 0, "unknown": 0,
+                })
+                attempt[category] += 1
+                counts["attempt_errors"] += 1
+                counts["attempt_upstream"] += int(category == "upstream")
+        counts["groups"] = [groups[key] for key in sorted(groups)]
+        counts["attempt_groups"] = [attempts[key] for key in sorted(attempts)]
+        windows[name] = counts
+    return {"requests_10m": windows["10m"], "requests_60m": windows["60m"],
+            "request_settle_seconds": settle, "request_history_seconds": history}
+
+
+def request_summary(metrics: dict, window: str) -> str:
+    stats = metrics["requests_" + window]
+    rate = stats["failed"] / stats["total"] if stats["total"] else 0
+    lines = [
+        f"请求口径 {window}: 成功 {stats['success']}，失败 {stats['failed']}/{stats['total']} ({rate:.0%})；"
+        f"输入 {stats['input']}，上游 {stats['upstream']}，未分类/结果不明 {stats['unknown']}。",
+        f"窗口后移 {metrics['request_settle_seconds']} 秒；待结算 {stats['pending']}；"
+        f"缺少最终标记的近似失败 {stats['approximate']}（轨迹额外回看上限 {metrics['request_history_seconds']} 秒）。",
+    ]
+    for group in stats["groups"]:
+        lines.append(f"{group['group']} / 渠道 #{group['channel_id']}: 成功 {group['success']}，"
+                     f"输入 {group['input']}，上游 {group['upstream']}，未分类/结果不明 {group['unknown']}")
+    lines.append(f"尝试诊断（非用户失败次数）: 错误 {stats['attempt_errors']}，其中上游 {stats['attempt_upstream']}。")
+    for group in stats["attempt_groups"]:
+        lines.append(f"尝试 {group['group']} / 渠道 #{group['channel_id']}: 输入 {group['input']}，"
+                     f"上游 {group['upstream']}，未分类/结果不明 {group['unknown']}")
+    return "\n".join(lines)
+
+
+def collect(con: sqlite3.Connection, thresholds: dict | None = None) -> dict:
     now = int(time.time())
+    settings = thresholds or DEFAULTS
+    requests = collect_requests(con, now, max(0, int(settings["REQUEST_SETTLE_SECONDS"])),
+                                max(3600, int(settings["REQUEST_HISTORY_SECONDS"])))
     since_10m = now - 600
+    since_30m = now - 1800
     since_60m = now - 3600
     since_24h = now - 86400
 
@@ -149,20 +313,15 @@ def collect(con: sqlite3.Connection) -> dict:
     ).fetchone()[0]
     total_users = con.execute("select count(*) from users").fetchone()[0]
 
-    calls_10m, err_10m, quota_10m = con.execute(
-        "select sum(case when type=2 then 1 else 0 end),"
-        " sum(case when type=5 then 1 else 0 end),"
-        " sum(case when type=2 then quota else 0 end)"
-        " from logs where created_at>=?",
+    # 配额继续按原始成功日志求和，不使用请求去重/后移窗口改变计费汇总口径。
+    quota_10m = con.execute(
+        "select sum(case when type=2 then quota else 0 end) from logs where created_at>=?",
         (since_10m,),
-    ).fetchone()
-    calls_60m, err_60m, quota_60m = con.execute(
-        "select sum(case when type=2 then 1 else 0 end),"
-        " sum(case when type=5 then 1 else 0 end),"
-        " sum(case when type=2 then quota else 0 end)"
-        " from logs where created_at>=?",
+    ).fetchone()[0]
+    quota_60m = con.execute(
+        "select sum(case when type=2 then quota else 0 end) from logs where created_at>=?",
         (since_60m,),
-    ).fetchone()
+    ).fetchone()[0]
     active_users_10m = con.execute(
         "select count(distinct user_id) from logs where type=2 and created_at>=?",
         (since_10m,),
@@ -177,6 +336,29 @@ def collect(con: sqlite3.Connection) -> dict:
         (since_60m,),
     ).fetchall()
 
+    # 生图按渠道统计：type=2 成功、type=5 失败。channel_id 为空的是客户端侧错误
+    # （鉴权、参数），单独归到「客户端」，不算渠道故障。
+    img_rows = con.execute(
+        "select l.channel_id, coalesce(c.name, ''),"
+        " sum(case when l.type=2 then 1 else 0 end),"
+        " sum(case when l.type=5 then 1 else 0 end)"
+        " from logs l left join channels c on c.id=l.channel_id"
+        " where l.created_at>=? and l.model_name like 'gpt-image%'"
+        " group by l.channel_id",
+        (since_30m,),
+    ).fetchall()
+    img_channels = [
+        {
+            "id": cid,
+            "name": name or (f"#{cid}" if cid else "客户端"),
+            "ok": ok or 0,
+            "err": err or 0,
+        }
+        for cid, name, ok, err in img_rows
+    ]
+    img_ok_30m = sum(item["ok"] for item in img_channels)
+    img_err_30m = sum(item["err"] for item in img_channels)
+
     disk = shutil.disk_usage("/")
     disk_percent = round(disk.used / disk.total * 100, 1)
 
@@ -188,11 +370,13 @@ def collect(con: sqlite3.Connection) -> dict:
         "http://127.0.0.1:8090/healthz?deep=1"
     )
     facade_ok, facade_detail = http_ok("http://127.0.0.1:8091/healthz")
-    upstream_ok = False
+    upstream_ok = None
     try:
-        upstream_ok = bool(json.loads(adapter_detail).get("upstream_ok"))
-    except ValueError:
-        upstream_ok = False
+        health = json.loads(adapter_detail)
+        if isinstance(health, dict) and isinstance(health.get("upstream_ok"), bool):
+            upstream_ok = health["upstream_ok"]
+    except (ValueError, TypeError):
+        pass
 
     # 用户分组必须能在 GroupRatio 里查到倍率，或至少被某个启用渠道提供；
     # 两者都没有时，账号存在但任何请求都找不到可用渠道。
@@ -226,15 +410,19 @@ def collect(con: sqlite3.Connection) -> dict:
         "new_60m": new_60m or 0,
         "new_24h": new_24h or 0,
         "total_users": total_users,
-        "calls_10m": calls_10m or 0,
-        "calls_60m": calls_60m or 0,
-        "err_10m": err_10m or 0,
-        "err_60m": err_60m or 0,
+        **requests,
+        "calls_10m": requests["requests_10m"]["success"],
+        "calls_60m": requests["requests_60m"]["success"],
+        "err_10m": requests["requests_10m"]["failed"],
+        "err_60m": requests["requests_60m"]["failed"],
         "quota_10m": quota_10m or 0,
         "quota_60m": quota_60m or 0,
         "active_users_10m": active_users_10m or 0,
         "active_users_60m": active_users_60m or 0,
         "models_60m": models_60m,
+        "img_ok_30m": img_ok_30m,
+        "img_err_30m": img_err_30m,
+        "img_channels": img_channels,
         "disk_percent": disk_percent,
         "services": services,
         "adapter_ok": adapter_ok,
@@ -260,39 +448,7 @@ def evaluate(metrics: dict, thresholds: dict) -> list[dict]:
                 "body": "以下 systemd 服务未运行: " + ", ".join(down),
             }
         )
-    # 适配器返回了 HTTP 状态码，说明进程活着，失败的是它到上游的探测；
-    # 连状态码都没有才是真的不可达。
-    if not metrics["adapter_ok"] and metrics["adapter_status"]:
-        alerts.append(
-            {
-                "key": "upstream-down",
-                "cooldown": 600,
-                "subject": "上游语音接口不可用",
-                "body": (
-                    f"适配器健康检查返回 HTTP {metrics['adapter_status']}:\n"
-                    + metrics["adapter_detail"]
-                ),
-            }
-        )
-    elif metrics["adapter_ok"] and not metrics["upstream_ok"]:
-        alerts.append(
-            {
-                "key": "upstream-down",
-                "cooldown": 600,
-                "subject": "上游语音接口不可用",
-                "body": "适配器健康检查失败:\n" + metrics["adapter_detail"],
-            }
-        )
-    elif not metrics["adapter_ok"]:
-        alerts.append(
-            {
-                "key": "adapter-down",
-                "cooldown": 300,
-                "subject": "语音适配器不可达",
-                "body": "http://127.0.0.1:8090/healthz?deep=1 不可达:\n"
-                + metrics["adapter_detail"],
-            }
-        )
+    # Vibi deep 健康由 handle_voice_incident 独立维护事故/恢复生命周期。
     if not metrics["facade_ok"]:
         alerts.append(
             {
@@ -335,21 +491,78 @@ def evaluate(metrics: dict, thresholds: dict) -> list[dict]:
                 ),
             }
         )
-    error_rate = metrics["err_10m"] / metrics["calls_10m"] if metrics["calls_10m"] else 0
-    if metrics["err_10m"] >= thresholds["ERRORS_10M"] or (
-        metrics["calls_10m"] >= 20 and error_rate >= 0.2
-    ):
-        alerts.append(
-            {
-                "key": "error-rate",
+    for group in metrics["requests_10m"]["groups"]:
+        for category, key, label in (("upstream", "upstream-errors", "上游失败"),
+                                     ("unknown", "error-rate", "未分类/结果不明失败"),
+                                     ("input", "input-errors", "输入/音色问题（非上游故障）")):
+            count = group[category]
+            rate = count / group["total"]
+            if count < thresholds["ERRORS_10M"] and not (group["total"] >= 20 and rate >= .2):
+                continue
+            alerts.append({
+                "key": f"{key}:{group['channel_id']}:{group['group']}",
                 "cooldown": int(thresholds["COOLDOWN_SECONDS"]),
-                "subject": f"错误率异常: 10 分钟 {metrics['err_10m']} 条",
-                "body": (
-                    f"最近 10 分钟调用 {metrics['calls_10m']} 次，错误 {metrics['err_10m']} 条，"
-                    f"错误率 {error_rate:.0%}。"
-                ),
-            }
+                "subject": f"{group['group']} / #{group['channel_id']} {label}: 10 分钟 {count} 个请求",
+                "body": f"{label} {count}/{group['total']} ({rate:.0%})；按最终渠道/分组统计。\n"
+                        + request_summary(metrics, "10m"),
+            })
+    # 生图链路：整条零成功才算事故；还能出图时只报「某个渠道全灭」。
+    img_attempts = metrics["img_ok_30m"] + metrics["img_err_30m"]
+    if metrics["img_err_30m"] >= thresholds["IMAGE_ERRORS_30M"]:
+        detail = "\n".join(
+            f"#{item['id']} {item['name']}: 成功 {item['ok']}，失败 {item['err']}"
+            for item in metrics["img_channels"]
         )
+        failing = [
+            item
+            for item in metrics["img_channels"]
+            if item["id"]
+            and item["err"] >= thresholds["IMAGE_CHANNEL_ERRORS_30M"]
+            and not item["ok"]
+        ]
+        if not metrics["img_ok_30m"]:
+            alerts.append(
+                {
+                    "key": "image-chain-down",
+                    "cooldown": int(thresholds["COOLDOWN_SECONDS"]),
+                    "subject": (
+                        f"生图链路 30 分钟零成功（失败 {metrics['img_err_30m']} 次）"
+                    ),
+                    "body": (
+                        "最近 30 分钟所有生图请求都失败了，免费→kexi→mze 三档兜底"
+                        "都没能出图，客户会直接看到报错:\n" + detail
+                    ),
+                }
+            )
+        elif failing:
+            ids = ",".join(str(item["id"]) for item in failing)
+            names = "、".join(f"#{item['id']} {item['name']}" for item in failing)
+            alerts.append(
+                {
+                    "key": f"image-channel:{ids}",
+                    "cooldown": int(thresholds["COOLDOWN_SECONDS"]),
+                    "subject": f"生图渠道全灭: {names}",
+                    "body": (
+                        "以下渠道最近 30 分钟一次都没成功，请求已被兜底到下一档，"
+                        "但兜底链正在变薄:\n" + detail
+                    ),
+                }
+            )
+        elif img_attempts >= 8 and metrics["img_err_30m"] / img_attempts >= 0.6:
+            alerts.append(
+                {
+                    "key": "image-error-rate",
+                    "cooldown": int(thresholds["COOLDOWN_SECONDS"]),
+                    "subject": (
+                        f"生图错误率异常: 30 分钟失败 {metrics['img_err_30m']} 次"
+                    ),
+                    "body": (
+                        f"最近 30 分钟生图成功 {metrics['img_ok_30m']} 次、"
+                        f"失败 {metrics['img_err_30m']} 次，错误率 "
+                        f"{metrics['img_err_30m'] / img_attempts:.0%}。\n" + detail
+                    ),
+                }
+            )
     if not metrics["default_group_ok"]:
         alerts.append(
             {
@@ -392,6 +605,215 @@ def evaluate(metrics: dict, thresholds: dict) -> list[dict]:
     return alerts
 
 
+def handle_voice_incident(con: sqlite3.Connection, state: dict, metrics: dict,
+                          thresholds: dict, dry: bool = False) -> int:
+    if dry:
+        state = copy.deepcopy(state)
+    now = metrics["now"]
+    incident = state.get("voice_incident")
+    if not isinstance(incident, dict):
+        legacy = state.get("alerts", {})
+        last = max((value for key, value in legacy.items()
+                    if key in ("upstream-down", "adapter-down") and isinstance(value, (int, float))
+                    and 0 <= now-value <= 3600), default=0)
+        incident = {"active": bool(last), "first_seen": last, "last_sent": last, "success_streak": 0}
+        state["voice_incident"] = incident
+    healthy = metrics["adapter_ok"] is True and metrics["upstream_ok"] is True
+    if healthy:
+        if not incident.get("active"):
+            return 0
+        # 相隔至少四分钟，防止跨 timer 时间槽的相邻人工运行被误当两轮恢复。
+        previous = incident.get("last_success_at")
+        if previous is not None and now-previous < 240:
+            return 0
+        if previous is None:
+            incident["success_streak"] = 0
+        incident["last_success_at"] = now
+        incident["success_streak"] = incident.get("success_streak", 0) + 1
+        if incident["success_streak"] < 2:
+            return 0
+        subject = "第三方语音鉴权/连接探测已恢复"
+        body = "Vibi 第三方鉴权探测连续两个 timer 轮次成功；这不代表已验证收费语音生成，也不推断官方语音状态。"
+    else:
+        incident["success_streak"] = 0
+        incident.pop("last_success_run", None)
+        incident.pop("last_success_at", None)
+        if not incident.get("active"):
+            incident.update(active=True, first_seen=now, last_sent=0)
+        last = incident.get("last_sent", 0)
+        if last and now-last < thresholds["VOICE_REPEAT_SECONDS"]:
+            return 0
+        subject = "第三方语音鉴权/连接探测异常" + ("（持续）" if last else "")
+        status = metrics["adapter_status"]
+        detail = ""
+        try:
+            health = json.loads(metrics.get("adapter_detail") or "{}")
+            if isinstance(health, dict) and isinstance(health.get("upstream_detail"), str):
+                detail = health["upstream_detail"][:2000].lower()
+        except (ValueError, TypeError):
+            raw_detail = metrics.get("adapter_detail")
+            if not status and isinstance(raw_detail, str):
+                detail = raw_detail[:2000].lower()
+        upstream = "unknown"
+        match = re.search(r"\b(?:http(?: error)?|status(?:_code)?)\s*[:=]?\s*([1-5][0-9]{2})\b", detail)
+        if match:
+            upstream = "HTTP " + match[1]
+        elif "timeout" in detail or "timed out" in detail:
+            upstream = "timeout"
+        elif any(word in detail for word in ("connection", "transport", "urlerror", "ssl", "tls", "dns", "network")):
+            upstream = "transport"
+        body = ("Vibi 第三方 deep 检查经双探测未确认可用。"
+                f"适配器 HTTP 状态: {status or '无响应'}；上游探测分类: {upstream}。\n"
+                "仅检查第三方鉴权/连接，不等同于官方语音故障；没有进行收费生成探测。")
+    body += f"\n本次事故首次发现: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(incident['first_seen']))}"
+    if dry:
+        print("ALERT voice-incident", subject)
+        return 0
+    if not send_mail(con, subject, body + "\n\n" + summary_body(metrics)):
+        return 0
+    incident["last_sent"] = now
+    if healthy:
+        incident.update(active=False, recovered_at=now, success_streak=0)
+    return 1
+
+
+# --- Orbitix 免费档恢复探测 -------------------------------------------------
+# 2026-11-13：new.orbitix.site 宕机后手动停用了 61/62。这里每轮（5 分钟）探测
+# 一次上游，连续两次 200 才自动重新启用并邮件通知，避免免费档被永久遗忘。
+# 只接管 state 里记录在 manages 的渠道；管理员手动启用后自动交还控制权。
+ORBITIX_PROBE_KEY = "orbitix_probe"
+ORBITIX_PROBE_TIMEOUT = 12.0
+ORBITIX_RECOVER_STREAK = 2
+
+
+def admin_access_token(con: sqlite3.Connection) -> str:
+    row = con.execute("select access_token from users where id=1").fetchone()
+    return row[0] if row and row[0] else ""
+
+
+def probe_image_models(base_url: str, key: str) -> tuple[bool, str]:
+    url = base_url.rstrip("/") + "/v1/models"
+    request = urllib.request.Request(url, headers={"Authorization": "Bearer " + key})
+    try:
+        with urllib.request.urlopen(request, timeout=ORBITIX_PROBE_TIMEOUT) as response:
+            body = response.read(65536).decode("utf-8", "replace")
+        models = json.loads(body).get("data") or []
+        ids = [str(item.get("id", "")) for item in models if isinstance(item, dict)]
+        images = [item for item in ids if "image" in item]
+        if response.status == 200 and images:
+            return True, "HTTP 200, image models: " + ", ".join(images[:4])
+        return False, "HTTP %s, %d image models" % (response.status, len(images))
+    except urllib.error.HTTPError as exc:
+        return False, "HTTP %s" % exc.code
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        return False, str(exc)[:160]
+
+
+def admin_api(method: str, path_str: str, token: str, body=None):
+    data = json.dumps(body).encode() if body is not None else None
+    request = urllib.request.Request(
+        "http://127.0.0.1:3000" + path_str,
+        data=data,
+        method=method,
+        headers={
+            "Authorization": "Bearer " + token,
+            "New-Api-User": "1",
+            "Content-Type": "application/json",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=20) as response:
+        return json.loads(response.read())
+
+
+def handle_orbitix(con: sqlite3.Connection, state: dict, dry: bool = False, test: bool = False) -> None:
+    probe_state = state.setdefault(ORBITIX_PROBE_KEY, {})
+    managed = [int(item) for item in (probe_state.get("manages") or [])]
+    if not managed or test:
+        return
+    marks = ",".join("?" for _ in managed)
+    rows = con.execute(
+        "select id,status,base_url,key from channels where id in (%s)" % marks, managed
+    ).fetchall()
+    if not rows:
+        probe_state["manages"] = []
+        return
+    if all(row[1] == 1 for row in rows):
+        probe_state["manages"] = []
+        probe_state["released_at"] = int(time.time())
+        log("orbitix probe: channels re-enabled manually, automation released")
+        return
+    target = next((row for row in rows if row[1] == 1), rows[0])
+    base_url = (target[2] or "").strip()
+    raw_key = (target[3] or "").strip()
+    if raw_key.startswith("["):
+        try:
+            parsed = json.loads(raw_key)
+            key = str(parsed[0]).strip() if parsed else ""
+        except ValueError:
+            key = ""
+    else:
+        key = raw_key.splitlines()[0].strip() if raw_key else ""
+    if not base_url or not key:
+        log("orbitix probe skipped: channel has no base_url or key")
+        return
+    ok, detail = probe_image_models(base_url, key)
+    now = int(time.time())
+    probe_state["last_probe"] = now
+    probe_state["last_detail"] = detail
+    if ok:
+        probe_state["ok_streak"] = int(probe_state.get("ok_streak") or 0) + 1
+        probe_state["fail_streak"] = 0
+    else:
+        probe_state["ok_streak"] = 0
+        probe_state["fail_streak"] = int(probe_state.get("fail_streak") or 0) + 1
+    if dry:
+        print(
+            "ORBITIX probe ok=%s detail=%s ok_streak=%s fail_streak=%s"
+            % (ok, detail, probe_state["ok_streak"], probe_state["fail_streak"])
+        )
+        return
+    log(
+        "orbitix probe: ok=%s streak=%s/%s detail=%s"
+        % (ok, probe_state["ok_streak"], ORBITIX_RECOVER_STREAK, detail)
+    )
+    if not ok or probe_state["ok_streak"] < ORBITIX_RECOVER_STREAK:
+        return
+    disabled = [row[0] for row in rows if row[1] != 1]
+    token = admin_access_token(con)
+    if not token:
+        log("orbitix recovery skipped: admin access token missing")
+        return
+    try:
+        result = admin_api(
+            "POST", "/api/channel/status/batch", token, {"ids": disabled, "status": 1}
+        )
+    except Exception as exc:  # 探测任务不能因单次 API 失败退出
+        log("orbitix recovery failed: %s: %s" % (type(exc).__name__, exc))
+        return
+    if not result.get("success"):
+        log("orbitix recovery rejected: %s" % json.dumps(result, ensure_ascii=False)[:200])
+        return
+    downtime = (now - int(probe_state.get("disabled_at") or now)) / 3600
+    probe_state["manages"] = []
+    probe_state["recovered_at"] = now
+    log("orbitix recovered: enabled channels %s after %.1fh" % (disabled, downtime))
+    body = chr(10).join(
+        [
+            "探测 %s/v1/models 连续 %d 次成功（%s）。"
+            % (base_url, ORBITIX_RECOVER_STREAK, detail),
+            "已自动重新启用渠道 %s，生图链路恢复免费档：Orbitix(10) -> kexi(5) -> mze(0)。"
+            % ", ".join(str(item) for item in disabled),
+            "停用时长约 %.1f 小时。" % downtime,
+        ]
+    )
+    send_mail(
+        con,
+        "Orbitix 已恢复，%s 已自动启用"
+        % ",".join(str(item) for item in disabled),
+        body,
+    )
+
+
 def send_mail(con: sqlite3.Connection, subject: str, body: str) -> bool:
     host = option(con, "SMTPServer")
     port = int(option(con, "SMTPPort", "465") or 465)
@@ -432,9 +854,9 @@ def send_mail(con: sqlite3.Connection, subject: str, body: str) -> bool:
                 client.login(user, password)
                 client.send_message(message)
     except (smtplib.SMTPException, OSError) as exc:
-        log(f"mail failed: {type(exc).__name__}: {exc}")
+        log(f"mail failed: {type(exc).__name__}")
         return False
-    log(f"mail sent to {', '.join(recipients)}: {subject}")
+    log(f"mail sent: {subject}")
     return True
 
 
@@ -453,10 +875,12 @@ def summary_body(metrics: dict) -> str:
     return (
         f"用户总数: {metrics['total_users']}\n"
         f"近 24 小时新增: {metrics['new_24h']}\n"
-        f"近 1 小时调用: {metrics['calls_60m']} 次，错误 {metrics['err_60m']}\n"
+        f"{request_summary(metrics, '10m')}\n"
+        f"{request_summary(metrics, '60m')}\n"
         f"近 1 小时活跃用户: {metrics['active_users_60m']}\n"
         f"近 1 小时消耗配额: {metrics['quota_60m']} (约 ¥{quota_cny:.2f} 面值)\n"
         f"热门模型: {models}\n"
+        f"近 30 分钟生图: 成功 {metrics['img_ok_30m']}，失败 {metrics['img_err_30m']}\n"
         f"默认分组: {default_group}\n"
         f"无效分组: {invalid}\n"
         f"磁盘: {metrics['disk_percent']}%"
@@ -473,9 +897,18 @@ def main() -> int:
             thresholds[key] = float(overrides[key])
 
     con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=10)
-    metrics = collect(con)
+    metrics = collect(con, thresholds)
     alerts = evaluate(metrics, thresholds)
     state = load_state()
+    handle_orbitix(con, copy.deepcopy(state) if dry else state, dry=dry, test=test)
+
+    if dry:
+        handle_voice_incident(con, state, metrics, thresholds, dry=True)
+        for alert in alerts:
+            print("ALERT", alert["key"], alert["subject"])
+        print(request_summary(metrics, "10m"))
+        print(json.dumps({k: metrics[k] for k in ("new_10m", "new_60m", "calls_10m", "err_10m", "active_users_10m", "disk_percent", "img_ok_30m", "img_err_30m")}, ensure_ascii=False))
+        return 0
 
     if test:
         ok = send_mail(
@@ -486,14 +919,8 @@ def main() -> int:
         log("test mail ok" if ok else "test mail failed")
         return 0 if ok else 1
 
-    if dry:
-        for alert in alerts:
-            print("ALERT", alert["key"], alert["subject"])
-        print(json.dumps({k: metrics[k] for k in ("new_10m", "new_60m", "calls_10m", "err_10m", "active_users_10m", "disk_percent")}, ensure_ascii=False))
-        return 0
-
     now = metrics["now"]
-    sent = 0
+    sent = handle_voice_incident(con, state, metrics, thresholds)
     for alert in alerts:
         last = state["alerts"].get(alert["key"], 0)
         if now - last < alert["cooldown"]:
