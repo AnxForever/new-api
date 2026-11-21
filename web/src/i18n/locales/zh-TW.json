@@ -8821,6 +8821,7 @@
     "Your key stays in this browser. The site forwards it once per generation and never stores or logs it; ElevenLabs bills your own account.": "你的 Key 只保存在這個瀏覽器裡。本站只在生成時轉發一次，不保存也不寫日誌；費用由 ElevenLabs 直接向你的帳號收取。",
     "Step 1 · Connect your ElevenLabs key": "第 1 步 · 填寫你的 ElevenLabs Key",
     "Copy a key from ElevenLabs → Settings → API Keys and paste it here.": "從 ElevenLabs 後台「Settings → API Keys」複製一個 Key 貼到這裡。",
+    "A shared key can only use the voices already saved in that account. To use other voices, ask the key owner to add them in ElevenLabs first, then connect the key again here.": "用別人分享給你的 Key 時，能選的音色只有那個帳號裡已經存好的音色。想用別的音色，請先讓 Key 的主人在 ElevenLabs 網站把音色加進自己的帳號，再回來重新整理這裡的音色清單。",
     "Disconnect": "斷開",
     "Remember on this device": "記住在這台裝置",
     "Checking your key…": "正在檢查你的 Key…",

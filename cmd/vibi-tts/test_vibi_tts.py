@@ -381,6 +381,16 @@ class SpeechErrorClassificationTests(unittest.TestCase):
                 self.assertEqual(response["error"]["type"], "upstream_error")
                 handler.app.synthesize.assert_called_once()
 
+    def test_a_resting_voice_account_asks_the_user_to_wait(self):
+        handler = self.handler(mod.OfficialVoiceAccountResting())
+        handler.do_POST()
+        status, response = handler.send_json.call_args.args
+        self.assertEqual(status, 429)
+        self.assertEqual(response["error"]["code"], "speech_upstream_failed")
+        self.assertIn("恢复", response["error"]["message"])
+        self.assertIn("不用换音色", response["error"]["message"])
+        handler.app.synthesize.assert_called_once()
+
     def test_auth_failure_never_echoes_provider_payload_or_credentials(self):
         secret_detail = "xi-api-key: synthetic-secret Authorization: Bearer synthetic-token"
         for status in (401, 403):
@@ -1875,6 +1885,28 @@ class PooledOpener:
         return FakeResponse(answer)
 
 
+class VoiceNotFoundOpener:
+    """Every account answers voice_not_found, as they do for another's clone."""
+
+    def __init__(self):
+        self.used = []
+
+    def open(self, request, timeout=None):
+        key = next(
+            value
+            for name, value in request.headers.items()
+            if name.lower() == "xi-api-key"
+        )
+        self.used.append(key)
+        raise urllib.error.HTTPError(
+            request.full_url,
+            404,
+            "not found",
+            {},
+            io.BytesIO(b'{"detail": {"status": "voice_not_found"}}'),
+        )
+
+
 class OfficialKeyPoolTests(unittest.TestCase):
     def setUp(self):
         for name in ("ELEVENLABS_API_KEY", "ELEVENLABS_API_KEY_FILE", "ELEVENLABS_API_KEYS_FILE"):
@@ -1918,6 +1950,47 @@ class OfficialKeyPoolTests(unittest.TestCase):
         self.assertEqual(self.client._official_json("GET", "/v1/user"), {"ok": 1})
         self.assertEqual(opener.used, ["key-a", "key-b"])
         self.assertEqual(self.client.official_keys_available(), ["key-a", "key-b"])
+
+    def test_a_resting_account_reads_as_recovering_not_missing(self):
+        self.client.remember_official_voice_key("clone-1", "key-a")
+        self.client.block_official_key("key-a")
+        self.client.official_opener = VoiceNotFoundOpener()
+        with self.assertRaises(mod.OfficialVoiceAccountResting):
+            self.client.official_speech("eleven_v3", "clone-1", "你好")
+
+    def test_a_missing_voice_without_a_resting_account_still_reads_as_missing(self):
+        self.client.official_opener = VoiceNotFoundOpener()
+        with self.assertRaises(mod.OfficialAPIError) as raised:
+            self.client.official_speech("eleven_v3", "gone-1", "你好")
+        self.assertEqual(raised.exception.status, 404)
+
+    def test_when_every_account_is_resting_the_caller_is_told_to_wait(self):
+        self.client.block_official_key("key-a")
+        self.client.block_official_key("key-b")
+        with self.assertRaises(mod.OfficialVoiceAccountResting):
+            self.client.official_speech("eleven_v3", "any-voice", "你好")
+
+    def test_affinity_says_whether_the_voice_account_is_resting(self):
+        self.assertFalse(self.client.official_voice_account_resting("clone-1"))
+        self.client.remember_official_voice_key("clone-1", "key-a")
+        self.assertFalse(self.client.official_voice_account_resting("clone-1"))
+        self.client.block_official_key("key-a")
+        self.assertTrue(self.client.official_voice_account_resting("clone-1"))
+        self.assertFalse(self.client.official_voice_account_resting("gone-1"))
+
+    def test_voice_not_found_details_are_recognised(self):
+        for detail in (
+            "voice_not_found",
+            "Voice Not Found",
+            "voice was not found.",
+            "A voice with the voice_id syntheticvoiceid was not found.",
+            "A voice for the voice_id syntheticvoiceid was not found.",
+        ):
+            with self.subTest(detail=detail):
+                self.assertTrue(mod.is_voice_not_found_detail(detail))
+        for detail in ("", "resource not found", "voice service was not found"):
+            with self.subTest(detail=detail):
+                self.assertFalse(mod.is_voice_not_found_detail(detail))
 
     def test_when_every_account_is_busy_it_waits_and_tries_once_more(self):
         opener = PooledOpener({"key-a": [429, b'{"ok": 2}'], "key-b": 429})

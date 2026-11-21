@@ -1171,6 +1171,36 @@ class OfficialAPIError(RuntimeError):
         return 502
 
 
+class OfficialVoiceAccountResting(RuntimeError):
+    """The only account that holds this voice is resting right now.
+
+    A clone lives on one account. When that account is refused (401/402/403)
+    the pool parks it for a few minutes and sends the request to the other
+    account, which answers voice_not_found. Reporting that as "this voice no
+    longer exists" is wrong: the voice works again as soon as the key does, so
+    the user must be told to wait instead of picking another voice.
+    """
+
+
+def is_voice_not_found_detail(detail: str) -> bool:
+    """Does an upstream detail mean "this account does not hold the voice"?"""
+    text = str(detail or "").strip()
+    if text.rstrip(".").casefold() in (
+        "voice_not_found",
+        "voice not found",
+        "voice was not found",
+        "the selected voice was not found",
+    ):
+        return True
+    return bool(
+        re.fullmatch(
+            r"a voice (?:with|for) (?:the )?voice_id [A-Za-z0-9_-]+ was not found\.?",
+            text,
+            re.IGNORECASE,
+        )
+    )
+
+
 def official_error_detail(exc: urllib.error.HTTPError) -> str:
     """Extract the provider's validation hint without echoing secret data."""
     try:
@@ -1494,6 +1524,19 @@ class Client:
     def official_voice_key(self, voice_id: str) -> str | None:
         with self.official_voice_key_lock:
             return self.official_voice_keys.get(voice_id)
+
+    def official_voice_account_resting(self, voice_id: str) -> bool:
+        """Is the account known to hold this voice parked right now?
+
+        Only the affinity key can answer this: the other accounts answer
+        voice_not_found for a voice they do not hold, which looks exactly like
+        a deleted voice. A voice with no recorded affinity may live anywhere,
+        so it is not called resting.
+        """
+        key = self.official_voice_key(voice_id)
+        if not key:
+            return False
+        return key not in self.official_keys_available()
 
     def remember_official_voice_key(self, voice_id: str, key: str) -> None:
         if not voice_id or not key:
@@ -2506,6 +2549,24 @@ class Client:
                 detail="这个发音词典还没同步到任何账号，请把它重新保存一次再试",
             ) from None
         except OfficialAPIError as exc:
+            # Every account that could serve the call answered voice_not_found.
+            # If the account known to hold this voice is only resting, the
+            # voice is still there; saying otherwise makes the user re-clone
+            # a voice that comes back on its own in a few minutes.
+            if (
+                exc.status in (400, 404)
+                and is_voice_not_found_detail(exc.detail)
+                and self.official_voice_account_resting(voice)
+            ):
+                raise OfficialVoiceAccountResting() from None
+            if (
+                exc.status == 503
+                and self.official_keys
+                and not self.official_keys_available()
+            ):
+                # Every pooled account was refused moments ago, so this 503 is
+                # the pool resting rather than ElevenLabs being down.
+                raise OfficialVoiceAccountResting() from None
             raise OfficialAPIError(
                 exc.status,
                 generation_request=True,
@@ -6071,6 +6132,19 @@ class Handler(BaseHTTPRequestHandler):
             LOG.warning("official monthly budget exhausted: %s", exc)
             self.send_error_json(429, str(exc), "speech_upstream_failed")
             return
+        except OfficialVoiceAccountResting:
+            # The voice is fine; the account that holds it is parked for a few
+            # minutes. Retrying later works, so ask the user to wait instead of
+            # telling them the voice is gone.
+            LOG.info("official voice resting; voice=%s", voice[:64])
+            self.send_error_json(
+                429,
+                "这个音色所在的官方通道正在短暂恢复（通常是额度或限流），一般 5 分钟内会自己好。"
+                "音色没有丢：等几分钟用同一个音色再试就行，不用换音色，也不用重新克隆。"
+                "超过 10 分钟还不行，请联系站长。",
+                "speech_upstream_failed",
+            )
+            return
         except OfficialAPIError as exc:
             LOG.warning(
                 "official speech failed model=%s status=%s",
@@ -6087,16 +6161,7 @@ class Handler(BaseHTTPRequestHandler):
             elif exc.status in (401, 403):
                 code = "upstream_auth_failed"
                 message = "官方语音服务的上游账号认证失败，不是你的站内令牌有误，请联系站长处理。"
-            elif exc.status in (400, 404) and (
-                exc.detail.strip().rstrip(".").casefold() in (
-                    "voice_not_found", "voice not found", "voice was not found",
-                    "the selected voice was not found",
-                )
-                or re.fullmatch(
-                    r"a voice (?:with|for) (?:the )?voice_id [A-Za-z0-9_-]+ was not found\.?",
-                    exc.detail.strip(), re.IGNORECASE,
-                )
-            ):
+            elif exc.status in (400, 404) and is_voice_not_found_detail(exc.detail):
                 code = "speech_input_invalid"
                 message = "所选音色不存在或当前不可用，请刷新音色列表后重新选择，不要反复重试同一个音色。"
             self.send_error_json(exc.client_status, message, code)

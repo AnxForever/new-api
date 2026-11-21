@@ -504,6 +504,11 @@ export function VoiceBYOK() {
                   'Copy a key from ElevenLabs → Settings → API Keys and paste it here.'
                 )}
               </p>
+              <p className='text-muted-foreground mt-1 text-xs'>
+                {t(
+                  'A shared key can only use the voices already saved in that account. To use other voices, ask the key owner to add them in ElevenLabs first, then connect the key again here.'
+                )}
+              </p>
               <div className='mt-2 flex flex-wrap items-center gap-2'>
                 <Input
                   autoComplete='off'
@@ -622,7 +627,10 @@ export function VoiceBYOK() {
 
           {key && !voices.isLoading && voiceList.length === 0 ? (
             <p className='text-destructive text-xs'>
-              {t('No voices were found on this account.')}
+              {t('No voices were found on this account.')}{' '}
+              {t(
+                'A shared key can only use the voices already saved in that account. To use other voices, ask the key owner to add them in ElevenLabs first, then connect the key again here.'
+              )}
             </p>
           ) : null}
           {voices.error ? (
