@@ -822,6 +822,7 @@ export function TranscriptionForm(props: {
     }
     const form = new FormData()
     form.append('model', props.billingModel)
+    form.append('model_id', 'scribe_v3')
     form.append('file', file)
     form.append('language_code', language.trim())
     form.append('timestamps_granularity', granularity)

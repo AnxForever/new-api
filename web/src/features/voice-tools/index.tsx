@@ -440,6 +440,7 @@ function TranscribePanel() {
   const submit = async () => {
     if (!file) return
     const form = new FormData()
+    form.append('model_id', 'scribe_v3')
     form.append('file', file)
     form.append('language_code', language.trim() || 'zh')
     if (diarize) form.append('diarize', 'true')

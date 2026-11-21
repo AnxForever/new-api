@@ -49,6 +49,8 @@ interface VoiceDesignDialogProps {
   group: string
   /** The caller's own usable official voices, eligible for remixing. */
   voices: Array<{ voice_id: string; name: string }>
+  /** When set, open straight into remix mode with this voice selected. */
+  remixVoiceId?: string
   onSwitchGroup?: (group: string) => void
   onOpenChange: (open: boolean) => void
   /** Reload the catalog and select the new voice. */
@@ -78,6 +80,7 @@ export function VoiceDesignDialog({
   model,
   group,
   voices,
+  remixVoiceId,
   onSwitchGroup,
   onOpenChange,
   onSaved,
@@ -133,6 +136,19 @@ export function VoiceDesignDialog({
   useEffect(() => {
     if (!open) reset()
   }, [open])
+
+  // Opening from a voice card goes straight to remixing that voice; opening
+  // from the section button starts a fresh description.
+  useEffect(() => {
+    if (!open) return
+    setMode(remixVoiceId ? 'remix' : 'design')
+    setSourceId(remixVoiceId ?? '')
+    setDescription('')
+    setPreviews([])
+    setEffectiveDescription('')
+    setSelectedId('')
+    setPreviewsLeft(null)
+  }, [open, remixVoiceId])
 
   const generate = async () => {
     if (!inOfficialGroup || missingSource) return

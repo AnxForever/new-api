@@ -283,6 +283,7 @@ export function PlaygroundVoice({
   const textRef = useRef<HTMLTextAreaElement>(null)
   const [cloneOpen, setCloneOpen] = useState(false)
   const [designOpen, setDesignOpen] = useState(false)
+  const [remixVoiceId, setRemixVoiceId] = useState('')
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<VoiceOption | null>(null)
@@ -468,6 +469,10 @@ export function PlaygroundVoice({
       return
     }
     setCloneOpen(true)
+  }
+  const openRemixDialog = (voiceId: string) => {
+    setRemixVoiceId(voiceId)
+    setDesignOpen(true)
   }
   const canGenerate =
     !!config.model &&
@@ -1626,7 +1631,9 @@ export function PlaygroundVoice({
             </div>
             <span className='text-muted-foreground text-xs sm:text-right'>
               {canCloneVoice
-                ? t('Upload a recording, or describe the voice you want.')
+                ? t(
+                    'Upload a recording, generate from a description, or remix a voice you own.'
+                  )
                 : t('No speech model is available for this account yet.')}
             </span>
           </div>
@@ -1740,6 +1747,20 @@ export function PlaygroundVoice({
                         >
                           <Pencil className='size-4' />
                         </Button>
+                        {group === OFFICIAL_VOICE_GROUP ? (
+                          <Button
+                            size='icon'
+                            variant='ghost'
+                            className='size-7 shrink-0'
+                            aria-label={t('Remix this voice')}
+                            title={t(
+                              'Make a new voice from this one by describing the change.'
+                            )}
+                            onClick={() => openRemixDialog(item.voice_id)}
+                          >
+                            <Sparkles className='size-4' />
+                          </Button>
+                        ) : null}
                         <Button
                           size='icon'
                           variant='ghost'
@@ -1821,8 +1842,12 @@ export function PlaygroundVoice({
         model={config.model}
         group={group}
         voices={remixableVoices}
+        remixVoiceId={remixVoiceId}
         onSwitchGroup={onGroupChange}
-        onOpenChange={setDesignOpen}
+        onOpenChange={(next) => {
+          setDesignOpen(next)
+          if (!next) setRemixVoiceId('')
+        }}
         onSaved={adoptDesignVoice}
       />
 
