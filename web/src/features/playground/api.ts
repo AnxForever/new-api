@@ -205,6 +205,33 @@ export async function previewDesignVoice(
   }
 }
 
+/**
+ * Remix one of the caller's own official voices: same person, different age,
+ * tone or energy. Saving reuses createDesignVoice.
+ */
+export async function previewRemixVoice(
+  model: string,
+  group: string,
+  voiceId: string,
+  description: string
+): Promise<DesignVoicePreviewResponse> {
+  const res = await api.post(
+    API_ENDPOINTS.USER_VOICE_DESIGN_REMIXES,
+    { voice_id: voiceId, description },
+    { params: { model, group }, timeout: 90_000 }
+  )
+  const body = requireServerSuccess(res.data)
+  const data = (body?.data ?? body) as
+    | Partial<DesignVoicePreviewResponse>
+    | undefined
+  return {
+    previews: Array.isArray(data?.previews) ? data.previews : [],
+    description: data?.description || description,
+    previews_left:
+      typeof data?.previews_left === 'number' ? data.previews_left : 0,
+  }
+}
+
 /** Save one design take as a permanent official voice the caller owns. */
 export async function createDesignVoice(
   model: string,

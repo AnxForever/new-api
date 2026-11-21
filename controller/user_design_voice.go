@@ -61,6 +61,25 @@ func requireOfficialDesignGroup(c *gin.Context) bool {
 	return false
 }
 
+// designPreviewBudget reports previews used in the last day and writes the
+// refusal itself. Preview generation spends official credits without leaving a
+// voice behind, so it is rationed before the request reaches the account.
+func designPreviewBudget(c *gin.Context, userId int, now int64) (int64, bool) {
+	used, err := model.CountVoiceCloneOpsSinceKind(userId, model.VoiceCloneOpDesignPreview, now-24*60*60)
+	if err != nil {
+		common.ApiErrorMsg(c, "试听记录读不出来，请稍后再试")
+		return 0, false
+	}
+	if used >= designPreviewDailyLimit {
+		common.ApiErrorMsg(c, fmt.Sprintf(
+			"今天已经生成过 %d 次试听了，明天再来；先把喜欢的那条保存成音色，别浪费名额。",
+			designPreviewDailyLimit,
+		))
+		return used, false
+	}
+	return used, true
+}
+
 // PreviewUserDesignVoice generates up to three voice previews from one
 // sentence. Nothing is saved: the caller picks one and CreateUserDesignVoice
 // makes it permanent.
@@ -87,16 +106,8 @@ func PreviewUserDesignVoice(c *gin.Context) {
 	}
 	userId := c.GetInt("id")
 	now := common.GetTimestamp()
-	used, err := model.CountVoiceCloneOpsSinceKind(userId, model.VoiceCloneOpDesignPreview, now-24*60*60)
-	if err != nil {
-		common.ApiErrorMsg(c, "试听记录读不出来，请稍后再试")
-		return
-	}
-	if used >= designPreviewDailyLimit {
-		common.ApiErrorMsg(c, fmt.Sprintf(
-			"今天已经生成过 %d 次试听了，明天再来；先把喜欢的那条保存成音色，别浪费名额。",
-			designPreviewDailyLimit,
-		))
+	used, ok := designPreviewBudget(c, userId, now)
+	if !ok {
 		return
 	}
 	payload, err := common.Marshal(map[string]string{"voice_description": description})
@@ -129,6 +140,105 @@ func PreviewUserDesignVoice(c *gin.Context) {
 		"description":   description,
 		"previews_left": designPreviewDailyLimit - used - 1,
 	})
+}
+
+// PreviewUserRemixVoice generates previews that transform one of the caller's
+// own official voices: same person, different age, tone, accent or energy,
+// without a new recording. Saving reuses CreateUserDesignVoice.
+func PreviewUserRemixVoice(c *gin.Context) {
+	if !requireOfficialDesignGroup(c) {
+		return
+	}
+	var body struct {
+		VoiceId     string `json:"voice_id"`
+		Description string `json:"description"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		common.ApiErrorMsg(c, "先选一个要改造的音色，再写一句想要的变化")
+		return
+	}
+	sourceId := strings.TrimSpace(body.VoiceId)
+	if sourceId == "" {
+		common.ApiErrorMsg(c, "先选一个要改造的音色")
+		return
+	}
+	description, err := normalizeDesignDescription(body.Description)
+	if err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	channel, err := resolveVoiceChannel(c, c.Query("model"))
+	if err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	userId := c.GetInt("id")
+	now := common.GetTimestamp()
+	used, ok := designPreviewBudget(c, userId, now)
+	if !ok {
+		return
+	}
+	previews, err := remixOfficialVoice(
+		c.Request.Context(),
+		channel,
+		userId,
+		c.GetInt("role") >= common.RoleAdminUser,
+		sourceId,
+		description,
+	)
+	if err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	if err := model.RecordVoiceCloneOp(userId, "", model.VoiceCloneOpDesignPreview, now); err != nil {
+		common.SysError("failed to record remix preview: " + err.Error())
+	}
+	common.ApiSuccess(c, gin.H{
+		"previews":      previews,
+		"description":   description,
+		"previews_left": designPreviewDailyLimit - used - 1,
+	})
+}
+
+// remixOfficialVoice validates the source and asks the account for previews.
+// Only the caller's own official voices are eligible: the account answers for
+// any voice it holds, so ownership must be checked here rather than upstream.
+func remixOfficialVoice(ctx context.Context, channel *model.Channel, userId int, isAdmin bool, sourceId, description string) ([]any, error) {
+	record, err := model.GetUserVoiceByVoiceId(sourceId)
+	if err != nil {
+		return nil, errors.New("音色记录读不出来，请刷新页面再试")
+	}
+	if record == nil || record.Engine != model.VoiceEngineOfficial {
+		return nil, errors.New("只能改造你自己在官方账号上的音色（录音克隆或一句话生成的）")
+	}
+	if record.UserId != userId && !isAdmin {
+		return nil, errors.New("只能改造你自己创建的音色")
+	}
+	if record.Status != model.VoiceStatusDone {
+		return nil, errors.New("这个音色已经收起了，先点「启用」再改造")
+	}
+	payload, err := common.Marshal(map[string]string{
+		"voice_id":          upstreamIdOf(record),
+		"voice_description": description,
+	})
+	if err != nil {
+		return nil, errors.New("试听没生成出来，请稍后再试")
+	}
+	status, response, err := voiceAdapterRequest(ctx, channel, http.MethodPost, "/v1/text-to-voice/remix", payload, "application/json")
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, errors.New("生成超时了，请稍后再点一次（试听次数不会重复扣）")
+		}
+		return nil, errors.New("试听没生成出来，请稍后再试")
+	}
+	if status < 200 || status >= 300 {
+		return nil, errors.New(upstreamVoiceMessage(status, response))
+	}
+	var previews struct {
+		Previews []any `json:"previews"`
+	}
+	_ = common.Unmarshal(response, &previews)
+	return previews.Previews, nil
 }
 
 // CreateUserDesignVoice saves one preview as a permanent voice the caller owns.

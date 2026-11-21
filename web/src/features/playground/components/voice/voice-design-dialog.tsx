@@ -25,12 +25,20 @@ import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { cn } from '@/lib/utils'
 
 import {
   createDesignVoice,
   describeSpeechError,
   previewDesignVoice,
+  previewRemixVoice,
 } from '../../api'
 import { OFFICIAL_VOICE_GROUP } from '../../lib/voice/voice-model-options'
 import type { DesignVoicePreview } from '../../types'
@@ -39,11 +47,15 @@ interface VoiceDesignDialogProps {
   open: boolean
   model: string
   group: string
+  /** The caller's own usable official voices, eligible for remixing. */
+  voices: Array<{ voice_id: string; name: string }>
   onSwitchGroup?: (group: string) => void
   onOpenChange: (open: boolean) => void
   /** Reload the catalog and select the new voice. */
   onSaved: (voiceId: string) => Promise<void> | void
 }
+
+type DesignMode = 'design' | 'remix'
 
 function suggestName(description: string, fallback: string): string {
   const text = description.replaceAll(/[，。,.、；;：:\s]+/g, ' ').trim()
@@ -65,11 +77,14 @@ export function VoiceDesignDialog({
   open,
   model,
   group,
+  voices,
   onSwitchGroup,
   onOpenChange,
   onSaved,
 }: VoiceDesignDialogProps) {
   const { t } = useTranslation()
+  const [mode, setMode] = useState<DesignMode>('design')
+  const [sourceId, setSourceId] = useState('')
   const [description, setDescription] = useState('')
   const [previews, setPreviews] = useState<DesignVoicePreview[]>([])
   const [effectiveDescription, setEffectiveDescription] = useState('')
@@ -81,8 +96,20 @@ export function VoiceDesignDialog({
 
   const inOfficialGroup = group === OFFICIAL_VOICE_GROUP
   const tooShort = [...description.trim()].length < 8
+  const remix = mode === 'remix'
+  const missingSource = remix && !sourceId
+
+  let previewHint = t('One sentence is enough — no recording needed.')
+  if (previewsLeft !== null) {
+    previewHint = t('Previews left today: {{n}}', { n: previewsLeft })
+  } else if (remix) {
+    previewHint = t(
+      'The original voice is not changed; saving creates a new one.'
+    )
+  }
 
   const reset = () => {
+    setSourceId('')
     setDescription('')
     setPreviews([])
     setEffectiveDescription('')
@@ -93,15 +120,27 @@ export function VoiceDesignDialog({
     setSaving(false)
   }
 
+  const changeMode = (next: DesignMode) => {
+    if (next === mode) return
+    setMode(next)
+    // Previews belong to what produced them (a description or a source voice).
+    setPreviews([])
+    setEffectiveDescription('')
+    setSelectedId('')
+    setPreviewsLeft(null)
+  }
+
   useEffect(() => {
     if (!open) reset()
   }, [open])
 
   const generate = async () => {
-    if (!inOfficialGroup) return
+    if (!inOfficialGroup || missingSource) return
     setGenerating(true)
     try {
-      const result = await previewDesignVoice(model, group, description)
+      const result = remix
+        ? await previewRemixVoice(model, group, sourceId, description)
+        : await previewDesignVoice(model, group, description)
       setPreviews(result.previews)
       setEffectiveDescription(result.description)
       setPreviewsLeft(result.previews_left)
@@ -150,10 +189,16 @@ export function VoiceDesignDialog({
         if (!next && saving) return
         onOpenChange(next)
       }}
-      title={t('Describe a voice')}
-      description={t(
-        'Type one sentence. We generate three takes and you save the one you like. No recording needed.'
-      )}
+      title={remix ? t('Remix a voice') : t('Describe a voice')}
+      description={
+        remix
+          ? t(
+              'Pick one of your official voices and describe how it should change. The original stays as it is.'
+            )
+          : t(
+              'Type one sentence. We generate three takes and you save the one you like. No recording needed.'
+            )
+      }
       contentClassName='sm:max-w-lg'
       bodyClassName='space-y-4'
       footer={
@@ -163,7 +208,13 @@ export function VoiceDesignDialog({
           </Button>
           {previews.length === 0 ? (
             <Button
-              disabled={generating || tooShort || !inOfficialGroup || !model}
+              disabled={
+                generating ||
+                tooShort ||
+                missingSource ||
+                !inOfficialGroup ||
+                !model
+              }
               onClick={() => void generate()}
             >
               {generating ? (
@@ -207,25 +258,82 @@ export function VoiceDesignDialog({
         </div>
       ) : null}
 
+      <div className='grid grid-cols-2 gap-2'>
+        <Button
+          size='sm'
+          variant={mode === 'design' ? 'default' : 'outline'}
+          onClick={() => changeMode('design')}
+        >
+          {t('Create from a description')}
+        </Button>
+        <Button
+          size='sm'
+          variant={remix ? 'default' : 'outline'}
+          onClick={() => changeMode('remix')}
+        >
+          {t('Remix my voice')}
+        </Button>
+      </div>
+
+      {remix ? (
+        <div className='space-y-2'>
+          <Label>{t('Which voice?')}</Label>
+          {voices.length === 0 ? (
+            <p className='text-muted-foreground text-xs'>
+              {t(
+                'No official voice to remix yet. Create one first, then come back.'
+              )}
+            </p>
+          ) : (
+            <Select
+              value={sourceId}
+              onValueChange={(next) => next && setSourceId(next)}
+            >
+              <SelectTrigger aria-label={t('Which voice?')}>
+                <SelectValue
+                  placeholder={t('Pick one of your official voices')}
+                />
+              </SelectTrigger>
+              <SelectContent>
+                {voices.map((voice) => (
+                  <SelectItem key={voice.voice_id} value={voice.voice_id}>
+                    {voice.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+          <p className='text-muted-foreground text-xs'>
+            {t(
+              'Only voices you created on the official account can be remixed.'
+            )}
+          </p>
+        </div>
+      ) : null}
+
       <div className='space-y-2'>
         <Label htmlFor='voice-design-description'>
-          {t('What should the voice sound like?')}
+          {remix
+            ? t('How should it change?')
+            : t('What should the voice sound like?')}
         </Label>
         <textarea
           id='voice-design-description'
           className='border-input bg-background focus-visible:ring-ring min-h-24 w-full resize-y rounded-md border px-3 py-2 text-sm focus-visible:ring-2 focus-visible:outline-none'
           maxLength={1000}
-          placeholder={t(
-            'For example: a low, gentle adult male voice, like a late-night radio host, speaking slowly.'
-          )}
+          placeholder={
+            remix
+              ? t(
+                  'For example: keep the slow pace, but make it younger and warmer.'
+                )
+              : t(
+                  'For example: a low, gentle adult male voice, like a late-night radio host, speaking slowly.'
+                )
+          }
           value={description}
           onChange={(event) => setDescription(event.target.value)}
         />
-        <p className='text-muted-foreground text-xs'>
-          {previewsLeft === null
-            ? t('One sentence is enough — no recording needed.')
-            : t('Previews left today: {{n}}', { n: previewsLeft })}
-        </p>
+        <p className='text-muted-foreground text-xs'>{previewHint}</p>
       </div>
 
       {previews.length > 0 ? (

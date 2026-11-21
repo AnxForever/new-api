@@ -267,10 +267,11 @@ func CreateOfficialMusic(c *gin.Context) {
 	}
 	modelID := strings.TrimSpace(req.ModelID)
 	if modelID == "" {
-		modelID = "music_v1"
+		// music_v1 is removed on 2027-01-31 and v2_5 also takes a prompt.
+		modelID = "music_v2_5"
 	}
-	if modelID != "music_v1" {
-		common.ApiErrorMsg(c, "当前账户只开放 music_v1")
+	if modelID != "music_v1" && modelID != "music_v2" && modelID != "music_v2_5" {
+		common.ApiErrorMsg(c, "当前账户只开放 music_v2_5（music_v1 将于 2027 年 1 月下线）")
 		return
 	}
 	payload := map[string]any{

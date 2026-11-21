@@ -2952,3 +2952,45 @@ class OfficialHealthTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VoiceRemixTests(unittest.TestCase):
+    def setUp(self):
+        for name in ("ELEVENLABS_API_KEY", "ELEVENLABS_API_KEY_FILE", "ELEVENLABS_API_KEYS_FILE"):
+            os.environ.pop(name, None)
+        os.environ["ELEVENLABS_API_KEYS"] = "key-a"
+        os.environ["VIBI_CACHE_DIR"] = tempfile.mkdtemp()
+        self.app = mod.Server(mod.Config("127.0.0.1:0"))
+        self.app.official_credit_check = lambda credits: "key-a"
+        self.app.official_credit_spent = lambda key: None
+        self.client = self.app.client
+
+    def tearDown(self):
+        for name in ("ELEVENLABS_API_KEYS", "VIBI_CACHE_DIR"):
+            os.environ.pop(name, None)
+
+    def test_remix_asks_for_previews_on_the_source_voice(self):
+        self.client.official_opener = RuledOpener(
+            {
+                ("key-a", "POST", "/v1/text-to-voice/source-voice-1/remix"): {
+                    "previews": [
+                        {"generated_voice_id": "gen-1", "audio_base_64": "AAA"}
+                    ]
+                }
+            }
+        )
+        payload = self.app.voice_remix_previews(
+            "source-voice-1", "更年轻、更温柔一点，语速慢一些，适合睡前电台"
+        )
+        self.assertEqual(payload["previews"][0]["generated_voice_id"], "gen-1")
+        body = json.loads(self.client.official_opener.calls[0][3])
+        self.assertTrue(body.get("auto_generate_text"))
+        self.assertEqual(body["voice_description"], "更年轻、更温柔一点，语速慢一些，适合睡前电台")
+        # The create call must come back to the account that made the preview.
+        self.assertEqual(self.client.official_voice_key("gen-1"), "key-a")
+
+    def test_remix_refuses_bad_input_before_spending_credits(self):
+        with self.assertRaises(mod.SpeechInputError):
+            self.app.voice_remix_previews("../etc/passwd", "更年轻、更温柔一点，语速慢一些，适合睡前电台")
+        with self.assertRaises(mod.SpeechInputError):
+            self.app.voice_remix_previews("source-voice-1", "太短")

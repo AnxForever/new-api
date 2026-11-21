@@ -87,6 +87,8 @@ func (f *fakeOfficialAdapter) serve(w http.ResponseWriter, r *http.Request) {
 		f.quota.SlotsUsed++
 		f.quota.EditsUsed++
 		_, _ = w.Write([]byte(`{"voice_id":"designed-voice"}`))
+	case r.Method == http.MethodPost && strings.HasSuffix(path, "/remix"):
+		_, _ = w.Write([]byte(`{"previews":[{"generated_voice_id":"remixed-1","audio_base_64":"AAA"}]}`))
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = w.Write([]byte(`{"error":{"message":"not found","code":"bad_request"}}`))
@@ -608,4 +610,58 @@ func TestDesignPreviewBudgetCountsPerDayAndKind(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(designPreviewDailyLimit), used)
 	assert.NotNil(t, db)
+}
+
+func TestRemixOfficialVoiceChecksOwnershipAndUsesTheSourceVoice(t *testing.T) {
+	db, adapter, channel, _ := setupOfficialCloneTest(t, officialCloneQuota{SlotsUsed: 1, SlotLimit: 30, EditsUsed: 1, EditLimit: 95})
+	now := common.GetTimestamp()
+	require.NoError(t, db.Create(&model.UserVoice{
+		UserId: 9, VoiceId: "mine", VoiceName: "我的音色",
+		Engine: model.VoiceEngineOfficial, Source: model.VoiceSourceSample,
+		Status: model.VoiceStatusDone, UpstreamVoiceId: "up-1", CreatedAt: now,
+	}).Error)
+	require.NoError(t, db.Create(&model.UserVoice{
+		UserId: 9, VoiceId: "standard", VoiceName: "标准",
+		Status: model.VoiceStatusDone, CreatedAt: now,
+	}).Error)
+
+	previews, err := remixOfficialVoice(
+		context.Background(), channel, 9, false, "mine",
+		"更年轻更温柔，语速慢一些，适合睡前电台",
+	)
+	require.NoError(t, err)
+	require.Len(t, previews, 1)
+	assert.Equal(t, []string{"POST /v1/text-to-voice/remix"}, adapter.callsWith("POST /v1/text-to-voice/remix"))
+
+	// Another user's voice is refused before the account is touched.
+	_, err = remixOfficialVoice(
+		context.Background(), channel, 10, false, "mine",
+		"更年轻更温柔，语速慢一些，适合睡前电台",
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "只能改造你自己创建的音色")
+
+	// Standard-engine clones live on another account and are not remixable.
+	_, err = remixOfficialVoice(
+		context.Background(), channel, 9, false, "standard",
+		"更年轻更温柔，语速慢一些，适合睡前电台",
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "只能改造你自己在官方账号上的音色")
+	assert.Len(t, adapter.callsWith("POST /v1/text-to-voice/remix"), 1)
+}
+
+func TestRemixRefusesStowedVoices(t *testing.T) {
+	db, adapter, channel, _ := setupOfficialCloneTest(t, officialCloneQuota{})
+	require.NoError(t, db.Create(&model.UserVoice{
+		UserId: 9, VoiceId: "stowed", VoiceName: "收起的",
+		Engine: model.VoiceEngineOfficial, Status: model.VoiceStatusStowed,
+	}).Error)
+	_, err := remixOfficialVoice(
+		context.Background(), channel, 9, false, "stowed",
+		"更年轻更温柔，语速慢一些，适合睡前电台",
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "先点「启用」再改造")
+	assert.Empty(t, adapter.callsWith("POST /v1/text-to-voice/remix"))
 }

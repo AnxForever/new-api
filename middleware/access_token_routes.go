@@ -130,6 +130,7 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/user/voices":                         accessTokenScopeRule("profile:read"),
 	"GET /api/user/voices/library":                 accessTokenScopeRule("profile:read"), "POST /api/user/voices/clone": accessTokenScopeRule("profile:write"),
 	"POST /api/user/voices/design/previews":               accessTokenScopeRule("profile:write"),
+	"POST /api/user/voices/design/remixes":                accessTokenScopeRule("profile:write"),
 	"POST /api/user/voices/design":                        accessTokenScopeRule("profile:write"),
 	"POST /api/user/voices/official":                      accessTokenScopeRule("profile:write"),
 	"GET /api/user/voices/official/quota":                 accessTokenScopeRule("profile:read"),

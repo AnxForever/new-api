@@ -121,6 +121,7 @@ func SetApiRouter(router *gin.Engine) {
 				// One-sentence voice design: previews from a description, then
 				// save the chosen take as an official voice the caller owns.
 				selfRoute.POST("/voices/design/previews", middleware.UserCriticalRateLimit("voice-design"), controller.PreviewUserDesignVoice)
+				selfRoute.POST("/voices/design/remixes", middleware.UserCriticalRateLimit("voice-design"), controller.PreviewUserRemixVoice)
 				selfRoute.POST("/voices/design", middleware.UserCriticalRateLimit("voice-clone-official"), controller.CreateUserDesignVoice)
 				// Rebuilds a standard clone on the official account from a
 				// sample the voice itself speaks; spends an official slot and

@@ -767,6 +767,7 @@ OFFICIAL_MEDIA_ROUTES = frozenset(
         "/v1/sound-generation",
         "/v1/music",
         "/v1/text-to-voice/design",
+        "/v1/text-to-voice/remix",
         "/v1/text-to-voice",
     }
 )
@@ -3821,10 +3822,11 @@ class Server:
             body["prompt_influence"] = influence
         if loop:
             body["loop"] = True
-        if model_id:
-            if model_id not in ("eleven_text_to_sound_v2", "eleven_text_to_sound_v3"):
-                raise SpeechInputError("unknown sound generation model")
-            body["model_id"] = model_id
+        # v2 is deprecated (removed 2027-03-01) and still the upstream default,
+        # so name v3 explicitly instead of inheriting the old one.
+        body["model_id"] = model_id or "eleven_text_to_sound_v3"
+        if body["model_id"] not in ("eleven_text_to_sound_v2", "eleven_text_to_sound_v3"):
+            raise SpeechInputError("unknown sound generation model")
         # Without an explicit duration the upstream decides; assume the worst
         # case for the credit gate rather than under-reserve.
         duration_hint = float(
@@ -3868,7 +3870,7 @@ class Server:
                 "music_length_ms must be between "
                 f"{OFFICIAL_MUSIC_MIN_MS} and {OFFICIAL_MUSIC_MAX_MS}"
             )
-        model = model_id or "music_v1"
+        model = model_id or "music_v2_5"
         if model not in OFFICIAL_MUSIC_MODELS:
             raise SpeechInputError("unknown music model")
         body: dict[str, object] = {
@@ -3953,6 +3955,64 @@ class Server:
         self.official_credit_spent(key)
         # Pass the official payload through untouched: the Go side and the
         # studio render the provider's own preview fields.
+        return payload
+
+    def voice_remix_previews(
+        self,
+        voice_id,
+        voice_description,
+        text="",
+        guidance_scale=None,
+    ) -> dict:
+        """Remix an existing account voice from a description.
+
+        Eligible sources are the account's own IVC clones and Voice Design
+        voices. The result is a new preview; saving it goes through the same
+        create call as a Voice Design voice.
+        """
+        vid = str(voice_id or "").strip()
+        if not VOICE_ID_RE.fullmatch(vid):
+            raise SpeechInputError("voice_id is invalid")
+        description = str(voice_description or "").strip()
+        if not 20 <= len(description) <= 1000:
+            raise SpeechInputError("voice_description must be 20-1000 characters")
+        body: dict[str, object] = {"voice_description": description}
+        preview_text = str(text or "").strip()
+        if preview_text:
+            if len(preview_text) < 100:
+                raise SpeechInputError("text must be at least 100 characters")
+            if len(preview_text) > 1000:
+                raise SpeechInputError("text exceeds 1000 characters")
+            body["text"] = preview_text
+        else:
+            body["auto_generate_text"] = True
+        if guidance_scale is not None:
+            try:
+                scale = float(guidance_scale)
+            except (TypeError, ValueError):
+                raise SpeechInputError("guidance_scale must be a number") from None
+            if not 0 <= scale <= 100:
+                raise SpeechInputError("guidance_scale must be between 0 and 100")
+            body["guidance_scale"] = scale
+        key = self.official_credit_check(OFFICIAL_VOICE_DESIGN_CREDITS)
+        payload = self.client.official_json_post(
+            f"/v1/text-to-voice/{urllib.parse.quote(vid, safe='')}/remix",
+            body,
+            OFFICIAL_VOICE_DESIGN_TIMEOUT,
+            OFFICIAL_VOICE_DESIGN_MAX_BYTES,
+            key=key,
+        )
+        raw = payload.get("previews") if isinstance(payload, dict) else None
+        if not isinstance(raw, list) or not any(
+            isinstance(item, dict) and item.get("generated_voice_id") for item in raw
+        ):
+            raise OfficialAPIError(502)
+        for item in raw:
+            if isinstance(item, dict) and item.get("generated_voice_id"):
+                self.client.remember_official_voice_key(
+                    str(item["generated_voice_id"]), key
+                )
+        self.official_credit_spent(key)
         return payload
 
     def voice_design_create(
@@ -4173,7 +4233,7 @@ class Server:
         except OfficialAPIError as exc:
             # The pool answers 400 voice_not_found on the account that does not
             # hold the clone and the lookup already walks every account, so a
-            # 400 here means nobody has it - the same "already gone" a 404 is.
+            # 400 here means nobody has it — the same "already gone" a 404 is.
             if exc.status != 404 and not (
                 exc.status == 400 and is_voice_not_found_detail(exc.detail)
             ):
@@ -4214,8 +4274,9 @@ class Server:
         try:
             voice = self.client.official_voice(upstream_voice_id)
         except OfficialAPIError as exc:
-            # The lookup walks the whole pool; once no account holds the voice
-            # it is gone just like a 404.
+            # The lookup walks the whole pool; a 400 voice_not_found means the
+            # account that answered does not hold it, and once no account does
+            # the voice is gone just like a 404.
             if exc.status == 404 or (
                 exc.status == 400 and is_voice_not_found_detail(exc.detail)
             ):
@@ -5628,6 +5689,16 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(200, payload)
                 detail = f"previews={len(payload['previews'])}"
                 kind = "voice-design-previews"
+            elif route == "/v1/text-to-voice/remix":
+                payload = self.app.voice_remix_previews(
+                    request.get("voice_id"),
+                    request.get("voice_description"),
+                    str(request.get("text") or ""),
+                    request.get("guidance_scale"),
+                )
+                self.send_json(200, payload)
+                detail = f"previews={len(payload['previews'])}"
+                kind = "voice-remix-previews"
             else:
                 payload = self.app.voice_design_create(
                     request.get("voice_name"),

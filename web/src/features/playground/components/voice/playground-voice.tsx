@@ -348,6 +348,15 @@ export function PlaygroundVoice({
     () => cloned.filter((item) => item.owned_by_me),
     [cloned]
   )
+  // Remix works on voices the account holds and the caller owns: official
+  // clones (recording or one-sentence) that are currently usable.
+  const remixableVoices = useMemo(
+    () =>
+      myCloned
+        .filter((item) => item.engine === 'official' && item.status === 'done')
+        .map((item) => ({ voice_id: item.voice_id, name: item.name })),
+    [myCloned]
+  )
   const sharedCloned = useMemo(
     () => cloned.filter((item) => !item.owned_by_me),
     [cloned]
@@ -1811,6 +1820,7 @@ export function PlaygroundVoice({
         open={designOpen}
         model={config.model}
         group={group}
+        voices={remixableVoices}
         onSwitchGroup={onGroupChange}
         onOpenChange={setDesignOpen}
         onSaved={adoptDesignVoice}
