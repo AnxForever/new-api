@@ -2144,6 +2144,17 @@ class RuledOpener:
             raise urllib.error.HTTPError(
                 request.full_url, answer, "refused", {}, io.BytesIO(b"{}")
             )
+        if isinstance(answer, tuple) and answer and isinstance(answer[0], int):
+            # (status, body) models an error the provider explains, such as the
+            # 400 voice_not_found that means "this account does not hold it".
+            status, body = answer
+            raise urllib.error.HTTPError(
+                request.full_url,
+                status,
+                "refused",
+                {},
+                io.BytesIO(json.dumps(body).encode()),
+            )
         if isinstance(answer, tuple):
             payload, content_type = answer
             return FakeResponse(payload, content_type)
@@ -2529,6 +2540,49 @@ class OfficialLibraryTests(unittest.TestCase):
             self.client.official_voice_delete("voice-1"),
             {"voice_id": "voice-1", "removed": True},
         )
+
+    def test_voice_lookup_walks_past_the_account_that_says_400_not_found(self):
+        # ElevenLabs answers 400 voice_not_found (not 404) on the account that
+        # does not hold a clone. A lookup that trusted the first key made every
+        # clone that landed on the second account impossible to rename or
+        # delete.
+        self.client.official_opener = RuledOpener(
+            {
+                ("key-a", "GET", "/v1/voices/voice-1"): (
+                    400,
+                    {
+                        "detail": {
+                            "code": "voice_not_found",
+                            "status": "voice_not_found",
+                            "message": "A voice with ID 'voice-1' was not found.",
+                        }
+                    },
+                ),
+                ("key-b", "GET", "/v1/voices/voice-1"): {
+                    "voice_id": "voice-1",
+                    "category": "cloned",
+                },
+            }
+        )
+        self.assertEqual(
+            self.client.official_voice("voice-1")["voice_id"], "voice-1"
+        )
+
+    def test_voice_lookup_keeps_a_400_that_is_not_voice_not_found(self):
+        # Only "voice not found" means "ask the other account". A real
+        # validation failure must surface instead of being retried away, and
+        # the second account must not be called at all.
+        self.client.official_opener = RuledOpener(
+            {
+                ("key-a", "GET", "/v1/voices/voice-1"): (
+                    400,
+                    {"detail": {"status": "invalid_voice_id", "message": "bad id"}},
+                ),
+            }
+        )
+        with self.assertRaises(mod.OfficialAPIError) as raised:
+            self.client.official_voice("voice-1")
+        self.assertEqual(raised.exception.status, 400)
 
     def test_delete_reports_a_voice_no_account_has(self):
         self.client.official_opener = RuledOpener(

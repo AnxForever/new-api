@@ -1189,12 +1189,15 @@ def is_voice_not_found_detail(detail: str) -> bool:
         "voice_not_found",
         "voice not found",
         "voice was not found",
+        "the voice was not found",
         "the selected voice was not found",
     ):
         return True
+    # ElevenLabs words this as `A voice with ID 'x' was not found.`; older
+    # responses said voice_id and skipped the quotes, so accept both.
     return bool(
         re.fullmatch(
-            r"a voice (?:with|for) (?:the )?voice_id [A-Za-z0-9_-]+ was not found\.?",
+            r"a voice (?:with|for) (?:the )?(?:voice_id|id) ['\"]?[A-Za-z0-9_-]+['\"]? was not found\.?",
             text,
             re.IGNORECASE,
         )
@@ -2179,9 +2182,14 @@ class Client:
                         status,
                     )
                     self.block_official_key(chosen)
+                # A 400 that says the voice was not found means the same thing
+                # as a 404 here: this account does not hold it, and another
+                # pooled account might. Every other 400 is a validation error
+                # and must surface unchanged.
                 if not key_only and (
                     status in OFFICIAL_KEY_FAILURE_STATUSES
                     or status in OFFICIAL_KEY_SWITCH_STATUSES
+                    or (status == 400 and is_voice_not_found_detail(detail))
                 ):
                     untried = [
                         other
@@ -4163,7 +4171,12 @@ class Server:
         try:
             voice = self.client.official_voice(voice_id)
         except OfficialAPIError as exc:
-            if exc.status != 404:
+            # The pool answers 400 voice_not_found on the account that does not
+            # hold the clone and the lookup already walks every account, so a
+            # 400 here means nobody has it - the same "already gone" a 404 is.
+            if exc.status != 404 and not (
+                exc.status == 400 and is_voice_not_found_detail(exc.detail)
+            ):
                 raise
             voice = None
         if voice is not None:
@@ -4201,7 +4214,11 @@ class Server:
         try:
             voice = self.client.official_voice(upstream_voice_id)
         except OfficialAPIError as exc:
-            if exc.status == 404:
+            # The lookup walks the whole pool; once no account holds the voice
+            # it is gone just like a 404.
+            if exc.status == 404 or (
+                exc.status == 400 and is_voice_not_found_detail(exc.detail)
+            ):
                 raise OfficialCloneError(
                     404, "not_found", "这个音色在上游已经不存在了，请刷新列表"
                 ) from None
