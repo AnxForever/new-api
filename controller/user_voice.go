@@ -199,6 +199,26 @@ func upstreamVoiceMessage(status int, payload []byte) string {
 	return translateVoiceUpstreamMessage(text, status)
 }
 
+// voiceGoneUpstream reports whether the adapter's error says the voice does not
+// exist there. Deleting such a voice is still a successful delete from the
+// caller's point of view: the requested end state (no such voice, no such row)
+// already holds, and the site record that named it must go too.
+func voiceGoneUpstream(payload []byte) bool {
+	text := strings.ToLower(string(payload))
+	for _, marker := range []string{
+		"voice was not found",
+		"voice not found",
+		"voice_not_found",
+		"unknown voice",
+		"voice does not exist",
+	} {
+		if strings.Contains(text, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 // translateVoiceUpstreamMessage rewrites the voice adapter's own error text into
 // the step a site user can take. The adapter speaks to developers ("voice was
 // not found", "invalid api key"), so passing it through unchanged leaves a
@@ -688,6 +708,20 @@ func DeleteUserVoice(c *gin.Context) {
 	status, payload, err := voiceAdapterRequest(c.Request.Context(), channel, http.MethodDelete, "/v1/voices/"+url.PathEscape(voiceId), nil, "")
 	if err != nil {
 		common.ApiErrorMsg(c, "删除没成功，请刷新页面后再试")
+		return
+	}
+	if status == http.StatusNotFound || voiceGoneUpstream(payload) {
+		// The adapter never had (or already dropped) this voice, so the site's
+		// own record is all that is left — typically a clone submission the
+		// adapter accepted but never turned into a usable voice. Dropping the
+		// record is the deletion the user asked for; reporting upstream's 404
+		// instead leaves a row the studio cannot clear.
+		if err := model.DeleteUserVoiceRecord(voiceId); err != nil {
+			common.SysError("failed to delete voice record: " + err.Error())
+			common.ApiErrorMsg(c, "这条音色记录没删掉，请刷新页面后再试")
+			return
+		}
+		common.ApiSuccess(c, nil)
 		return
 	}
 	if status < 200 || status >= 300 {
