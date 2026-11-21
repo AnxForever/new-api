@@ -436,3 +436,61 @@ func TestPromoteCloneForOfficialReusesAnEarlierManualMove(t *testing.T) {
 	assert.Equal(t, "official-old", record.VoiceId)
 	assert.Empty(t, adapter.callsWith(""), "reusing must not touch the adapter")
 }
+
+func TestAdminOfficialCloneOverviewShowsHoldersAndNearStow(t *testing.T) {
+	db, _, _, _ := setupOfficialCloneTest(t, officialCloneQuota{SlotsUsed: 5, SlotLimit: 30, EditsUsed: 10, EditLimit: 95})
+	now := common.GetTimestamp()
+	for _, voice := range []model.UserVoice{
+		// Idle for six days: it will be put away within the next day.
+		{UserId: 7, VoiceId: "near", VoiceName: "快收起", Engine: model.VoiceEngineOfficial, Status: model.VoiceStatusDone, CreatedAt: now - 10*testDay, LastUsedAt: now - 6*testDay - 3600},
+		{UserId: 7, VoiceId: "stowed", VoiceName: "已收起", Engine: model.VoiceEngineOfficial, Status: model.VoiceStatusStowed, CreatedAt: now - 10*testDay, LastUsedAt: now - 9*testDay, StowedAt: now - testDay},
+		{UserId: 8, VoiceId: "fresh", VoiceName: "在用", Engine: model.VoiceEngineOfficial, Status: model.VoiceStatusDone, CreatedAt: now - 10*testDay, LastUsedAt: now - 600},
+		// A standard clone is not part of the official account's budget.
+		{UserId: 8, VoiceId: "standard", VoiceName: "标准", Status: model.VoiceStatusDone, CreatedAt: now},
+	} {
+		require.NoError(t, db.Create(&voice).Error)
+	}
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	GetAdminOfficialCloneOverview(c)
+
+	var response struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Totals map[string]int `json:"totals"`
+			Limits map[string]int `json:"limits"`
+			Users  []struct {
+				UserId int `json:"user_id"`
+				Total  int `json:"total"`
+				Active int `json:"active"`
+				Stowed int `json:"stowed"`
+				Limit  int `json:"limit"`
+			} `json:"users"`
+			NearStow []struct {
+				VoiceId string `json:"voice_id"`
+				StowAt  int64  `json:"stow_at"`
+			} `json:"near_stow"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+	require.True(t, response.Success)
+
+	assert.Equal(t, 3, response.Data.Totals["all"])
+	assert.Equal(t, 2, response.Data.Totals["active"])
+	assert.Equal(t, 1, response.Data.Totals["stowed"])
+	assert.Equal(t, 2, response.Data.Totals["owners"])
+	assert.Equal(t, model.OfficialCloneMaxPerUser, response.Data.Limits["per_user"])
+
+	// The busiest owner comes first, and the stowed clone still counts.
+	require.Len(t, response.Data.Users, 2)
+	assert.Equal(t, 7, response.Data.Users[0].UserId)
+	assert.Equal(t, 2, response.Data.Users[0].Total)
+	assert.Equal(t, 1, response.Data.Users[0].Active)
+	assert.Equal(t, 1, response.Data.Users[0].Stowed)
+	assert.Equal(t, 1, response.Data.Users[1].Total)
+
+	require.Len(t, response.Data.NearStow, 1)
+	assert.Equal(t, "near", response.Data.NearStow[0].VoiceId)
+	assert.Equal(t, now-6*testDay-3600+model.OfficialCloneIdleForStow, response.Data.NearStow[0].StowAt)
+}

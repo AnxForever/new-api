@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -211,8 +212,8 @@ func reserveOfficialCloneSlot(ctx context.Context, channel *model.Channel, owner
 			if err != nil {
 				return nil, errors.New("官方克隆记录读不出来，请稍后再试")
 			}
-			if clones >= model.OfficialCloneMaxPerUser {
-				return nil, fmt.Errorf("每人最多 %d 个官方克隆（已收起的也算）：请在音色工坊（/voice-studio）先点「收起」或删掉一个不用的官方克隆再试", model.OfficialCloneMaxPerUser)
+			if limit := model.OfficialCloneLimitForUser(ownerId); clones >= int64(limit) {
+				return nil, fmt.Errorf("每人最多 %d 个官方克隆（已收起的也算）：请在音色工坊（/voice-studio）先点「收起」或删掉一个不用的官方克隆再试", limit)
 			}
 		}
 		ops, err := model.CountVoiceCloneOpsSince(ownerId, now-model.OfficialCloneOpsWindow)
@@ -742,10 +743,118 @@ func GetOfficialCloneQuota(c *gin.Context) {
 		"account": quota,
 		"user": gin.H{
 			"clones":     clones,
-			"max_clones": model.OfficialCloneMaxPerUser,
+			"max_clones": model.OfficialCloneLimitForUser(userId),
 			"ops_30d":    ops,
 			"max_ops":    model.OfficialCloneMaxOps,
 		},
+	})
+}
+
+// GetAdminOfficialCloneOverview shows how the shared accounts' clone capacity
+// is being spent: who owns clones, which are stowed, and which will be stowed
+// within the next day. Voice slots and monthly edits are account-wide and
+// shared by every user, so the operator needs one place to see the pressure
+// before callers start hitting slots_full or edits_exhausted.
+func GetAdminOfficialCloneOverview(c *gin.Context) {
+	voices, err := model.ListAllOfficialClones()
+	if err != nil {
+		common.ApiErrorMsg(c, "官方克隆记录读不出来，请稍后再试")
+		return
+	}
+	now := common.GetTimestamp()
+	type ownerRow struct {
+		UserId       int    `json:"user_id"`
+		Username     string `json:"username"`
+		Total        int    `json:"total"`
+		Active       int    `json:"active"`
+		Stowed       int    `json:"stowed"`
+		LastActiveAt int64  `json:"last_active_at"`
+		Limit        int    `json:"limit"`
+	}
+	type nearStowRow struct {
+		VoiceId      string `json:"voice_id"`
+		VoiceName    string `json:"voice_name"`
+		UserId       int    `json:"user_id"`
+		Username     string `json:"username"`
+		LastActiveAt int64  `json:"last_active_at"`
+		StowAt       int64  `json:"stow_at"`
+	}
+	usernames := map[int]string{}
+	nameOf := func(userId int) string {
+		if name, ok := usernames[userId]; ok {
+			return name
+		}
+		name, err := model.GetUsernameById(userId, true)
+		if err != nil || name == "" {
+			name = fmt.Sprintf("#%d", userId)
+		}
+		usernames[userId] = name
+		return name
+	}
+	owners := map[int]*ownerRow{}
+	active, stowed := 0, 0
+	near := make([]nearStowRow, 0, 8)
+	for _, voice := range voices {
+		lastActive := voice.LastUsedAt
+		if lastActive == 0 {
+			lastActive = voice.CreatedAt
+		}
+		row := owners[voice.UserId]
+		if row == nil {
+			row = &ownerRow{
+				UserId:   voice.UserId,
+				Username: nameOf(voice.UserId),
+				Limit:    model.OfficialCloneLimitForUser(voice.UserId),
+			}
+			owners[voice.UserId] = row
+		}
+		row.Total++
+		if lastActive > row.LastActiveAt {
+			row.LastActiveAt = lastActive
+		}
+		if voice.Status == model.VoiceStatusStowed {
+			row.Stowed++
+			stowed++
+			continue
+		}
+		row.Active++
+		active++
+		if stowAt := lastActive + model.OfficialCloneIdleForStow; stowAt-now <= 24*60*60 {
+			near = append(near, nearStowRow{
+				VoiceId:      voice.VoiceId,
+				VoiceName:    voice.VoiceName,
+				UserId:       voice.UserId,
+				Username:     nameOf(voice.UserId),
+				LastActiveAt: lastActive,
+				StowAt:       stowAt,
+			})
+		}
+	}
+	list := make([]*ownerRow, 0, len(owners))
+	for _, row := range owners {
+		list = append(list, row)
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].Total != list[j].Total {
+			return list[i].Total > list[j].Total
+		}
+		return list[i].LastActiveAt > list[j].LastActiveAt
+	})
+	sort.Slice(near, func(i, j int) bool { return near[i].StowAt < near[j].StowAt })
+	common.ApiSuccess(c, gin.H{
+		"totals": gin.H{
+			"all":    len(voices),
+			"active": active,
+			"stowed": stowed,
+			"owners": len(owners),
+		},
+		"limits": gin.H{
+			"per_user":     model.OfficialCloneMaxPerUser,
+			"ops_30d":      model.OfficialCloneMaxOps,
+			"idle_seconds": model.OfficialCloneIdleForStow,
+		},
+		"users":     list,
+		"near_stow": near,
 	})
 }
 

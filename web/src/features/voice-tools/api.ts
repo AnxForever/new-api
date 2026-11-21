@@ -21,6 +21,7 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 
 import type {
   DialogueSpeaker,
+  OfficialCloneOverview,
   SharedVoiceCandidate,
   UserVoiceArtifact,
   UserVoiceJob,
@@ -96,6 +97,20 @@ export async function getVoiceLibraryPool(): Promise<VoiceLibraryPool> {
     items: Array.isArray(data?.items) ? data.items : [],
     quota: data?.quota ?? null,
     max_items: data?.max_items ?? 16,
+  }
+}
+
+export async function getOfficialCloneOverview(): Promise<OfficialCloneOverview> {
+  const res = await api.get(`${BASE}/official-clones`)
+  const body = requireServerSuccess(res.data)
+  const data = (body?.data ?? body) as
+    | Partial<OfficialCloneOverview>
+    | undefined
+  return {
+    totals: { all: 0, active: 0, stowed: 0, owners: 0, ...data?.totals },
+    limits: { per_user: 0, ops_30d: 0, idle_seconds: 0, ...data?.limits },
+    users: Array.isArray(data?.users) ? data.users : [],
+    near_stow: Array.isArray(data?.near_stow) ? data.near_stow : [],
   }
 }
 

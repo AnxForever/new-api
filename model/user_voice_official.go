@@ -157,6 +157,14 @@ func touchOfficialCloneUsage(record *UserVoice, now int64) {
 	record.LastUsedAt = now
 }
 
+// OfficialCloneLimitForUser is how many official clones one user may own.
+// Every gate and the studio quota read the limit through this function so a
+// later entitlement (for example one slot per amount recharged) only has to
+// change one place instead of every caller.
+func OfficialCloneLimitForUser(userId int) int {
+	return OfficialCloneMaxPerUser
+}
+
 // CountOfficialClones counts the user's official clones, stowed ones included:
 // a stowed clone still owns a sample and can come back at any time.
 func CountOfficialClones(userId int) (int64, error) {
@@ -239,6 +247,17 @@ func ListOfficialClonesVisibleTo(userId int, isAdmin bool) ([]UserVoice, error) 
 		query = query.Where("user_id = ? OR visibility = ?", userId, VoiceVisibilityPublic)
 	}
 	err := query.Order("created_at DESC, id DESC").Find(&voices).Error
+	return voices, err
+}
+
+// ListAllOfficialClones returns every official clone on the site, the longest
+// idle first. The row count is bounded by users × the per-user limit, so the
+// admin overview can aggregate in memory instead of running several queries.
+func ListAllOfficialClones() ([]UserVoice, error) {
+	var voices []UserVoice
+	err := DB.Where("engine = ?", VoiceEngineOfficial).
+		Order(officialCloneLastActive + " DESC, id DESC").
+		Find(&voices).Error
 	return voices, err
 }
 

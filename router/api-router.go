@@ -172,6 +172,10 @@ func SetApiRouter(router *gin.Engine) {
 					voiceTools.GET("/library/search", controller.SearchVoiceLibrary)
 					voiceTools.POST("/library", controller.AddVoiceLibraryItem)
 					voiceTools.DELETE("/library/:id", controller.RemoveVoiceLibraryItem)
+					// Who holds official clone slots. Slots and monthly edits
+					// are shared by every user, so the operator needs this
+					// before users start hitting slots_full.
+					voiceTools.GET("/official-clones", controller.GetAdminOfficialCloneOverview)
 				}
 				selfRoute.PUT("/self", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.UpdateSelf)
 				selfRoute.DELETE("/self", middleware.DisableCache(), controller.DeleteSelf)

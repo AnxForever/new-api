@@ -54,6 +54,8 @@ import {
   completeDubbingUpload,
   voiceTaskFileUrl,
 } from './api'
+import { LibraryPoolPanel } from './library-pool'
+import { OfficialClonesPanel } from './official-clones'
 import {
   OfficialAudioIsolationPanel,
   OfficialForcedAlignmentPanel,
@@ -69,7 +71,6 @@ import {
   type VoiceTask,
   type VoiceTaskKind,
 } from './types'
-import { LibraryPoolPanel } from './library-pool'
 
 const PAGE_SIZE = 20
 const PROVIDERS = ['minimax', 'elevenlabs', 'capcut'] as const
@@ -1027,15 +1028,16 @@ function SharedAccountVoiceTools() {
         <TabsList>
           <TabsTrigger value='history'>{t('Task history')}</TabsTrigger>
           <TabsTrigger value='library'>{t('Shared voice pool')}</TabsTrigger>
+          <TabsTrigger value='official-clones'>
+            {t('Official clones')}
+          </TabsTrigger>
           <TabsTrigger value='stt'>{t('Speech to text')}</TabsTrigger>
           <TabsTrigger value='dubbing'>{t('AI dubbing')}</TabsTrigger>
           <TabsTrigger value='changer'>{t('Voice changer')}</TabsTrigger>
           <TabsTrigger value='dialogue'>{t('Dialogue')}</TabsTrigger>
           <TabsTrigger value='sfx'>{t('Sound effects')}</TabsTrigger>
           <TabsTrigger value='music'>{t('Music')}</TabsTrigger>
-          <TabsTrigger value='voice-design'>
-            {t('Voice Design')}
-          </TabsTrigger>
+          <TabsTrigger value='voice-design'>{t('Voice Design')}</TabsTrigger>
           <TabsTrigger value='isolation'>{t('Audio isolation')}</TabsTrigger>
           <TabsTrigger value='alignment'>{t('Forced alignment')}</TabsTrigger>
           <TabsTrigger value='models'>{t('Models')}</TabsTrigger>
@@ -1045,6 +1047,9 @@ function SharedAccountVoiceTools() {
         </TabsContent>
         <TabsContent value='library'>
           <LibraryPoolPanel />
+        </TabsContent>
+        <TabsContent value='official-clones'>
+          <OfficialClonesPanel />
         </TabsContent>
         <TabsContent value='stt'>
           <TranscribePanel />

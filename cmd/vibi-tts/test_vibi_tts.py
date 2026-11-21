@@ -2368,6 +2368,48 @@ class OfficialLibraryTests(unittest.TestCase):
         # key-b has two slots left, which the reserve keeps for user clones.
         self.assertEqual(quota["accounts_with_room"], 1)
 
+    def test_quota_reports_each_accounts_monthly_edit_budget(self):
+        first = self.subscription(27)
+        first.update(
+            {
+                "voice_add_edit_counter": 60,
+                "max_voice_add_edits": 95,
+                "next_character_count_reset_unix": 1797243291,
+            }
+        )
+        second = self.subscription(3)
+        second.update({"voice_add_edit_counter": 95, "max_voice_add_edits": 95})
+        self.client.official_opener = RuledOpener(
+            {
+                ("key-a", "GET", "/v1/user/subscription"): first,
+                ("key-b", "GET", "/v1/user/subscription"): second,
+            }
+        )
+        quota = self.client.official_library_quota()
+        self.assertEqual([item["edits_used"] for item in quota["accounts"]], [60, 95])
+        self.assertEqual([item["edits_limit"] for item in quota["accounts"]], [95, 95])
+        self.assertEqual(quota["accounts"][0]["edits_reset_unix"], 1797243291)
+        self.assertEqual(quota["accounts"][1]["edits_reset_unix"], 0)
+        self.assertEqual(
+            [item["key"] for item in quota["accounts"]],
+            [
+                self.client.official_key_id("key-a")[:8],
+                self.client.official_key_id("key-b")[:8],
+            ],
+        )
+
+    def test_quota_does_not_label_one_account_with_the_others_numbers(self):
+        self.client.official_opener = RuledOpener(
+            {
+                ("key-a", "GET", "/v1/user/subscription"): self.subscription(6),
+                ("key-b", "GET", "/v1/user/subscription"): 401,
+            }
+        )
+        quota = self.client.official_library_quota()
+        self.assertEqual(quota["accounts"][0]["used"], 6)
+        self.assertIsNone(quota["accounts"][1]["used"])
+        self.assertIsNone(quota["accounts"][1]["edits_used"])
+
     def test_search_normalizes_the_library_payload(self):
         self.client.official_opener = RuledOpener(
             {

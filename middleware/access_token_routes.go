@@ -169,6 +169,7 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/user/voice-tools/library/search":           accessTokenSessionRule,
 	"POST /api/user/voice-tools/library":                 accessTokenSessionRule,
 	"DELETE /api/user/voice-tools/library/:id":           accessTokenSessionRule,
+	"GET /api/user/voice-tools/official-clones":          accessTokenSessionRule,
 	"GET /api/user/voice-tools/models":                   accessTokenSessionRule,
 	"POST /api/user/voice-tools/dialogue":                accessTokenSessionRule,
 	"POST /api/user/voice-tools/stt":                     accessTokenSessionRule,

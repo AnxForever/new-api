@@ -156,9 +156,51 @@ export interface VoiceLibraryItem {
   removed_at: number
 }
 
+export interface VoiceLibraryQuotaAccount {
+  key?: string
+  used: number | null
+  limit: number | null
+  reserve: number
+  edits_used?: number | null
+  edits_limit?: number | null
+  edits_reset_unix?: number
+}
+
 export interface VoiceLibraryQuota {
-  accounts: { used: number | null; limit: number | null; reserve: number }[]
+  accounts: VoiceLibraryQuotaAccount[]
   accounts_with_room: number
+}
+
+/** Site-wide view of the shared accounts' official clone capacity. */
+export interface OfficialCloneOverview {
+  totals: {
+    all: number
+    active: number
+    stowed: number
+    owners: number
+  }
+  limits: {
+    per_user: number
+    ops_30d: number
+    idle_seconds: number
+  }
+  users: {
+    user_id: number
+    username: string
+    total: number
+    active: number
+    stowed: number
+    last_active_at: number
+    limit: number
+  }[]
+  near_stow: {
+    voice_id: string
+    voice_name: string
+    user_id: number
+    username: string
+    last_active_at: number
+    stow_at: number
+  }[]
 }
 
 export interface VoiceLibraryPool {

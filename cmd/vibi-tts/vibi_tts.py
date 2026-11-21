@@ -1861,15 +1861,21 @@ class Client:
 
     # ---- shared voice library (community voices added to the account) ----
     def official_voice_slots(self, key: str) -> tuple[int, int] | None:
-        """(used, limit) voice slots for one account, cached briefly."""
+        """(used, limit) voice slots for one account, cached briefly.
+
+        The answer must come from this key: falling back to the other account
+        would cache its numbers under this one's name.
+        """
         key_id = self.official_key_id(key)
         now = time.time()
         with self.official_slots_lock:
             cached = self.official_slots_cache.get(key_id)
             if cached and now - cached[0] < OFFICIAL_LIBRARY_SLOT_TTL:
                 return cached[1], cached[2]
+        if key not in self.official_keys_available():
+            return None
         try:
-            payload = self.official_subscription(key=key)
+            payload = self.official_subscription(key=key, key_only=True)
         except OfficialAPIError:
             return None
         try:
@@ -1882,16 +1888,43 @@ class Client:
         return used, limit
 
     def official_library_quota(self) -> dict:
-        """Voice slots across the pool, for the admin page and the add gate."""
+        """Voice slots and the monthly edit budget across the pool, for admins.
+
+        Every account is read on its own: the two pooled accounts share nothing
+        but the site, so one account's exhausted budget must not hide the
+        other's room. A stalled account reports nulls instead of failing the
+        whole page.
+        """
         accounts = []
         for key in self.cfg.official_keys:
             slots = self.official_voice_slots(key)
-            if slots is None:
-                accounts.append({"used": None, "limit": None, "reserve": OFFICIAL_LIBRARY_SLOT_RESERVE})
-                continue
-            accounts.append(
-                {"used": slots[0], "limit": slots[1], "reserve": OFFICIAL_LIBRARY_SLOT_RESERVE}
-            )
+            entry = {
+                "key": self.official_key_id(key)[:8],
+                "used": None,
+                "limit": None,
+                "reserve": OFFICIAL_LIBRARY_SLOT_RESERVE,
+                "edits_used": None,
+                "edits_limit": None,
+                "edits_reset_unix": 0,
+            }
+            if slots is not None:
+                entry["used"], entry["limit"] = slots
+            subscription = None
+            if key in self.official_keys_available():
+                try:
+                    subscription = self.official_subscription(key=key, key_only=True)
+                except OfficialAPIError:
+                    subscription = None
+            if isinstance(subscription, dict):
+                try:
+                    entry["edits_used"] = int(subscription["voice_add_edit_counter"])
+                    entry["edits_limit"] = int(subscription["max_voice_add_edits"])
+                    entry["edits_reset_unix"] = int(
+                        subscription.get("next_character_count_reset_unix") or 0
+                    )
+                except (KeyError, TypeError, ValueError):
+                    pass
+            accounts.append(entry)
         usable = sum(
             1
             for item in accounts
@@ -2360,9 +2393,13 @@ class Client:
             raise OfficialAPIError(502)
         return payload
 
-    def official_subscription(self, key: str | None = None) -> dict:
+    def official_subscription(self, key: str | None = None, key_only: bool = False) -> dict:
         payload = self._official_json(
-            "GET", "/v1/user/subscription", timeout=OFFICIAL_ACCOUNT_TIMEOUT, key=key
+            "GET",
+            "/v1/user/subscription",
+            timeout=OFFICIAL_ACCOUNT_TIMEOUT,
+            key=key,
+            key_only=key_only,
         )
         if not isinstance(payload, dict):
             raise OfficialAPIError(502)
