@@ -23,7 +23,12 @@ import { beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { usePlaygroundVoice } from '@/features/playground/hooks/use-playground-voice'
 import { useSpeechGroups } from '@/features/playground/hooks/use-speech-groups'
-import type { GroupOption, ModelOption } from '@/features/playground/types'
+import type {
+  GroupOption,
+  ModelOption,
+  VoiceCatalog,
+  VoiceOption,
+} from '@/features/playground/types'
 
 import * as apiModule from '../../api'
 
@@ -103,5 +108,63 @@ describe('voice studio loading', () => {
 
     await waitFor(() => expect(result.current.models).toEqual([audioModel]))
     expect(models).toHaveBeenCalledWith('default', 'audio')
+  })
+
+  // An official clone and a Vibi preset each exist in exactly one group. If a
+  // saved selection survived a group switch, the studio sent it anyway and the
+  // request failed upstream with a 400 the caller could not act on.
+  test('switching group replaces a voice the new group cannot speak', async () => {
+    const officialClone: VoiceOption = {
+      voice_id: 'official-clone',
+      name: 'Clone',
+      labels: {},
+      source: 'cloned',
+      status: 'done',
+      official: true,
+      engine: 'official',
+    }
+    const vibiPreset: VoiceOption = {
+      voice_id: 'vibi-preset',
+      name: 'Vibi',
+      labels: {},
+      source: 'preset',
+      status: 'done',
+    }
+    const catalogs: Record<string, VoiceCatalog> = {
+      '语音-官方': {
+        voices: [officialClone],
+        default_voice_id: 'official-clone',
+      },
+      '语音-第三方': { voices: [vibiPreset], default_voice_id: 'vibi-preset' },
+    }
+    window.localStorage.setItem(
+      'playground_voice',
+      JSON.stringify({
+        model: 'eleven-v4',
+        voiceId: 'official-clone',
+        voiceProvider: 'elevenlabs',
+      })
+    )
+    vi.spyOn(apiModule, 'getUserModels').mockResolvedValue([audioModel])
+    vi.spyOn(apiModule, 'listVoiceGenerations').mockResolvedValue([])
+    vi.spyOn(apiModule, 'getUserVoices').mockImplementation(
+      async (_model: string, group: string) => catalogs[group]
+    )
+
+    const { result, rerender } = renderHook(
+      ({ group }: { group: string }) =>
+        usePlaygroundVoice({ group, messages: [], modelsByGroup: {} }),
+      { wrapper: createWrapper(), initialProps: { group: '语音-官方' } }
+    )
+
+    await waitFor(() =>
+      expect(result.current.config.voiceId).toBe('official-clone')
+    )
+
+    rerender({ group: '语音-第三方' })
+
+    await waitFor(() =>
+      expect(result.current.config.voiceId).toBe('vibi-preset')
+    )
   })
 })

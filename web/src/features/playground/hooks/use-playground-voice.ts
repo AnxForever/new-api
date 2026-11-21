@@ -333,6 +333,11 @@ export function usePlaygroundVoice({
   const objectUrlsRef = useRef<Set<string>>(new Set())
   const seenMessagesRef = useRef<Set<string>>(new Set())
   const mountedAtRef = useRef(Date.now())
+  // The group a catalog was last loaded for. A voice can be valid in one group
+  // and refused by another (official clones do not exist on the third-party
+  // route, Vibi presets do not exist on the official one), so a group switch
+  // has to drop the stale selection instead of sending it and taking a 400.
+  const catalogGroupRef = useRef<string | null>(null)
 
   const setMode = useCallback((next: PlaygroundMode) => {
     setModeState(next)
@@ -510,6 +515,9 @@ export function usePlaygroundVoice({
     setIsCatalogLoading(true)
     try {
       const next = await getUserVoices(config.model, group)
+      const previousGroup = catalogGroupRef.current
+      catalogGroupRef.current = group
+      const groupChanged = previousGroup !== null && previousGroup !== group
       setCatalog(next)
       setConfigState((prev) => {
         if (next.voices.some((voice) => voice.voice_id === prev.voiceId)) {
@@ -520,7 +528,7 @@ export function usePlaygroundVoice({
         if (prev.libraryVoice?.voice_id === prev.voiceId) {
           return prev
         }
-        if (prev.voiceId) {
+        if (prev.voiceId && !groupChanged) {
           // Model/provider changes never silently replace a selected voice.
           // The picker preserves it and marks the mismatch below.
           return prev
@@ -680,6 +688,22 @@ export function usePlaygroundVoice({
         )
         return null
       }
+      // Official premade and shared-library voices also play on the third-party
+      // route, but a clone that lives on the official account does not: the
+      // third-party upstream has never seen that id. Refuse here instead of
+      // letting the request fail upstream with a message the caller cannot act
+      // on. `engine` is only set for site users' official clones.
+      if (
+        group === THIRD_PARTY_VOICE_GROUP &&
+        currentVoice?.engine === 'official'
+      ) {
+        toast.error(
+          t(
+            '「语音-第三方」分组不能用官方账号上的克隆音色（录音克隆和「一句话生成」都算）。想用它，请把上方分组切到「语音-官方」；想留在这个免费分组，就在音色列表里换一个预置音色或第三方音色。'
+          )
+        )
+        return null
+      }
       const voiceId = config.voiceId
       const model = config.model
       // Cloned voices, MiniMax system voices and CapCut voices are rendered
@@ -734,6 +758,7 @@ export function usePlaygroundVoice({
       config.settings,
       config.pronunciations,
       currentVoice?.name,
+      currentVoice?.engine,
       currentVoiceIsOfficial,
       currentVoiceIsKnown,
       modelAvailable,

@@ -1879,13 +1879,15 @@ export function PlaygroundVoice({
         open={libraryOpen}
         onOpenChange={setLibraryOpen}
         onSelect={(voice) => {
-          // Both routes mirror the same catalog, so an official voice works in
-          // either group; only the square-bracket tags differ. Say that once
-          // instead of refusing the voice or switching the group silently.
+          // Both routes mirror the same catalog, so a premade or shared library
+          // official voice works in either group; only the square-bracket tags
+          // differ. A clone on our official account is different: the
+          // third-party upstream has never seen it. Say that once instead of
+          // letting the selection stick and failing later.
           if (isOfficialVoice(voice) && group === THIRD_PARTY_VOICE_GROUP) {
             toast.info(
               t(
-                '「语音-第三方」分组可以用这个官方音色，但 [标签] 不生效；需要情绪标签请切到「语音-官方」'
+                '「语音-第三方」分组可以用官网的官方音色，但 [标签] 不生效；自己克隆在官方账号上的音色（含一句话生成的）只能切到「语音-官方」再用'
               )
             )
           }
