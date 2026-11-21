@@ -118,6 +118,10 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.GET("/voices/library", controller.GetUserVoiceLibrary)
 				selfRoute.GET("/voices/preview", controller.GetUserVoicePreview)
 				selfRoute.POST("/voices/clone", middleware.UserCriticalRateLimit("voice-clone"), controller.CloneUserVoice)
+				// One-sentence voice design: previews from a description, then
+				// save the chosen take as an official voice the caller owns.
+				selfRoute.POST("/voices/design/previews", middleware.UserCriticalRateLimit("voice-design"), controller.PreviewUserDesignVoice)
+				selfRoute.POST("/voices/design", middleware.UserCriticalRateLimit("voice-clone-official"), controller.CreateUserDesignVoice)
 				// Rebuilds a standard clone on the official account from a
 				// sample the voice itself speaks; spends an official slot and
 				// one of the monthly creates, like any official clone.

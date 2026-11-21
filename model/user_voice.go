@@ -14,6 +14,15 @@ const (
 	VoiceVisibilityPrivate = "private"
 )
 
+// Where a voice came from. A "sample" voice was cloned from a recording the
+// site keeps, so it can be rebuilt after a stow; a "design" voice was
+// generated from one sentence and has no recording, so it must never be
+// auto-stowed and cannot be restored once removed.
+const (
+	VoiceSourceSample = "sample"
+	VoiceSourceDesign = "design"
+)
+
 var (
 	ErrNoUsableUserClone  = errors.New("还没有可用的克隆音色：请打开「音色工坊」页面，上传一段录音完成克隆，等列表里显示「已完成」后再用")
 	ErrUserVoiceForbidden = errors.New("这个音色是别人克隆的，只有本人能用：请换成你自己克隆的音色，或者选一个公开音色")
@@ -30,16 +39,19 @@ var (
 // id changes on every restore, so UpstreamVoiceId is never serialized: it is an
 // account-internal id and handing it out would let callers skip the site id.
 type UserVoice struct {
-	Id              int    `json:"id" gorm:"primaryKey"`
-	UserId          int    `json:"user_id" gorm:"index;not null"`
-	VoiceId         string `json:"voice_id" gorm:"type:varchar(64);uniqueIndex;not null"`
-	VoiceName       string `json:"voice_name" gorm:"type:varchar(128)"`
-	LanguageTag     string `json:"language_tag" gorm:"type:varchar(64)"`
-	Gender          string `json:"gender" gorm:"type:varchar(16)"`
-	Status          string `json:"status" gorm:"type:varchar(32)"`
-	Visibility      string `json:"visibility" gorm:"type:varchar(16);not null;default:public"`
-	CreatedAt       int64  `json:"created_at" gorm:"autoCreateTime"`
-	Engine          string `json:"engine,omitempty" gorm:"type:varchar(16);not null;default:''"`
+	Id          int    `json:"id" gorm:"primaryKey"`
+	UserId      int    `json:"user_id" gorm:"index;not null"`
+	VoiceId     string `json:"voice_id" gorm:"type:varchar(64);uniqueIndex;not null"`
+	VoiceName   string `json:"voice_name" gorm:"type:varchar(128)"`
+	LanguageTag string `json:"language_tag" gorm:"type:varchar(64)"`
+	Gender      string `json:"gender" gorm:"type:varchar(16)"`
+	Status      string `json:"status" gorm:"type:varchar(32)"`
+	Visibility  string `json:"visibility" gorm:"type:varchar(16);not null;default:public"`
+	CreatedAt   int64  `json:"created_at" gorm:"autoCreateTime"`
+	Engine      string `json:"engine,omitempty" gorm:"type:varchar(16);not null;default:''"`
+	// Source: sample (uploaded recording, restorable) or design (one-sentence
+	// generation, no recording). Empty on old rows means sample.
+	Source          string `json:"source,omitempty" gorm:"type:varchar(16);not null;default:'sample'"`
 	UpstreamVoiceId string `json:"-" gorm:"type:varchar(64);index"`
 	LastUsedAt      int64  `json:"last_used_at,omitempty" gorm:"not null;default:0"`
 	StowedAt        int64  `json:"stowed_at,omitempty" gorm:"not null;default:0"`

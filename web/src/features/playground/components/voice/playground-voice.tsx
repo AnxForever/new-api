@@ -34,6 +34,7 @@ import {
   Plus,
   Share2,
   SlidersHorizontal,
+  Sparkles,
   Square,
   Trash2,
   Volume2,
@@ -94,6 +95,7 @@ import type {
 import { OfficialDictionaryPicker } from './official-dictionary-picker'
 import { PronunciationEditor } from './playground-voice-pronunciations'
 import { VoiceCloneDialog } from './voice-clone-dialog'
+import { VoiceDesignDialog } from './voice-design-dialog'
 import { VoiceLibraryDialog } from './voice-library-dialog'
 
 interface PlaygroundVoiceProps {
@@ -280,6 +282,7 @@ export function PlaygroundVoice({
   const [text, setText] = useState('')
   const textRef = useRef<HTMLTextAreaElement>(null)
   const [cloneOpen, setCloneOpen] = useState(false)
+  const [designOpen, setDesignOpen] = useState(false)
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<VoiceOption | null>(null)
@@ -322,6 +325,7 @@ export function PlaygroundVoice({
     removeVoice,
     cloneVoice,
     cloneOfficialVoice,
+    adoptDesignVoice,
     promoteVoice,
     renameVoice,
     restoreVoice,
@@ -1591,18 +1595,29 @@ export function PlaygroundVoice({
             </p>
           </div>
           <div className='flex flex-col items-stretch gap-1 sm:items-end'>
-            <Button
-              size='sm'
-              variant='outline'
-              className='w-full sm:w-auto'
-              onClick={openCloneDialog}
-            >
-              <Plus className='size-4' />
-              {t('Clone a voice')}
-            </Button>
+            <div className='flex flex-col gap-1 sm:flex-row sm:justify-end'>
+              <Button
+                size='sm'
+                variant='outline'
+                className='w-full sm:w-auto'
+                onClick={() => setDesignOpen(true)}
+              >
+                <Sparkles className='size-4' />
+                {t('Describe a voice')}
+              </Button>
+              <Button
+                size='sm'
+                variant='outline'
+                className='w-full sm:w-auto'
+                onClick={openCloneDialog}
+              >
+                <Plus className='size-4' />
+                {t('Clone a voice')}
+              </Button>
+            </div>
             <span className='text-muted-foreground text-xs sm:text-right'>
               {canCloneVoice
-                ? t('Upload one clean recording to create it.')
+                ? t('Upload a recording, or describe the voice you want.')
                 : t('No speech model is available for this account yet.')}
             </span>
           </div>
@@ -1622,7 +1637,9 @@ export function PlaygroundVoice({
             className='text-muted-foreground hover:border-foreground/30 hover:text-foreground w-full rounded-xl border border-dashed p-6 text-center text-sm transition-colors'
           >
             <Mic className='mx-auto mb-2 size-5' />
-            {t('No cloned voice yet. Upload a sample to create one.')}
+            {t(
+              'No custom voice yet. Upload a recording, or describe the voice you want.'
+            )}
           </button>
         ) : (
           <div className='grid gap-2 sm:grid-cols-2 xl:grid-cols-3'>
@@ -1788,6 +1805,15 @@ export function PlaygroundVoice({
         onOpenChange={setCloneOpen}
         onClone={cloneVoice}
         onCloneOfficial={cloneOfficialVoice}
+      />
+
+      <VoiceDesignDialog
+        open={designOpen}
+        model={config.model}
+        group={group}
+        onSwitchGroup={onGroupChange}
+        onOpenChange={setDesignOpen}
+        onSaved={adoptDesignVoice}
       />
 
       <ConfirmDialog

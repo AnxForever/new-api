@@ -35,6 +35,9 @@ const (
 
 	VoiceCloneOpCreate  = "create"
 	VoiceCloneOpRestore = "restore"
+	// Design previews spend account credits without creating a voice, so they
+	// are rationed per day instead of against the create/restore budget.
+	VoiceCloneOpDesignPreview = "design_preview"
 )
 
 var (
@@ -179,15 +182,33 @@ func CountVoiceCloneOpsSince(userId int, since int64) (int64, error) {
 	return count, err
 }
 
+// CountVoiceCloneOpsSinceKind counts one kind of operation, for budgets that
+// must not share the create/restore window (design previews today).
+func CountVoiceCloneOpsSinceKind(userId int, kind string, since int64) (int64, error) {
+	var count int64
+	err := DB.Model(&VoiceCloneOp{}).Where("user_id = ? AND kind = ? AND created_at >= ?", userId, kind, since).Count(&count).Error
+	return count, err
+}
+
+// RecordVoiceCloneOp stores an operation that spent account credits without
+// creating a voice row, so the daily budget cannot be bypassed by reloading.
+func RecordVoiceCloneOp(userId int, voiceId, kind string, now int64) error {
+	return DB.Create(&VoiceCloneOp{UserId: userId, VoiceId: voiceId, Kind: kind, CreatedAt: now}).Error
+}
+
 // officialCloneLastActive is the stow ordering key: the last synthesis, or the
 // creation time for a clone that was never used.
 const officialCloneLastActive = "COALESCE(NULLIF(last_used_at, 0), created_at)"
 
 // PickStowableOfficialClones returns up to limit available official clones
-// idle since before cutoff, the longest idle first.
+// idle since before cutoff, the longest idle first. Design voices are left
+// alone: they have no recording, so a stow would destroy them for good.
 func PickStowableOfficialClones(cutoff int64, limit int) ([]UserVoice, error) {
 	var voices []UserVoice
-	err := DB.Where("engine = ? AND status = ? AND "+officialCloneLastActive+" < ?", VoiceEngineOfficial, VoiceStatusDone, cutoff).
+	err := DB.Where(
+		"engine = ? AND status = ? AND COALESCE(NULLIF(source, ''), ?) <> ? AND "+officialCloneLastActive+" < ?",
+		VoiceEngineOfficial, VoiceStatusDone, VoiceSourceSample, VoiceSourceDesign, cutoff,
+	).
 		Order(officialCloneLastActive + " ASC, id ASC").
 		Limit(limit).
 		Find(&voices).Error

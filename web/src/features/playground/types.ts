@@ -209,6 +209,22 @@ export interface VoiceCatalog {
   cloned_error?: string
 }
 
+/** One take from the one-sentence voice design feature. */
+export interface DesignVoicePreview {
+  audio_base_64: string
+  generated_voice_id: string
+  media_type?: string
+  duration_secs?: number
+  language?: string
+}
+
+export interface DesignVoicePreviewResponse {
+  previews: DesignVoicePreview[]
+  /** The description as the server stored it (short prompts are padded). */
+  description: string
+  previews_left: number
+}
+
 export interface VoiceLibraryItem {
   voice_id: string
   name: string

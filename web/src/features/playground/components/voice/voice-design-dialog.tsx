@@ -1,0 +1,285 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { Loader2, Sparkles } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
+
+import { Dialog } from '@/components/dialog'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { cn } from '@/lib/utils'
+
+import {
+  createDesignVoice,
+  describeSpeechError,
+  previewDesignVoice,
+} from '../../api'
+import { OFFICIAL_VOICE_GROUP } from '../../lib/voice/voice-model-options'
+import type { DesignVoicePreview } from '../../types'
+
+interface VoiceDesignDialogProps {
+  open: boolean
+  model: string
+  group: string
+  onSwitchGroup?: (group: string) => void
+  onOpenChange: (open: boolean) => void
+  /** Reload the catalog and select the new voice. */
+  onSaved: (voiceId: string) => Promise<void> | void
+}
+
+function suggestName(description: string, fallback: string): string {
+  const text = description.replaceAll(/[，。,.、；;：:\s]+/g, ' ').trim()
+  const name = [...text].slice(0, 12).join('').trim()
+  return name || fallback
+}
+
+function previewSource(preview: DesignVoicePreview): string {
+  return `data:${preview.media_type || 'audio/mpeg'};base64,${preview.audio_base_64}`
+}
+
+/**
+ * One-sentence voice design: describe the voice, listen to three takes, save
+ * the one you like. The saved voice is a normal official voice the caller
+ * owns; it uses one official slot and is never put away automatically because
+ * there is no recording to rebuild it from.
+ */
+export function VoiceDesignDialog({
+  open,
+  model,
+  group,
+  onSwitchGroup,
+  onOpenChange,
+  onSaved,
+}: VoiceDesignDialogProps) {
+  const { t } = useTranslation()
+  const [description, setDescription] = useState('')
+  const [previews, setPreviews] = useState<DesignVoicePreview[]>([])
+  const [effectiveDescription, setEffectiveDescription] = useState('')
+  const [previewsLeft, setPreviewsLeft] = useState<number | null>(null)
+  const [selectedId, setSelectedId] = useState('')
+  const [name, setName] = useState('')
+  const [generating, setGenerating] = useState(false)
+  const [saving, setSaving] = useState(false)
+
+  const inOfficialGroup = group === OFFICIAL_VOICE_GROUP
+  const tooShort = [...description.trim()].length < 8
+
+  const reset = () => {
+    setDescription('')
+    setPreviews([])
+    setEffectiveDescription('')
+    setPreviewsLeft(null)
+    setSelectedId('')
+    setName('')
+    setGenerating(false)
+    setSaving(false)
+  }
+
+  useEffect(() => {
+    if (!open) reset()
+  }, [open])
+
+  const generate = async () => {
+    if (!inOfficialGroup) return
+    setGenerating(true)
+    try {
+      const result = await previewDesignVoice(model, group, description)
+      setPreviews(result.previews)
+      setEffectiveDescription(result.description)
+      setPreviewsLeft(result.previews_left)
+      const first = result.previews[0]
+      setSelectedId(first?.generated_voice_id ?? '')
+      setName(
+        (current) =>
+          current.trim() || suggestName(result.description, t('My voice'))
+      )
+      if (result.previews.length === 0) {
+        toast.error(
+          t(
+            'No preview came back. Try describing the voice a little differently.'
+          )
+        )
+      }
+    } catch (error) {
+      toast.error(await describeSpeechError(error))
+    } finally {
+      setGenerating(false)
+    }
+  }
+
+  const save = async () => {
+    if (!selectedId || !name.trim()) return
+    setSaving(true)
+    try {
+      const created = await createDesignVoice(model, group, {
+        name: name.trim(),
+        description: effectiveDescription,
+        generated_voice_id: selectedId,
+      })
+      await onSaved(created.id)
+      onOpenChange(false)
+    } catch (error) {
+      toast.error(await describeSpeechError(error))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && saving) return
+        onOpenChange(next)
+      }}
+      title={t('Describe a voice')}
+      description={t(
+        'Type one sentence. We generate three takes and you save the one you like. No recording needed.'
+      )}
+      contentClassName='sm:max-w-lg'
+      bodyClassName='space-y-4'
+      footer={
+        <>
+          <Button variant='outline' onClick={() => onOpenChange(false)}>
+            {t('Cancel')}
+          </Button>
+          {previews.length === 0 ? (
+            <Button
+              disabled={generating || tooShort || !inOfficialGroup || !model}
+              onClick={() => void generate()}
+            >
+              {generating ? (
+                <Loader2 className='size-4 animate-spin' />
+              ) : (
+                <Sparkles className='size-4' />
+              )}
+              {generating
+                ? t('Generating previews...')
+                : t('Generate previews')}
+            </Button>
+          ) : (
+            <Button
+              disabled={saving || !selectedId || !name.trim()}
+              onClick={() => void save()}
+            >
+              {saving ? <Loader2 className='size-4 animate-spin' /> : null}
+              {saving ? t('Saving...') : t('Save this voice')}
+            </Button>
+          )}
+        </>
+      }
+    >
+      {!inOfficialGroup ? (
+        <div className='rounded-lg border border-amber-300/60 bg-amber-50 p-3 text-sm dark:border-amber-500/40 dark:bg-amber-500/10'>
+          <p>
+            {t(
+              'Design voices live on the official account, so this only works in the 语音-官方 group.'
+            )}
+          </p>
+          {onSwitchGroup ? (
+            <Button
+              className='mt-2'
+              size='sm'
+              variant='outline'
+              onClick={() => onSwitchGroup(OFFICIAL_VOICE_GROUP)}
+            >
+              {t('Switch to 语音-官方')}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className='space-y-2'>
+        <Label htmlFor='voice-design-description'>
+          {t('What should the voice sound like?')}
+        </Label>
+        <textarea
+          id='voice-design-description'
+          className='border-input bg-background focus-visible:ring-ring min-h-24 w-full resize-y rounded-md border px-3 py-2 text-sm focus-visible:ring-2 focus-visible:outline-none'
+          maxLength={1000}
+          placeholder={t(
+            'For example: a low, gentle adult male voice, like a late-night radio host, speaking slowly.'
+          )}
+          value={description}
+          onChange={(event) => setDescription(event.target.value)}
+        />
+        <p className='text-muted-foreground text-xs'>
+          {previewsLeft === null
+            ? t('One sentence is enough — no recording needed.')
+            : t('Previews left today: {{n}}', { n: previewsLeft })}
+        </p>
+      </div>
+
+      {previews.length > 0 ? (
+        <div className='space-y-2'>
+          <p className='text-sm font-medium'>{t('Pick one to save')}</p>
+          {previews.map((preview, index) => {
+            const chosen = preview.generated_voice_id === selectedId
+            return (
+              <div
+                key={preview.generated_voice_id}
+                className={cn(
+                  'rounded-lg border p-3',
+                  chosen && 'border-primary ring-primary/30 ring-2'
+                )}
+              >
+                <div className='mb-2 flex items-center justify-between gap-2'>
+                  <span className='text-sm font-medium'>
+                    {t('Take {{n}}', { n: index + 1 })}
+                  </span>
+                  <Button
+                    size='sm'
+                    variant={chosen ? 'default' : 'outline'}
+                    onClick={() => setSelectedId(preview.generated_voice_id)}
+                  >
+                    {chosen ? t('Selected') : t('Use this take')}
+                  </Button>
+                </div>
+                {/* A preview is generated audio with no transcript to caption. */}
+                <audio
+                  className='w-full'
+                  controls
+                  src={previewSource(preview)}
+                />
+              </div>
+            )
+          })}
+
+          <div className='space-y-2 pt-2'>
+            <Label htmlFor='voice-design-name'>{t('Voice name')}</Label>
+            <Input
+              id='voice-design-name'
+              maxLength={40}
+              placeholder={t('e.g. My narrator')}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+            />
+            <p className='text-muted-foreground text-xs'>
+              {t(
+                'Saving uses one official voice slot (two per person, shared with recording clones). A design voice is never put away automatically; delete it when you no longer need it.'
+              )}
+            </p>
+          </div>
+        </div>
+      ) : null}
+    </Dialog>
+  )
+}

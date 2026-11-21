@@ -129,6 +129,8 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"DELETE /api/user/voice-generations/:id/share": accessTokenScopeRule("profile:write"),
 	"GET /api/user/voices":                         accessTokenScopeRule("profile:read"),
 	"GET /api/user/voices/library":                 accessTokenScopeRule("profile:read"), "POST /api/user/voices/clone": accessTokenScopeRule("profile:write"),
+	"POST /api/user/voices/design/previews":               accessTokenScopeRule("profile:write"),
+	"POST /api/user/voices/design":                        accessTokenScopeRule("profile:write"),
 	"POST /api/user/voices/official":                      accessTokenScopeRule("profile:write"),
 	"GET /api/user/voices/official/quota":                 accessTokenScopeRule("profile:read"),
 	"DELETE /api/user/voices/:id":                         accessTokenScopeRule("profile:write"),

@@ -82,6 +82,11 @@ func (f *fakeOfficialAdapter) serve(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	case r.Method == http.MethodDelete && strings.HasPrefix(path, "/v1/official-clones/"):
 		_, _ = w.Write([]byte(`{"ok":true}`))
+	case r.Method == http.MethodPost && path == "/v1/text-to-voice":
+		// One-sentence voice design: saving a preview creates an account voice.
+		f.quota.SlotsUsed++
+		f.quota.EditsUsed++
+		_, _ = w.Write([]byte(`{"voice_id":"designed-voice"}`))
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = w.Write([]byte(`{"error":{"message":"not found","code":"bad_request"}}`))
@@ -493,4 +498,114 @@ func TestAdminOfficialCloneOverviewShowsHoldersAndNearStow(t *testing.T) {
 	require.Len(t, response.Data.NearStow, 1)
 	assert.Equal(t, "near", response.Data.NearStow[0].VoiceId)
 	assert.Equal(t, now-6*testDay-3600+model.OfficialCloneIdleForStow, response.Data.NearStow[0].StowAt)
+}
+
+func TestNormalizeDesignDescriptionPadsShortChinesePrompts(t *testing.T) {
+	_, err := normalizeDesignDescription("太短")
+	require.Error(t, err)
+
+	got, err := normalizeDesignDescription("低沉温柔的深夜电台男声")
+	require.NoError(t, err)
+	assert.Contains(t, got, "低沉温柔的深夜电台男声")
+	assert.Contains(t, got, designDescriptionPad)
+	assert.GreaterOrEqual(t, len([]rune(got)), 20)
+
+	_, err = normalizeDesignDescription(strings.Repeat("声", 1001))
+	require.Error(t, err)
+}
+
+func TestCreateDesignVoiceRecordsOwnershipAndSource(t *testing.T) {
+	_, adapter, channel, _ := setupOfficialCloneTest(t, officialCloneQuota{SlotsUsed: 3, SlotLimit: 30, EditsUsed: 3, EditLimit: 95})
+	record, err := createDesignVoice(
+		context.Background(), channel, 41, false,
+		"电台男声", "低沉温柔的深夜电台男声"+designDescriptionPad, "generated-preview-1",
+	)
+	require.NoError(t, err)
+	assert.Equal(t, "designed-voice", record.VoiceId)
+	assert.Equal(t, model.VoiceEngineOfficial, record.Engine)
+	assert.Equal(t, model.VoiceSourceDesign, record.Source)
+	assert.Equal(t, model.VoiceVisibilityPrivate, record.Visibility)
+	assert.Equal(t, []string{"POST /v1/text-to-voice"}, adapter.callsWith("POST /v1/text-to-voice"))
+
+	stored, err := model.GetUserVoiceByVoiceId("designed-voice")
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	assert.Equal(t, model.VoiceSourceDesign, stored.Source)
+
+	ops, err := model.CountVoiceCloneOpsSince(41, 0)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), ops)
+}
+
+func TestCreateDesignVoiceRespectsThePerUserLimit(t *testing.T) {
+	db, adapter, channel, _ := setupOfficialCloneTest(t, officialCloneQuota{SlotsUsed: 1, SlotLimit: 30, EditsUsed: 1, EditLimit: 95})
+	now := common.GetTimestamp()
+	for i := 0; i < model.OfficialCloneMaxPerUser; i++ {
+		require.NoError(t, db.Create(&model.UserVoice{
+			UserId: 42, VoiceId: "mine-" + string(rune('a'+i)),
+			Engine: model.VoiceEngineOfficial, Status: model.VoiceStatusDone, CreatedAt: now,
+		}).Error)
+	}
+	_, err := createDesignVoice(context.Background(), channel, 42, false, "再来一个", "低沉温柔的深夜电台男声"+designDescriptionPad, "generated-preview-2")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "每人最多")
+	assert.Empty(t, adapter.callsWith("POST /v1/text-to-voice"))
+}
+
+func TestDesignVoicesAreNeverAutoStowed(t *testing.T) {
+	db, _, _, _ := setupOfficialCloneTest(t, officialCloneQuota{SlotsUsed: 30, SlotLimit: 30, EditsUsed: 1, EditLimit: 95})
+	now := common.GetTimestamp()
+	require.NoError(t, db.Create(&model.UserVoice{
+		UserId: 1, VoiceId: "design-idle", Engine: model.VoiceEngineOfficial,
+		Source: model.VoiceSourceDesign, Status: model.VoiceStatusDone,
+		CreatedAt: now - 30*testDay, LastUsedAt: now - 20*testDay,
+	}).Error)
+	require.NoError(t, db.Create(&model.UserVoice{
+		UserId: 2, VoiceId: "sample-idle", Engine: model.VoiceEngineOfficial,
+		Source: model.VoiceSourceSample, Status: model.VoiceStatusDone,
+		CreatedAt: now - 30*testDay, LastUsedAt: now - 20*testDay,
+	}).Error)
+
+	voices, err := model.PickStowableOfficialClones(now-model.OfficialCloneIdleForStow, 10)
+	require.NoError(t, err)
+	require.Len(t, voices, 1)
+	assert.Equal(t, "sample-idle", voices[0].VoiceId)
+}
+
+func TestStowingOrRestoringADesignVoiceIsRefused(t *testing.T) {
+	db, adapter, channel, _ := setupOfficialCloneTest(t, officialCloneQuota{SlotsUsed: 30, SlotLimit: 30, EditsUsed: 5, EditLimit: 95})
+	now := common.GetTimestamp()
+	record := &model.UserVoice{
+		UserId: 3, VoiceId: "design-1", VoiceName: "电台",
+		Engine: model.VoiceEngineOfficial, Source: model.VoiceSourceDesign,
+		Status: model.VoiceStatusDone, UpstreamVoiceId: "design-1", CreatedAt: now,
+	}
+	require.NoError(t, db.Create(record).Error)
+
+	err := stowOfficialCloneForUser(context.Background(), channel, record, now)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "没有录音样本")
+
+	require.NoError(t, db.Model(record).Update("status", model.VoiceStatusStowed).Error)
+	_, err = restoreOfficialClone(context.Background(), channel, "design-1", false)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "没有录音样本")
+	assert.Empty(t, adapter.callsWith("POST /v1/official-clones/"), "a refused action must not touch the adapter")
+}
+
+func TestDesignPreviewBudgetCountsPerDayAndKind(t *testing.T) {
+	db, _, _, _ := setupOfficialCloneTest(t, officialCloneQuota{})
+	now := common.GetTimestamp()
+	for i := 0; i < designPreviewDailyLimit; i++ {
+		require.NoError(t, model.RecordVoiceCloneOp(5, "", model.VoiceCloneOpDesignPreview, now-int64(i)))
+	}
+	// Its own kind only, and only inside the rolling day.
+	require.NoError(t, model.RecordVoiceCloneOp(5, "", model.VoiceCloneOpCreate, now))
+	require.NoError(t, model.RecordVoiceCloneOp(5, "", model.VoiceCloneOpDesignPreview, now-25*60*60))
+	require.NoError(t, model.RecordVoiceCloneOp(6, "", model.VoiceCloneOpDesignPreview, now))
+
+	used, err := model.CountVoiceCloneOpsSinceKind(5, model.VoiceCloneOpDesignPreview, now-24*60*60)
+	require.NoError(t, err)
+	assert.Equal(t, int64(designPreviewDailyLimit), used)
+	assert.NotNil(t, db)
 }

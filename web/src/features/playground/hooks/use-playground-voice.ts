@@ -1111,6 +1111,21 @@ export function usePlaygroundVoice({
     [adoptClonedVoice, config.model, group, loadCatalog, t]
   )
 
+  // 一句话生成的音色保存后立刻可用；它没有录音，所以不会被自动收起。
+  const adoptDesignVoice = useCallback(
+    async (voiceId: string): Promise<void> => {
+      if (!voiceId) return
+      await loadCatalog()
+      adoptClonedVoice(voiceId)
+      toast.success(t('Design voice is ready to use'), {
+        description: t(
+          'It only works in the 语音-官方 group. It was generated from a description, so it is never put away automatically.'
+        ),
+      })
+    },
+    [adoptClonedVoice, loadCatalog, t]
+  )
+
   // 把一个已有的第三方克隆搬到官方账号：样本由这个音色自己念出来，用户不用再录音。
   // 占一个全站官方名额和一次每月操作，所以只在用户点按钮时做。
   const promoteVoice = useCallback(
@@ -1267,6 +1282,7 @@ export function usePlaygroundVoice({
     removeVoice,
     cloneVoice,
     cloneOfficialVoice: cloneOfficialVoiceAndSelect,
+    adoptDesignVoice,
     promoteVoice,
     renameVoice,
     restoreVoice,

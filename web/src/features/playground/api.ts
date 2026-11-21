@@ -25,6 +25,7 @@ import { API_ENDPOINTS } from './constants'
 import type {
   ChatCompletionRequest,
   ChatCompletionResponse,
+  DesignVoicePreviewResponse,
   ModelOption,
   GroupOption,
   OfficialCloneQuota,
@@ -178,7 +179,50 @@ export async function cloneOfficialVoice(
   return { id: data.voice_id || data.id || '' }
 }
 
-/** Site-wide official slots and the caller's own limits. */
+/**
+ * One-sentence voice design: describe the voice, get a few takes back. Nothing
+ * is saved until one of them is chosen.
+ */
+export async function previewDesignVoice(
+  model: string,
+  group: string,
+  description: string
+): Promise<DesignVoicePreviewResponse> {
+  const res = await api.post(
+    API_ENDPOINTS.USER_VOICE_DESIGN_PREVIEWS,
+    { description },
+    { params: { model, group }, timeout: 90_000 }
+  )
+  const body = requireServerSuccess(res.data)
+  const data = (body?.data ?? body) as
+    | Partial<DesignVoicePreviewResponse>
+    | undefined
+  return {
+    previews: Array.isArray(data?.previews) ? data.previews : [],
+    description: data?.description || description,
+    previews_left:
+      typeof data?.previews_left === 'number' ? data.previews_left : 0,
+  }
+}
+
+/** Save one design take as a permanent official voice the caller owns. */
+export async function createDesignVoice(
+  model: string,
+  group: string,
+  params: {
+    name: string
+    description: string
+    generated_voice_id: string
+  }
+): Promise<{ id: string }> {
+  const res = await api.post(API_ENDPOINTS.USER_VOICE_DESIGN, params, {
+    params: { model, group },
+    timeout: 120_000,
+  })
+  requireServerSuccess(res.data)
+  const data = (res.data?.data ?? {}) as { id?: string; voice_id?: string }
+  return { id: data.voice_id || data.id || '' }
+}
 export async function getOfficialCloneQuota(
   model: string,
   group: string

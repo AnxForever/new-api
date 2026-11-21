@@ -256,6 +256,10 @@ func reserveOfficialCloneSlot(ctx context.Context, channel *model.Channel, owner
 // stowOfficialClone deletes a clone upstream while the adapter keeps its
 // sample, so its owner can restore it later under the same site id.
 func stowOfficialClone(ctx context.Context, channel *model.Channel, record *model.UserVoice, now int64) error {
+	if record.Source == model.VoiceSourceDesign {
+		// No recording exists, so a stow would destroy the voice for good.
+		return errors.New("这个音色是一句话生成的，没有录音样本，不能收起")
+	}
 	body, err := common.Marshal(map[string]string{"upstream_voice_id": upstreamIdOf(record)})
 	if err != nil {
 		return err
@@ -467,6 +471,9 @@ func restoreOfficialClone(ctx context.Context, channel *model.Channel, voiceId s
 	}
 	if record.Status != model.VoiceStatusStowed {
 		return nil, errors.New("这个音色现在不能启用，请刷新页面后再试")
+	}
+	if record.Source == model.VoiceSourceDesign {
+		return nil, errors.New("这个音色是一句话生成的，没有录音样本，无法启用；不用了请直接删除它，再重新生成一个")
 	}
 	quota, err := reserveOfficialCloneSlot(ctx, channel, record.UserId, model.VoiceCloneOpRestore, actorIsAdmin)
 	if err != nil {
@@ -697,6 +704,9 @@ func StowUserVoice(c *gin.Context) {
 // stowOfficialCloneForUser is the user-initiated stow: same upstream call as
 // the automatic eviction, without the "someone else needed the slot" notice.
 func stowOfficialCloneForUser(ctx context.Context, channel *model.Channel, record *model.UserVoice, now int64) error {
+	if record.Source == model.VoiceSourceDesign {
+		return errors.New("这个音色是一句话生成的，没有录音样本，收起后没法恢复；不用了请直接删除它")
+	}
 	body, err := common.Marshal(map[string]string{"upstream_voice_id": upstreamIdOf(record)})
 	if err != nil {
 		return errors.New("收起没成功，请稍后再试")
