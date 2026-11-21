@@ -37,7 +37,7 @@
   `aliases`, `official`, `labels`. Use `official: true` items with the `语音-官方` group,
   the rest only with `语音-第三方`.
 - Images: `POST /v1/images/generations`, group `生图`.
-- Two voice groups only: `语音-官方` (default, ¥0.087 / 1k chars standard, ¥0.043 Turbo)
+- Two voice groups only: `语音-官方` (default, ¥0.20 / 1k chars standard, ¥0.10 Turbo)
   and `语音-第三方` (free clearance). Keys created without choosing a group land in `语音-官方`.
 - Speed: presets accept 0.7–1.2, clone/MiniMax line 0.5–2.0; out-of-range values are
   **clamped**, never rejected. Non-numeric speed is a 400.
@@ -78,11 +78,11 @@ curl -X POST https://anxforever.shop/api/token/123/key \
 
 | 分组 | 倍率 | 每千字（标准 / Turbo） | 能用什么 |
 |---|---:|---|---|
-| `语音-官方`（**默认**） | 0.36 | ¥0.087 / ¥0.043 | **只**合成官方音色；支持 `[laughs]` 这类方括号音频标签；会员自动 9 折 |
+| `语音-官方`（**默认**） | 0.83 | ¥0.20 / ¥0.10 | **只**合成官方音色；支持 `[laughs]` 这类方括号音频标签；会员自动 9 折 |
 | `语音-第三方` | **0** | **免费** | 中文预置音色、自己克隆的音色、MiniMax / CapCut 音色；不支持方括号标签 |
 | `生图` | 1 | ¥0.02 / 张 | `gpt-image` 系列 |
 
-- `会员` 是**账号身份，不是分组**：累计消费满 ¥10 自动获得，语音合成自动按 0.324 倍率（9 折）。
+- `会员` 是**账号身份，不是分组**：累计消费满 ¥10 自动获得，语音合成自动按 0.747 倍率（9 折，约 ¥0.18 / ¥0.09 每千字）。
   建 Key 时子分组照常选 `语音-官方` 或 `语音-第三方`；模型广场的分组筛选也只列上面三个服务分组。
 - 分组写错不会扣钱也不会降级：本站直接返回 400 并说明该换哪个组。
 
@@ -118,6 +118,19 @@ curl -X POST https://anxforever.shop/v1/audio/speech \
 | `response_format` | string | 可选，默认 `mp3`；建议客户端写死 `mp3` |
 
 返回：`200` + 音频二进制（`audio/mpeg`）。
+
+**Operit 客户端的填法**（线上实测能连上的那份配置）：服务类型选「OpenAI 兼容」→「自定义 HTTP」，
+然后按下面填：
+
+| 格子 | 填什么 |
+|---|---|
+| Endpoint | `https://anxforever.shop/v1/audio/speech` |
+| API Key | `sk-` 令牌，令牌分组选 `语音-官方` |
+| Voice | **音色 ID**（如 `YOK9QFirtmUQEuuQg31a`），从 `/v1/voices` 或音色工坊复制；**不能留空** |
+| 模型 | 自定义，填 `eleven-v4`（要更快用 `eleven-flash-v2.5`；`tts-1` 等价 Turbo 档） |
+
+Voice 留空时上游收到空 id，返回 400「找不到这个音色」，站内日志里显示为「（未提供）」——
+这是填法问题，不是音色坏了。换过令牌或分组后，要在客户端里点一次「刷新音色列表」，否则会继续发缓存里的旧音色。
 
 ### 3.2 POST /v1/text-to-speech/{voice_id}
 
@@ -317,7 +330,7 @@ curl -X POST https://anxforever.shop/v1/text-to-speech/Sarah \
 - 按**输入文本的 Unicode 码点**计费：空格、换行、标点都算；一个汉字 = 1。
 - `quota = 字符数 × 模型倍率 × 分组倍率`，模型倍率 标准 120.45、Turbo/Flash 60.225，
   分组倍率见 §2.2；`1 元 = 500,000 quota`。
-  例：8 个汉字 + `tts-1` + `语音-官方` = 8 × 60.225 × 0.36 ≈ 173 quota（约 ¥0.00035）。
+  例：8 个汉字 + `tts-1` + `语音-官方` = 8 × 60.225 × 0.83 ≈ 400 quota（约 ¥0.0008）。
 - 网关明确返回失败（4xx/5xx）的请求按失败流程处理；但超时或断网不代表上游没有执行。遇到 `speech_result_unknown` 或音频交付失败时，不要自动重发，先核查记录。
 - 主动取消、关闭页面或客户端收取音频失败不等于取消已发生的生成，也不承诺退款；已完成生成的请求仍按原规则计费。
 - 输出音频不另收费；重复请求照样计费（不做缓存抵扣）。
@@ -341,17 +354,17 @@ curl -X POST https://anxforever.shop/v1/text-to-speech/Sarah \
 {
   "site": "https://anxforever.shop",
   "openai_base": "https://anxforever.shop/v1",
-  "updated": "2026-11-20",
+  "updated": "2026-11-21",
   "auth": {"header": "Authorization", "scheme": "Bearer", "key_prefix_optional": "sk-"},
   "groups": {
-    "语音-官方": {"ratio": 0.36, "yuan_per_1k_chars": {"standard": 0.087, "turbo": 0.043},
+    "语音-官方": {"ratio": 0.83, "yuan_per_1k_chars": {"standard": 0.20, "turbo": 0.10},
                  "voices": "official==true only", "audio_tags": true, "default": true,
-                 "member_ratio": 0.324},
+                 "member_ratio": 0.747},
     "语音-第三方": {"ratio": 0, "free": true,
                    "voices": "presets + clones + minimax/capcut", "audio_tags": false},
     "生图": {"ratio": 1, "yuan_per_image": 0.02}
   },
-  "member_identity": {"auto_upgrade_at_yuan_spent": 10, "discount": "applies to 语音-官方 as ratio 0.324",
+  "member_identity": {"auto_upgrade_at_yuan_spent": 10, "discount": "applies to 语音-官方 as ratio 0.747",
                       "not_a_key_group": true},
   "endpoints": {
     "speech_openai": "POST /v1/audio/speech",

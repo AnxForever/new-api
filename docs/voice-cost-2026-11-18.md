@@ -101,3 +101,24 @@ Vibi 每千字 = 1,000 credits（标准）/ 500 credits（Turbo），所以：
 - 官方：`GET /v1/user/subscription` → `tier=creator`、`character_count=3,223`、`character_limit=131,000`、12-14 重置；`character-cost` 响应头实测 134 字 = 59 credits、4 字 = 2 credits。
 - 第三方：`/v1/history/{id}` 实测 46 字 = 46 credits（v4）、46 字 = 23 credits（flash v2.5）；`/v1/auth/me` → `credit_balance=194,718`。
 - 售价：线上 `options.GroupRatio` 与 `group_ratio_setting.group_ratio` 两行必须同时改，只改前者不生效（后台「分组定价」页面只写前者）。
+
+---
+
+## 七、2026-11-21 调价（官方组 0.36 → 0.83）
+
+按**实际产出**算成本：30 元 / 3 个月 / 36 万字符 = **¥0.083 / 千字**（额度只跑满 40%，摊薄单价被拉高）。
+原价标准档 ¥0.087 只有 4% 毛利，会员价（¥0.078）和 Turbo 档（¥0.043）都贴成本甚至倒挂，所以整体上调。
+
+| 分组 | 分组倍率 | 标准 ¥/千字 | Turbo/Flash ¥/千字 |
+|---|---:|---:|---:|
+| 语音-官方（默认） | 0.83 | **0.200** | **0.100** |
+| 会员（9 折，累计满 ¥10） | 0.747 | 0.180 | 0.090 |
+| 语音-第三方（清仓） | 0 | 免费 | 免费 |
+
+改法：线上 `options` 表同时改 6 行——`GroupRatio` + `group_ratio_setting.group_ratio`、
+`GroupGroupRatio` + `group_ratio_setting.group_group_ratio`、`UserUsableGroups`（分组说明文案）。
+后台「分组定价」页只写前一组，所以必须两边一起改。运行中的进程 60 秒内自动同步，不需要重启。
+
+实测核对：8 字 + `eleven-flash-v2.5` + 会员 = **360 quota**（60.225 × 0.747 × 8 = 359.9），与公式一致。
+
+**12-14 学生价到期后**标准档成本约 ¥0.48/千字，届时 ¥0.20 仍然倒挂，必须再调价或换档。

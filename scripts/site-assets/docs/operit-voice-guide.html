@@ -174,8 +174,8 @@
   <div class="step">
     <div class="n">3</div>
     <div>
-      <h3>服务类型选「OpenAI 语音 (HTTP)」</h3>
-      <p>下拉框里选这一项。选完下面会出现 URL、API 密钥、model、音色四块格子。</p>
+      <h3>服务类型选「OpenAI 兼容」→「自定义 HTTP」</h3>
+      <p>上面一排点「OpenAI 兼容」，下面再点「自定义 HTTP」。选完会出现 Endpoint、API Key、Voice、模型四块格子。</p>
     </div>
   </div>
 
@@ -187,10 +187,10 @@
         <table>
           <thead><tr><th>格子</th><th>填什么</th></tr></thead>
           <tbody>
-            <tr><td>URL</td><td><code>https://anxforever.shop/v1/audio/speech</code></td></tr>
-            <tr><td>API 密钥</td><td>你的 <code>sk-</code> 令牌（整串复制，别带空格）</td></tr>
-            <tr><td>model</td><td><code>tts-1</code>（想更快就填 <code>eleven-flash-v2.5</code>）</td></tr>
-            <tr><td>音色 / voice</td><td>先点「刷新音色列表」自动拉；拉不出来就点「自定义音色」直接填 <code>Nina</code></td></tr>
+            <tr><td>Endpoint</td><td><code>https://anxforever.shop/v1/audio/speech</code></td></tr>
+            <tr><td>API Key</td><td>你的 <code>sk-</code> 令牌（整串复制，别带空格），令牌分组选「语音-官方」</td></tr>
+            <tr><td>Voice</td><td><strong>必须填音色 ID</strong>，例如 <code>YOK9QFirtmUQEuuQg31a</code>（音色工坊里点「复制音色 ID」，或在 <code>/v1/voices</code> 里找）；<strong>不能留空</strong></td></tr>
+            <tr><td>模型</td><td>下拉选「自定义…」，填 <code>eleven-v4</code>（想更快用 <code>eleven-flash-v2.5</code>；<code>tts-1</code> 等价 Turbo 档）</td></tr>
           </tbody>
         </table>
       </div>
@@ -231,12 +231,13 @@
     <table>
       <thead><tr><th>看到的提示</th><th>真正的原因</th><th>怎么改</th></tr></thead>
       <tbody>
-        <tr><td><code>404</code> / <code>Invalid URL</code> / 一直转圈</td><td>URL 没写到 <code>/audio/speech</code>，或者服务类型选成了 Realtime (WebSocket)</td><td>服务类型改回「OpenAI 语音 (HTTP)」，URL 按规定补全</td></tr>
+        <tr><td><code>404</code> / <code>Invalid URL</code> / 一直转圈</td><td>URL 没写到 <code>/audio/speech</code>，或者服务类型选成了 Realtime (WebSocket)</td><td>服务类型改回「OpenAI 兼容 → 自定义 HTTP」，URL 按规定补全</td></tr>
         <tr><td><code>401</code></td><td>密钥复制漏了字符，或者令牌分组不是语音</td><td>重新复制整串 <code>sk-</code>；令牌分组保持「语音-官方」</td></tr>
         <tr><td><code>403</code> 令牌没有模型权限</td><td>这个令牌在站内被限制了可用模型</td><td>换一个没限制模型的新令牌</td></tr>
         <tr><td><code>404</code> <code>model_not_found</code></td><td>令牌所属分组没有语音渠道（常见：拿「生图」或「会员」身份建的令牌）</td><td>新建一把分组为「语音-官方」或「语音-第三方」的令牌</td></tr>
         <tr><td><code>The selected voice was not found</code></td><td>音色写成了 MiniMax 官网的克隆 ID（形如 <code>clone_voice_1794274052016</code>）</td><td>改用站内音色；要自己的声音就在站内 <code>/voice-studio</code> 重新克隆</td></tr>
         <tr><td><code>该音色不可由当前账号使用</code></td><td>用了别人的私有克隆</td><td>用自己账号的克隆，或 <code>my-clone</code></td></tr>
+        <tr><td><code>400</code> 找不到这个音色 / 日志里是「（未提供）」</td><td>Voice 格子<strong>空着</strong>就点了保存/测试，请求里没带音色</td><td>把音色 ID 填进 Voice（工坊里点「复制音色 ID」），再点一次「短句测试」</td></tr>
         <tr><td><code>429</code> / 服务器繁忙</td><td>同时合成太多</td><td>等几秒重试</td></tr>
       </tbody>
     </table>
@@ -247,11 +248,11 @@
     <li>想在朗读时加情绪，就在正文里写方括号标签：<code>[laughs]</code>、<code>[whispers]</code>，中文写法 <code>【大笑】</code>、<code>【低语】</code> 也认——但只有「语音-官方」分组的官方音色生效；「语音-第三方」的音色会把标签自动去掉、只念正文，不会报错。不认识的括号（如 <code>[旁白]</code>）一律当普通文字念。</li>
     <li>Operit 里「TTS 清理正则」默认会删掉 <code>*斜体*</code>、<code>**加粗**</code> 和括号里的内容。如果你用的是第三方分组的音色，保留这些规则没问题；想用上面那些情绪标签，就得把对应规则关掉，否则会被清理掉。</li>
     <li>本站的模型不只有 <code>tts-1</code>：默认的 <code>tts-1</code> 走最快的档，<code>tts-1-hd</code> 更自然但单价高一点。</li>
-    <li>价格按字数计：默认的「语音-官方」分组标准音色每千字 ¥0.087、Turbo 档 ¥0.043；「语音-第三方」清仓阶段免费。</li>
+    <li>价格按字数计：默认的「语音-官方」分组标准音色每千字 ¥0.20、Turbo 档 ¥0.10；会员 9 折（¥0.18 / ¥0.09）；「语音-第三方」清仓阶段免费。</li>
     <li>合成失败不扣额度，配置填错时放心反复试，先看报错再改。</li>
   </ul>
 
-  <p class="footnote">本文对应 2026-11-20 的线上配置。若之后调整了分组、模型或音色，以站内「音色工坊」和价格页显示为准。</p>
+  <p class="footnote">本文对应 2026-11-21 的线上配置。若之后调整了分组、模型或音色，以站内「音色工坊」和价格页显示为准。</p>
 </main>
 <script>
 (function () {
