@@ -240,6 +240,7 @@ export async function createDesignVoice(
     name: string
     description: string
     generated_voice_id: string
+    language?: string
   }
 ): Promise<{ id: string }> {
   const res = await api.post(API_ENDPOINTS.USER_VOICE_DESIGN, params, {

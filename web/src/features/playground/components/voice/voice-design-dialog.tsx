@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Loader2, Sparkles } from 'lucide-react'
+import { Loader2, RefreshCw, Sparkles } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -58,6 +58,45 @@ interface VoiceDesignDialogProps {
 }
 
 type DesignMode = 'design' | 'remix'
+
+// Each chip is a phrase the caller would otherwise have to think up: tapping
+// one appends it to the description, tapping again removes it.
+const DESIGN_CHIPS = [
+  '低沉磁性',
+  '清亮',
+  '温柔',
+  '沙哑',
+  '少年感',
+  '知性女声',
+  '深夜电台',
+  '有声书',
+  '懒洋洋',
+  '元气',
+]
+
+const REMIX_CHIPS = [
+  '更年轻',
+  '更成熟',
+  '更温柔',
+  '更沙哑',
+  '语速更慢',
+  '语速更快',
+]
+
+function splitDescription(text: string): string[] {
+  return text
+    .split(/[，,]/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+}
+
+function togglePhrase(text: string, phrase: string): string {
+  const parts = splitDescription(text)
+  if (parts.includes(phrase)) {
+    return parts.filter((part) => part !== phrase).join('，')
+  }
+  return [...parts, phrase].join('，')
+}
 
 function suggestName(description: string, fallback: string): string {
   const text = description.replaceAll(/[，。,.、；;：:\s]+/g, ' ').trim()
@@ -184,10 +223,16 @@ export function VoiceDesignDialog({
     if (!selectedId || !name.trim()) return
     setSaving(true)
     try {
+      // The preview knows the language it was generated in; storing it means
+      // the picker shows a real language instead of "未知语言".
+      const chosen = previews.find(
+        (item) => item.generated_voice_id === selectedId
+      )
       const created = await createDesignVoice(model, group, {
         name: name.trim(),
         description: effectiveDescription,
         generated_voice_id: selectedId,
+        language: chosen?.language,
       })
       await onSaved(created.id)
       onOpenChange(false)
@@ -243,13 +288,34 @@ export function VoiceDesignDialog({
                 : t('Generate previews')}
             </Button>
           ) : (
-            <Button
-              disabled={saving || !selectedId || !name.trim()}
-              onClick={() => void save()}
-            >
-              {saving ? <Loader2 className='size-4 animate-spin' /> : null}
-              {saving ? t('Saving...') : t('Save this voice')}
-            </Button>
+            <>
+              <Button
+                variant='outline'
+                disabled={
+                  generating ||
+                  tooShort ||
+                  missingSource ||
+                  !inOfficialGroup ||
+                  !model ||
+                  (previewsLeft !== null && previewsLeft <= 0)
+                }
+                onClick={() => void generate()}
+              >
+                {generating ? (
+                  <Loader2 className='size-4 animate-spin' />
+                ) : (
+                  <RefreshCw className='size-4' />
+                )}
+                {t('Try again')}
+              </Button>
+              <Button
+                disabled={saving || !selectedId || !name.trim()}
+                onClick={() => void save()}
+              >
+                {saving ? <Loader2 className='size-4 animate-spin' /> : null}
+                {saving ? t('Saving...') : t('Save this voice')}
+              </Button>
+            </>
           )}
         </>
       }
@@ -349,7 +415,32 @@ export function VoiceDesignDialog({
           value={description}
           onChange={(event) => setDescription(event.target.value)}
         />
-        <p className='text-muted-foreground text-xs'>{previewHint}</p>
+        <div className='flex flex-wrap gap-1.5'>
+          {(remix ? REMIX_CHIPS : DESIGN_CHIPS).map((chip) => {
+            const active = splitDescription(description).includes(chip)
+            return (
+              <button
+                key={chip}
+                type='button'
+                aria-pressed={active}
+                className={cn(
+                  'rounded-full border px-2.5 py-1 text-xs transition-colors',
+                  active
+                    ? 'border-primary bg-primary/10 text-primary'
+                    : 'text-muted-foreground hover:border-foreground/30'
+                )}
+                onClick={() =>
+                  setDescription((current) => togglePhrase(current, chip))
+                }
+              >
+                {chip}
+              </button>
+            )
+          })}
+        </div>
+        <p className='text-muted-foreground text-xs'>
+          {t('Tap a style to add it to the description.')} {previewHint}
+        </p>
       </div>
 
       {previews.length > 0 ? (

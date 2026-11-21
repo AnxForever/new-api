@@ -521,12 +521,14 @@ func TestCreateDesignVoiceRecordsOwnershipAndSource(t *testing.T) {
 	record, err := createDesignVoice(
 		context.Background(), channel, 41, false,
 		"电台男声", "低沉温柔的深夜电台男声"+designDescriptionPad, "generated-preview-1",
+		"zh",
 	)
 	require.NoError(t, err)
 	assert.Equal(t, "designed-voice", record.VoiceId)
 	assert.Equal(t, model.VoiceEngineOfficial, record.Engine)
 	assert.Equal(t, model.VoiceSourceDesign, record.Source)
 	assert.Equal(t, model.VoiceVisibilityPrivate, record.Visibility)
+	assert.Equal(t, "zh", record.LanguageTag)
 	assert.Equal(t, []string{"POST /v1/text-to-voice"}, adapter.callsWith("POST /v1/text-to-voice"))
 
 	stored, err := model.GetUserVoiceByVoiceId("designed-voice")
@@ -548,7 +550,7 @@ func TestCreateDesignVoiceRespectsThePerUserLimit(t *testing.T) {
 			Engine: model.VoiceEngineOfficial, Status: model.VoiceStatusDone, CreatedAt: now,
 		}).Error)
 	}
-	_, err := createDesignVoice(context.Background(), channel, 42, false, "再来一个", "低沉温柔的深夜电台男声"+designDescriptionPad, "generated-preview-2")
+	_, err := createDesignVoice(context.Background(), channel, 42, false, "再来一个", "低沉温柔的深夜电台男声"+designDescriptionPad, "generated-preview-2", "")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "每人最多")
 	assert.Empty(t, adapter.callsWith("POST /v1/text-to-voice"))

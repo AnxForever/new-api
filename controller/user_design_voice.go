@@ -33,7 +33,12 @@ const (
 	designDescriptionPad = "，声音自然、清晰，适合日常朗读"
 )
 
-var designGeneratedIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{2,63}$`)
+var (
+	designGeneratedIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{2,63}$`)
+	// The preview carries the language it was generated in; keep only a plain
+	// language tag so the picker can show it instead of "未知语言".
+	designLanguagePattern = regexp.MustCompile(`^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{2,8})?$`)
+)
 
 func normalizeDesignDescription(raw string) (string, error) {
 	text := strings.TrimSpace(raw)
@@ -250,6 +255,7 @@ func CreateUserDesignVoice(c *gin.Context) {
 		Name             string `json:"name"`
 		Description      string `json:"description"`
 		GeneratedVoiceId string `json:"generated_voice_id"`
+		Language         string `json:"language"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		common.ApiErrorMsg(c, "试听数据不完整，请重新生成一次")
@@ -274,6 +280,10 @@ func CreateUserDesignVoice(c *gin.Context) {
 		common.ApiErrorMsg(c, "这条试听已经失效了，请重新生成一次")
 		return
 	}
+	language := strings.TrimSpace(body.Language)
+	if language != "" && !designLanguagePattern.MatchString(language) {
+		language = ""
+	}
 	channel, err := resolveVoiceChannel(c, c.Query("model"))
 	if err != nil {
 		common.ApiErrorMsg(c, err.Error())
@@ -287,6 +297,7 @@ func CreateUserDesignVoice(c *gin.Context) {
 		name,
 		description,
 		generated,
+		language,
 	)
 	if err != nil {
 		common.ApiErrorMsg(c, err.Error())
@@ -299,7 +310,7 @@ func CreateUserDesignVoice(c *gin.Context) {
 // generated voice. It mirrors createOfficialClone: the reservation runs under
 // the same lock, and a record that cannot be stored takes the upstream voice
 // back so a slot is never leaked.
-func createDesignVoice(ctx context.Context, channel *model.Channel, userId int, isAdmin bool, name, description, generated string) (*model.UserVoice, error) {
+func createDesignVoice(ctx context.Context, channel *model.Channel, userId int, isAdmin bool, name, description, generated, language string) (*model.UserVoice, error) {
 	ctx = context.WithoutCancel(ctx)
 	officialCloneMu.Lock()
 	defer officialCloneMu.Unlock()
@@ -342,6 +353,7 @@ func createDesignVoice(ctx context.Context, channel *model.Channel, userId int, 
 		Engine:          model.VoiceEngineOfficial,
 		Source:          model.VoiceSourceDesign,
 		UpstreamVoiceId: created.VoiceId,
+		LanguageTag:     language,
 		LastUsedAt:      now,
 	}
 	if err := model.CreateOfficialClone(record, now); err != nil {

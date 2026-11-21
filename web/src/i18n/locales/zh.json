@@ -7978,6 +7978,8 @@
     "Upload a recording, generate from a description, or remix a voice you own.": "上传录音、一句话生成，或者改造你已有的音色。",
     "Pick one of your official voices and describe how it should change. The original stays as it is.": "选一个你自己的官方音色，描述想改哪里。原来的音色会保留。",
     "Create from a description": "一句话生成",
+    "Try again": "换一换",
+    "Tap a style to add it to the description.": "点一下下面的词，加进描述里。",
     "Remix my voice": "改造我的音色",
     "Which voice?": "改造哪个音色？",
     "No official voice to remix yet. Create one first, then come back.": "还没有可改造的官方音色，先生成一个再来。",
