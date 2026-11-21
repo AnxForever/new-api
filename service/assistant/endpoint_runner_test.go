@@ -92,7 +92,10 @@ func TestRunnerMakesReviewedSpeechEndpointCopyable(t *testing.T) {
 				assert.NotContains(t, text.String(), "`/v1/audio/speech`", "a bare path must not be presented as a complete URL")
 			} else {
 				assert.Zero(t, client.calls)
-				assert.Equal(t, ClientSetupUnavailableMessage, text.String())
+				// The question is Chinese, so the fallback text a client without
+				// i18n shows must be Chinese too; message_key stays the English
+				// catalog key for the web panel.
+				assert.Equal(t, clientSetupUnavailableChinese, text.String())
 				assert.NotContains(t, text.String(), base)
 			}
 		})

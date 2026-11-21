@@ -15,6 +15,7 @@ import (
 	common2 "github.com/QuantumNous/new-api/common"
 	appconstant "github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
@@ -60,6 +61,27 @@ func SetupApiRequestHeader(info *common.RelayInfo, c *gin.Context, req *http.Hea
 		if info.IsStream && c.Request.Header.Get("Accept") == "" {
 			req.Set("Accept", "text/event-stream")
 		}
+	}
+	setupTTSRouteHeader(info, req)
+}
+
+// setupTTSRouteHeader pins the vibi adapter's engine by the caller's group so
+// the official and third-party voice paths can never hand traffic to each
+// other. Without it the adapter runs in auto mode and decides by voice
+// identity: an official-account listing read that fails (the flaky 401) marks
+// official voices "unknown" and drops them onto the third-party async path,
+// where they stall into 504 speech_result_unknown. The adapter handles both
+// header values strictly (official rejects non-official voices, vibi always
+// serves from the third-party upstream), so the group alone decides the path.
+func setupTTSRouteHeader(info *common.RelayInfo, req *http.Header) {
+	if info.RelayMode != constant.RelayModeAudioSpeech {
+		return
+	}
+	switch info.UsingGroup {
+	case model.OfficialCloneGroup:
+		req.Set("X-TTS-Route", "official")
+	case model.ThirdPartyCloneGroup:
+		req.Set("X-TTS-Route", "vibi")
 	}
 }
 

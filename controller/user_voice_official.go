@@ -39,7 +39,7 @@ const (
 	maxOfficialCloneFormBytes = maxVoiceUploadBytes + 1<<20
 
 	officialCloneConsentMessage       = "公开前需要先确认授权：请确认这是你本人的声音，或者你已经获得声音主人的授权，勾选确认后再提交"
-	officialCloneSlotsFullMessage     = "官方克隆名额暂时满了（只收起 7 天没用过的音色），请过几天再试，或者先用标准引擎"
+	officialCloneSlotsFullMessage     = "官方克隆名额暂时满了（只会收起 7 天没用过的音色）：请过几天再试；这期间先用官方音色（Sarah、Adam、Bella 等）合成，不影响正常使用"
 	officialCloneSampleMissingMessage = "这个音色的原始录音已经不在了，没法重新启用：请删掉它，再上传录音重新克隆"
 )
 
@@ -145,7 +145,7 @@ func officialCloneEditsExhaustedMessage(resetUnix int64) string {
 	if resetUnix > 0 {
 		when = time.Unix(resetUnix, 0).In(time.FixedZone("UTC+8", 8*60*60)).Format("1月2日")
 	}
-	return fmt.Sprintf("本月官方克隆次数已用完，%s恢复，可以先用标准引擎克隆", when)
+	return fmt.Sprintf("本月官方克隆次数已用完，%s恢复。这期间先用官方音色（Sarah、Adam、Bella 等）合成，克隆等恢复后再做", when)
 }
 
 // officialCloneAdapterError turns an adapter failure into the step a user can
@@ -176,7 +176,7 @@ func officialCloneAdapterError(status int, payload []byte, quota *officialCloneQ
 // officialCloneQuotaUnavailableMessage is shown when the provider's read side
 // stalls. It must say the failure is not the caller's, and name the route that
 // still works: the standard engine keeps cloning while keyed reads are down.
-const officialCloneQuotaUnavailableMessage = "官方克隆名额这会儿读不出来（官方那边响应慢，不是你操作错了）：等一分钟再点一次「重查名额」；想马上做音色，先把分组切到「语音-第三方」，用标准引擎克隆，之后还能搬到官方。"
+const officialCloneQuotaUnavailableMessage = "官方克隆名额这会儿读不出来（官方那边响应慢，不是你操作错了）：等一分钟再点一次「重查名额」。已经用标准引擎克隆过音色的，可以直接在那个音色上点「搬到官方」，不用等名额。"
 
 func fetchOfficialCloneQuota(ctx context.Context, channel *model.Channel) (*officialCloneQuota, error) {
 	status, payload, err := voiceAdapterRequest(ctx, channel, http.MethodGet, "/v1/official-clones/quota", nil, "")
@@ -212,7 +212,7 @@ func reserveOfficialCloneSlot(ctx context.Context, channel *model.Channel, owner
 				return nil, errors.New("官方克隆记录读不出来，请稍后再试")
 			}
 			if clones >= model.OfficialCloneMaxPerUser {
-				return nil, fmt.Errorf("每人最多 %d 个官方克隆（已收起的也算）：请在音色工坊（/voice-studio）先点「收起」或删掉一个不用的官方克隆，也可以先用标准引擎克隆", model.OfficialCloneMaxPerUser)
+				return nil, fmt.Errorf("每人最多 %d 个官方克隆（已收起的也算）：请在音色工坊（/voice-studio）先点「收起」或删掉一个不用的官方克隆再试", model.OfficialCloneMaxPerUser)
 			}
 		}
 		ops, err := model.CountVoiceCloneOpsSince(ownerId, now-model.OfficialCloneOpsWindow)
@@ -220,7 +220,7 @@ func reserveOfficialCloneSlot(ctx context.Context, channel *model.Channel, owner
 			return nil, errors.New("官方克隆记录读不出来，请稍后再试")
 		}
 		if ops >= model.OfficialCloneMaxOps {
-			return nil, fmt.Errorf("30 天内最多新建或启用 %d 次官方克隆，你已经用完了：请过几天再试，或者先用标准引擎克隆", model.OfficialCloneMaxOps)
+			return nil, fmt.Errorf("30 天内最多新建或启用 %d 次官方克隆，你已经用完了：请过几天再试，这期间先用官方音色（Sarah、Adam、Bella 等）合成", model.OfficialCloneMaxOps)
 		}
 	}
 	quota, err := fetchOfficialCloneQuota(ctx, channel)

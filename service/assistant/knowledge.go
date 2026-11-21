@@ -75,10 +75,18 @@ func SelectKnowledge(raw string, messages []dto.Message) KnowledgeSelection {
 		// A reviewed entry titled exactly like the question already answers it:
 		// the entry's title is the question, and its body explains the branches.
 		// Only questions that do not state their goal need this clarification.
+		// A how-to question that names the topic an approved entry was written
+		// about (「自定义音色怎么用？」) is answered by that entry instead: its body
+		// already walks through the branches, and asking which branch is meant
+		// threw away a reviewed answer and left the user at a dead end.
+		// Asking where the entrance is stays a location question: no entry body
+		// can out-guess "I cannot find it", so that keeps its own clarification.
+		asksForEntry := containsKnowledgePhrase(latest, "入口", "没找到", "找不到")
 		if containsKnowledgePhrase(strings.ToLower(latest), "怎么", "如何", "操作", "配置", "入口", "第二个", "第二种", "how ") &&
-			!questionIsEntryTitle(approved, latest) {
+			!questionIsEntryTitle(approved, latest) &&
+			(asksForEntry || !questionNamesEntryTopic(approved, latest)) {
 			selection.Clarification = CustomizationClarificationMessage
-			if containsKnowledgePhrase(latest, "入口", "没找到", "找不到") {
+			if asksForEntry {
 				for _, entry := range approved {
 					if entry.SourceURL == "/voice-studio" {
 						selection.Clarification = VoiceEntryClarificationMessage
@@ -255,6 +263,57 @@ func questionIsEntryTitle(entries []assistant_setting.KnowledgeEntry, question s
 		}
 	}
 	return false
+}
+
+// questionNamesEntryTopic reports whether the question names the subject an
+// approved entry was written about, even when the entry's title is phrased as a
+// different question. 「自定义音色怎么用？」 must be answered by the entry titled
+// 「怎么自定义音色？一定要上传自己的录音吗？」: the topic is the same, and the entry
+// body already lays out the branches the clarification would have asked about.
+func questionNamesEntryTopic(entries []assistant_setting.KnowledgeEntry, question string) bool {
+	normalized := strings.ReplaceAll(normalizeKnowledgeText(question), " ", "")
+	if normalized == "" {
+		return false
+	}
+	for _, entry := range entries {
+		for _, topic := range entryTitleTopics(entry.Title) {
+			if len([]rune(topic)) >= 3 && strings.Contains(normalized, topic) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// entryTitleTopics splits a title into its subject phrases, with the question
+// wording (怎么/如何/吗…) trimmed off so only the topic remains.
+func entryTitleTopics(title string) []string {
+	trimmed := strings.TrimSpace(normalizeKnowledgeText(title))
+	prefixes := []string{"怎么", "如何", "怎样", "什么", "请问", "在哪里", "一定要"}
+	suffixes := []string{"怎么", "如何", "怎样", "吗", "呢", "用", "使用", "在哪里"}
+	var topics []string
+	for _, field := range strings.Fields(trimmed) {
+		changed := true
+		for changed {
+			changed = false
+			for _, prefix := range prefixes {
+				if strings.HasPrefix(field, prefix) {
+					field = strings.TrimPrefix(field, prefix)
+					changed = true
+				}
+			}
+			for _, suffix := range suffixes {
+				if strings.HasSuffix(field, suffix) && len([]rune(field)) > len([]rune(suffix)) {
+					field = strings.TrimSuffix(field, suffix)
+					changed = true
+				}
+			}
+		}
+		if field != "" {
+			topics = append(topics, field)
+		}
+	}
+	return topics
 }
 
 // Punctuation and Han/Latin boundaries normalize aliases such as my-clone,

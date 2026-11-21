@@ -348,7 +348,8 @@ func TestAnnotateOfficialVoiceMismatchNamesTheRejectedId(t *testing.T) {
 	chinese := rejected("「Lulu」不是官方账号的音色，这个分组只合成官方音色。")
 	annotateOfficialVoiceMismatch(chinese, "Lulu", "eleven-v4", "")
 	assert.Contains(t, chinese.Error(), "Lulu")
-	assert.Contains(t, chinese.Error(), "语音-第三方")
+	assert.Contains(t, chinese.Error(), "/voice-studio")
+	assert.NotContains(t, chinese.Error(), "语音-第三方")
 
 	// An id the site never had fails on the third-party route too, so the
 	// advice must not send the user there.
@@ -367,7 +368,7 @@ func TestAnnotateOfficialVoiceMismatchNamesTheRejectedId(t *testing.T) {
 	assert.NotContains(t, ownText, "3a6f1d5e", "the UUID is unfindable in the voice list")
 	assert.Contains(t, ownText, "搬到官方")
 	assert.Contains(t, ownText, "/voice-studio")
-	assert.Contains(t, ownText, "语音-第三方")
+	assert.NotContains(t, ownText, "语音-第三方")
 
 	// A model the client actually sends keeps its dot; the advice URL used to
 	// name a model that does not exist.
@@ -442,8 +443,8 @@ func TestAnnotateVoiceMissingOnAccountExplainsTheGroup(t *testing.T) {
 	live := owned.Error()
 	assert.Contains(t, live, "Krueger", "the clone is named, not its UUID")
 	assert.Contains(t, live, "/voice-studio")
-	assert.Contains(t, live, "语音-第三方")
 	assert.Contains(t, live, "搬到官方")
+	assert.NotContains(t, live, "语音-第三方")
 	assert.NotContains(t, live, "not owned by you")
 	assert.NotContains(t, owned.ToOpenAIError().Message, "not owned by you", "the client body is rewritten too")
 
@@ -546,14 +547,15 @@ func TestPromoteOwnCloneForOfficial(t *testing.T) {
 	})
 
 	t.Run("a refused move says why and what still works", func(t *testing.T) {
-		promoteErr = errors.New("本月官方克隆次数已用完，12月14日恢复，可以先用标准引擎克隆")
+		promoteErr = errors.New("本月官方克隆次数已用完，12月14日恢复。这期间先用官方音色（Sarah、Adam、Bella 等）合成，克隆等恢复后再做")
 		t.Cleanup(func() { promoteErr = nil })
 		_, _, apiErr := promoteOwnCloneForOfficial(caller(), info(model.OfficialCloneGroup), "standard-krueger", "standard-krueger")
 		require.NotNil(t, apiErr)
 		assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
 		assert.Contains(t, apiErr.Error(), "「Krueger」")
 		assert.Contains(t, apiErr.Error(), "本月官方克隆次数已用完")
-		assert.Contains(t, apiErr.Error(), "语音-第三方")
+		assert.Contains(t, apiErr.Error(), "Sarah")
+		assert.NotContains(t, apiErr.Error(), "语音-第三方")
 	})
 }
 

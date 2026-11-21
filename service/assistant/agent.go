@@ -31,7 +31,10 @@ func (r *Runner) Run(ctx context.Context, history []ChatMessage) error {
 				return err
 			}
 		}
-		if err := r.Emit(Event{Type: EventDelta, Data: map[string]string{"text": VoiceVerificationUnavailableMessage, "message_key": VoiceVerificationUnavailableMessage}}); err != nil {
+		if err := r.Emit(Event{Type: EventDelta, Data: map[string]string{
+			"text":        localizeClarification(VoiceVerificationUnavailableMessage, latestUserText(messages)),
+			"message_key": VoiceVerificationUnavailableMessage,
+		}}); err != nil {
 			return err
 		}
 		return r.finish("stop")
@@ -53,8 +56,11 @@ func (r *Runner) Run(ctx context.Context, history []ChatMessage) error {
 			return err
 		}
 		if selection.Clarification != "" {
+			// `text` is what a client shows when it cannot resolve message_key;
+			// it must be in the language the user wrote in. message_key stays the
+			// English catalog key so the web panel keeps translating it.
 			if err := r.Emit(Event{Type: EventDelta, Data: map[string]string{
-				"text": selection.Clarification, "message_key": selection.Clarification,
+				"text": localizeClarification(selection.Clarification, latestUserText(messages)), "message_key": selection.Clarification,
 			}}); err != nil {
 				return err
 			}

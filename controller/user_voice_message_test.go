@@ -97,7 +97,7 @@ func TestUpstreamVoiceMessageIsWrittenForBeginners(t *testing.T) {
 // must say the failure is not theirs and name a route that still works.
 func TestQuotaUnavailableMessageIsActionable(t *testing.T) {
 	msg := officialCloneQuotaUnavailableMessage
-	for _, want := range []string{"不是你操作错了", "重查名额", "语音-第三方"} {
+	for _, want := range []string{"不是你操作错了", "重查名额", "搬到官方"} {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("quota message = %q, want it to mention %q", msg, want)
 		}

@@ -3,6 +3,7 @@ package assistant
 import (
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/assistant_setting"
@@ -16,6 +17,56 @@ const (
 	ClientSetupUnavailableMessage       = "I do not have verified setup steps for this client protocol on this site. Tell support the client name and selected protocol. Do not copy another protocol's settings or send API keys."
 	VoiceEntryClarificationMessage      = "On this site, open Voice Studio at /voice-studio. If you mean a third-party client's voice settings, tell me the client name and the page you are on."
 )
+
+// Chinese wording for the messages above. A Chinese question must never be
+// answered in English: users think the assistant is broken and cannot tell
+// which branch to pick, so the clarification is reworded per question.
+var (
+	customizationClarificationChinese   = "你想自定义哪一块：调整朗读参数（语速、情绪之类），克隆自己的声音，还是从现成音色里挑一个？"
+	clientProtocolClarificationChinese  = "你用的是哪种客户端协议：OpenAI 兼容的 TTS 接口，还是 ElevenLabs 兼容的接口？两种填法不一样。"
+	voiceOriginClarificationChinese     = "你说的是哪个音色：你自己克隆的、本站别人公开的、外面社区的，还是官方预置的？能看见、能试听都不代表有合成权限。"
+	voiceVerificationUnavailableChinese = "音色规则我可以讲清楚，但某个克隆现在做完没有、有没有合成权限，我这边查不到准信。打开音色工坊（/voice-studio）看它的状态，或者联系站长；别把 API 密钥或录音发给我。"
+	clientSetupUnavailableChinese       = "你说的这个客户端协议，本站没有核实过填法，我不能凭猜给你步骤。把客户端名字和选的协议告诉站长；别照抄另一种协议的设置，也别把 API 密钥发出来。"
+	voiceEntryClarificationChinese      = "本站的音色都在「音色工坊」页面（/voice-studio）。你说的如果是别的客户端里的音色设置，告诉我客户端名字和你现在停在哪个页面。"
+)
+
+// clarificationText picks the wording that matches the language the user typed
+// in. Han characters in the question mean a Chinese reply.
+func clarificationText(question string, english string, chinese string) string {
+	if strings.ContainsFunc(question, func(r rune) bool { return unicode.Is(unicode.Han, r) }) {
+		return chinese
+	}
+	return english
+}
+
+// localizeClarification rewrites a fixed clarification into the question's
+// language. The web panel also translates the message_key, but a client that
+// only reads `text` (or a panel whose catalog missed the key) used to get an
+// English sentence after a Chinese question and assumed the bot was broken.
+func localizeClarification(message string, question string) string {
+	chinese := map[string]string{
+		CustomizationClarificationMessage:   customizationClarificationChinese,
+		ClientProtocolClarificationMessage:  clientProtocolClarificationChinese,
+		VoiceOriginClarificationMessage:     voiceOriginClarificationChinese,
+		VoiceVerificationUnavailableMessage: voiceVerificationUnavailableChinese,
+		ClientSetupUnavailableMessage:       clientSetupUnavailableChinese,
+		VoiceEntryClarificationMessage:      voiceEntryClarificationChinese,
+	}[message]
+	if chinese == "" {
+		return message
+	}
+	return clarificationText(question, message, chinese)
+}
+
+// latestUserText returns the last thing the user typed, for wording decisions.
+func latestUserText(messages []dto.Message) string {
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Role == "user" {
+			return messages[i].StringContent()
+		}
+	}
+	return ""
+}
 
 // KnowledgeQuery contains user-reported routing hints, never verified account
 // state or authorization. Assistant text cannot fill these fields.

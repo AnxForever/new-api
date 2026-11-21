@@ -129,7 +129,7 @@ func promoteOwnCloneForOfficial(c *gin.Context, info *relaycommon.RelayInfo, voi
 			name = record.VoiceId
 		}
 		return "", "", types.NewError(
-			fmt.Errorf("你用的「%s」是你自己用标准引擎克隆的音色，语音-官方 分组用不了。我们刚才试着自动把它搬到官方，没成功：%s。想马上用这个音色：把令牌分组换成 语音-第三方 就行", name, strings.TrimRight(err.Error(), "。")),
+			fmt.Errorf("你用的「%s」是你自己用标准引擎克隆的音色，「语音-官方」分组没法直接合成。我们刚才试过自动把它搬到官方，没成功：%s。可以这样处理：打开「音色工坊」（/voice-studio），先在一个不常用的官方克隆上点「收起」腾出名额，再在这个音色上点一次「搬到官方」；着急的话先换一个官方音色（Sarah、Adam、Bella 都可以）", name, strings.TrimRight(err.Error(), "。")),
 			types.ErrorCodeInvalidRequest,
 			types.ErrOptionWithStatusCode(http.StatusBadRequest),
 			types.ErrOptionWithSkipRetry(),
@@ -307,8 +307,8 @@ func annotateVoiceMissingOnAccount(apiErr *types.NewAPIError, voice, ownCloneNam
 	}
 	message := fmt.Sprintf(
 		"你用的音色「%s」现在这个分组用不了：它不在这个分组对应的语音账号里。"+
-			"打开「音色工坊」页面（/voice-studio）在列表里确认它在哪个分组；"+
-			"自己的克隆，最快的是把令牌分组换成「语音-第三方（清仓免费）」，或者在这个音色上点一次「搬到官方」；"+
+			"打开「音色工坊」页面（/voice-studio）确认它在哪个分组；"+
+			"自己的标准引擎克隆，在这个音色上点一次「搬到官方」（名额满了就先收起一个不用的官方克隆）；"+
 			"官方音色请从列表里带「官方」标记的那几个里重新选一个。换完请在客户端刷新一次音色列表，不要反复重试同一个音色。",
 		shown,
 	)
@@ -438,10 +438,11 @@ func annotateOfficialVoiceMismatch(apiErr *types.NewAPIError, voice, modelName, 
 	}
 	var advice string
 	if ownCloneName != "" {
-		// 先给马上能用的路：换分组立刻就能合成。搬到官方是升级，但上游
-		// 读侧卡住时它会回「名额读不出来」，所以放在后面并预先说明。
-		advice = "这是你自己克隆的音色，最快能用的办法是把令牌分组换成 语音-第三方（清仓免费），换完立刻就能合成；" +
-			"想继续用「语音-官方」，打开「音色工坊」页面（/voice-studio），在这个音色上点「搬到官方」，大约 10 秒后就能在官方分组用了（如果提示名额读不出来，等一两分钟再点一次）。"
+		// 标准引擎克隆在官方分组不能合成，唯一不换声音的路是搬到官方；
+		// 搬到官方要占官方名额，名额满了先在工坊里收起一个不用的。
+		advice = "这是你自己用标准引擎克隆的音色，「语音-官方」分组只合成官方音色，所以要先把它搬过来：" +
+			"打开「音色工坊」页面（/voice-studio），在这个音色上点「搬到官方」，大约 10 秒后就能在官方分组用了。" +
+			"如果提示名额已满，先在列表里给一个不常用的官方克隆点「收起」腾出名额，再点「搬到官方」。"
 	} else if strings.Contains(text, "本站音色列表里也没有") {
 		// An id the site never had — usually copied from the ElevenLabs
 		// website. Switching groups would fail the same way, so only offer
@@ -450,8 +451,10 @@ func annotateOfficialVoiceMismatch(apiErr *types.NewAPIError, voice, modelName, 
 			"最简单的办法：音色那一栏改填 Sarah、Adam、Bella、Laura、Jessica、George 里任意一个；" +
 			"想挑别的，打开「音色工坊」页面（/voice-studio），在音色下拉里选一个标着「官方」的。"
 	} else {
+		// The caller does not own this voice, so「搬到官方」is not theirs to do:
+		// only offer picking another official voice.
 		advice = "直接换个官方音色重新提交即可：Sarah、Adam、Bella、Laura、Jessica、George，或者 alloy、echo、nova 这类名字；" +
-			"要保留现在这个音色，把令牌分组换成 语音-第三方（清仓免费）即可，第三方通道也能合成这些音色。"
+			"想挑别的，打开「音色工坊」页面（/voice-studio），在音色下拉里选一个标着「官方」的。"
 	}
 	message := fmt.Sprintf(
 		"你用的音色「%s」不能在「语音-官方」分组使用：这个分组只合成官方音色。"+
@@ -504,7 +507,8 @@ func annotateTransportFailure(apiErr *types.NewAPIError) {
 		return
 	}
 	message := "这次没有合成出来：上游语音服务器没响应，不是你填错了。" +
-		"等 10 秒左右再点一次；如果还是不行，把令牌分组换成「语音-第三方（清仓免费）」再试，或者打开「音色工坊」页面（/voice-studio）换一个音色。"
+		"等 10 秒左右再点一次；如果换一个官方音色（Sarah、Adam、Bella）能出来，说明是这个音色那边的问题" +
+		"（换音色可以在「音色工坊」页面 /voice-studio 里挑，也可以直接把音色那一栏填成 Sarah）；一直不行就联系站长，带上失败时间。"
 	apiErr.SetMessage(message)
 	switch relayErr := apiErr.RelayError.(type) {
 	case types.OpenAIError:
@@ -534,16 +538,16 @@ func unexplainedVoiceMessage(text string, status int) string {
 		return "模型名填错了，语音服务不认识这个模型。" +
 			"打开「音色工坊」页面（/voice-studio）看模型下拉里有哪些，照着填（例如 eleven-v3、eleven-flash-v2.5）；客户端里请点一次「刷新模型列表」。"
 	case status == http.StatusTooManyRequests:
-		return "语音服务这会儿太忙了（高峰限流，不是你操作的问题）。等 10 秒左右再点一次生成；" +
-			"一直这样的话，可以先把令牌分组换成「语音-第三方（清仓免费）」应急。"
+		return "语音服务这会儿太忙了（高峰限流，不是你操作的问题）。等 30 秒左右再点一次生成；" +
+			"连着几次都这样就先少合成一点，稍后再来。"
 	case status == http.StatusRequestEntityTooLarge:
 		return "这次的内容太长了，语音服务一次收不下。把文本分成几段（每段几百字以内）分别生成。"
 	case status == http.StatusUnauthorized, status == http.StatusPaymentRequired, status == http.StatusForbidden:
 		return "本站的语音账号这会儿出了问题（不是你的令牌或余额的问题），站长会尽快处理。" +
-			"着急用的话，先把令牌分组换成「语音-第三方（清仓免费）」。"
+			"着急的话先换一个官方音色（Sarah、Adam、Bella）试试；还不行就过一会儿再来。"
 	case status >= http.StatusInternalServerError:
 		return "这次没有合成出来：上游语音服务器出错了，不是你填错了。" +
-			"等 10 秒左右再点一次；如果还是不行，把令牌分组换成「语音-第三方（清仓免费）」再试，或者打开「音色工坊」页面（/voice-studio）换一个音色。"
+			"等 10 秒左右再点一次；如果换一个官方音色（Sarah、Adam、Bella）能出来，说明是这个音色那边的问题；一直不行就联系站长，带上失败时间。"
 	default:
 		return "语音服务没有接受这次请求。请检查三件事：文本不要为空；音色从「音色工坊」页面（/voice-studio）的列表里选；" +
 			"语速、稳定性这类参数先改回默认值。改完再生成一次，客户端里记得刷新一次音色列表。"

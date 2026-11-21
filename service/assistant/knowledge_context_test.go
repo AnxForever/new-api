@@ -198,6 +198,15 @@ func TestKnowledgeQuestionThatIsTheEntryTitleIsAnsweredNotClarified(t *testing.T
 	require.Len(t, exact.Sources, 1, "an entry titled after the question must answer it")
 	assert.Empty(t, exact.Clarification)
 
+	// A live user asked 「自定义音色怎么用？」 and got the branch clarification,
+	// then picked 选择私有 and hit an error. The entry is about that exact topic,
+	// so it must answer instead of asking which branch is meant.
+	for _, question := range []string{"自定义音色怎么用？", "自定义音色如何使用", "自定义音色怎么操作"} {
+		answer := SelectKnowledge(raw, []dto.Message{{Role: "user", Content: question}})
+		require.Len(t, answer.Sources, 1, question)
+		assert.Empty(t, answer.Clarification, question)
+	}
+
 	// A follow-up that does not name the goal still gets the clarification.
 	followup := SelectKnowledge(raw, []dto.Message{
 		{Role: "user", Content: "支持自定义音色吗？"},
@@ -304,4 +313,23 @@ func TestLiveVoiceVerificationCannotBorrowBalanceEvidence(t *testing.T) {
 	}
 	assert.False(t, voiceVerificationRequested([]dto.Message{{Role: "user", Content: "克隆完成后，怎么接入客户端？"}}))
 	assert.False(t, voiceVerificationRequested([]dto.Message{{Role: "user", Content: "能帮我检查语音客户端配置吗？"}}), "configuration guidance is not a live state query")
+}
+
+// A Chinese question must never be answered with an English fallback: clients
+// that show `text` verbatim (Operit, canvas tools) used to look broken.
+func TestClarificationFollowsTheQuestionLanguage(t *testing.T) {
+	cases := map[string]struct{ english, chinese string }{
+		CustomizationClarificationMessage:   {CustomizationClarificationMessage, customizationClarificationChinese},
+		ClientProtocolClarificationMessage:  {ClientProtocolClarificationMessage, clientProtocolClarificationChinese},
+		VoiceOriginClarificationMessage:     {VoiceOriginClarificationMessage, voiceOriginClarificationChinese},
+		VoiceVerificationUnavailableMessage: {VoiceVerificationUnavailableMessage, voiceVerificationUnavailableChinese},
+		ClientSetupUnavailableMessage:       {ClientSetupUnavailableMessage, clientSetupUnavailableChinese},
+		VoiceEntryClarificationMessage:      {VoiceEntryClarificationMessage, voiceEntryClarificationChinese},
+	}
+	for message, wording := range cases {
+		assert.Equal(t, wording.chinese, localizeClarification(message, "自定义音色怎么用？"), message)
+		assert.Equal(t, wording.english, localizeClarification(message, "how do I use a custom voice?"), message)
+	}
+	// An unrecognised sentence is returned untouched, never blanked.
+	assert.Equal(t, "already custom", localizeClarification("already custom", "中文"))
 }

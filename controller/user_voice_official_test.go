@@ -190,7 +190,8 @@ func TestCreateOfficialCloneRefusesWhenEditsAreExhausted(t *testing.T) {
 	_, err := createOfficialClone(context.Background(), channel, 4, false, testUpload())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "本月官方克隆次数已用完")
-	assert.Contains(t, err.Error(), "恢复，可以先用标准引擎克隆")
+	assert.Contains(t, err.Error(), "Sarah")
+	assert.NotContains(t, err.Error(), "标准引擎")
 	assert.Empty(t, adapter.callsWith("POST "))
 }
 

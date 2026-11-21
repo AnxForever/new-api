@@ -7,7 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -264,5 +266,57 @@ func TestToWebSocketURL(t *testing.T) {
 		"ws://127.0.0.1:3000/backend-api/codex/responses": "ws://127.0.0.1:3000/backend-api/codex/responses",
 	} {
 		assert.Equal(t, want, toWebSocketURL(input), input)
+	}
+}
+
+// The vibi adapter splits the official and third-party voice paths strictly
+// by X-TTS-Route. The gateway must pin it from the caller's group: without
+// the header the adapter decides by voice identity, and a failed official
+// account listing (the flaky 401) hands official voices to the third-party
+// async path where they stall into 504 speech_result_unknown.
+func TestSetupApiRequestHeaderPinsTTSRouteByGroup(t *testing.T) {
+	tests := []struct {
+		name      string
+		relayMode int
+		group     string
+		wantRoute string
+	}{
+		{
+			name:      "official group pins the official engine",
+			relayMode: constant.RelayModeAudioSpeech,
+			group:     model.OfficialCloneGroup,
+			wantRoute: "official",
+		},
+		{
+			name:      "third-party group pins the vibi engine",
+			relayMode: constant.RelayModeAudioSpeech,
+			group:     model.ThirdPartyCloneGroup,
+			wantRoute: "vibi",
+		},
+		{
+			name:      "other groups keep adapter auto routing",
+			relayMode: constant.RelayModeAudioSpeech,
+			group:     "default",
+			wantRoute: "",
+		},
+		{
+			name:      "non-speech relays never pin a route",
+			relayMode: constant.RelayModeChatCompletions,
+			group:     model.OfficialCloneGroup,
+			wantRoute: "",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/audio/speech", nil)
+			header := http.Header{}
+			SetupApiRequestHeader(&relaycommon.RelayInfo{
+				ChannelMeta: &relaycommon.ChannelMeta{},
+				RelayMode:   tt.relayMode,
+				UsingGroup:  tt.group,
+			}, c, &header)
+			assert.Equal(t, tt.wantRoute, header.Get("X-TTS-Route"))
+		})
 	}
 }

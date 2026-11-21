@@ -496,6 +496,7 @@ var reservedRouteNamespaces = []string{
 	"/upstream-health",
 	"/usage-logs",
 	"/users",
+	"/voice-byok",
 	"/voice-studio",
 	"/voice-tools",
 	"/wallet",
