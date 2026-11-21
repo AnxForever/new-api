@@ -207,8 +207,64 @@ describe('assistant panel lifecycle', () => {
     expect(launcher).toHaveFocus()
   })
 
-  it('keeps keyboard focus inside the mobile dialog instead of the background page', async () => {
+  it('sizes the mobile sheet to the visible viewport so the composer clears the keyboard', async () => {
     Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      value: 390,
+    })
+    const original = Object.getOwnPropertyDescriptor(window, 'visualViewport')
+    const target = new EventTarget()
+    Object.defineProperty(window, 'visualViewport', {
+      configurable: true,
+      value: {
+        height: 420,
+        offsetTop: 30,
+        addEventListener: target.addEventListener.bind(target),
+        removeEventListener: target.removeEventListener.bind(target),
+      },
+    })
+    try {
+      useAuthStore
+        .getState()
+        .auth.setUser({ id: 1, username: 'alice', role: 1 })
+      await renderLauncher({ assistant_enabled: true })
+      await userEvent.click(screen.getByRole('button', { name: 'AI Assistant' }))
+      const panel = await screen.findByRole('dialog', { name: 'AI Assistant' })
+      await waitFor(() =>
+        expect(panel).toHaveStyle({ height: '420px', top: '30px' })
+      )
+      expect(
+        screen.getByRole('textbox', { name: 'Ask the assistant' })
+      ).toBeVisible()
+    } finally {
+      if (original) {
+        Object.defineProperty(window, 'visualViewport', original)
+      } else {
+        Reflect.deleteProperty(window, 'visualViewport')
+      }
+    }
+  })
+
+  it('invites a screenshot on an empty mobile chat', async () => {
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      value: 390,
+    })
+    useAuthStore.getState().auth.setUser({ id: 1, username: 'alice', role: 1 })
+    await renderLauncher({ assistant_enabled: true })
+    await userEvent.click(screen.getByRole('button', { name: 'AI Assistant' }))
+    await screen.findByRole('dialog', { name: 'AI Assistant' })
+    expect(
+      screen.getByText('Stuck on a page or an error? Send me a screenshot.', {
+        exact: false,
+      })
+    ).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: 'Attach screenshot' })
+    ).toBeEnabled()
+  })
+
+  it('keeps keyboard focus inside the mobile dialog instead of the background page', async () => {    Object.defineProperty(window, 'innerWidth', {
       configurable: true,
       value: 390,
     })

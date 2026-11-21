@@ -51,6 +51,7 @@ import {
   MAX_ASSISTANT_IMAGES,
   type AssistantImageErrorCode,
 } from '../lib/images'
+import { useVisibleViewport } from '../lib/visible-viewport'
 import type { AssistantFeedbackVerdict, ChatItem } from '../types'
 import { AssistantConfirmationCard } from './assistant-confirmation-card'
 import { AssistantFeedback } from './assistant-feedback'
@@ -73,6 +74,14 @@ const IMAGE_ERROR_KEYS: Record<AssistantImageErrorCode, string> = {
   too_many: 'You can attach up to 2 screenshots.',
   read_failed: 'This image could not be read. Try another screenshot.',
 }
+
+/**
+ * A phone screenshot of a settings page or an error popup answers in one tap
+ * what takes several typed sentences to describe — and most users here don't
+ * know what to call the field they're looking at. The hint disappears once
+ * they attach one.
+ */
+const SCREENSHOT_HINT = 'Stuck on a page or an error? Send me a screenshot.'
 
 function turnIdOf(itemId: string): string {
   return itemId.endsWith(':assistant')
@@ -218,6 +227,7 @@ export default function AssistantPanel(props: {
   const queryClient = useQueryClient()
   const mobile = useIsMobile()
   const chat = useAssistantChat()
+  const visualViewport = useVisibleViewport()
   const { data: status } = useQuery(statusQueryOptions)
   const supportEnabled = status?.assistant_support_enabled === true
   const [input, setInput] = useState('')
@@ -238,12 +248,18 @@ export default function AssistantPanel(props: {
       }
     }
     document.addEventListener('keydown', onEscape)
-    inputRef.current?.focus()
+    // On a phone, focusing here pops the keyboard the moment the sheet opens
+    // and covers half of what the user came to read. Desktop keeps the caret.
+    if (!window.matchMedia('(max-width: 767px)').matches) {
+      inputRef.current?.focus()
+    }
     return () => document.removeEventListener('keydown', onEscape)
   }, [onClose])
   useEffect(() => {
     contentRef.current?.scrollIntoView?.({ block: 'end' })
-  }, [chat.items, chat.isStreaming])
+    // The visible box changes when the phone keyboard opens; scrolling again
+    // keeps the newest answer above the composer instead of behind the keys.
+  }, [chat.items, chat.isStreaming, visualViewport?.height])
 
   const submit = async () => {
     if (
@@ -358,13 +374,21 @@ export default function AssistantPanel(props: {
                     key={question}
                     type='button'
                     onClick={() => askSuggestion(question)}
-                    className='border-border bg-card text-foreground hover:bg-accent hover:text-accent-foreground rounded-full border px-3 py-1.5 text-left text-xs transition-colors'
+                    className='border-border bg-card text-foreground hover:bg-accent hover:text-accent-foreground rounded-full border px-3 py-1.5 text-left text-xs transition-colors max-sm:min-h-11 max-sm:px-4 max-sm:text-sm'
                   >
                     {t(question)}
                   </button>
                 ))}
               </div>
             </div>
+            <button
+              type='button'
+              onClick={() => fileInputRef.current?.click()}
+              className='text-muted-foreground hover:text-foreground mx-auto flex items-center justify-center gap-1.5 text-center text-xs transition-colors max-sm:min-h-11 max-sm:text-sm'
+            >
+              <ImagePlus className='size-3.5 shrink-0' aria-hidden='true' />
+              {t(SCREENSHOT_HINT)}
+            </button>
           </div>
         )}
         {chat.items.map((item) => {
@@ -401,11 +425,14 @@ export default function AssistantPanel(props: {
       }}
       className='min-w-0'
     >
-      <TabsList aria-label={t('Customer support views')} className='w-full'>
-        <TabsTrigger value='chat' className='flex-1'>
+      <TabsList
+        aria-label={t('Customer support views')}
+        className='w-full max-sm:h-auto!'
+      >
+        <TabsTrigger value='chat' className='flex-1 max-sm:min-h-11'>
           {t('Chat')}
         </TabsTrigger>
-        <TabsTrigger value='tickets' className='flex-1'>
+        <TabsTrigger value='tickets' className='flex-1 max-sm:min-h-11'>
           {t('My support requests')}
         </TabsTrigger>
       </TabsList>
@@ -468,14 +495,15 @@ export default function AssistantPanel(props: {
           type='button'
           size='icon'
           variant='outline'
-          className='bg-card/60 border-border/50 mb-1.5 size-9 shrink-0 rounded-full shadow-[inset_0_1px_0_rgba(255,255,255,0.6)] backdrop-blur-xl'
+          className='bg-card/60 border-border/50 mb-1.5 size-9 shrink-0 rounded-full shadow-[inset_0_1px_0_rgba(255,255,255,0.6)] backdrop-blur-xl max-sm:size-11'
           aria-label={t('Attach screenshot')}
+          title={t('Attach screenshot')}
           onClick={() => fileInputRef.current?.click()}
           disabled={
             chat.attachments.length >= MAX_ASSISTANT_IMAGES || chat.isStreaming
           }
         >
-          <ImagePlus className='size-4' aria-hidden='true' />
+          <ImagePlus className='size-4 max-sm:size-5' aria-hidden='true' />
         </Button>
         {/*
           Liquid-glass composer: a translucent frosted pill with a bright top
@@ -492,6 +520,11 @@ export default function AssistantPanel(props: {
             maxLength={8000}
             aria-label={t('Ask the assistant')}
             placeholder={t('Ask the assistant')}
+            // On a phone the return key reads "Send", which matches what
+            // pressing it does here.
+            enterKeyHint='send'
+            inputMode='text'
+            autoComplete='off'
             className='relative max-h-32 min-h-[64px] resize-none rounded-[20px] border-0 bg-transparent px-4 py-3 shadow-none focus-visible:border-transparent focus-visible:ring-0 dark:bg-transparent'
             onKeyDown={(event) => {
               if (
@@ -510,21 +543,21 @@ export default function AssistantPanel(props: {
             type='button'
             size='icon'
             variant='outline'
-            className='bg-card/60 border-border/50 mb-1.5 size-9 shrink-0 rounded-full shadow-[inset_0_1px_0_rgba(255,255,255,0.6)] backdrop-blur-xl'
+            className='bg-card/60 border-border/50 mb-1.5 size-9 shrink-0 rounded-full shadow-[inset_0_1px_0_rgba(255,255,255,0.6)] backdrop-blur-xl max-sm:size-11'
             aria-label={t('Stop response')}
             onClick={chat.stop}
           >
-            <Square className='size-4' aria-hidden='true' />
+            <Square className='size-4 max-sm:size-5' aria-hidden='true' />
           </Button>
         ) : (
           <Button
             type='submit'
             size='icon'
-            className='mb-1.5 size-9 shrink-0 rounded-full border-0 bg-gradient-to-b from-sky-400 to-sky-500 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_6px_16px_-8px_rgba(14,165,233,0.9)] transition-all duration-200 hover:from-sky-400 hover:to-sky-600 hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.55),0_8px_20px_-8px_rgba(14,165,233,1)] disabled:from-slate-300 disabled:to-slate-300 disabled:text-white disabled:shadow-none dark:disabled:from-slate-600 dark:disabled:to-slate-600'
+            className='mb-1.5 size-9 shrink-0 rounded-full border-0 bg-gradient-to-b from-sky-400 to-sky-500 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_6px_16px_-8px_rgba(14,165,233,0.9)] transition-all duration-200 hover:from-sky-400 hover:to-sky-600 hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.55),0_8px_20px_-8px_rgba(14,165,233,1)] disabled:from-slate-300 disabled:to-slate-300 disabled:text-white disabled:shadow-none dark:disabled:from-slate-600 dark:disabled:to-slate-600 max-sm:size-11'
             aria-label={t('Send message')}
             disabled={!input.trim() && chat.attachments.length === 0}
           >
-            <ArrowUp className='size-4' aria-hidden='true' />
+            <ArrowUp className='size-4 max-sm:size-5' aria-hidden='true' />
           </Button>
         )}
       </form>
@@ -532,6 +565,10 @@ export default function AssistantPanel(props: {
   )
 
   if (mobile) {
+    // A phone keyboard is a visual-viewport change: `100dvh` keeps the sheet
+    // at full height and the composer ends up underneath the keys. Sizing the
+    // sheet to the visible box (and following its offset while the page is
+    // pushed up) keeps the input where the user is typing.
     return (
       <Dialog
         open
@@ -540,8 +577,19 @@ export default function AssistantPanel(props: {
         }}
         showCloseButton={false}
         contentHeight='100%'
-        contentClassName='bg-background inset-0 z-[75] h-dvh max-h-dvh max-w-none translate-x-0 translate-y-0 rounded-none pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] sm:max-w-none'
+        contentStyle={
+          visualViewport
+            ? {
+                height: `${Math.round(visualViewport.height)}px`,
+                top: `${Math.round(visualViewport.top)}px`,
+              }
+            : undefined
+        }
+        // The theme presets round and ring every dialog; a full-screen sheet
+        // on a phone should sit flush against the screen edges instead.
+        contentClassName='bg-background inset-0 z-[75] h-dvh max-h-dvh max-w-none translate-x-0 translate-y-0 rounded-none! border-0! shadow-none! ring-0! pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] sm:max-w-none'
         headerClassName='pb-3'
+        bodyWrapperClassName='flex-1'
         bodyClassName='space-y-4'
         footerClassName='mx-0 mb-0 block rounded-none border-t-0 bg-transparent p-0 pt-3 sm:mx-0 sm:mb-0 sm:block sm:border-t-0 sm:p-0 sm:pt-3'
         footer={footer}
@@ -553,6 +601,7 @@ export default function AssistantPanel(props: {
                 <Button
                   variant='ghost'
                   size='icon'
+                  className='max-sm:size-11'
                   aria-label={t('Clear conversation')}
                   onClick={chat.clear}
                 >
@@ -562,6 +611,7 @@ export default function AssistantPanel(props: {
               <Button
                 variant='ghost'
                 size='icon'
+                className='max-sm:size-11'
                 aria-label={t('Close panel')}
                 onClick={props.onClose}
               >

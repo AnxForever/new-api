@@ -1047,6 +1047,8 @@ export const STATIC_I18N_KEYS = [
   'Why do I keep getting 429?',
   'How long does a top-up take?',
   'How do I use a custom voice?',
+  // Screenshot invitation shown above the composer; the model can also ask.
+  'Stuck on a page or an error? Send me a screenshot.',
   // Assistant transcript finish reasons are mapped from raw values at runtime.
   'Completed',
   'Failed',

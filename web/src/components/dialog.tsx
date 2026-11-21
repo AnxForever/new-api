@@ -37,10 +37,14 @@ type DialogProps = React.ComponentProps<typeof DialogRoot> & {
   footer?: React.ReactNode
   contentHeight?: React.CSSProperties['height']
   contentClassName?: string
+  /** Extra inline style for the popup; the height variable is merged in. */
+  contentStyle?: React.CSSProperties
   headerClassName?: string
   titleClassName?: string
   descriptionClassName?: string
   bodyClassName?: string
+  /** The scrolling element around the body, not the padded inner div. */
+  bodyWrapperClassName?: string
   footerClassName?: string
   initialFocus?: boolean
   showCloseButton?: boolean
@@ -57,10 +61,12 @@ export function Dialog({
   footer,
   contentHeight = 'auto',
   contentClassName,
+  contentStyle,
   headerClassName,
   titleClassName,
   descriptionClassName,
   bodyClassName,
+  bodyWrapperClassName,
   footerClassName,
   initialFocus,
   showCloseButton,
@@ -80,6 +86,7 @@ export function Dialog({
         style={
           {
             '--dialog-content-height': contentHeight,
+            ...contentStyle,
           } as React.CSSProperties
         }
       >
@@ -97,7 +104,8 @@ export function Dialog({
         <div
           className={cn(
             '-mx-1 min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain',
-            'h-[var(--dialog-content-height)]'
+            'h-[var(--dialog-content-height)]',
+            bodyWrapperClassName
           )}
         >
           <div
