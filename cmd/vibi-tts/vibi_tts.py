@@ -772,13 +772,20 @@ OFFICIAL_MEDIA_ROUTES = frozenset(
     }
 )
 # Upload endpoints the upstream reseller does not offer (it answers 405), so
-# they go straight to the official account. Both take multipart bodies, which
+# they go straight to the official account. All take multipart bodies, which
 # this adapter forwards verbatim; the response type follows the Content-Type the
-# upstream returns (audio for isolation, JSON for alignment). Isolation
-# routinely takes 100+ seconds on a ten-second clip, hence its own timeout.
+# upstream returns (audio for isolation, JSON for alignment and the watermark
+# check). Isolation routinely takes 100+ seconds on a ten-second clip, hence its
+# own timeout.
 OFFICIAL_UPLOAD_ROUTES = {
     "/v1/audio-isolation": ("/v1/audio-isolation", 180.0),
     "/v1/forced-alignment": ("/v1/forced-alignment", 60.0),
+    # Content provenance is in beta and the check itself is free upstream; the
+    # credit gate below only asks that the account can pay at all.
+    "/v1/content-provenance/watermark": (
+        "/v1/content-provenance/watermark",
+        60.0,
+    ),
 }
 
 PROXY_ROUTES = {

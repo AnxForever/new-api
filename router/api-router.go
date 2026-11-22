@@ -167,10 +167,11 @@ func SetApiRouter(router *gin.Engine) {
 					voiceTools.POST("/voice-design/previews", controller.CreateOfficialVoiceDesignPreviews)
 					voiceTools.POST("/voice-design/voices", controller.CreateOfficialVoiceFromDesign)
 					// Upload-only official tools. The reseller answers 405 for
-					// both, so the adapter sends them straight to the official
+					// them, so the adapter sends them straight to the official
 					// account.
 					voiceTools.POST("/audio-isolation", controller.CreateOfficialAudioIsolation)
 					voiceTools.POST("/alignment", controller.CreateOfficialForcedAlignment)
+					voiceTools.POST("/content-provenance/watermark", controller.CreateOfficialWatermarkCheck)
 					// Curated community voices. Adding one spends an account
 					// voice slot, so only an admin decides what enters the pool.
 					voiceTools.GET("/library", controller.GetVoiceLibraryPool)

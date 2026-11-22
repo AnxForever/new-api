@@ -1587,6 +1587,24 @@ class FakeUploadHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(audio)
             return
+        if self.path == "/v1/content-provenance/watermark":
+            payload = json.dumps(
+                {
+                    "is_detected": True,
+                    "details": {
+                        "product": "text_to_speech",
+                        "model": "eleven_v4",
+                        "generated_at": "2026-11-21T00:00:00Z",
+                        "unique_id": "gen-synthetic",
+                    },
+                }
+            ).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
         payload = json.dumps(
             {"characters": [{"text": "a", "start": 0, "end": 0.2}]}
         ).encode()
@@ -1677,6 +1695,21 @@ class OfficialUploadTests(unittest.TestCase):
             json.loads(body),
             {"characters": [{"text": "a", "start": 0, "end": 0.2}]},
         )
+
+    def test_watermark_check_passes_the_official_verdict_through(self):
+        status, content_type, body = self.upload(
+            "/v1/content-provenance/watermark",
+            "file",
+            "clip.mp3",
+            b"ID3-synthetic-clip",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(content_type, "application/json")
+        self.assertEqual(json.loads(body)["is_detected"], True)
+        self.assertEqual(json.loads(body)["details"]["model"], "eleven_v4")
+        path, sent_type, _sent_body = self.upstream.uploads[0]
+        self.assertEqual(path, "/v1/content-provenance/watermark")
+        self.assertIn("multipart/form-data; boundary=testboundary", sent_type)
 
     def test_upstream_validation_errors_reach_the_client_as_400(self):
         self.upstream.isolation_status = 400

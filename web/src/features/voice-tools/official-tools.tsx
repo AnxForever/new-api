@@ -37,6 +37,7 @@ import { Textarea } from '@/components/ui/textarea'
 
 import {
   alignTranscript,
+  checkWatermark,
   createMusic,
   createSoundEffect,
   createVoiceDesignPreviews,
@@ -44,6 +45,8 @@ import {
   isolateAudio,
   type ForcedAlignmentCharacter,
   type OfficialVoiceDesignPreview,
+  type WatermarkCheckResult,
+  type WatermarkDetails,
 } from './api'
 
 interface GeneratedAudio {
@@ -677,6 +680,91 @@ export function OfficialVoiceDesignPanel() {
               <Copy className='size-4' />
               {t('Copy voice ID')}
             </Button>
+          </div>
+        ) : null}
+      </CardContent>
+    </Card>
+  )
+}
+
+const WATERMARK_DETAIL_FIELDS: Array<{
+  key: keyof WatermarkDetails
+  label: string
+}> = [
+  { key: 'product', label: 'Product' },
+  { key: 'model', label: 'Model' },
+  { key: 'generated_at', label: 'Generated at' },
+  { key: 'unique_id', label: 'Generation ID' },
+]
+
+export function OfficialWatermarkPanel() {
+  const { t } = useTranslation()
+  const [file, setFile] = useState<File | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [result, setResult] = useState<WatermarkCheckResult | null>(null)
+
+  const submit = async () => {
+    if (!file) return
+    setBusy(true)
+    try {
+      const next = await checkWatermark(file)
+      setResult(next)
+    } catch (error) {
+      toast.error((error as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const details = result?.details ?? null
+  const rows = details
+    ? WATERMARK_DETAIL_FIELDS.filter((field) => details[field.key])
+    : []
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{t('Watermark check')}</CardTitle>
+        <CardDescription>
+          {t(
+            'Upload a clip to detect an ElevenLabs watermark. A match also reveals the product and model that generated it.'
+          )}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className='space-y-3'>
+        <div className='space-y-2'>
+          <Label htmlFor='watermark-file'>{t('Audio file')}</Label>
+          <Input
+            id='watermark-file'
+            accept='audio/*'
+            type='file'
+            onChange={(event) => {
+              setFile(event.target.files?.[0] ?? null)
+              setResult(null)
+            }}
+          />
+        </div>
+        <Button disabled={!file || busy} onClick={() => void submit()}>
+          {busy ? <Loader2 className='size-4 animate-spin' /> : null}
+          {busy ? t('Checking, please wait…') : t('Check watermark')}
+        </Button>
+        {result ? (
+          <div className='space-y-2 rounded-lg border p-3 text-sm'>
+            <span className='font-medium'>
+              {result.is_detected
+                ? t('ElevenLabs watermark detected')
+                : t('No ElevenLabs watermark detected')}
+            </span>
+            {rows.length ? (
+              <dl className='grid gap-x-4 gap-y-1 sm:grid-cols-2'>
+                {rows.map((field) => (
+                  <div key={field.key} className='flex gap-2'>
+                    <dt className='text-muted-foreground'>{t(field.label)}:</dt>
+                    <dd className='min-w-0 break-all'>{details?.[field.key]}</dd>
+                  </div>
+                ))}
+              </dl>
+            ) : null}
           </div>
         ) : null}
       </CardContent>

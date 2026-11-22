@@ -62,6 +62,7 @@ import {
   OfficialMusicPanel,
   OfficialSoundEffectPanel,
   OfficialVoiceDesignPanel,
+  OfficialWatermarkPanel,
 } from './official-tools'
 import {
   taskKey,
@@ -1041,6 +1042,7 @@ function SharedAccountVoiceTools() {
           <TabsTrigger value='voice-design'>{t('Voice Design')}</TabsTrigger>
           <TabsTrigger value='isolation'>{t('Audio isolation')}</TabsTrigger>
           <TabsTrigger value='alignment'>{t('Forced alignment')}</TabsTrigger>
+          <TabsTrigger value='watermark'>{t('Watermark check')}</TabsTrigger>
           <TabsTrigger value='models'>{t('Models')}</TabsTrigger>
         </TabsList>
         <TabsContent value='history'>
@@ -1078,6 +1080,9 @@ function SharedAccountVoiceTools() {
         </TabsContent>
         <TabsContent value='alignment'>
           <OfficialForcedAlignmentPanel />
+        </TabsContent>
+        <TabsContent value='watermark'>
+          <OfficialWatermarkPanel />
         </TabsContent>
         <TabsContent value='models'>
           <ModelsPanel />

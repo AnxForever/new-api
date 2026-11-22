@@ -218,6 +218,32 @@ export async function alignTranscript(
   return Array.isArray(data.characters) ? data.characters : []
 }
 
+export interface WatermarkDetails {
+  product?: string
+  model?: string
+  generated_at?: string
+  unique_id?: string
+}
+
+export interface WatermarkCheckResult {
+  is_detected: boolean
+  details?: WatermarkDetails | null
+}
+
+// The upstream check is in beta and free; it only inspects the uploaded audio.
+export async function checkWatermark(
+  file: File
+): Promise<WatermarkCheckResult> {
+  const form = new FormData()
+  form.append('file', file)
+  const res = await api.post(`${BASE}/content-provenance/watermark`, form, {
+    timeout: 120_000,
+  })
+  requireServerSuccess(res.data)
+  const data = (res.data?.data ?? {}) as WatermarkCheckResult
+  return { is_detected: data.is_detected === true, details: data.details ?? null }
+}
+
 export async function listVoiceTasks(
   kind: string,
   page: number,

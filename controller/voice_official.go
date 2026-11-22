@@ -188,6 +188,14 @@ func CreateOfficialForcedAlignment(c *gin.Context) {
 	proxyOfficialVoiceUpload(c, "/v1/forced-alignment")
 }
 
+// CreateOfficialWatermarkCheck reports whether a clip carries the ElevenLabs
+// watermark and, when it matches a known generation, the product/model details
+// behind it. The upstream check is in beta and free; the shared account key
+// only needs the watermark permission.
+func CreateOfficialWatermarkCheck(c *gin.Context) {
+	proxyOfficialVoiceUpload(c, "/v1/content-provenance/watermark")
+}
+
 type officialSoundEffectRequest struct {
 	Text            string   `json:"text"`
 	DurationSeconds *float64 `json:"duration_seconds"`
