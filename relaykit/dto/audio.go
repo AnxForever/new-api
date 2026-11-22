@@ -25,6 +25,11 @@ type AudioRequest struct {
 	// dictionaries. They exist only on the official account, so the speech
 	// adapter refuses them on the third-party route.
 	PronunciationDictionaryIDs []string `json:"pronunciation_dictionary_ids,omitempty"`
+	// AudioEffects carries the ElevenLabs post-processing spec (filter preset,
+	// distance, environment, background noise, pan) referenced by catalog IDs.
+	// Upstreams that do not know the field ignore it; the speech adapter
+	// validates it and only forwards it on the official route.
+	AudioEffects json.RawMessage `json:"audio_effects,omitempty"`
 	// vllm-omini
 	TaskType                json.RawMessage `json:"task_type,omitempty"`
 	Language                json.RawMessage `json:"language,omitempty"`

@@ -40,6 +40,7 @@ export const API_ENDPOINTS = {
   USER_GROUPS: '/api/user/self/groups',
   USER_VOICES: '/api/user/voices',
   USER_VOICE_LIBRARY: '/api/user/voices/library',
+  USER_AUDIO_EFFECTS_CATALOG: '/api/user/voices/audio-effects/catalog',
   USER_VOICE_CLONE: '/api/user/voices/clone',
   USER_VOICE_DESIGN_PREVIEWS: '/api/user/voices/design/previews',
   USER_VOICE_DESIGN_REMIXES: '/api/user/voices/design/remixes',

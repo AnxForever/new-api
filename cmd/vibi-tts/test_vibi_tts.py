@@ -1034,6 +1034,28 @@ class ModelCatalogTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "speed must be a number"):
             mod.normalize_voice_settings({"speed": "fast"}, "minimax")
 
+    def test_normalize_audio_effects_keeps_known_fields_only(self):
+        effects = mod.normalize_audio_effects(
+            {"filter_preset_id": " phone ", "distance": 0.4, "pan": -0.25}
+        )
+        self.assertEqual(
+            effects,
+            {"filter_preset_id": "phone", "distance": 0.4, "pan": -0.25},
+        )
+        # send_level without an environment is meaningless upstream.
+        self.assertEqual(mod.normalize_audio_effects({"send_level": 0.5}), {})
+        self.assertEqual(mod.normalize_audio_effects(None), {})
+        with self.assertRaisesRegex(ValueError, "distance"):
+            mod.normalize_audio_effects({"distance": 1.4})
+        with self.assertRaisesRegex(ValueError, "pan"):
+            mod.normalize_audio_effects({"pan": -1.4})
+        with self.assertRaisesRegex(ValueError, "send_level"):
+            mod.normalize_audio_effects({"environment_id": "hall", "send_level": 1.4})
+        with self.assertRaisesRegex(ValueError, "environment_id"):
+            mod.normalize_audio_effects({"environment_id": ""})
+        with self.assertRaisesRegex(ValueError, "audio_effects"):
+            mod.normalize_audio_effects(["hall"])
+
     def test_minimax_provider_metadata_selects_model_for_legacy_voice_ids(self):
         server, client = make_server([None])
         audio, _ = server.synthesize(
@@ -1828,6 +1850,96 @@ class OfficialModelsCacheTests(unittest.TestCase):
             mod.OfficialAPIError()
         )
         self.assertEqual(self.server.official_models(), frozenset({"eleven_v4"}))
+
+
+class OfficialEffectsCatalogCacheTests(unittest.TestCase):
+    def setUp(self):
+        os.environ["ELEVENLABS_API_KEY"] = "test-key"
+        os.environ["VIBI_CACHE_DIR"] = tempfile.mkdtemp()
+        self.server = mod.Server(mod.Config("127.0.0.1:0"))
+
+    def tearDown(self):
+        for key in ("ELEVENLABS_API_KEY", "VIBI_CACHE_DIR"):
+            os.environ.pop(key, None)
+
+    def test_a_failed_catalog_is_negative_cached_instead_of_retried(self):
+        calls = []
+
+        def broken():
+            calls.append(1)
+            raise mod.OfficialAPIError()
+
+        self.server.client.official_audio_effects_catalog = broken
+        self.assertEqual(self.server.official_audio_effects_catalog(), {})
+        self.assertEqual(self.server.official_audio_effects_catalog(), {})
+        self.assertEqual(len(calls), 1)
+
+    def test_the_last_good_catalog_survives_a_later_failure(self):
+        good = {"filter_presets": [{"id": "phone", "name": "Phone", "description": ""}]}
+        self.server.client.official_audio_effects_catalog = lambda: good
+        self.assertEqual(self.server.official_audio_effects_catalog(), good)
+        self.server.official_effects_at = 0.0
+        self.server.client.official_audio_effects_catalog = lambda: (
+            _ for _ in ()
+        ).throw(mod.OfficialAPIError())
+        self.assertEqual(self.server.official_audio_effects_catalog(), good)
+
+
+class AudioEffectsTests(unittest.TestCase):
+    def setUp(self):
+        for name in (
+            "ELEVENLABS_API_KEY",
+            "ELEVENLABS_API_KEY_FILE",
+            "ELEVENLABS_API_KEYS_FILE",
+        ):
+            os.environ.pop(name, None)
+        os.environ["ELEVENLABS_API_KEYS"] = "key-a"
+        os.environ["VIBI_CACHE_DIR"] = tempfile.mkdtemp()
+        self.server = mod.Server(mod.Config("127.0.0.1:0"))
+        self.client = self.server.client
+
+    def tearDown(self):
+        for name in ("ELEVENLABS_API_KEYS", "VIBI_CACHE_DIR"):
+            os.environ.pop(name, None)
+
+    def test_speech_forwards_the_audio_effects_spec(self):
+        opener = RuledOpener(
+            {
+                ("key-a", "POST", "/v1/text-to-speech/voice-1"): (
+                    b"ID3-audio",
+                    "audio/mpeg",
+                )
+            }
+        )
+        self.client.official_opener = opener
+        audio = self.client.official_speech(
+            "eleven_v4",
+            "voice-1",
+            "hi",
+            None,
+            None,
+            None,
+            None,
+            {"environment_id": "hall", "send_level": 0.5, "pan": -0.5},
+        )
+        self.assertEqual(audio, b"ID3-audio")
+        body = json.loads(opener.calls[0][3])
+        self.assertEqual(
+            body["audio_effects"],
+            {"environment_id": "hall", "send_level": 0.5, "pan": -0.5},
+        )
+
+    def test_effects_split_the_official_cache_key(self):
+        base = ("eleven_v4", "voice-1", "hi", {}, None, "rev", "", "")
+        plain = self.server._official_cache_key(*base)
+        with_effects = self.server._official_cache_key(
+            *base[:-1] + ('{"environment_id":"hall"}',)
+        )
+        self.assertNotEqual(plain, with_effects)
+        self.assertEqual(
+            self.server._official_cache_key(*base),
+            self.server._official_cache_key(*base),
+        )
 
 
 class OfficialVoiceIndexCacheTests(unittest.TestCase):

@@ -61,7 +61,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { toIntlLocale } from '@/i18n/languages'
 import { cn } from '@/lib/utils'
 
-import { getOfficialCloneQuota } from '../../api'
+import { getAudioEffectsCatalog, getOfficialCloneQuota } from '../../api'
 import type { usePlaygroundVoice } from '../../hooks/use-playground-voice'
 import {
   isSpeechSegmentationMode,
@@ -88,6 +88,7 @@ import {
 } from '../../lib/voice/voice-model-options'
 import type {
   GroupOption,
+  VoiceAudioEffects,
   VoiceGeneration,
   VoiceLibraryItem,
   VoiceOption,
@@ -182,6 +183,129 @@ function TuningSlider({
           if (typeof first === 'number') onChange(first)
         }}
       />
+    </div>
+  )
+}
+
+const NO_EFFECT = 'none'
+
+/** Official-route post-processing: catalog picks plus the distance/pan knobs. */
+function AudioEffectsSection(props: {
+  value?: VoiceAudioEffects
+  onChange: (next: VoiceAudioEffects | undefined) => void
+}) {
+  const { t } = useTranslation()
+  const catalog = useQuery({
+    queryKey: ['audio-effects-catalog'],
+    queryFn: () => getAudioEffectsCatalog(),
+    staleTime: 10 * 60 * 1000,
+  })
+  const effects = props.value
+  const update = (patch: Partial<VoiceAudioEffects>) => {
+    const next = { ...effects, ...patch }
+    // A zeroed knob means "leave it to the upstream", so never send it.
+    if (!next.filterPresetId) delete next.filterPresetId
+    if (!next.environmentId) delete next.environmentId
+    if (!next.sendLevel) delete next.sendLevel
+    if (!next.backgroundNoiseId) delete next.backgroundNoiseId
+    if (!next.distance) delete next.distance
+    if (!next.pan) delete next.pan
+    props.onChange(Object.keys(next).length ? next : undefined)
+  }
+  const presets = catalog.data?.filter_presets ?? []
+  const environments = catalog.data?.environments ?? []
+  const noises = catalog.data?.background_noises ?? []
+  const select = (
+    label: string,
+    current: string | undefined,
+    entries: { id: string; name: string }[],
+    pick: (value: string | undefined) => Partial<VoiceAudioEffects>
+  ) => (
+    <label className='space-y-1 text-xs'>
+      <span className='font-medium'>{label}</span>
+      <Select
+        value={current ?? NO_EFFECT}
+        onValueChange={(value) => {
+          if (!value) return
+          update(pick(value === NO_EFFECT ? undefined : value))
+        }}
+      >
+        <SelectTrigger className='w-full'>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={NO_EFFECT}>{t('None')}</SelectItem>
+          {entries.map((entry) => (
+            <SelectItem key={entry.id} value={entry.id}>
+              {entry.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </label>
+  )
+  return (
+    <div className='space-y-3 rounded-lg border p-3'>
+      <span className='text-xs font-medium'>{t('Audio effects')}</span>
+      {catalog.isLoading ? (
+        <p className='text-muted-foreground text-xs'>
+          {t('Loading the effect catalog…')}
+        </p>
+      ) : null}
+      <div className='grid gap-3 sm:grid-cols-3'>
+        {select(
+          t('Filter preset'),
+          effects?.filterPresetId,
+          presets,
+          (value) => ({ filterPresetId: value })
+        )}
+        {select(
+          t('Environment'),
+          effects?.environmentId,
+          environments,
+          (value) => ({ environmentId: value })
+        )}
+        {select(
+          t('Background noise'),
+          effects?.backgroundNoiseId,
+          noises,
+          (value) => ({ backgroundNoiseId: value })
+        )}
+      </div>
+      {effects?.environmentId ? (
+        <TuningSlider
+          format={(value) => `${Math.round(value * 100)}%`}
+          label={t('Reverb level')}
+          max={1}
+          min={0}
+          step={0.05}
+          value={effects.sendLevel ?? 1}
+          onChange={(value) => update({ sendLevel: value })}
+        />
+      ) : null}
+      <div className='grid gap-3 sm:grid-cols-2'>
+        <TuningSlider
+          format={(value) => `${Math.round(value * 100)}%`}
+          label={t('Distance')}
+          max={1}
+          min={0}
+          step={0.05}
+          value={effects?.distance ?? 0}
+          onChange={(value) => update({ distance: value })}
+        />
+        <TuningSlider
+          format={(value) => value.toFixed(2)}
+          label={t('Pan')}
+          max={1}
+          min={-1}
+          step={0.05}
+          value={effects?.pan ?? 0}
+          onChange={(value) => update({ pan: value })}
+        />
+      </div>
+      <p className='text-muted-foreground text-xs'>
+        {t('Effects apply to the official speech route only.')}
+      </p>
     </div>
   )
 }
@@ -1381,6 +1505,14 @@ export function PlaygroundVoice({
                   rules={config.pronunciations}
                   onChange={(rules) => updateConfig('pronunciations', rules)}
                 />
+                {group === OFFICIAL_VOICE_GROUP &&
+                !usesMiniMaxSettings &&
+                !usesCapCutSettings ? (
+                  <AudioEffectsSection
+                    value={config.audioEffects}
+                    onChange={(next) => updateConfig('audioEffects', next)}
+                  />
+                ) : null}
                 {group === OFFICIAL_VOICE_GROUP ? (
                   <OfficialDictionaryPicker
                     model={config.model}

@@ -104,6 +104,8 @@ MODEL_ALIASES.update({value: value for value in list(MODEL_ALIASES.values())})
 OFFICIAL_ELEVENLABS_BASE_URL = "https://api.elevenlabs.io"
 OFFICIAL_ELEVENLABS_OUTPUT_FORMAT = "mp3_44100_128"
 OFFICIAL_ELEVENLABS_MODEL_LIST_TTL = 300
+# The audio-effects catalog changes about as rarely as the model list.
+OFFICIAL_AUDIO_EFFECTS_TTL = 300
 OFFICIAL_ELEVENLABS_VOICE_TTL = 300
 OFFICIAL_ELEVENLABS_VOICE_TIMEOUT = 5
 OFFICIAL_ELEVENLABS_VOICE_ERROR_TTL = 30
@@ -875,6 +877,53 @@ def normalize_voice_settings(raw, provider: str = "elevenlabs") -> dict:
         if not 0.0 <= clone_strength <= 1.0:
             raise ValueError("clone_strength must be between 0 and 1")
         out["clone_strength"] = round(clone_strength, 3)
+    return out
+
+
+OFFICIAL_AUDIO_EFFECT_IDS = ("filter_preset_id", "environment_id", "background_noise_id")
+
+
+def normalize_audio_effects(raw) -> dict:
+    """Validate the ElevenLabs audio_effects spec, keeping known keys only.
+
+    The IDs come from GET /v1/audio-effects/catalog; the upstream answers 404
+    for unknown ones, so only shape and range are checked here.
+    """
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError("audio_effects must be an object")
+    out: dict[str, object] = {}
+    for key in OFFICIAL_AUDIO_EFFECT_IDS:
+        value = raw.get(key)
+        if value is None:
+            continue
+        value = str(value).strip()
+        if not value or len(value) > 64:
+            raise ValueError(f"{key} must be 1-64 characters")
+        out[key] = value
+    for key in ("distance", "send_level"):
+        if raw.get(key) is None:
+            continue
+        try:
+            value = float(raw[key])
+        except (TypeError, ValueError):
+            raise ValueError(f"{key} must be a number") from None
+        if not 0.0 <= value <= 1.0:
+            raise ValueError(f"{key} must be between 0 and 1")
+        out[key] = round(value, 3)
+    if raw.get("pan") is not None:
+        try:
+            pan = float(raw["pan"])
+        except (TypeError, ValueError):
+            raise ValueError("pan must be a number") from None
+        if not -1.0 <= pan <= 1.0:
+            raise ValueError("pan must be between -1 and 1")
+        out["pan"] = round(pan, 3)
+    # send_level only has meaning next to an environment; without one the
+    # upstream ignores it, so drop it to keep request bodies stable.
+    if "environment_id" not in out:
+        out.pop("send_level", None)
     return out
 
 
@@ -2319,6 +2368,41 @@ class Client:
             and item["model_id"]
         )
 
+    def official_audio_effects_catalog(self) -> dict:
+        """The filter presets, reverb spaces and noise beds TTS may reference.
+
+        Every entry keeps only its id, display name and description: the caller
+        renders three dropdowns, and the raw document carries many more fields.
+        """
+        payload = self._official_json(
+            "GET",
+            "/v1/audio-effects/catalog",
+            timeout=OFFICIAL_ELEVENLABS_VOICE_TIMEOUT,
+        )
+        if not isinstance(payload, dict):
+            raise OfficialAPIError(502)
+        catalog: dict[str, list[dict]] = {}
+        for group, id_key in (
+            ("filter_presets", "filter_preset_id"),
+            ("environments", "environment_id"),
+            ("background_noises", "background_noise_id"),
+        ):
+            items = payload.get(group)
+            entries = []
+            if isinstance(items, list):
+                for item in items:
+                    if not isinstance(item, dict) or not item.get(id_key):
+                        continue
+                    entries.append(
+                        {
+                            "id": str(item[id_key]),
+                            "name": str(item.get("name") or item[id_key]),
+                            "description": str(item.get("description") or ""),
+                        }
+                    )
+            catalog[group] = entries
+        return catalog
+
     def official_voice(self, voice_id: str, key: str | None = None) -> dict:
         payload = self._official_json(
             "GET",
@@ -2546,6 +2630,7 @@ class Client:
         language: str | None = None,
         key: str | None = None,
         dictionary_ids: list[str] | None = None,
+        effects: dict | None = None,
     ) -> bytes:
         if not self.official_keys:
             raise OfficialAPIError(503)
@@ -2561,6 +2646,8 @@ class Client:
         }
         if official_settings:
             body["voice_settings"] = official_settings
+        if effects:
+            body["audio_effects"] = effects
         url = (
             f"{self.cfg.official.base_url}/v1/text-to-speech/"
             f"{urllib.parse.quote(voice, safe='')}?output_format="
@@ -2867,6 +2954,10 @@ class Server:
         self.official_models_at = 0.0
         self.official_models_error_at = 0.0
         self.official_models_cache: frozenset[str] = frozenset()
+        self.official_effects_lock = threading.Lock()
+        self.official_effects_at = 0.0
+        self.official_effects_error_at = 0.0
+        self.official_effects_cache: dict = {}
         self.official_voice_lock = threading.Lock()
         self.official_voice_cache: dict[str, tuple[float, dict]] = {}
         self.official_voice_index_at = 0.0
@@ -2939,6 +3030,35 @@ class Server:
             self.official_models_at = time.time()
             self.official_models_error_at = 0.0
             return self.official_models_cache
+
+    def official_audio_effects_catalog(self) -> dict:
+        """The official audio-effects catalog, cached like the model list.
+
+        Same contract as `official_models`: a stalled upstream answers with the
+        last good document (empty groups before the first success) instead of
+        stalling every dropdown that opens at once.
+        """
+        now = time.time()
+        with self.official_effects_lock:
+            if now - self.official_effects_at < OFFICIAL_AUDIO_EFFECTS_TTL:
+                return self.official_effects_cache
+            if (
+                self.official_effects_error_at
+                and now - self.official_effects_error_at
+                < OFFICIAL_ELEVENLABS_VOICE_ERROR_TTL
+            ):
+                return self.official_effects_cache
+        try:
+            catalog = self.client.official_audio_effects_catalog()
+        except OfficialAPIError:
+            with self.official_effects_lock:
+                self.official_effects_error_at = now
+            return self.official_effects_cache
+        with self.official_effects_lock:
+            self.official_effects_cache = catalog
+            self.official_effects_at = time.time()
+            self.official_effects_error_at = 0.0
+            return self.official_effects_cache
 
     def official_voice(self, voice_id: str) -> dict:
         with self.official_voice_lock:
@@ -3336,6 +3456,7 @@ class Server:
         language: str | None,
         voice_revision: str,
         dictionary_fingerprint: str = "",
+        effects_json: str = "",
     ) -> str:
         components = [
             "official-elevenlabs",
@@ -3350,6 +3471,8 @@ class Server:
             text,
             json.dumps(settings, sort_keys=True, separators=(",", ":")),
             dictionary_fingerprint,
+            # Effects change the rendered audio, so they must split the cache.
+            effects_json,
         ]
         return hashlib.sha256("\x00".join(components).encode()).hexdigest()
 
@@ -4834,7 +4957,7 @@ class Server:
         return voice_id if len(voice_id) <= 64 else voice_id[:64]
 
     # ---- request path ----------------------------------------------------
-    def synthesize(self, model_alias: str, voice: str, text: str, settings: dict | None = None, language: str | None = None, provider_hint: str | None = None, route_mode: str = "auto", dictionary_ids: list[str] | None = None) -> tuple[bytes, str]:
+    def synthesize(self, model_alias: str, voice: str, text: str, settings: dict | None = None, language: str | None = None, provider_hint: str | None = None, route_mode: str = "auto", dictionary_ids: list[str] | None = None, effects: dict | None = None) -> tuple[bytes, str]:
         model = MODEL_ALIASES[model_alias.lower().strip()]
         settings = settings or {}
         minimax_model_selected = model in MINIMAX_MODEL_IDS
@@ -5074,6 +5197,11 @@ class Server:
             dictionary_fingerprint = self.client.official_dictionary_fingerprint(
                 dictionary_ids
             )
+            effects_json = (
+                json.dumps(effects, sort_keys=True, separators=(",", ":"))
+                if effects
+                else ""
+            )
             key = self._official_cache_key(
                 model_id,
                 voice,
@@ -5082,6 +5210,7 @@ class Server:
                 official_language,
                 self.official_voice_revision(voice_metadata),
                 dictionary_fingerprint,
+                effects_json,
             )
             cached = self.cache_get(key)
             if cached:
@@ -5101,6 +5230,7 @@ class Server:
                     official_language,
                     speech_key,
                     dictionary_ids,
+                    effects,
                 )
                 self.cache_put(key, data)
                 self.official_budget_add(len(text))
@@ -5108,6 +5238,13 @@ class Server:
             finally:
                 self.slots.release()
 
+        if effects:
+            # Effects are official-route post-processing. Falling through here
+            # would return audio without the requested effect, so refuse the
+            # request instead of quietly ignoring it.
+            raise SpeechInputError(
+                "音频效果（audio_effects）只支持官方通道的音色：请改用 语音-官方 分组里的官方音色再试"
+            )
         # clone_strength is a new official-only override. Keep the existing
         # Vibi request body unchanged for every non-allowlisted voice.
         if provider == "elevenlabs" and "clone_strength" in settings:
@@ -5983,6 +6120,12 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 self.send_error_json(400, str(exc))
             return
+        if route == "/v1/audio-effects/catalog":
+            # official_audio_effects_catalog never raises: a failed upstream
+            # read answers with the last good document (empty at first), so a
+            # stalled account degrades the dropdowns instead of the page.
+            self.send_json(200, self.app.official_audio_effects_catalog())
+            return
         if route == "/v1/voices/preview":
             query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
 
@@ -6241,6 +6384,7 @@ class Handler(BaseHTTPRequestHandler):
             dictionary_ids = normalize_dictionary_ids(
                 req.get("pronunciation_dictionary_ids")
             )
+            effects = normalize_audio_effects(req.get("audio_effects"))
         except ValueError as exc:
             self.send_error_json(400, str(exc), "speech_input_invalid")
             return
@@ -6252,7 +6396,7 @@ class Handler(BaseHTTPRequestHandler):
 
         started = time.time()
         try:
-            audio, source = self.app.synthesize(alias, voice, text, settings, language or None, provider_hint or None, route_mode, dictionary_ids)
+            audio, source = self.app.synthesize(alias, voice, text, settings, language or None, provider_hint or None, route_mode, dictionary_ids, effects)
 
         except Busy as exc:
             self.send_error_json(429, str(exc), "speech_upstream_failed")

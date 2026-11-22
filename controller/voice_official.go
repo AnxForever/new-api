@@ -45,7 +45,7 @@ func readOfficialVoiceJSON(c *gin.Context, dst any) error {
 	return nil
 }
 
-func officialVoiceRequest(c *gin.Context, path string, payload any, accept string) (int, string, []byte, error) {
+func officialVoiceRequest(c *gin.Context, method string, path string, payload any, accept string) (int, string, []byte, error) {
 	channel, err := voiceToolChannel(c)
 	if err != nil {
 		return 0, "", nil, err
@@ -54,15 +54,19 @@ func officialVoiceRequest(c *gin.Context, path string, payload any, accept strin
 	if len(keys) == 0 {
 		return 0, "", nil, errors.New("语音渠道没有可用的密钥")
 	}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return 0, "", nil, err
+	var body io.Reader
+	if payload != nil {
+		encoded, err := json.Marshal(payload)
+		if err != nil {
+			return 0, "", nil, err
+		}
+		body = bytes.NewReader(encoded)
 	}
 	req, err := http.NewRequestWithContext(
 		c.Request.Context(),
-		http.MethodPost,
+		method,
 		strings.TrimRight(channel.GetBaseURL(), "/")+path,
-		bytes.NewReader(body),
+		body,
 	)
 	if err != nil {
 		return 0, "", nil, err
@@ -83,7 +87,7 @@ func officialVoiceRequest(c *gin.Context, path string, payload any, accept strin
 }
 
 func proxyOfficialVoiceJSON(c *gin.Context, path string, payload any) {
-	status, _, body, err := officialVoiceRequest(c, path, payload, "application/json")
+	status, _, body, err := officialVoiceRequest(c, http.MethodPost, path, payload, "application/json")
 	if err != nil {
 		common.ApiErrorMsg(c, "官方语音服务请求失败: "+err.Error())
 		return
@@ -92,7 +96,7 @@ func proxyOfficialVoiceJSON(c *gin.Context, path string, payload any) {
 }
 
 func proxyOfficialVoiceAudio(c *gin.Context, path string, payload any) {
-	status, contentType, body, err := officialVoiceRequest(c, path, payload, "audio/mpeg")
+	status, contentType, body, err := officialVoiceRequest(c, http.MethodPost, path, payload, "audio/mpeg")
 	if err != nil {
 		common.ApiErrorMsg(c, "官方语音服务请求失败: "+err.Error())
 		return
@@ -194,6 +198,20 @@ func CreateOfficialForcedAlignment(c *gin.Context) {
 // only needs the watermark permission.
 func CreateOfficialWatermarkCheck(c *gin.Context) {
 	proxyOfficialVoiceUpload(c, "/v1/content-provenance/watermark")
+}
+
+// GetOfficialAudioEffectsCatalog lists the filter presets, reverb spaces and
+// background noises that the audio_effects TTS spec can reference. The adapter
+// caches the document; this proxy stays a plain pass-through for the studio.
+func GetOfficialAudioEffectsCatalog(c *gin.Context) {
+	status, _, body, err := officialVoiceRequest(
+		c, http.MethodGet, "/v1/audio-effects/catalog", nil, "application/json",
+	)
+	if err != nil {
+		common.ApiErrorMsg(c, "官方语音服务请求失败: "+err.Error())
+		return
+	}
+	writeVoiceToolJSON(c, status, body)
 }
 
 type officialSoundEffectRequest struct {

@@ -270,6 +270,21 @@ export interface VoiceSettings {
   cloneStrength?: number
 }
 
+/** ElevenLabs audio_effects spec: catalog IDs plus stereo/reverb knobs. */
+export interface VoiceAudioEffects {
+  filterPresetId?: string
+  /** 0 (close) to 1 (far). */
+  distance?: number
+  /** Reverb space, e.g. `hall`. */
+  environmentId?: string
+  /** Reverb amount with environmentId, 0–1. */
+  sendLevel?: number
+  /** Looping ambient bed, e.g. `cafe`. */
+  backgroundNoiseId?: string
+  /** Stereo position, -1 (left) to 1 (right). */
+  pan?: number
+}
+
 export interface VoiceConfig {
   model: string
   /** Provider matching model; absent legacy values are inferred from its model ID. */
@@ -279,6 +294,8 @@ export interface VoiceConfig {
   voiceProvider?: VoiceProvider
   autoSpeak: boolean
   settings: VoiceSettings
+  /** Official-route audio effects; absent means no post-processing. */
+  audioEffects?: VoiceAudioEffects
   speechFilter: SpeechFilter
   libraryVoice?: VoiceLibraryItem
   /** Literal replacements applied before synthesis (e.g. GPT → G P T). */

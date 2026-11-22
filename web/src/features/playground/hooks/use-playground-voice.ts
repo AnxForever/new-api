@@ -72,6 +72,7 @@ import type {
   Message,
   ModelOption,
   PlaygroundMode,
+  VoiceAudioEffects,
   VoiceCatalog,
   VoiceConfig,
   VoiceGeneration,
@@ -222,10 +223,34 @@ function loadVoiceConfig(): VoiceConfig {
       segmentationMode: isSpeechSegmentationMode(parsed.segmentationMode)
         ? parsed.segmentationMode
         : 'auto',
+      audioEffects: parseAudioEffects(parsed.audioEffects),
     }
   } catch {
     return DEFAULT_VOICE_CONFIG
   }
+}
+
+/** Official-route post-processing; kept when every picked entry is valid. */
+function parseAudioEffects(raw: unknown): VoiceAudioEffects | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const input = raw as Partial<VoiceAudioEffects>
+  const effects: VoiceAudioEffects = {}
+  if (typeof input.filterPresetId === 'string' && input.filterPresetId) {
+    effects.filterPresetId = input.filterPresetId
+  }
+  if (typeof input.distance === 'number' && input.distance > 0) {
+    effects.distance = input.distance
+  }
+  if (typeof input.environmentId === 'string' && input.environmentId) {
+    effects.environmentId = input.environmentId
+  }
+  if (typeof input.backgroundNoiseId === 'string' && input.backgroundNoiseId) {
+    effects.backgroundNoiseId = input.backgroundNoiseId
+  }
+  if (typeof input.pan === 'number' && input.pan !== 0) {
+    effects.pan = input.pan
+  }
+  return Object.keys(effects).length ? effects : undefined
 }
 
 function loadMode(): PlaygroundMode {
@@ -738,6 +763,11 @@ export function usePlaygroundVoice({
         group === OFFICIAL_VOICE_GROUP && config.officialDictionaryId
           ? [config.officialDictionaryId]
           : undefined
+      // Audio effects post-process the official speech route the same way.
+      const effects =
+        provider === 'elevenlabs' && group === OFFICIAL_VOICE_GROUP
+          ? config.audioEffects
+          : undefined
       try {
         return await synthesizeSpeech(
           model,
@@ -747,7 +777,8 @@ export function usePlaygroundVoice({
           language,
           provider,
           group,
-          dictionaryIds
+          dictionaryIds,
+          effects
         )
       } catch (error) {
         toast.error(await describeSpeechError(error))
@@ -759,6 +790,7 @@ export function usePlaygroundVoice({
       config.model,
       config.voiceId,
       config.officialDictionaryId,
+      config.audioEffects,
       config.settings,
       config.pronunciations,
       currentVoice?.name,

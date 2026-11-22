@@ -31,6 +31,7 @@ import type {
   OfficialCloneQuota,
   OfficialPronunciationRule,
   PronunciationDictionary,
+  VoiceAudioEffects,
   VoiceCatalog,
   VoiceGenerationRecord,
   VoiceLibraryPage,
@@ -91,6 +92,42 @@ export async function getUserVoices(
     voices: Array.isArray(data?.voices) ? data.voices : [],
     default_voice_id: data?.default_voice_id,
     cloned_error: data?.cloned_error,
+  }
+}
+
+/** One selectable entry of the audio-effects catalog (id, name, description). */
+export interface AudioEffectsCatalogEntry {
+  id: string
+  name: string
+  description: string
+}
+
+export interface AudioEffectsCatalog {
+  filter_presets: AudioEffectsCatalogEntry[]
+  environments: AudioEffectsCatalogEntry[]
+  background_noises: AudioEffectsCatalogEntry[]
+}
+
+/**
+ * The official audio-effects catalog: the filter presets, reverb spaces and
+ * background noises the speech request's `audio_effects` spec can reference.
+ */
+export async function getAudioEffectsCatalog(): Promise<AudioEffectsCatalog> {
+  const res = await api.get(API_ENDPOINTS.USER_AUDIO_EFFECTS_CATALOG)
+  const data = (res.data?.data ?? {}) as Partial<AudioEffectsCatalog>
+  const entries = (value: unknown): AudioEffectsCatalogEntry[] =>
+    Array.isArray(value)
+      ? value.filter(
+          (item): item is AudioEffectsCatalogEntry =>
+            !!item &&
+            typeof item === 'object' &&
+            typeof (item as AudioEffectsCatalogEntry).id === 'string'
+        )
+      : []
+  return {
+    filter_presets: entries(data.filter_presets),
+    environments: entries(data.environments),
+    background_noises: entries(data.background_noises),
   }
 }
 
@@ -447,6 +484,7 @@ export async function synthesizeSpeech(
   provider?: string,
   group?: string,
   dictionaryIds?: string[],
+  effects?: VoiceAudioEffects,
   signal?: AbortSignal
 ): Promise<Blob> {
   const payload: Record<string, unknown> = {
@@ -480,6 +518,22 @@ export async function synthesizeSpeech(
       voiceSettings.clone_strength = settings.cloneStrength
     }
     payload.voice_settings = voiceSettings
+  }
+  if (effects) {
+    const spec: Record<string, string | number> = {}
+    if (effects.filterPresetId) spec.filter_preset_id = effects.filterPresetId
+    if (effects.distance !== undefined) spec.distance = effects.distance
+    if (effects.environmentId) spec.environment_id = effects.environmentId
+    if (effects.environmentId && effects.sendLevel !== undefined) {
+      spec.send_level = effects.sendLevel
+    }
+    if (effects.backgroundNoiseId) {
+      spec.background_noise_id = effects.backgroundNoiseId
+    }
+    if (effects.pan !== undefined) spec.pan = effects.pan
+    if (Object.keys(spec).length > 0) {
+      payload.audio_effects = spec
+    }
   }
   const res = await api.post(API_ENDPOINTS.SPEECH, payload, {
     responseType: 'blob',

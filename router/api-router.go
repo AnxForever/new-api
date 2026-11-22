@@ -117,6 +117,9 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.GET("/voices", controller.GetUserVoices)
 				selfRoute.GET("/voices/library", controller.GetUserVoiceLibrary)
 				selfRoute.GET("/voices/preview", controller.GetUserVoicePreview)
+				// Read-only document: names the presets, reverb spaces and noise
+				// beds the official speech route can reference in audio_effects.
+				selfRoute.GET("/voices/audio-effects/catalog", controller.GetOfficialAudioEffectsCatalog)
 				selfRoute.POST("/voices/clone", middleware.UserCriticalRateLimit("voice-clone"), controller.CloneUserVoice)
 				// One-sentence voice design: previews from a description, then
 				// save the chosen take as an official voice the caller owns.
@@ -172,6 +175,7 @@ func SetApiRouter(router *gin.Engine) {
 					voiceTools.POST("/audio-isolation", controller.CreateOfficialAudioIsolation)
 					voiceTools.POST("/alignment", controller.CreateOfficialForcedAlignment)
 					voiceTools.POST("/content-provenance/watermark", controller.CreateOfficialWatermarkCheck)
+					voiceTools.GET("/audio-effects/catalog", controller.GetOfficialAudioEffectsCatalog)
 					// Curated community voices. Adding one spends an account
 					// voice slot, so only an admin decides what enters the pool.
 					voiceTools.GET("/library", controller.GetVoiceLibraryPool)
