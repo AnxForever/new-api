@@ -214,6 +214,28 @@ func GetOfficialAudioEffectsCatalog(c *gin.Context) {
 	writeVoiceToolJSON(c, status, body)
 }
 
+type officialRealtimeTokenRequest struct {
+	MaxSessionDurationSeconds *int `json:"max_session_duration_seconds"`
+}
+
+// CreateOfficialRealtimeToken mints a single-use token for a browser-side
+// realtime transcription session on the shared official account. The token is
+// consumed by one WebSocket handshake and lives 15 minutes, so no long-lived
+// key ever reaches the browser; the adapter runs its credit gate before the
+// mint and caps the session duration.
+func CreateOfficialRealtimeToken(c *gin.Context) {
+	var req officialRealtimeTokenRequest
+	if err := readOfficialVoiceJSON(c, &req); err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	payload := map[string]any{}
+	if req.MaxSessionDurationSeconds != nil {
+		payload["max_session_duration_seconds"] = *req.MaxSessionDurationSeconds
+	}
+	proxyOfficialVoiceJSON(c, "/v1/realtime-stt-token", payload)
+}
+
 type officialSoundEffectRequest struct {
 	Text            string   `json:"text"`
 	DurationSeconds *float64 `json:"duration_seconds"`

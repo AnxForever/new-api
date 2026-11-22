@@ -54,6 +54,7 @@ import {
   completeDubbingUpload,
   voiceTaskFileUrl,
 } from './api'
+import { RealtimeTranscribePanel } from '@/features/voice-byok/realtime-panel'
 import { LibraryPoolPanel } from './library-pool'
 import { OfficialClonesPanel } from './official-clones'
 import {
@@ -1043,6 +1044,7 @@ function SharedAccountVoiceTools() {
           <TabsTrigger value='isolation'>{t('Audio isolation')}</TabsTrigger>
           <TabsTrigger value='alignment'>{t('Forced alignment')}</TabsTrigger>
           <TabsTrigger value='watermark'>{t('Watermark check')}</TabsTrigger>
+          <TabsTrigger value='live-stt'>{t('Live transcription')}</TabsTrigger>
           <TabsTrigger value='models'>{t('Models')}</TabsTrigger>
         </TabsList>
         <TabsContent value='history'>
@@ -1083,6 +1085,9 @@ function SharedAccountVoiceTools() {
         </TabsContent>
         <TabsContent value='watermark'>
           <OfficialWatermarkPanel />
+        </TabsContent>
+        <TabsContent value='live-stt'>
+          <RealtimeTranscribePanel variant='shared' />
         </TabsContent>
         <TabsContent value='models'>
           <ModelsPanel />

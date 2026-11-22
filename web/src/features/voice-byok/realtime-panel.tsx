@@ -29,6 +29,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { api } from '@/lib/api'
+import { requireServerSuccess } from '@/lib/server-error-message'
 
 const REALTIME_MODELS = [
   { value: 'scribe_v3_live', label: 'Scribe v3 Live' },
@@ -40,6 +42,7 @@ const SAMPLE_RATE = 16000
 // staying far below the per-chunk ceiling.
 const CHUNK_SAMPLES = SAMPLE_RATE / 4
 const KEY_SUBPROTOCOL_PREFIX = 'elevenlabs-key.'
+const SHARED_TOKEN_ENDPOINT = '/api/user/voice-tools/realtime-stt-token'
 
 // The worklet only taps the microphone track; the resampling happens by
 // constructing the context at 16 kHz and the conversion on the main thread.
@@ -81,8 +84,19 @@ interface RealtimeEvent {
   error?: { message?: string } | string
 }
 
+// The shared variant mints a single-use token through the site and connects
+// straight to the official socket, so the upstream host is fixed.
+const OFFICIAL_REALTIME_STT_URL =
+  'wss://api.elevenlabs.io/v1/speech-to-text/realtime'
+const SHARED_SESSION_SECONDS = 900
+
 /** Live microphone transcription through the site's own-key relay. */
-export function RealtimeTranscribePanel(props: { apiKey?: string }) {
+export function RealtimeTranscribePanel(props: {
+  apiKey?: string
+  /** byok relays through the site with the caller's key; shared mints a token. */
+  variant?: 'byok' | 'shared'
+}) {
+  const shared = props.variant === 'shared'
   const { t } = useTranslation()
   const [model, setModel] = useState<string>(REALTIME_MODELS[0].value)
   const [language, setLanguage] = useState('')
@@ -258,14 +272,45 @@ export function RealtimeTranscribePanel(props: { apiKey?: string }) {
       return
     }
 
-    const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws'
     const params = new URLSearchParams({ model_id: model })
     const languageCode = language.trim().toLowerCase()
     if (languageCode) params.set('language_code', languageCode)
-    const socket = new WebSocket(
-      `${scheme}://${window.location.host}/api/user/byok/realtime-stt?${params}`,
-      `${KEY_SUBPROTOCOL_PREFIX}${props.apiKey}`
-    )
+    let socket: WebSocket
+    if (shared) {
+      // The shared route mints a single-use token server-side; the browser
+      // then speaks to the official socket directly, so the wire format has
+      // to be declared here instead of by the relay.
+      params.set('audio_format', 'pcm_16000')
+      let token: string
+      try {
+        const res = await api.post(SHARED_TOKEN_ENDPOINT, {
+          max_session_duration_seconds: SHARED_SESSION_SECONDS,
+        })
+        requireServerSuccess(res.data)
+        token = String(
+          (res.data?.data as { token?: string } | undefined)?.token ?? ''
+        )
+      } catch (tokenError) {
+        teardownAudio()
+        setStatus('idle')
+        toast.error((tokenError as Error).message)
+        return
+      }
+      if (!token) {
+        teardownAudio()
+        setStatus('idle')
+        toast.error(t('The transcription session failed.'))
+        return
+      }
+      params.set('token', token)
+      socket = new WebSocket(`${OFFICIAL_REALTIME_STT_URL}?${params}`)
+    } else {
+      const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws'
+      socket = new WebSocket(
+        `${scheme}://${window.location.host}/api/user/byok/realtime-stt?${params}`,
+        `${KEY_SUBPROTOCOL_PREFIX}${props.apiKey}`
+      )
+    }
     socketRef.current = socket
     socket.addEventListener('message', (message) => {
       if (typeof message.data === 'string') handleEvent(message.data)
@@ -279,7 +324,7 @@ export function RealtimeTranscribePanel(props: { apiKey?: string }) {
       setStatus('idle')
       setPartial('')
     })
-  }, [feedAudio, handleEvent, language, model, props.apiKey, status, t, teardownAudio])
+  }, [feedAudio, handleEvent, language, model, props.apiKey, shared, status, t, teardownAudio])
 
   const download = useCallback(() => {
     const link = document.createElement('a')
@@ -301,13 +346,23 @@ export function RealtimeTranscribePanel(props: { apiKey?: string }) {
     buttonIcon = <Square className='size-4' />
     buttonLabel = t('Stop listening')
   }
+  let emptyHint = t('Connect your key first, then start a live transcription.')
+  if (shared) {
+    emptyHint = t(
+      'Press Start listening, allow the microphone, and the transcript appears here as you speak. Transcription runs on the shared official account and every session is time-capped.'
+    )
+  } else if (props.apiKey) {
+    emptyHint = t(
+      'Press Start listening, allow the microphone, and the transcript appears here as you speak. Audio is transcribed on your own ElevenLabs account.'
+    )
+  }
 
   return (
     <div className='space-y-3 rounded-lg border p-3'>
       <div className='flex flex-wrap items-center gap-2'>
         <Button
           variant={listening ? 'destructive' : 'default'}
-          disabled={!props.apiKey || status === 'connecting'}
+          disabled={(!shared && !props.apiKey) || status === 'connecting'}
           onClick={() => {
             if (listening) stopListening()
             else void startListening()
@@ -361,13 +416,7 @@ export function RealtimeTranscribePanel(props: { apiKey?: string }) {
             ) : null}
           </>
         ) : (
-          <span className='text-muted-foreground text-xs'>
-            {props.apiKey
-              ? t(
-                  'Press Start listening, allow the microphone, and the transcript appears here as you speak. Audio is transcribed on your own ElevenLabs account.'
-                )
-              : t('Connect your key first, then start a live transcription.')}
-          </span>
+          <span className='text-muted-foreground text-xs'>{emptyHint}</span>
         )}
       </div>
       {committed ? (

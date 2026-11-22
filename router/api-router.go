@@ -176,6 +176,9 @@ func SetApiRouter(router *gin.Engine) {
 					voiceTools.POST("/alignment", controller.CreateOfficialForcedAlignment)
 					voiceTools.POST("/content-provenance/watermark", controller.CreateOfficialWatermarkCheck)
 					voiceTools.GET("/audio-effects/catalog", controller.GetOfficialAudioEffectsCatalog)
+					// Mints a single-use Scribe token; the browser connects to
+					// the official realtime socket directly with it.
+					voiceTools.POST("/realtime-stt-token", controller.CreateOfficialRealtimeToken)
 					// Curated community voices. Adding one spends an account
 					// voice slot, so only an admin decides what enters the pool.
 					voiceTools.GET("/library", controller.GetVoiceLibraryPool)

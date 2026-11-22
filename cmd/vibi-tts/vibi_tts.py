@@ -106,6 +106,11 @@ OFFICIAL_ELEVENLABS_OUTPUT_FORMAT = "mp3_44100_128"
 OFFICIAL_ELEVENLABS_MODEL_LIST_TTL = 300
 # The audio-effects catalog changes about as rarely as the model list.
 OFFICIAL_AUDIO_EFFECTS_TTL = 300
+# One minted realtime-Scribe session bills the shared account by the hour; the
+# duration cap bounds what a single token can spend before a reconnect.
+OFFICIAL_REALTIME_SESSION_MIN_SECONDS = 60
+OFFICIAL_REALTIME_SESSION_MAX_SECONDS = 1800
+OFFICIAL_REALTIME_SESSION_DEFAULT_SECONDS = 900
 OFFICIAL_ELEVENLABS_VOICE_TTL = 300
 OFFICIAL_ELEVENLABS_VOICE_TIMEOUT = 5
 OFFICIAL_ELEVENLABS_VOICE_ERROR_TTL = 30
@@ -771,6 +776,7 @@ OFFICIAL_MEDIA_ROUTES = frozenset(
         "/v1/text-to-voice/design",
         "/v1/text-to-voice/remix",
         "/v1/text-to-voice",
+        "/v1/realtime-stt-token",
     }
 )
 # Upload endpoints the upstream reseller does not offer (it answers 405), so
@@ -2403,6 +2409,29 @@ class Client:
             catalog[group] = entries
         return catalog
 
+    def official_realtime_token(self, key: str, max_duration_seconds: int) -> dict:
+        """Mint a single-use token for a browser-side realtime Scribe session.
+
+        The token is consumed by one WebSocket handshake and lives 15 minutes,
+        so a browser never needs a long-lived key. Whichever pooled account
+        mints the token also bills the transcription session.
+        """
+        query = ""
+        if max_duration_seconds:
+            query = f"?max_session_duration_seconds={int(max_duration_seconds)}"
+        payload = self._official_json(
+            "POST",
+            "/v1/single-use-token/realtime_scribe" + query,
+            timeout=OFFICIAL_ELEVENLABS_VOICE_TIMEOUT,
+            key=key,
+        )
+        token = ""
+        if isinstance(payload, dict):
+            token = str(payload.get("token") or "").strip()
+        if not token:
+            raise OfficialAPIError(502)
+        return {"token": token}
+
     def official_voice(self, voice_id: str, key: str | None = None) -> dict:
         payload = self._official_json(
             "GET",
@@ -3955,6 +3984,24 @@ class Server:
                 self.official_accounts.clear()
             else:
                 self.official_accounts.pop(self.client.official_key_id(key), None)
+
+    def official_realtime_token(self, max_duration_seconds: object) -> dict:
+        """Mint a single-use token for a browser-side realtime Scribe session.
+
+        The session bills whichever pooled account mints the token, so the
+        credit gate runs before the mint; the duration cap bounds what one
+        token can spend before the listener must reconnect.
+        """
+        try:
+            requested = int(str(max_duration_seconds))
+        except (TypeError, ValueError):
+            requested = OFFICIAL_REALTIME_SESSION_DEFAULT_SECONDS
+        requested = max(
+            OFFICIAL_REALTIME_SESSION_MIN_SECONDS,
+            min(OFFICIAL_REALTIME_SESSION_MAX_SECONDS, requested),
+        )
+        key = self.official_credit_check(1)
+        return self.client.official_realtime_token(key, requested)
 
     def invalidate_official_voices(self, *voice_ids: str) -> None:
         with self.official_voice_lock:
@@ -6155,6 +6202,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(200, payload)
                 detail = f"previews={len(payload['previews'])}"
                 kind = "voice-remix-previews"
+            elif route == "/v1/realtime-stt-token":
+                payload = self.app.official_realtime_token(
+                    request.get("max_session_duration_seconds")
+                )
+                self.send_json(200, payload)
+                detail = "token-minted"
+                kind = "realtime-stt-token"
             else:
                 payload = self.app.voice_design_create(
                     request.get("voice_name"),

@@ -3435,3 +3435,83 @@ class OfficialSpeechStreamHttpTests(unittest.TestCase):
         key, upstream_body = self.upstream.plain_requests[0]
         self.assertEqual(key, "synthetic-official-key")
         self.assertEqual(self.upstream.stream_requests, [])
+
+class FakeTokenUpstreamState:
+    def __init__(self):
+        self.requests = []
+
+
+class FakeTokenUpstreamHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        state = self.server.state
+        length = int(self.headers.get("Content-Length") or 0)
+        if length:
+            self.rfile.read(length)
+        if self.path.startswith("/v1/single-use-token/realtime_scribe"):
+            state.requests.append((self.headers.get("xi-api-key"), self.path))
+            payload = json.dumps({"token": "sutkn_1234567890"}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        self.send_response(404)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+class OfficialRealtimeTokenTests(unittest.TestCase):
+    def setUp(self):
+        upstream = start_http_server(self, FakeTokenUpstreamHandler)
+        upstream.state = FakeTokenUpstreamState()
+        self.upstream = upstream.state
+        work = tempfile.TemporaryDirectory(
+            prefix="vibi-token-test-", dir=os.environ.get("TEMP")
+        )
+        self.addCleanup(work.cleanup)
+        values = {
+            "VIBI_API_KEY": "synthetic-upstream-key",
+            "VIBI_CACHE_DIR": os.path.join(work.name, "cache"),
+            "ELEVENLABS_API_KEY": "synthetic-official-key",
+            "ELEVENLABS_DIRECT_VOICE_IDS": "",
+            "VIBI_PROXY_URL": "",
+            "HTTPS_PROXY": "",
+            "https_proxy": "",
+            "HTTP_PROXY": "",
+            "http_proxy": "",
+            "NO_PROXY": "127.0.0.1,localhost",
+            "no_proxy": "127.0.0.1,localhost",
+        }
+        patcher = patch.dict(os.environ, values)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.app = mod.Server(mod.Config("127.0.0.1:0"))
+        # The synthetic upstream has no subscription endpoint to read.
+        self.app.cfg.official_allow_unverified_quota = True
+        self.app.cfg.official = mod.Upstream(
+            f"http://127.0.0.1:{upstream.server_port}", "synthetic-official-key"
+        )
+
+    def test_the_token_is_minted_with_the_requested_duration_cap(self):
+        result = self.app.official_realtime_token(600)
+        self.assertEqual(result, {"token": "sutkn_1234567890"})
+        key, path = self.upstream.requests[0]
+        self.assertEqual(key, "synthetic-official-key")
+        self.assertIn("/v1/single-use-token/realtime_scribe", path)
+        self.assertIn("max_session_duration_seconds=600", path)
+
+    def test_an_unreadable_duration_falls_back_to_the_default_cap(self):
+        self.app.official_realtime_token("not-a-number")
+        _key, path = self.upstream.requests[0]
+        self.assertIn("max_session_duration_seconds=900", path)
+
+    def test_an_out_of_range_duration_is_clamped(self):
+        self.app.official_realtime_token(99999)
+        _key, path = self.upstream.requests[0]
+        self.assertIn("max_session_duration_seconds=1800", path)
