@@ -8906,6 +8906,26 @@
     "Beijing accent": "Beijing accent",
     "Taiwanese accent": "Taiwanese accent",
     "Sichuan accent": "Sichuan accent",
-    "Northeastern accent": "Northeastern accent"
+    "Northeastern accent": "Northeastern accent",
+    "A short clip of the voice you want to copy. It is only used for this preview and is never saved.": "A short clip of the voice you want to copy. It is only used for this preview and is never saved.",
+    "Choose a recording (under 8 MB)": "Choose a recording (under 8 MB)",
+    "Classic v2 (has a quality knob)": "Classic v2 (has a quality knob)",
+    "Could not read the recording. Please try another file.": "Could not read the recording. Please try another file.",
+    "Description strength": "Description strength",
+    "Fixed seed": "Fixed seed",
+    "Follow the recording": "Follow the recording",
+    "Generation model": "Generation model",
+    "Higher follows the recording more closely; lower follows your description more.": "Higher follows the recording more closely; lower follows your description more.",
+    "Higher sticks closer to the description.": "Higher sticks closer to the description.",
+    "Let the site expand a short description": "Let the site expand a short description",
+    "Loudness": "Loudness",
+    "More options (optional)": "More options (optional)",
+    "Please choose an audio file (MP3, WAV or M4A).": "Please choose an audio file (MP3, WAV or M4A).",
+    "Quality": "Quality",
+    "Random each time": "Random each time",
+    "Reference recording (optional)": "Reference recording (optional)",
+    "Standard (recommended)": "Standard (recommended)",
+    "The recording must be under 8 MB.": "The recording must be under 8 MB.",
+    "The seed must be a whole number.": "The seed must be a whole number."
   }
 }

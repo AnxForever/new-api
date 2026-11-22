@@ -8981,6 +8981,26 @@
     "Beijing accent": "北京口音",
     "Taiwanese accent": "台灣腔",
     "Sichuan accent": "四川口音",
-    "Northeastern accent": "東北口音"
+    "Northeastern accent": "東北口音",
+    "A short clip of the voice you want to copy. It is only used for this preview and is never saved.": "上傳一段你想模仿的聲音，10 秒到 1 分鐘最合適。它只用於這次試聽，不會被保存。",
+    "Choose a recording (under 8 MB)": "選擇一段錄音（8 MB 以內）",
+    "Classic v2 (has a quality knob)": "經典 v2（多一個品質選項）",
+    "Could not read the recording. Please try another file.": "這段錄音讀不出來，請換一個檔案。",
+    "Description strength": "貼合描述的程度",
+    "Fixed seed": "固定種子",
+    "Follow the recording": "有多像這段錄音",
+    "Generation model": "生成模型",
+    "Higher follows the recording more closely; lower follows your description more.": "往右更像錄音裡的聲音，往左更聽描述。",
+    "Higher sticks closer to the description.": "往右更嚴格照著描述來。",
+    "Let the site expand a short description": "讓站點自動把短描述補全",
+    "Loudness": "音量",
+    "More options (optional)": "更多選項（可選）",
+    "Please choose an audio file (MP3, WAV or M4A).": "請選擇音訊檔（MP3、WAV 或 M4A）。",
+    "Quality": "品質",
+    "Random each time": "留空就是每次隨機",
+    "Reference recording (optional)": "參考錄音（可選）",
+    "Standard (recommended)": "標準（推薦）",
+    "The recording must be under 8 MB.": "錄音要小於 8 MB，請換一段短一點的。",
+    "The seed must be a whole number.": "種子只能填整數。"
   }
 }

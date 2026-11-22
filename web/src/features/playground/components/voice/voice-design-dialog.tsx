@@ -16,13 +16,18 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Loader2, RefreshCw, Sparkles } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { ChevronDown, Loader2, RefreshCw, Sparkles, Upload } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -32,6 +37,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { Slider } from '@/components/ui/slider'
 import { cn } from '@/lib/utils'
 
 import {
@@ -39,6 +45,7 @@ import {
   describeSpeechError,
   previewDesignVoice,
   previewRemixVoice,
+  type DesignVoiceOptions,
 } from '../../api'
 import { OFFICIAL_VOICE_GROUP } from '../../lib/voice/voice-model-options'
 import type { DesignVoicePreview } from '../../types'
@@ -58,6 +65,18 @@ interface VoiceDesignDialogProps {
 }
 
 type DesignMode = 'design' | 'remix'
+
+// The two generation models are not interchangeable: v3 is the current one and
+// the only one that accepts a reference recording, v2 is the only one with the
+// "quality" knob (and is what the provider used before v3 existed).
+const DESIGN_MODELS = [
+  { value: 'eleven_ttv_v3', label: 'Standard (recommended)' },
+  { value: 'eleven_multilingual_ttv_v2', label: 'Classic v2 (has a quality knob)' },
+]
+
+// Reference recordings are sent inline as base64; anything past ~8 MB of input
+// audio would be rejected by the server anyway.
+const REFERENCE_MAX_BYTES = 8 << 20
 
 // Each chip is a phrase the caller would otherwise have to think up: tapping
 // one appends it to the description, tapping again removes it.
@@ -136,10 +155,27 @@ export function VoiceDesignDialog({
   const [generating, setGenerating] = useState(false)
   const [saving, setSaving] = useState(false)
 
+  // Advanced knobs. `null` means "not touched": nothing is sent, so the
+  // provider keeps its own default instead of ours becoming the new default.
+  const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [designModelId, setDesignModelId] = useState(DESIGN_MODELS[0].value)
+  const [guidance, setGuidance] = useState<number | null>(null)
+  const [loudness, setLoudness] = useState<number | null>(null)
+  const [seed, setSeed] = useState('')
+  const [quality, setQuality] = useState<number | null>(null)
+  const [enhance, setEnhance] = useState(false)
+  const [referenceName, setReferenceName] = useState('')
+  const [referenceAudio, setReferenceAudio] = useState('')
+  const [promptStrength, setPromptStrength] = useState(0.5)
+  const fileRef = useRef<HTMLInputElement | null>(null)
+
   const inOfficialGroup = group === OFFICIAL_VOICE_GROUP
   const tooShort = [...description.trim()].length < 8
   const remix = mode === 'remix'
   const missingSource = remix && !sourceId
+  // Remix always runs on the account's own model, and `quality` only exists on
+  // v2; both checks mirror what the server enforces.
+  const qualityAllowed = !remix && designModelId === 'eleven_multilingual_ttv_v2'
 
   let previewHint = t('One sentence is enough — no recording needed.')
   if (previewsLeft !== null) {
@@ -160,6 +196,17 @@ export function VoiceDesignDialog({
     setName('')
     setGenerating(false)
     setSaving(false)
+    setAdvancedOpen(false)
+    setDesignModelId(DESIGN_MODELS[0].value)
+    setGuidance(null)
+    setLoudness(null)
+    setSeed('')
+    setQuality(null)
+    setEnhance(false)
+    setReferenceName('')
+    setReferenceAudio('')
+    setPromptStrength(0.5)
+    if (fileRef.current) fileRef.current.value = ''
   }
 
   const changeMode = (next: DesignMode) => {
@@ -189,13 +236,81 @@ export function VoiceDesignDialog({
     setPreviewsLeft(null)
   }, [open, remixVoiceId])
 
+  // Reading the clip here keeps the key and the audio on this side of the
+  // wire: the recording is sent inline with the preview request and never
+  // stored anywhere.
+  const pickReference = async (file: File | null) => {
+    if (!file) return
+    if (file.size > REFERENCE_MAX_BYTES) {
+      toast.error(t('The recording must be under 8 MB.'))
+      return
+    }
+    if (!file.type.startsWith('audio/')) {
+      toast.error(t('Please choose an audio file (MP3, WAV or M4A).'))
+      return
+    }
+    let result = ''
+    try {
+      const buffer = await file.arrayBuffer()
+      // A plain base64 body is all the server wants; the leading data: URL is
+      // stripped so the payload is the smallest it can be.
+      let binary = ''
+      const bytes = new Uint8Array(buffer)
+      const chunk = 0x8000
+      for (let offset = 0; offset < bytes.length; offset += chunk) {
+        binary += String.fromCharCode(
+          ...bytes.subarray(offset, offset + chunk)
+        )
+      }
+      result = btoa(binary)
+    } catch {
+      toast.error(t('Could not read the recording. Please try another file.'))
+      return
+    }
+    setReferenceAudio(result)
+    setReferenceName(file.name)
+    // A reference clip only works on v3, so choosing one switches the model
+    // rather than letting the server refuse the request.
+    setDesignModelId('eleven_ttv_v3')
+  }
+
+  const clearReference = () => {
+    setReferenceAudio('')
+    setReferenceName('')
+    if (fileRef.current) fileRef.current.value = ''
+  }
+
   const generate = async () => {
     if (!inOfficialGroup || missingSource) return
+    const seedValue = seed.trim() === '' ? undefined : Number(seed)
+    if (seedValue !== undefined && !Number.isInteger(seedValue)) {
+      toast.error(t('The seed must be a whole number.'))
+      return
+    }
+    // Only what the caller touched is sent; everything else stays unset so the
+    // provider's own defaults apply.
+    const options: DesignVoiceOptions = {}
+    if (!remix && designModelId) options.model_id = designModelId
+    if (guidance !== null) options.guidance_scale = guidance
+    if (loudness !== null) options.loudness = loudness
+    if (seedValue !== undefined) options.seed = seedValue
+    if (enhance) options.should_enhance = true
+    if (qualityAllowed && quality !== null && quality !== 0.5) {
+      options.quality = quality
+    }
+    if (!remix && referenceAudio) {
+      options.reference_audio_base64 = referenceAudio
+      options.prompt_strength = promptStrength
+    }
     setGenerating(true)
     try {
       const result = remix
-        ? await previewRemixVoice(model, group, sourceId, description)
-        : await previewDesignVoice(model, group, description)
+        ? await previewRemixVoice(model, group, sourceId, description, {
+            guidance_scale: options.guidance_scale,
+            loudness: options.loudness,
+            seed: options.seed,
+          })
+        : await previewDesignVoice(model, group, description, options)
       setPreviews(result.previews)
       setEffectiveDescription(result.description)
       setPreviewsLeft(result.previews_left)
@@ -442,6 +557,203 @@ export function VoiceDesignDialog({
           {t('Tap a style to add it to the description.')} {previewHint}
         </p>
       </div>
+
+      <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen}>
+        <CollapsibleTrigger className='text-muted-foreground flex w-full items-center justify-between rounded-md border px-3 py-2 text-sm'>
+          {t('More options (optional)')}
+          <ChevronDown
+            className={cn(
+              'size-4 transition-transform',
+              advancedOpen && 'rotate-180'
+            )}
+          />
+        </CollapsibleTrigger>
+        <CollapsibleContent className='space-y-4 pt-3'>
+          {remix ? null : (
+            <div className='space-y-2'>
+              <Label htmlFor='voice-design-reference'>
+                {t('Reference recording (optional)')}
+              </Label>
+              <input
+                ref={fileRef}
+                accept='audio/*'
+                className='hidden'
+                id='voice-design-reference'
+                type='file'
+                onChange={(event) =>
+                  pickReference(event.target.files?.[0] ?? null)
+                }
+              />
+              {referenceName ? (
+                <div className='flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm'>
+                  <span className='truncate'>{referenceName}</span>
+                  <Button
+                    size='sm'
+                    type='button'
+                    variant='ghost'
+                    onClick={clearReference}
+                  >
+                    {t('Remove')}
+                  </Button>
+                </div>
+              ) : (
+                <Button
+                  className='w-full'
+                  type='button'
+                  variant='outline'
+                  onClick={() => fileRef.current?.click()}
+                >
+                  <Upload className='size-4' />
+                  {t('Choose a recording (under 8 MB)')}
+                </Button>
+              )}
+              <p className='text-muted-foreground text-xs'>
+                {t(
+                  'A short clip of the voice you want to copy. It is only used for this preview and is never saved.'
+                )}
+              </p>
+              {referenceAudio ? (
+                <div className='space-y-2'>
+                  <div className='flex items-center justify-between text-sm'>
+                    <Label>{t('Follow the recording')}</Label>
+                    <span className='text-muted-foreground tabular-nums'>
+                      {Math.round(promptStrength * 100)}%
+                    </span>
+                  </div>
+                  <Slider
+                    max={1}
+                    min={0}
+                    step={0.05}
+                    value={[promptStrength]}
+                    onValueChange={(next) => {
+                      const first = Array.isArray(next) ? next[0] : next
+                      if (typeof first === 'number') setPromptStrength(first)
+                    }}
+                  />
+                  <p className='text-muted-foreground text-xs'>
+                    {t(
+                      'Higher follows the recording more closely; lower follows your description more.'
+                    )}
+                  </p>
+                </div>
+              ) : null}
+            </div>
+          )}
+
+          {remix ? null : (
+            <div className='space-y-2'>
+              <Label htmlFor='voice-design-model'>{t('Generation model')}</Label>
+              <Select
+                value={designModelId}
+                onValueChange={(next) => {
+                  if (!next) return
+                  setDesignModelId(next)
+                  // These knobs only exist on one model each.
+                  if (next !== 'eleven_multilingual_ttv_v2') setQuality(null)
+                  if (next !== 'eleven_ttv_v3') clearReference()
+                }}
+              >
+                <SelectTrigger id='voice-design-model'>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {DESIGN_MODELS.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {t(option.label)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+
+          <div className='grid grid-cols-1 gap-4 sm:grid-cols-2'>
+            <div className='space-y-2'>
+              <div className='flex items-center justify-between text-sm'>
+                <Label>{t('Description strength')}</Label>
+                <span className='text-muted-foreground tabular-nums'>
+                  {guidance ?? '–'}
+                </span>
+              </div>
+              <Slider
+                max={100}
+                min={0}
+                step={1}
+                value={[guidance ?? 50]}
+                onValueChange={(next) => {
+                  const first = Array.isArray(next) ? next[0] : next
+                  if (typeof first === 'number') setGuidance(first)
+                }}
+              />
+              <p className='text-muted-foreground text-xs'>
+                {t('Higher sticks closer to the description.')}
+              </p>
+            </div>
+
+            <div className='space-y-2'>
+              <div className='flex items-center justify-between text-sm'>
+                <Label>{t('Loudness')}</Label>
+                <span className='text-muted-foreground tabular-nums'>
+                  {loudness ?? '–'}
+                </span>
+              </div>
+              <Slider
+                max={1}
+                min={-1}
+                step={0.05}
+                value={[loudness ?? 0]}
+                onValueChange={(next) => {
+                  const first = Array.isArray(next) ? next[0] : next
+                  if (typeof first === 'number') setLoudness(first)
+                }}
+              />
+            </div>
+
+            {qualityAllowed ? (
+              <div className='space-y-2'>
+                <div className='flex items-center justify-between text-sm'>
+                  <Label>{t('Quality')}</Label>
+                  <span className='text-muted-foreground tabular-nums'>
+                    {quality ?? 0.5}
+                  </span>
+                </div>
+                <Slider
+                  max={1}
+                  min={0}
+                  step={0.05}
+                  value={[quality ?? 0.5]}
+                  onValueChange={(next) => {
+                    const first = Array.isArray(next) ? next[0] : next
+                    if (typeof first === 'number') setQuality(first)
+                  }}
+                />
+              </div>
+            ) : null}
+
+            <div className='space-y-2'>
+              <Label htmlFor='voice-design-seed'>{t('Fixed seed')}</Label>
+              <Input
+                id='voice-design-seed'
+                inputMode='numeric'
+                placeholder={t('Random each time')}
+                value={seed}
+                onChange={(event) =>
+                  setSeed(event.target.value.replaceAll(/[^\d]/g, ''))
+                }
+              />
+            </div>
+          </div>
+
+          <label className='flex items-center gap-2 text-sm'>
+            <input
+              checked={enhance}
+              type='checkbox'
+              onChange={(event) => setEnhance(event.target.checked)}
+            />
+            {t('Let the site expand a short description')}
+          </label>
+        </CollapsibleContent>
+      </Collapsible>
 
       {previews.length > 0 ? (
         <div className='space-y-2'>

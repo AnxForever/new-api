@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
@@ -31,6 +32,18 @@ const (
 	// sentence of eight already says what someone wants, so a neutral tail
 	// finishes it instead of making them type filler.
 	designDescriptionPad = "，声音自然、清晰，适合日常朗读"
+	// eleven_ttv_v3 is the current documented model and the only one that
+	// takes a reference recording; v2 stays available because it is the only
+	// one that accepts `quality`.
+	designDefaultModel = "eleven_ttv_v3"
+	// Premade comparisons for the model-gated parameters. Sending one to the
+	// wrong model is a 400 upstream, so the check happens before the design
+	// reservation is spent.
+	designModelV2 = "eleven_multilingual_ttv_v2"
+	designModelV3 = "eleven_ttv_v3"
+	// Reference audio travels base64 inside the JSON body, so 8 MiB of audio
+	// arrives as ~11 MiB of text.
+	designReferenceMaxBytes = 8 << 20
 )
 
 var (
@@ -39,6 +52,69 @@ var (
 	// language tag so the picker can show it instead of "未知语言".
 	designLanguagePattern = regexp.MustCompile(`^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{2,8})?$`)
 )
+
+// designPreviewBody is everything the dialog may ask for. Every field but the
+// description is optional; the zero values mean "let the provider decide".
+type designPreviewBody struct {
+	Description    string   `json:"description"`
+	Model          string   `json:"model_id"`
+	GuidanceScale  *float64 `json:"guidance_scale"`
+	Seed           *int     `json:"seed"`
+	Loudness       *float64 `json:"loudness"`
+	Quality        *float64 `json:"quality"`
+	ShouldEnhance  *bool    `json:"should_enhance"`
+	ReferenceAudio string   `json:"reference_audio_base64"`
+	PromptStrength *float64 `json:"prompt_strength"`
+}
+
+// designModel resolves the model choice, defaulting to the current one.
+func designModel(raw string) (string, error) {
+	model := strings.TrimSpace(raw)
+	switch model {
+	case "":
+		return designDefaultModel, nil
+	case designModelV3, designModelV2:
+		return model, nil
+	}
+	return "", errors.New("不支持这个生成模型，请用默认设置")
+}
+
+// designReferenceAudio checks an inline reference clip and returns it without
+// the optional data-URL prefix.
+func designReferenceAudio(raw, model string) (string, error) {
+	audio := strings.TrimSpace(raw)
+	if audio == "" {
+		return "", nil
+	}
+	if model != designModelV3 {
+		return "", errors.New("参考音频只能配合 v3 模型使用，请把模型切到 v3")
+	}
+	if marker := "base64,"; strings.HasPrefix(audio, "data:") {
+		index := strings.Index(audio, marker)
+		if index < 0 {
+			return "", errors.New("参考音频读取失败，请换一段录音再试")
+		}
+		audio = audio[index+len(marker):]
+	}
+	// Base64 turns three bytes into four characters, so this bound rejects an
+	// obviously oversized clip before it is decoded; the exact size is checked
+	// on the decoded bytes below.
+	maxEncoded := int64((designReferenceMaxBytes+2)/3) * 4
+	if int64(len(audio)) > maxEncoded {
+		return "", fmt.Errorf("参考音频太大了，请换一段 %d MB 以内的录音（10 秒到 1 分钟最合适）", designReferenceMaxBytes>>20)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(audio)
+	if err != nil {
+		return "", errors.New("参考音频读取失败，请换一段录音再试")
+	}
+	if len(decoded) == 0 {
+		return "", errors.New("参考音频读取失败，请换一段录音再试")
+	}
+	if len(decoded) > designReferenceMaxBytes {
+		return "", fmt.Errorf("参考音频太大了，请换一段 %d MB 以内的录音（10 秒到 1 分钟最合适）", designReferenceMaxBytes>>20)
+	}
+	return audio, nil
+}
 
 func normalizeDesignDescription(raw string) (string, error) {
 	text := strings.TrimSpace(raw)
@@ -92,9 +168,7 @@ func PreviewUserDesignVoice(c *gin.Context) {
 	if !requireOfficialDesignGroup(c) {
 		return
 	}
-	var body struct {
-		Description string `json:"description"`
-	}
+	var body designPreviewBody
 	if err := c.ShouldBindJSON(&body); err != nil {
 		common.ApiErrorMsg(c, "请先用一句话描述想要的声音")
 		return
@@ -102,6 +176,32 @@ func PreviewUserDesignVoice(c *gin.Context) {
 	description, err := normalizeDesignDescription(body.Description)
 	if err != nil {
 		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	modelId, err := designModel(body.Model)
+	if err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	reference, err := designReferenceAudio(body.ReferenceAudio, modelId)
+	if err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	// The provider rejects prompt_strength on its own, so a strength without a
+	// clip is treated as a stale form rather than sent to fail upstream.
+	var promptStrength *float64
+	if body.PromptStrength != nil && reference != "" {
+		strength := *body.PromptStrength
+		if strength < 0 || strength > 1 {
+			common.ApiErrorMsg(c, "参考音频的影响力度要在 0 到 1 之间")
+			return
+		}
+		promptStrength = &strength
+	}
+	// `quality` only exists on v2; upstream answers 400 for v3.
+	if body.Quality != nil && modelId != designModelV2 {
+		common.ApiErrorMsg(c, "声音质量这个选项只有 v2 模型有，请把模型切到 v2")
 		return
 	}
 	channel, err := resolveVoiceChannel(c, c.Query("model"))
@@ -115,7 +215,7 @@ func PreviewUserDesignVoice(c *gin.Context) {
 	if !ok {
 		return
 	}
-	payload, err := common.Marshal(map[string]string{"voice_description": description})
+	payload, err := common.Marshal(designPayload(description, modelId, body, reference, promptStrength))
 	if err != nil {
 		common.ApiErrorMsg(c, "试听没生成出来，请稍后再试")
 		return
@@ -143,8 +243,41 @@ func PreviewUserDesignVoice(c *gin.Context) {
 	common.ApiSuccess(c, gin.H{
 		"previews":      previews.Previews,
 		"description":   description,
+		"model_id":      modelId,
 		"previews_left": designPreviewDailyLimit - used - 1,
 	})
+}
+
+// designPayload assembles the adapter request. The adapter owns the parameter
+// rules; this only forwards what the caller actually chose so an unset knob
+// keeps the provider's own default.
+func designPayload(description, modelId string, body designPreviewBody, reference string, promptStrength *float64) map[string]any {
+	payload := map[string]any{
+		"voice_description": description,
+		"model_id":          modelId,
+	}
+	if reference != "" {
+		payload["reference_audio_base64"] = reference
+	}
+	if promptStrength != nil {
+		payload["prompt_strength"] = *promptStrength
+	}
+	if body.GuidanceScale != nil {
+		payload["guidance_scale"] = *body.GuidanceScale
+	}
+	if body.Seed != nil {
+		payload["seed"] = *body.Seed
+	}
+	if body.Loudness != nil {
+		payload["loudness"] = *body.Loudness
+	}
+	if body.Quality != nil {
+		payload["quality"] = *body.Quality
+	}
+	if body.ShouldEnhance != nil {
+		payload["should_enhance"] = *body.ShouldEnhance
+	}
+	return payload
 }
 
 // PreviewUserRemixVoice generates previews that transform one of the caller's
@@ -155,8 +288,12 @@ func PreviewUserRemixVoice(c *gin.Context) {
 		return
 	}
 	var body struct {
-		VoiceId     string `json:"voice_id"`
-		Description string `json:"description"`
+		VoiceId        string   `json:"voice_id"`
+		Description    string   `json:"description"`
+		GuidanceScale  *float64 `json:"guidance_scale"`
+		Seed           *int     `json:"seed"`
+		Loudness       *float64 `json:"loudness"`
+		PromptStrength *float64 `json:"prompt_strength"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		common.ApiErrorMsg(c, "先选一个要改造的音色，再写一句想要的变化")
@@ -170,6 +307,10 @@ func PreviewUserRemixVoice(c *gin.Context) {
 	description, err := normalizeDesignDescription(body.Description)
 	if err != nil {
 		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	if body.PromptStrength != nil && (*body.PromptStrength < 0 || *body.PromptStrength > 1) {
+		common.ApiErrorMsg(c, "参考音频的影响力度要在 0 到 1 之间")
 		return
 	}
 	channel, err := resolveVoiceChannel(c, c.Query("model"))
@@ -190,6 +331,7 @@ func PreviewUserRemixVoice(c *gin.Context) {
 		c.GetInt("role") >= common.RoleAdminUser,
 		sourceId,
 		description,
+		designExtrasOf(body.GuidanceScale, body.Seed, body.Loudness, body.PromptStrength),
 	)
 	if err != nil {
 		common.ApiErrorMsg(c, err.Error())
@@ -205,10 +347,23 @@ func PreviewUserRemixVoice(c *gin.Context) {
 	})
 }
 
+// designExtras is the set of optional knobs both design and remix forward. It
+// exists so the two handlers cannot drift apart in how they name the fields.
+type designExtras struct {
+	GuidanceScale  *float64
+	Seed           *int
+	Loudness       *float64
+	PromptStrength *float64
+}
+
+func designExtrasOf(guidance *float64, seed *int, loudness *float64, strength *float64) designExtras {
+	return designExtras{GuidanceScale: guidance, Seed: seed, Loudness: loudness, PromptStrength: strength}
+}
+
 // remixOfficialVoice validates the source and asks the account for previews.
 // Only the caller's own official voices are eligible: the account answers for
 // any voice it holds, so ownership must be checked here rather than upstream.
-func remixOfficialVoice(ctx context.Context, channel *model.Channel, userId int, isAdmin bool, sourceId, description string) ([]any, error) {
+func remixOfficialVoice(ctx context.Context, channel *model.Channel, userId int, isAdmin bool, sourceId, description string, extras designExtras) ([]any, error) {
 	record, err := model.GetUserVoiceByVoiceId(sourceId)
 	if err != nil {
 		return nil, errors.New("音色记录读不出来，请刷新页面再试")
@@ -222,10 +377,23 @@ func remixOfficialVoice(ctx context.Context, channel *model.Channel, userId int,
 	if record.Status != model.VoiceStatusDone {
 		return nil, errors.New("这个音色已经收起了，先点「启用」再改造")
 	}
-	payload, err := common.Marshal(map[string]string{
+	request := map[string]any{
 		"voice_id":          upstreamIdOf(record),
 		"voice_description": description,
-	})
+	}
+	if extras.GuidanceScale != nil {
+		request["guidance_scale"] = *extras.GuidanceScale
+	}
+	if extras.Seed != nil {
+		request["seed"] = *extras.Seed
+	}
+	if extras.Loudness != nil {
+		request["loudness"] = *extras.Loudness
+	}
+	if extras.PromptStrength != nil {
+		request["prompt_strength"] = *extras.PromptStrength
+	}
+	payload, err := common.Marshal(request)
 	if err != nil {
 		return nil, errors.New("试听没生成出来，请稍后再试")
 	}

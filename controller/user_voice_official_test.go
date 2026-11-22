@@ -3,6 +3,7 @@ package controller
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -31,6 +32,8 @@ type fakeOfficialAdapter struct {
 	restoreName  string
 	restoreReply string
 	restoreCode  int
+	designBody   []byte
+	designReply  string
 	nextId       int
 	speechRoute  string
 	speechVoice  string
@@ -89,6 +92,14 @@ func (f *fakeOfficialAdapter) serve(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"voice_id":"designed-voice"}`))
 	case r.Method == http.MethodPost && strings.HasSuffix(path, "/remix"):
 		_, _ = w.Write([]byte(`{"previews":[{"generated_voice_id":"remixed-1","audio_base_64":"AAA"}]}`))
+	case r.Method == http.MethodPost && path == "/v1/text-to-voice/design":
+		f.designBody = body
+		if f.designReply != "" {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(f.designReply))
+			return
+		}
+		_, _ = w.Write([]byte(`{"previews":[{"generated_voice_id":"designed-1","audio_base_64":"AAA"}]}`))
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = w.Write([]byte(`{"error":{"message":"not found","code":"bad_request"}}`))
@@ -630,6 +641,7 @@ func TestRemixOfficialVoiceChecksOwnershipAndUsesTheSourceVoice(t *testing.T) {
 	previews, err := remixOfficialVoice(
 		context.Background(), channel, 9, false, "mine",
 		"更年轻更温柔，语速慢一些，适合睡前电台",
+		designExtras{},
 	)
 	require.NoError(t, err)
 	require.Len(t, previews, 1)
@@ -639,6 +651,7 @@ func TestRemixOfficialVoiceChecksOwnershipAndUsesTheSourceVoice(t *testing.T) {
 	_, err = remixOfficialVoice(
 		context.Background(), channel, 10, false, "mine",
 		"更年轻更温柔，语速慢一些，适合睡前电台",
+		designExtras{},
 	)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "只能改造你自己创建的音色")
@@ -647,6 +660,7 @@ func TestRemixOfficialVoiceChecksOwnershipAndUsesTheSourceVoice(t *testing.T) {
 	_, err = remixOfficialVoice(
 		context.Background(), channel, 9, false, "standard",
 		"更年轻更温柔，语速慢一些，适合睡前电台",
+		designExtras{},
 	)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "只能改造你自己在官方账号上的音色")
@@ -662,8 +676,116 @@ func TestRemixRefusesStowedVoices(t *testing.T) {
 	_, err := remixOfficialVoice(
 		context.Background(), channel, 9, false, "stowed",
 		"更年轻更温柔，语速慢一些，适合睡前电台",
+		designExtras{},
 	)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "先点「启用」再改造")
 	assert.Empty(t, adapter.callsWith("POST /v1/text-to-voice/remix"))
+}
+
+func TestDesignModelDefaultsToV3AndRejectsUnknowns(t *testing.T) {
+	model, err := designModel("")
+	require.NoError(t, err)
+	assert.Equal(t, designModelV3, model)
+
+	model, err = designModel("  eleven_multilingual_ttv_v2  ")
+	require.NoError(t, err)
+	assert.Equal(t, designModelV2, model)
+
+	_, err = designModel("eleven_ttv_v4")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "不支持这个生成模型")
+}
+
+func TestDesignReferenceAudioIsOnlyAcceptedOnV3(t *testing.T) {
+	clip := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("ID3"), 64))
+
+	audio, err := designReferenceAudio(clip, designModelV3)
+	require.NoError(t, err)
+	assert.Equal(t, clip, audio)
+
+	// A data URL from the browser's FileReader is accepted with its prefix cut.
+	audio, err = designReferenceAudio("data:audio/mpeg;base64,"+clip, designModelV3)
+	require.NoError(t, err)
+	assert.Equal(t, clip, audio)
+
+	_, err = designReferenceAudio(clip, designModelV2)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "只能配合 v3 模型")
+
+	_, err = designReferenceAudio("not base64!!", designModelV3)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "读取失败")
+
+	// An empty clip is not an error: it just means the caller did not upload one.
+	audio, err = designReferenceAudio("   ", designModelV2)
+	require.NoError(t, err)
+	assert.Empty(t, audio)
+}
+
+func TestDesignReferenceAudioRejectsOversizedClips(t *testing.T) {
+	// One byte over the decoded limit, base64-encoded.
+	oversized := base64.StdEncoding.EncodeToString(make([]byte, designReferenceMaxBytes+1))
+	_, err := designReferenceAudio(oversized, designModelV3)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "参考音频太大了")
+}
+
+func TestDesignPayloadForwardsOnlyChosenKnobs(t *testing.T) {
+	guidance := 7.5
+	loudness := -0.25
+	strength := 0.75
+	enhance := true
+	payload := designPayload(
+		"低沉温柔的深夜电台男声",
+		designModelV3,
+		designPreviewBody{GuidanceScale: &guidance, Loudness: &loudness, ShouldEnhance: &enhance},
+		"QUJD",
+		&strength,
+	)
+	assert.Equal(t, designModelV3, payload["model_id"])
+	assert.Equal(t, "QUJD", payload["reference_audio_base64"])
+	assert.Equal(t, 0.75, payload["prompt_strength"])
+	assert.Equal(t, 7.5, payload["guidance_scale"])
+	assert.Equal(t, -0.25, payload["loudness"])
+	assert.Equal(t, true, payload["should_enhance"])
+	// Unset knobs stay out so the provider keeps its own defaults.
+	_, hasSeed := payload["seed"]
+	_, hasQuality := payload["quality"]
+	assert.False(t, hasSeed)
+	assert.False(t, hasQuality)
+
+	bare := designPayload("描述够长可以直接用", designModelV3, designPreviewBody{}, "", nil)
+	assert.Equal(t, map[string]any{
+		"voice_description": "描述够长可以直接用",
+		"model_id":          designModelV3,
+	}, bare)
+}
+
+func TestVoiceAdapterResponseLimitFitsDesignPreviews(t *testing.T) {
+	// Measured on the live account: three previews are 1.85 MB at 128 kbps.
+	assert.GreaterOrEqual(t, voiceAdapterResponseLimit("/v1/text-to-voice/design"), int64(2<<20))
+	assert.GreaterOrEqual(t, voiceAdapterResponseLimit("/v1/text-to-voice/remix?output_format=mp3_44100_64"), int64(2<<20))
+	// Everything else keeps the tight cap.
+	assert.Equal(t, int64(1<<20), voiceAdapterResponseLimit("/v1/official-clones/quota"))
+}
+
+func TestVoiceAdapterRequestReadsLargeDesignPreviews(t *testing.T) {
+	// A 1.5 MB body is exactly the shape that used to be silently truncated at
+	// 1 MiB, leaving the handler with unparsable JSON.
+	big := `{"previews":[{"generated_voice_id":"v1","audio_base_64":"` + strings.Repeat("QUJD", 380_000) + `"}]}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(big))
+	}))
+	t.Cleanup(server.Close)
+	baseURL := server.URL
+	channel := &model.Channel{Key: "adapter-key", BaseURL: &baseURL}
+	previous := voiceProxyClient
+	voiceProxyClient = server.Client()
+	t.Cleanup(func() { voiceProxyClient = previous })
+
+	status, payload, err := voiceAdapterRequest(context.Background(), channel, http.MethodPost, "/v1/text-to-voice/design", []byte(`{}`), "application/json")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, status)
+	assert.Equal(t, len(big), len(payload), "the whole body must reach the handler")
 }

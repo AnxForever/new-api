@@ -152,11 +152,25 @@ func voiceAdapterRequest(ctx context.Context, channel *model.Channel, method str
 		return 0, nil, err
 	}
 	defer service.CloseResponseBodyGracefully(resp)
-	payload, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	payload, err := io.ReadAll(io.LimitReader(resp.Body, voiceAdapterResponseLimit(path)))
 	if err != nil {
 		return resp.StatusCode, nil, err
 	}
 	return resp.StatusCode, payload, nil
+}
+
+// voiceAdapterResponseLimit is the most bytes this proxy will read back.
+//
+// Voice Design and Remix answer with up to three base64-encoded audio takes in
+// one JSON object — measured 421 KB at 32 kbps, 1.0 MB at 64 kbps and 1.85 MB
+// at 128 kbps — so the 1 MiB default silently cut the body in half and left the
+// caller with a JSON parse error instead of previews. Everything else the
+// adapter returns is small metadata and keeps the tight cap.
+func voiceAdapterResponseLimit(path string) int64 {
+	if strings.HasPrefix(path, "/v1/text-to-voice/") {
+		return 8 << 20
+	}
+	return 1 << 20
 }
 
 func upstreamVoiceMessage(status int, payload []byte) string {
