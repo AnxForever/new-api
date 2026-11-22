@@ -26,6 +26,15 @@ type PlaybackState = {
 
 const IDLE: PlaybackState = { key: null, status: 'idle' }
 
+/**
+ * Registers a self-managed player (a MediaSource stream, not a blob URL) as
+ * the one active playback, so the same never-overlap rule applies to it.
+ */
+export function claimActivePlayback(stop: () => void): void {
+  stopActivePlayback?.()
+  stopActivePlayback = stop
+}
+
 // Library previews and generated speech must never talk over each other.
 let stopActivePlayback: (() => void) | undefined
 

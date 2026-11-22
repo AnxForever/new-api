@@ -6,6 +6,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -25,6 +26,7 @@ func OpenaiTTSHandler(c *gin.Context, resp *http.Response, info *relaycommon.Rel
 	usage.TotalTokens = info.GetEstimatePromptTokens()
 
 	var bodyBytes []byte
+	chunkedStream := false
 	if !info.IsStream {
 		common.SetContextKey(c, constant.ContextKeyLocalCountTokens, true)
 		var err error
@@ -42,6 +44,13 @@ func OpenaiTTSHandler(c *gin.Context, resp *http.Response, info *relaycommon.Rel
 		if len(bodyBytes) == 0 {
 			return nil, types.NewOpenAIError(errors.New("本次没有收到语音文件，系统已停止自动重试。请稍后查看记录，避免连续重复生成"), types.ErrorCodeEmptyResponse, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
 		}
+	} else if audioReq, ok := info.Request.(*dto.AudioRequest); ok && audioReq.StreamFormat == "chunked" {
+		// The speech adapter's official route answers chunked mp3; pipe it
+		// through while it renders instead of buffering the whole run.
+		chunkedStream = true
+	}
+	if chunkedStream {
+		return openaiTTSChunkedStream(c, resp, usage)
 	}
 	for k, v := range resp.Header {
 		if !service.ShouldCopyUpstreamHeader(c, k, v) {
@@ -117,6 +126,84 @@ func OpenaiTTSHandler(c *gin.Context, resp *http.Response, info *relaycommon.Rel
 		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
 	}
 
+	return usage, nil
+}
+
+// officialMp3BytesPerSecond is the wire format the speech adapter pins for
+// official synthesis: mp3_44100_128, i.e. 128 kbit/s.
+const officialMp3BytesPerSecond = 16000.0
+
+// openaiTTSChunkedStream pipes chunked audio from the upstream to the caller
+// while it renders. The status line is only committed after the first
+// upstream byte, so a failure before that lands in the normal error and
+// retry path; once headers are out, a failure can only be an honest
+// truncation. The caller may still hang up mid-stream — the audio was
+// generated upstream either way, so what was served is what settles.
+func openaiTTSChunkedStream(c *gin.Context, resp *http.Response, usage *dto.Usage) (*dto.Usage, *types.NewAPIError) {
+	contentType := resp.Header.Get("Content-Type")
+	if contentType == "" {
+		contentType = "audio/mpeg"
+	}
+	served := 0
+	committed := false
+	buf := make([]byte, 32*1024)
+	for {
+		n, readErr := resp.Body.Read(buf)
+		if n > 0 {
+			if !committed {
+				c.Writer.Header().Set("Content-Type", contentType)
+				c.Writer.WriteHeader(resp.StatusCode)
+				committed = true
+			}
+			if _, writeErr := c.Writer.Write(buf[:n]); writeErr != nil {
+				logger.LogWarn(c, common.LogText("client stopped receiving the streamed speech after %d bytes", served))
+				break
+			}
+			if flushErr := helper.FlushWriter(c); flushErr != nil {
+				logger.LogWarn(c, common.LogText("failed to flush the streamed speech: %v", flushErr))
+			}
+			served += n
+		}
+		if readErr == nil {
+			continue
+		}
+		if errors.Is(readErr, io.EOF) {
+			break
+		}
+		if !committed {
+			// Nothing reached the caller yet: fail like the buffered path so
+			// the billing session can settle and the error propagates. The
+			// upstream opened the stream, so no automatic retry may double
+			// the spend.
+			if c.Request.Context().Err() != nil {
+				c.Status(499)
+				return usage, nil
+			}
+			logger.LogError(c, common.LogText("failed to read the streamed TTS body: %v", readErr))
+			return nil, types.NewOpenAIError(errors.New("语音结果没有接收完整，系统已停止自动重试。请稍后查看记录，避免连续重复生成"), types.ErrorCodeReadResponseBodyFailed, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+		}
+		logger.LogWarn(c, common.LogText("streamed speech truncated after %d bytes: %v", served, readErr))
+		break
+	}
+	if !committed {
+		return nil, types.NewOpenAIError(errors.New("本次没有收到语音文件，系统已停止自动重试。请稍后查看记录，避免连续重复生成"), types.ErrorCodeEmptyResponse, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+	}
+
+	usage.PromptTokensDetails.TextTokens = usage.PromptTokens
+	if strings.HasPrefix(contentType, "audio/mpeg") && served > 0 {
+		// The same per-minute accounting as the buffered path, derived from
+		// the pinned wire bitrate; QuotaRound keeps the conversion saturated.
+		duration := float64(served) / officialMp3BytesPerSecond
+		completionTokens := common.QuotaRound(math.Ceil(duration) / 60.0 * 1000)
+		usage.CompletionTokens = completionTokens
+		usage.CompletionTokenDetails.AudioTokens = completionTokens
+	} else if served > 0 {
+		sizeInKB := float64(served) / 1000.0
+		estimatedTokens := common.QuotaRound(math.Ceil(sizeInKB))
+		usage.CompletionTokens = estimatedTokens
+		usage.CompletionTokenDetails.AudioTokens = estimatedTokens
+	}
+	usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
 	return usage, nil
 }
 

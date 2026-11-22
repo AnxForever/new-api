@@ -2738,6 +2738,127 @@ class Client:
             raise OfficialAPIError(502, generation_request=True, submit_unknown=True)
         return audio
 
+    def official_speech_stream(
+        self,
+        model: str,
+        voice: str,
+        text: str,
+        settings: dict | None = None,
+        language: str | None = None,
+        key: str | None = None,
+        dictionary_ids: list[str] | None = None,
+        effects: dict | None = None,
+    ) -> tuple:
+        """Open the official streaming TTS endpoint without draining it.
+
+        Same body as official_speech against the /stream variant, which
+        answers chunked mp3. The key-switch loop only covers the handshake:
+        urllib raises HTTPError before the first body byte, so every status
+        here was decided without serving audio and another account may still
+        take the call. Once this returns an open response the caller owns it —
+        a mid-stream failure can only be a truncated stream, never a retried
+        request.
+
+        Returns (open response, serving key); the caller closes the response.
+        """
+        if not self.official_keys:
+            raise OfficialAPIError(503)
+        if model == "eleven_multilingual_v2":
+            language = None
+        body: dict[str, object] = {"text": text, "model_id": model}
+        if language:
+            body["language_code"] = language
+        official_settings = {
+            name: value
+            for name, value in (settings or {}).items()
+            if name in OFFICIAL_ELEVENLABS_VOICE_SETTINGS
+        }
+        if official_settings:
+            body["voice_settings"] = official_settings
+        if effects:
+            body["audio_effects"] = effects
+        url = (
+            f"{self.cfg.official.base_url}/v1/text-to-speech/"
+            f"{urllib.parse.quote(voice, safe='')}/stream?output_format="
+            f"{urllib.parse.quote(OFFICIAL_ELEVENLABS_OUTPUT_FORMAT, safe='')}"
+        )
+
+        def build(chosen: str) -> urllib.request.Request:
+            # Dictionary locators name the upstream object, and every account
+            # has its own copy, so the body is built per key.
+            payload = dict(body)
+            locators = self.official_dictionary_locators(dictionary_ids, chosen)
+            if locators:
+                payload["pronunciation_dictionary_locators"] = locators
+            return urllib.request.Request(
+                url,
+                data=json.dumps(payload, separators=(",", ":")).encode(),
+                method="POST",
+                headers={
+                    "Accept": "audio/mpeg",
+                    "Content-Type": "application/json",
+                    "User-Agent": USER_AGENT,
+                },
+            )
+
+        tried: set[str] = set()
+        busy_rounds = 0
+        preferred = key
+        while True:
+            chosen = self.pick_official_key(prefer=key, skip=frozenset(tried))
+            key = None
+            tried.add(chosen)
+            try:
+                attempt = build(chosen)
+            except OfficialDictionaryKeyMissing:
+                continue
+            attempt.add_header("xi-api-key", chosen)
+            try:
+                response = self.official_opener.open(
+                    attempt, timeout=self.cfg.request_timeout
+                )
+                return response, chosen
+            except urllib.error.HTTPError as exc:
+                status = exc.code
+                detail = official_error_detail(exc)
+                exc.close()
+                if status in OFFICIAL_KEY_FAILURE_STATUSES:
+                    LOG.warning(
+                        "official key %s refused the stream: status=%s",
+                        self.official_key_id(chosen)[:8],
+                        status,
+                    )
+                    self.block_official_key(chosen)
+                if (
+                    status in OFFICIAL_KEY_FAILURE_STATUSES
+                    or status in OFFICIAL_KEY_SWITCH_STATUSES
+                    or (status == 400 and is_voice_not_found_detail(detail))
+                ):
+                    if any(
+                        other not in tried
+                        for other in self.official_keys_available()
+                    ):
+                        continue
+                if status in OFFICIAL_KEY_BUSY_STATUSES:
+                    if any(
+                        other not in tried
+                        for other in self.official_keys_available()
+                    ):
+                        continue
+                    if busy_rounds < 1:
+                        busy_rounds += 1
+                        LOG.info(
+                            "official upstream busy (429); retrying after %.1fs",
+                            OFFICIAL_BUSY_RETRY_DELAY,
+                        )
+                        time.sleep(OFFICIAL_BUSY_RETRY_DELAY)
+                        tried.clear()
+                        key = preferred
+                        continue
+                raise OfficialAPIError(status, detail=detail) from None
+            except (urllib.error.URLError, socket.timeout, TimeoutError):
+                raise OfficialAPIError() from None
+
     def request(self, method: str, url: str, api_key: str, body: dict | None = None,
                 timeout: float | None = None, *, retry_auth: bool = True) -> tuple[int, bytes]:
         data = json.dumps(body).encode() if body is not None else None
@@ -5372,6 +5493,101 @@ class Server:
         finally:
             self.slots.release()
 
+    def synthesize_official_stream(
+        self,
+        model_alias: str,
+        voice: str,
+        text: str,
+        settings: dict | None = None,
+        language: str | None = None,
+        provider_hint: str | None = None,
+        route_mode: str = "auto",
+        dictionary_ids: list[str] | None = None,
+        effects: dict | None = None,
+    ):
+        """Open an official streaming synthesis, or decline to stream.
+
+        Returns None when the request is not for the official route (a
+        third-party provider or group, or a voice the official account does
+        not hold): the caller then falls back to buffered synthesize(), so
+        every group that cannot stream keeps today's behavior. Raises the
+        same error types synthesize raises when the official route itself
+        refuses.
+
+        Returns (open response, mime, finish). finish() must run exactly once
+        when streaming ends — it frees the concurrency slot and settles the
+        monthly budget; the upstream generated the audio whether or not the
+        listener stayed until the end.
+        """
+        model = MODEL_ALIASES.get(model_alias.lower().strip())
+        if model is None:
+            return None
+        minimax_model_selected = model in MINIMAX_MODEL_IDS
+        non_official_provider = (
+            provider_hint in ("minimax", "capcut")
+            or minimax_model_selected
+            or model == CAPCUT_MODEL
+        )
+        if non_official_provider or route_mode == "vibi":
+            return None
+        if self.official_voice_state(voice) == "not_official":
+            # The buffered auto route serves this voice through Vibi.
+            return None
+        if model in ENGLISH_ONLY_MODELS:
+            if language and language.lower() != "en":
+                raise SpeechInputError(
+                    "This model supports English only; select language en or a multilingual model"
+                )
+            language = "en"
+        # The speech call itself decides when the model listing is unreadable.
+        available = self.official_models()
+        if available and model not in available:
+            raise SpeechInputError(
+                f"该模型不支持官方音色（语音-官方 分组的可用模型："
+                f"{'、'.join(sorted(available))}）"
+            )
+        speech_key = self.official_budget_check(len(text))
+        # A voice lives on one pooled account; affinity beats the budget pick.
+        speech_key = self.client.official_voice_key(voice) or speech_key
+        if not self.slots.acquire(timeout=self.cfg.queue_wait):
+            raise Busy("server busy: too many pending speech requests")
+        try:
+            official_settings = {
+                key: value
+                for key, value in (settings or {}).items()
+                if key in OFFICIAL_ELEVENLABS_VOICE_SETTINGS
+            }
+            official_settings = snap_v3_stability(model, official_settings) or {}
+            response, _used_key = self.client.official_speech_stream(
+                model,
+                voice,
+                text,
+                official_settings,
+                language,
+                speech_key,
+                dictionary_ids,
+                effects,
+            )
+        except Exception:
+            self.slots.release()
+            raise
+        mime = (response.headers.get("Content-Type") or "").lower()
+        if not mime.startswith("audio/"):
+            response.close()
+            self.slots.release()
+            raise OfficialAPIError(502)
+
+        settled = False
+
+        def finish() -> None:
+            nonlocal settled
+            if settled:
+                return
+            settled = True
+            self.slots.release()
+            self.official_budget_add(len(text))
+
+        return response, mime, finish
 
     # Pronunciation dictionaries are kept next to the key pool that holds the
     # upstream objects, so the handlers delegate instead of duplicating rules.
@@ -6492,6 +6708,25 @@ class Handler(BaseHTTPRequestHandler):
 
         started = time.time()
         try:
+            if req.get("stream_format") == "chunked":
+                # Only the official route streams; when it declines (third-
+                # party provider or group) the buffered call below answers
+                # with a plain Content-Length body the client reads the same
+                # way.
+                handled = self.stream_official_speech(
+                    alias,
+                    voice,
+                    text,
+                    settings,
+                    language or None,
+                    provider_hint or None,
+                    route_mode,
+                    dictionary_ids,
+                    effects,
+                    started,
+                )
+                if handled:
+                    return
             audio, source = self.app.synthesize(alias, voice, text, settings, language or None, provider_hint or None, route_mode, dictionary_ids, effects)
 
         except Busy as exc:
@@ -6595,6 +6830,102 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(audio)))
         self.end_headers()
         self.wfile.write(audio)
+
+    def stream_official_speech(
+        self,
+        alias: str,
+        voice: str,
+        text: str,
+        settings: dict | None,
+        language: str | None,
+        provider_hint: str | None,
+        route_mode: str,
+        dictionary_ids: list[str] | None,
+        effects: dict | None,
+        started: float,
+    ) -> bool:
+        """Serve the official /stream variant as chunked audio.
+
+        Returns True once the response has been written — a full stream, or an
+        honest truncation after the headers went out. Returns False when this
+        request is not for the official route, so the caller falls back to
+        buffered synthesis. Mapped upstream errors (busy, quota, resting,
+        refused keys) are raised before any byte reaches the client and are
+        answered by handleSpeech's handlers.
+        """
+        stream = self.app.synthesize_official_stream(
+            alias,
+            voice,
+            text,
+            settings,
+            language,
+            provider_hint,
+            route_mode,
+            dictionary_ids,
+            effects,
+        )
+        if stream is None:
+            return False
+        response, mime, finish = stream
+        committed = False
+        served = 0
+        try:
+            while True:
+                chunk = response.read(8192)
+                if not chunk:
+                    break
+                if not committed:
+                    self.send_response(200)
+                    self.send_header("Content-Type", mime)
+                    self.send_header("Transfer-Encoding", "chunked")
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    committed = True
+                served += len(chunk)
+                self.wfile.write(b"%x\r\n" % len(chunk) + chunk + b"\r\n")
+                # A runaway upstream must not hold a slot forever; twice the
+                # buffered cap is generous for any real speech run.
+                if served > MAX_AUDIO * 2:
+                    LOG.warning(
+                        "official stream over the safety cap voice=%s served=%d",
+                        voice[:64],
+                        served,
+                    )
+                    break
+            if not committed:
+                # The upstream closed without a single byte, which the buffered
+                # path also answers as a mapped upstream failure.
+                raise OfficialAPIError(502)
+            self.wfile.write(b"0\r\n\r\n")
+        except OfficialAPIError:
+            raise
+        except (urllib.error.URLError, socket.timeout, TimeoutError, OSError) as exc:
+            if not committed:
+                # The upstream generated audio and then died before the first
+                # byte: the result is unknown, so no automatic retry may double
+                # the spend. The budget settles in finish() below.
+                raise OfficialAPIError() from None
+            LOG.warning(
+                "official stream truncated voice=%s served=%d err=%s",
+                voice[:64],
+                served,
+                exc,
+            )
+            try:
+                self.wfile.write(b"0\r\n\r\n")
+            except OSError:
+                pass  # the listener is gone; finish() still settles below
+        finally:
+            finish()
+            response.close()
+        LOG.info(
+            "speech stream ok model=%s chars=%d bytes=%d ms=%d",
+            alias,
+            len(text),
+            served,
+            int((time.time() - started) * 1000),
+        )
+        return True
 
 
 class AppServer(ThreadingHTTPServer):

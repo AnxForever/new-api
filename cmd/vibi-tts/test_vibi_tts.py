@@ -3188,3 +3188,250 @@ class VoiceRemixTests(unittest.TestCase):
             self.app.voice_remix_previews("../etc/passwd", "更年轻、更温柔一点，语速慢一些，适合睡前电台")
         with self.assertRaises(mod.SpeechInputError):
             self.app.voice_remix_previews("source-voice-1", "太短")
+
+class StreamingFakeResponse:
+    """A fake upstream 200 that answers read(size) with payload slices."""
+
+    def __init__(self, payload, content_type="audio/mpeg"):
+        self.payload = payload
+        self.headers = {"Content-Type": content_type}
+        self.status = 200
+        self.closed = False
+
+    def read(self, size=-1):
+        if not self.payload:
+            return b""
+        chunk, self.payload = self.payload[:size], self.payload[size:]
+        return chunk
+
+    def close(self):
+        self.closed = True
+
+
+class StreamOpener:
+    """Answers per API key, recording the URL and body of every attempt."""
+
+    def __init__(self, answers):
+        self.answers = answers
+        self.requests = []
+
+    def open(self, request, timeout=None):
+        key = next(
+            value
+            for name, value in request.headers.items()
+            if name.lower() == "xi-api-key"
+        )
+        self.requests.append((key, request.full_url, request.data))
+        answer = self.answers[key]
+        if isinstance(answer, int):
+            raise urllib.error.HTTPError(
+                request.full_url, answer, "refused", {}, io.BytesIO(b"{}")
+            )
+        return StreamingFakeResponse(answer)
+
+
+class OfficialSpeechStreamTests(unittest.TestCase):
+    def setUp(self):
+        for name in ("ELEVENLABS_API_KEY", "ELEVENLABS_API_KEY_FILE", "ELEVENLABS_API_KEYS_FILE"):
+            os.environ.pop(name, None)
+        os.environ["ELEVENLABS_API_KEYS"] = "key-a,key-b"
+        os.environ["VIBI_CACHE_DIR"] = tempfile.mkdtemp()
+        self.cfg = mod.Config("127.0.0.1:0")
+        self.client = mod.Client(self.cfg)
+
+    def tearDown(self):
+        for name in ("ELEVENLABS_API_KEYS", "VIBI_CACHE_DIR"):
+            os.environ.pop(name, None)
+
+    def test_the_stream_variant_opens_without_draining_the_body(self):
+        opener = StreamOpener({"key-a": b"ID3-streamed"})
+        self.client.official_opener = opener
+        response, key = self.client.official_speech_stream(
+            "eleven_v4",
+            "voice-1",
+            "你好",
+            {"stability": 0.5},
+            "zh",
+            "key-a",
+            None,
+            {"environment_id": "hall"},
+        )
+        self.assertEqual(key, "key-a")
+        url, body = opener.requests[0][1], json.loads(opener.requests[0][2])
+        self.assertIn("/v1/text-to-speech/voice-1/stream", url)
+        self.assertIn("output_format=mp3_44100_128", url)
+        self.assertEqual(body["text"], "你好")
+        self.assertEqual(body["model_id"], "eleven_v4")
+        self.assertEqual(body["voice_settings"], {"stability": 0.5})
+        self.assertEqual(body["audio_effects"], {"environment_id": "hall"})
+        # The body must still be available to the caller: open, not drained.
+        self.assertEqual(response.read(4), b"ID3-")
+        self.assertEqual(response.read(8192), b"streamed")
+        self.assertEqual(response.read(8192), b"")
+
+    def test_a_refused_stream_switches_keys_before_the_first_byte(self):
+        opener = StreamOpener({"key-a": 401, "key-b": b"ID3-from-b"})
+        self.client.official_opener = opener
+        response, key = self.client.official_speech_stream(
+            "eleven_v4", "voice-1", "hi"
+        )
+        self.assertEqual(opener.requests[0][0], "key-a")
+        self.assertEqual(key, "key-b")
+        self.assertEqual(response.read(8192), b"ID3-from-b")
+        self.assertEqual(self.client.official_keys_available(), ["key-b"])
+
+    def test_synthesize_official_stream_declines_every_non_official_route(self):
+        server = mod.Server(mod.Config("127.0.0.1:0"))
+        # No official keys configured: the third-party fallback answers.
+        self.assertIsNone(
+            server.synthesize_official_stream(
+                "eleven-v4", "voice-1", "hi", None, None, None, "vibi", None, None
+            )
+        )
+        self.assertIsNone(
+            server.synthesize_official_stream(
+                "eleven-v4", "voice-1", "hi", None, None, "minimax", "auto", None, None
+            )
+        )
+
+
+class FakeStreamUpstreamState:
+    def __init__(self):
+        self.stream_requests = []
+        self.plain_requests = []
+
+
+class FakeStreamUpstreamHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass
+
+    def _json(self, payload):
+        body = json.dumps(payload).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path == "/v1/models":
+            self._json([{"model_id": "eleven_v4", "can_do_text_to_speech": True}])
+            return
+        if self.path == "/v1/voices":
+            self._json({"voices": [{"voice_id": "voice-1", "name": "One"}]})
+            return
+        self.send_response(404)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_POST(self):
+        state = self.server.state
+        length = int(self.headers.get("Content-Length") or 0)
+        body = json.loads(self.rfile.read(length)) if length else {}
+        if self.path.startswith("/v1/text-to-speech/voice-1/stream"):
+            state.stream_requests.append((self.headers.get("xi-api-key"), body))
+            audio = b"ID3-stream-part-one" + b"x" * 40 + b"-end"
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/mpeg")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            self.wfile.write(b"%x\r\n" % len(audio) + audio + b"\r\n")
+            self.wfile.write(b"0\r\n\r\n")
+            return
+        if self.path.startswith("/v1/text-to-speech/voice-1"):
+            state.plain_requests.append((self.headers.get("xi-api-key"), body))
+            audio = b"ID3-buffered-audio"
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/mpeg")
+            self.send_header("Content-Length", str(len(audio)))
+            self.end_headers()
+            self.wfile.write(audio)
+            return
+        self.send_response(404)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+class OfficialSpeechStreamHttpTests(unittest.TestCase):
+    def setUp(self):
+        upstream = start_http_server(self, FakeStreamUpstreamHandler)
+        upstream.state = FakeStreamUpstreamState()
+        self.upstream = upstream.state
+        work = tempfile.TemporaryDirectory(
+            prefix="vibi-stream-test-", dir=os.environ.get("TEMP")
+        )
+        self.addCleanup(work.cleanup)
+        values = {
+            "VIBI_API_KEY": "synthetic-upstream-key",
+            "VIBI_CACHE_DIR": os.path.join(work.name, "cache"),
+            "ELEVENLABS_API_KEY": "synthetic-official-key",
+            "ELEVENLABS_DIRECT_VOICE_IDS": "",
+            "VIBI_PROXY_URL": "",
+            "HTTPS_PROXY": "",
+            "https_proxy": "",
+            "HTTP_PROXY": "",
+            "http_proxy": "",
+            "NO_PROXY": "127.0.0.1,localhost",
+            "no_proxy": "127.0.0.1,localhost",
+        }
+        patcher = patch.dict(os.environ, values)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.app = mod.Server(mod.Config("127.0.0.1:0"))
+        # The synthetic upstream has no subscription endpoint to read.
+        self.app.cfg.official_allow_unverified_quota = True
+        self.app.cfg.official = mod.Upstream(
+            f"http://127.0.0.1:{upstream.server_port}", "synthetic-official-key"
+        )
+        adapter = mod.AppServer(("127.0.0.1", 0), self.app)
+        thread = threading.Thread(
+            target=lambda: adapter.serve_forever(poll_interval=0.01), daemon=True
+        )
+        thread.start()
+        self.addCleanup(adapter.server_close)
+        self.addCleanup(thread.join, 2)
+        self.addCleanup(adapter.shutdown)
+        self.base = f"http://127.0.0.1:{adapter.server_port}"
+
+    def speech(self, payload):
+        request = Request(
+            self.base + "/v1/audio/speech",
+            data=json.dumps(payload).encode(),
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        with urlopen(request, timeout=15) as response:
+            return response.status, response.headers, response.read()
+
+    def test_a_chunked_request_streams_transfer_encoded_audio(self):
+        status, headers, body = self.speech(
+            {
+                "model": "eleven-v4",
+                "input": "你好",
+                "voice": "voice-1",
+                "stream_format": "chunked",
+            }
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get("Transfer-Encoding"), "chunked")
+        self.assertTrue(headers.get("Content-Type", "").startswith("audio/"))
+        self.assertEqual(
+            body, b"ID3-stream-part-one" + b"x" * 40 + b"-end"
+        )
+        key, upstream_body = self.upstream.stream_requests[0]
+        self.assertEqual(key, "synthetic-official-key")
+        self.assertEqual(upstream_body["text"], "你好")
+        self.assertEqual(self.upstream.plain_requests, [])
+
+    def test_without_stream_format_the_buffered_answer_is_unchanged(self):
+        status, headers, body = self.speech(
+            {"model": "eleven-v4", "input": "你好", "voice": "voice-1"}
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get("Content-Length"), str(len(b"ID3-buffered-audio")))
+        self.assertEqual(body, b"ID3-buffered-audio")
+        key, upstream_body = self.upstream.plain_requests[0]
+        self.assertEqual(key, "synthetic-official-key")
+        self.assertEqual(self.upstream.stream_requests, [])

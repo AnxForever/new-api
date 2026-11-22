@@ -54,7 +54,9 @@ func (r *AudioRequest) GetTokenCountMeta() *types.TokenCountMeta {
 }
 
 func (r *AudioRequest) IsStream(c *http.Request) bool {
-	return r.StreamFormat == "sse"
+	// "sse" is the speculative OpenAI-style event stream; "chunked" carries
+	// raw chunked audio (audio/mpeg) from the speech adapter's official route.
+	return r.StreamFormat == "sse" || r.StreamFormat == "chunked"
 }
 
 func (r *AudioRequest) SetModelName(modelName string) {

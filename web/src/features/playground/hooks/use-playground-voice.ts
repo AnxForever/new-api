@@ -39,6 +39,7 @@ import {
   shareVoiceGeneration,
   stowUserVoice,
   synthesizeSpeech,
+  synthesizeSpeechStream,
   unshareVoiceGeneration,
   updateUserVoiceVisibility,
   voiceShareAudioUrl,
@@ -658,7 +659,10 @@ export function usePlaygroundVoice({
   const currentVoiceIsKnown = currentVoice !== undefined
 
   const synthesize = useCallback(
-    async (text: string): Promise<Blob | null> => {
+    async (
+      text: string,
+      options?: { live?: boolean }
+    ): Promise<{ blob: Blob; playedLive: boolean } | null> => {
       // Apply the user's pronunciation overrides before the length check so a
       // rule that expands an acronym is billed as what is actually spoken.
       const content = applyPronunciations(
@@ -769,7 +773,25 @@ export function usePlaygroundVoice({
           ? config.audioEffects
           : undefined
       try {
-        return await synthesizeSpeech(
+        if (options?.live === false) {
+          // Batches play in script order afterwards; streaming each segment
+          // live would talk over the next one, so download plainly.
+          const blob = await synthesizeSpeech(
+            model,
+            content,
+            voiceId,
+            settings,
+            language,
+            provider,
+            group,
+            dictionaryIds,
+            effects
+          )
+          return blob ? { blob, playedLive: false } : null
+        }
+        // The official route streams while it renders; the caller skips its
+        // follow-up autoplay when the stream already played.
+        return await synthesizeSpeechStream(
           model,
           content,
           voiceId,
@@ -880,11 +902,15 @@ export function usePlaygroundVoice({
       if (!content || isGenerating) return
       setIsGenerating(true)
       try {
-        const blob = await synthesize(content)
-        if (!blob) return
-        const generation = addGeneration(content, blob)
-        if (generation.url) playUrl(generation.url, generation.key)
-        await persistGeneration(generation, blob)
+        const result = await synthesize(content)
+        if (!result) return
+        const generation = addGeneration(content, result.blob)
+        // A streamed generation already played live; replaying it here would
+        // start the clip over from the beginning.
+        if (!result.playedLive && generation.url) {
+          playUrl(generation.url, generation.key)
+        }
+        await persistGeneration(generation, result.blob)
       } finally {
         setIsGenerating(false)
       }
@@ -907,14 +933,14 @@ export function usePlaygroundVoice({
       try {
         for (let index = 0; index < segments.length; index++) {
           if (batchCancelRef.current) break
-          const blob = await synthesize(segments[index])
-          if (!blob) break
-          const generation = addGeneration(segments[index], blob, {
+          const result = await synthesize(segments[index], { live: false })
+          if (!result) break
+          const generation = addGeneration(segments[index], result.blob, {
             index: index + 1,
             total: segments.length,
           })
           batchKeys.push(generation.key)
-          await persistGeneration(generation, blob)
+          await persistGeneration(generation, result.blob)
           setBatchProgress({ done: index + 1, total: segments.length })
         }
         if (batchKeys.length > 1) {
@@ -1071,9 +1097,11 @@ export function usePlaygroundVoice({
       // exactly what the user typed.
       const content = filterSpeechText(text, config.speechFilter)
       if (!content) return
-      const blob = await synthesize(content)
-      if (!blob) return
-      const url = URL.createObjectURL(blob)
+      const result = await synthesize(content)
+      if (!result) return
+      // A streamed narration already played through MediaSource.
+      if (result.playedLive) return
+      const url = URL.createObjectURL(result.blob)
       objectUrlsRef.current.add(url)
       playUrl(url, key)
     },

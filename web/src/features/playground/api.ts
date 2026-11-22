@@ -20,6 +20,7 @@ import i18next from 'i18next'
 
 import { api } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
+import { claimActivePlayback } from '@/hooks/use-audio-playback'
 
 import { API_ENDPOINTS } from './constants'
 import type {
@@ -487,6 +488,37 @@ export async function synthesizeSpeech(
   effects?: VoiceAudioEffects,
   signal?: AbortSignal
 ): Promise<Blob> {
+  const payload = buildSpeechPayload(
+    model,
+    input,
+    voice,
+    settings,
+    language,
+    provider,
+    group,
+    dictionaryIds,
+    effects
+  )
+  const res = await api.post(API_ENDPOINTS.SPEECH, payload, {
+    responseType: 'blob',
+    skipErrorHandler: true,
+    signal,
+    timeout: 180_000,
+  })
+  return res.data as Blob
+}
+
+function buildSpeechPayload(
+  model: string,
+  input: string,
+  voice: string,
+  settings?: Partial<VoiceSettings>,
+  language?: string,
+  provider?: string,
+  group?: string,
+  dictionaryIds?: string[],
+  effects?: VoiceAudioEffects
+): Record<string, unknown> {
   const payload: Record<string, unknown> = {
     model,
     input,
@@ -535,13 +567,142 @@ export async function synthesizeSpeech(
       payload.audio_effects = spec
     }
   }
-  const res = await api.post(API_ENDPOINTS.SPEECH, payload, {
-    responseType: 'blob',
-    skipErrorHandler: true,
+  return payload
+}
+
+export interface SpeechStreamResult {
+  blob: Blob
+  /** True when the audio already played through MediaSource during download. */
+  playedLive: boolean
+}
+
+/**
+ * Stream the official speech route as it renders: fetch returns chunked
+ * audio, MediaSource plays it live, and the finished clip is returned as a
+ * Blob for the generation history. Falls back to a plain download whenever
+ * the response is not a streamable audio body or MediaSource cannot play
+ * mp3, so the caller sees the same contract either way.
+ */
+export async function synthesizeSpeechStream(
+  model: string,
+  input: string,
+  voice: string,
+  settings?: Partial<VoiceSettings>,
+  language?: string,
+  provider?: string,
+  group?: string,
+  dictionaryIds?: string[],
+  effects?: VoiceAudioEffects,
+  signal?: AbortSignal
+): Promise<SpeechStreamResult> {
+  const payload = buildSpeechPayload(
+    model,
+    input,
+    voice,
+    settings,
+    language,
+    provider,
+    group,
+    dictionaryIds,
+    effects
+  )
+  payload.stream_format = 'chunked'
+  const res = await fetch(API_ENDPOINTS.SPEECH, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
     signal,
-    timeout: 180_000,
   })
-  return res.data as Blob
+  if (!res.ok) {
+    const text = await res.text().catch(() => '')
+    throw new Error(messageFromBody(text) || `speech failed (${res.status})`)
+  }
+  const contentType = res.headers.get('Content-Type') ?? ''
+  const chunks: BlobPart[] = []
+  const streamable =
+    contentType.startsWith('audio/') &&
+    res.body !== null &&
+    typeof MediaSource !== 'undefined' &&
+    MediaSource.isTypeSupported('audio/mpeg')
+  if (!streamable) {
+    const blob = await res.blob()
+    return { blob, playedLive: false }
+  }
+
+  const mediaSource = new MediaSource()
+  const audio = new Audio()
+  const objectUrl = URL.createObjectURL(mediaSource)
+  audio.src = objectUrl
+  let playedLive = true
+  // Claim the global single-playback slot before the download, so library
+  // previews and other generations stop instead of talking over the stream.
+  claimActivePlayback(() => {
+    audio.pause()
+    audio.removeAttribute('src')
+    URL.revokeObjectURL(objectUrl)
+  })
+  audio.addEventListener('ended', () => URL.revokeObjectURL(objectUrl))
+  // Playing must start inside the user activation the click still carries;
+  // a refusal here just means the usual click-to-play on the history card.
+  audio.play().catch(() => {
+    playedLive = false
+  })
+
+  const cleanup = () => {
+    audio.pause()
+    audio.removeAttribute('src')
+    URL.revokeObjectURL(objectUrl)
+  }
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      mediaSource.addEventListener('sourceopen', () => resolve(), { once: true })
+      window.setTimeout(() => reject(new Error('media source timeout')), 5_000)
+    })
+    const sourceBuffer = mediaSource.addSourceBuffer('audio/mpeg')
+    const reader = res.body?.getReader()
+    if (!reader) {
+      // Unreachable when streamable passed, but keep the fallback honest.
+      cleanup()
+      const blob = await res.blob()
+      return { blob, playedLive: false }
+    }
+    let appendChain: Promise<void> = Promise.resolve()
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      // Each read hands over its own buffer, so the Blob part and the
+      // SourceBuffer append can share it without a copy.
+      chunks.push(value)
+      appendChain = appendChain.then(
+        () =>
+          new Promise<void>((resolve) => {
+            const done_ = () => resolve()
+            sourceBuffer.addEventListener('updateend', done_, { once: true })
+            sourceBuffer.addEventListener('error', done_, { once: true })
+            try {
+              sourceBuffer.appendBuffer(value)
+            } catch {
+              // The source was ended or detached mid-download; the finished
+              // Blob below still plays from the history card.
+              resolve()
+            }
+          })
+      )
+    }
+    await appendChain
+    if (mediaSource.readyState === 'open') {
+      mediaSource.endOfStream()
+    }
+    const blob = new Blob(chunks, { type: 'audio/mpeg' })
+    if (!playedLive) {
+      cleanup()
+    }
+    return { blob, playedLive }
+  } catch (error) {
+    cleanup()
+    throw error
+  }
 }
 
 const HAN = /[\u4e00-\u9fff]/
