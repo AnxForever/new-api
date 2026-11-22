@@ -2505,25 +2505,43 @@ class Client:
             raise OfficialAPIError(502)
         return payload
 
-    def official_voice_add(
-        self, name: str, filename: str, content_type: str, sample: bytes
-    ) -> str:
-        """Create an Instant Voice Clone from one sample; return its voice id."""
+    def official_voice_add(self, name: str, samples) -> str:
+        """Create an Instant Voice Clone from one or more samples.
+
+        A voice cloned on the provider's own site keeps every take it was
+        built from, and more clean audio is the only thing that makes an
+        instant clone sound like its source. Rebuilding a stowed voice from a
+        single take would hand the user back a worse voice than the one we
+        took away, so every kept sample goes out in the same request.
+        """
+        parts = [
+            (str(filename or ""), str(content_type or ""), sample)
+            for filename, content_type, sample in samples
+            if sample
+        ]
+        if not parts:
+            raise OfficialAPIError(400)
         boundary = "vibi-" + os.urandom(16).hex()
-        # The filename only tells the provider the container; a user's
-        # non-ASCII or quoted name must not break the part header.
-        _, dot, extension = filename.rpartition(".")
-        safe_extension = re.sub(r"[^A-Za-z0-9]", "", extension)[:8] if dot else ""
-        safe_name = "sample." + safe_extension if safe_extension else "sample"
-        head = (
-            f"--{boundary}\r\n"
-            'Content-Disposition: form-data; name="name"\r\n\r\n'
-            f"{name}\r\n"
-            f"--{boundary}\r\n"
-            f'Content-Disposition: form-data; name="files"; filename="{safe_name}"\r\n'
-            f"Content-Type: {content_type}\r\n\r\n"
-        ).encode()
-        body = head + sample + f"\r\n--{boundary}--\r\n".encode()
+        body = bytearray(
+            (
+                f"--{boundary}\r\n"
+                'Content-Disposition: form-data; name="name"\r\n\r\n'
+                f"{name}\r\n"
+            ).encode()
+        )
+        for index, (filename, content_type, sample) in enumerate(parts, 1):
+            # The filename only tells the provider the container; a user's
+            # non-ASCII or quoted name must not break the part header.
+            _, dot, extension = filename.rpartition(".")
+            safe_extension = re.sub(r"[^A-Za-z0-9]", "", extension)[:8] if dot else ""
+            safe_name = f"sample{index}." + safe_extension if safe_extension else f"sample{index}"
+            body += (
+                f"--{boundary}\r\n"
+                f'Content-Disposition: form-data; name="files"; filename="{safe_name}"\r\n'
+                f"Content-Type: {content_type}\r\n\r\n"
+            ).encode()
+            body += sample + b"\r\n"
+        body += f"--{boundary}--\r\n".encode()
         payload = self._official_json(
             "POST",
             "/v1/voices/add",
@@ -4239,6 +4257,90 @@ class Server:
             raise OfficialCloneError(400, "bad_request", "name must be 1-100 characters")
         return name
 
+    def official_clone_samples(
+        self, directory: Path
+    ) -> tuple[list[tuple[str, str, bytes]], dict]:
+        """Every kept take for a clone, in upload order, plus its metadata.
+
+        A voice cloned on the provider's own site keeps all the takes it was
+        built from, and more clean audio is the only thing that makes an
+        instant clone sound like its source. The first take also stays in
+        ``sample.bin`` so an older build of this adapter can still rebuild the
+        voice; every take lives in ``samples/`` and is listed in ``meta.json``.
+        """
+        try:
+            meta = json.loads((directory / "meta.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            # The takes alone are enough to rebuild; meta only refines them.
+            meta = {}
+        if not isinstance(meta, dict):
+            meta = {}
+
+        def read(path: Path) -> bytes:
+            try:
+                return path.read_bytes()
+            except FileNotFoundError:
+                return b""
+            except OSError as exc:
+                LOG.warning(
+                    "official clone sample unreadable voice=%s: %s", directory.name, exc
+                )
+                raise OfficialCloneError(
+                    502, "upstream_error", "official clone sample could not be read"
+                ) from None
+
+        samples: list[tuple[str, str, bytes]] = []
+        entries = meta.get("samples")
+        kept = directory / "samples"
+        if kept.is_dir() and isinstance(entries, list):
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
+                file_name = str(entry.get("file") or "")
+                # Meta is written by this adapter, but a restored bundle can
+                # carry hand-edited values; never let one escape the directory.
+                if not file_name or file_name.startswith(".") or "/" in file_name:
+                    continue
+                data = read(kept / file_name)
+                if data:
+                    samples.append(
+                        (
+                            str(entry.get("filename") or file_name),
+                            str(entry.get("content_type") or "application/octet-stream"),
+                            data,
+                        )
+                    )
+        if samples:
+            return samples, meta
+        legacy = read(directory / "sample.bin")
+        if legacy:
+            samples.append(
+                (
+                    str(meta.get("filename") or "sample"),
+                    str(meta.get("content_type") or "application/octet-stream"),
+                    legacy,
+                )
+            )
+        return samples, meta
+
+    @staticmethod
+    def official_clone_has_sample(directory: Path) -> bool:
+        """Whether at least one kept take could rebuild this clone.
+
+        Only the shape is checked — stowing must not read a 10 MB sample just
+        to answer yes, and the restore path reads the bytes properly.
+        """
+        if (directory / "sample.bin").is_file():
+            return True
+        kept = directory / "samples"
+        try:
+            return any(
+                entry.is_file() and entry.stat().st_size > 0
+                for entry in kept.iterdir()
+            )
+        except OSError:
+            return False
+
     def official_clone_create(
         self, name, filename: str, content_type: str, sample: bytes
     ) -> dict:
@@ -4265,6 +4367,8 @@ class Server:
             ) from None
         try:
             (staging / "sample.bin").write_bytes(sample)
+            (staging / "samples").mkdir()
+            (staging / "samples" / "01.bin").write_bytes(sample)
             (staging / "meta.json").write_text(
                 json.dumps(
                     {
@@ -4272,6 +4376,13 @@ class Server:
                         "filename": filename,
                         "content_type": media_type,
                         "created_unix": int(time.time()),
+                        "samples": [
+                            {
+                                "file": "01.bin",
+                                "filename": filename,
+                                "content_type": media_type,
+                            }
+                        ],
                     },
                     ensure_ascii=False,
                 ),
@@ -4285,7 +4396,7 @@ class Server:
             ) from None
         try:
             voice_id = self.client.official_voice_add(
-                name, filename, media_type, sample
+                name, [(filename, media_type, sample)]
             )
         except BaseException:
             shutil.rmtree(staging, ignore_errors=True)
@@ -4318,34 +4429,19 @@ class Server:
 
     def official_clone_restore(self, site_id: str, name="") -> dict:
         directory = self.official_clone_path(site_id)
-        try:
-            sample = (directory / "sample.bin").read_bytes()
-        except FileNotFoundError:
-            sample = b""
-        except OSError as exc:
-            LOG.warning("official clone sample unreadable voice=%s: %s", site_id, exc)
-            raise OfficialCloneError(
-                502, "upstream_error", "official clone sample could not be read"
-            ) from None
-        if not sample:
+        samples, meta = self.official_clone_samples(directory)
+        if not samples:
             raise OfficialCloneError(404, "sample_missing", "录音不在了，无法重建")
-        try:
-            meta = json.loads((directory / "meta.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            # The sample alone is enough to rebuild; metadata only refines it.
-            meta = {}
-        if not isinstance(meta, dict):
-            meta = {}
         name = self.official_clone_name(name or meta.get("name"))
         self.official_clone_admit()
-        voice_id = self.client.official_voice_add(
-            name,
-            str(meta.get("filename") or "sample"),
-            str(meta.get("content_type") or "application/octet-stream"),
-            sample,
-        )
+        voice_id = self.client.official_voice_add(name, samples)
         self.invalidate_official_voices()
-        LOG.info("official clone restored site=%s voice=%s", site_id, voice_id)
+        LOG.info(
+            "official clone restored site=%s voice=%s takes=%d",
+            site_id,
+            voice_id,
+            len(samples),
+        )
         return {"voice_id": voice_id}
 
     def official_clone_remove_upstream(self, voice_id: str) -> None:
@@ -4442,10 +4538,10 @@ class Server:
 
     def official_clone_stow(self, site_id: str, upstream_voice_id: str) -> dict:
         directory = self.official_clone_path(site_id)
-        # Stowing is only reversible through the stored sample; without it the
+        # Stowing is only reversible through the kept takes; without one the
         # voice would be gone for good, so refuse and let the gateway pick
         # another one.
-        if not (directory / "sample.bin").is_file():
+        if not self.official_clone_has_sample(directory):
             raise OfficialCloneError(404, "sample_missing", "录音不在了，不能收起")
         self.official_clone_remove_upstream(upstream_voice_id)
         LOG.info("official clone stowed site=%s voice=%s", site_id, upstream_voice_id)

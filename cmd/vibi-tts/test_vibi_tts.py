@@ -1189,11 +1189,17 @@ class FakeOfficialHandler(BaseHTTPRequestHandler):
         fields = {}
         for part in message.iter_parts():
             name = part.get_param("name", header="content-disposition")
-            fields[name] = (
+            value = (
                 part.get_filename(),
                 part.get_content_type(),
                 part.get_payload(decode=True),
             )
+            if name == "files":
+                # A voice rebuilt from several takes sends them all as
+                # repeated "files" parts in one request.
+                fields.setdefault("files", []).append(value)
+            else:
+                fields[name] = value
         state.adds.append(fields)
         if state.add_status != 200:
             self.send_json(state.add_status, {"detail": "synthetic sample rejected"})
@@ -1346,15 +1352,20 @@ class OfficialCloneTests(unittest.TestCase):
         self.assertEqual(payload, {"voice_id": "ivcclone0001", "name": "我的声音"})
         sent = self.upstream.adds[0]
         self.assertEqual(sent["name"][2].decode(), "我的声音")
-        self.assertEqual(sent["files"], ("sample.mp3", "audio/mpeg", b"ID3-synthetic-sample"))
+        self.assertEqual(sent["files"], [("sample1.mp3", "audio/mpeg", b"ID3-synthetic-sample")])
         self.assertEqual(os.listdir(self.root), ["ivcclone0001"])
         directory = os.path.join(self.root, "ivcclone0001")
         with open(os.path.join(directory, "sample.bin"), "rb") as stream:
+            self.assertEqual(stream.read(), b"ID3-synthetic-sample")
+        with open(os.path.join(directory, "samples", "01.bin"), "rb") as stream:
             self.assertEqual(stream.read(), b"ID3-synthetic-sample")
         with open(os.path.join(directory, "meta.json"), encoding="utf-8") as stream:
             meta = json.load(stream)
         self.assertEqual(meta["name"], "我的声音")
         self.assertEqual(meta["content_type"], "audio/mpeg")
+        self.assertEqual(meta["samples"], [{
+            "file": "01.bin", "filename": "录音 \"1\".mp3", "content_type": "audio/mpeg",
+        }])
         self.assertEqual(self.app.official_voice_state("ivcclone0001"), "official")
         self.assertTrue(self.app.official_only_voice("ivcclone0001"))
 
@@ -1497,9 +1508,47 @@ class OfficialCloneTests(unittest.TestCase):
         self.assertEqual((status, payload), (200, {"voice_id": "ivcclone0002"}))
         resent = self.upstream.adds[1]
         self.assertEqual(resent["name"][2].decode(), "改个名")
-        self.assertEqual(resent["files"][2], b"ID3-synthetic-sample")
+        self.assertEqual([part[2] for part in resent["files"]], [b"ID3-synthetic-sample"])
         # The site id is permanent, so the sample stays where it was.
         self.assertEqual(os.listdir(self.root), ["ivcclone0001"])
+
+    def test_restore_resends_every_kept_take(self):
+        # A voice cloned on the provider's own site keeps all its takes; the
+        # rebuild must not quietly hand back a worse voice built from one.
+        self.create()
+        directory = os.path.join(self.root, "ivcclone0001")
+        with open(os.path.join(directory, "samples", "02.bin"), "wb") as stream:
+            stream.write(b"ID3-second-take")
+        with open(os.path.join(directory, "meta.json"), encoding="utf-8") as stream:
+            meta = json.load(stream)
+        meta["samples"].append({
+            "file": "02.bin", "filename": "第二段.mp3", "content_type": "audio/mpeg",
+        })
+        with open(os.path.join(directory, "meta.json"), "w", encoding="utf-8") as stream:
+            json.dump(meta, stream, ensure_ascii=False)
+        status, payload = self.call(
+            "POST", "/v1/official-clones/ivcclone0001/restore",
+        )
+        self.assertEqual((status, payload["voice_id"]), (200, "ivcclone0002"))
+        self.assertEqual(
+            [part[2] for part in self.upstream.adds[1]["files"]],
+            [b"ID3-synthetic-sample", b"ID3-second-take"],
+        )
+
+    def test_a_bundle_without_meta_samples_still_restores_the_legacy_bin(self):
+        # seed-local and older builds only ever wrote sample.bin.
+        os.makedirs(os.path.join(self.root, "legacyvoice1"))
+        with open(os.path.join(self.root, "legacyvoice1", "sample.bin"), "wb") as stream:
+            stream.write(b"ID3-legacy")
+        with open(
+            os.path.join(self.root, "legacyvoice1", "meta.json"), "w", encoding="utf-8"
+        ) as stream:
+            json.dump({"name": "老音色", "filename": "a.wav", "content_type": "audio/wav"}, stream)
+        status, payload = self.call("POST", "/v1/official-clones/legacyvoice1/restore")
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            self.upstream.adds[0]["files"], [("sample1.wav", "audio/wav", b"ID3-legacy")]
+        )
 
     def test_restore_without_a_sample_is_sample_missing(self):
         status, payload = self.call("POST", "/v1/official-clones/ivcclone0009/restore")
