@@ -222,6 +222,8 @@ export interface DesignVoicePreviewResponse {
   previews: DesignVoicePreview[]
   /** The description as the server stored it (short prompts are padded). */
   description: string
+  /** Which generation model actually ran, when the server reports it. */
+  model_id?: string
   previews_left: number
 }
 
@@ -264,6 +266,8 @@ export interface VoiceSettings {
   /** MiniMax clone tuning (cloned voices only). */
   pitch: number
   vol: number
+  /** ElevenLabs professional clone strength (v4 PVC voices only). */
+  cloneStrength?: number
 }
 
 export interface VoiceConfig {

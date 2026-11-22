@@ -179,6 +179,22 @@ export async function cloneOfficialVoice(
   return { id: data.voice_id || data.id || '' }
 }
 
+/** The extra knobs the design endpoint understands, all optional. */
+export interface DesignVoiceOptions {
+  /** `eleven_ttv_v3` (default) or `eleven_multilingual_ttv_v2`. */
+  model_id?: string
+  guidance_scale?: number
+  loudness?: number
+  seed?: number
+  should_enhance?: boolean
+  /** Only `eleven_multilingual_ttv_v2` accepts this. */
+  quality?: number
+  /** Base64 audio (with or without a data: prefix); v3 only. */
+  reference_audio_base64?: string
+  /** How strongly the reference clip pulls on the result, 0..1; needs a clip. */
+  prompt_strength?: number
+}
+
 /**
  * One-sentence voice design: describe the voice, get a few takes back. Nothing
  * is saved until one of them is chosen.
@@ -186,12 +202,13 @@ export async function cloneOfficialVoice(
 export async function previewDesignVoice(
   model: string,
   group: string,
-  description: string
+  description: string,
+  options: DesignVoiceOptions = {}
 ): Promise<DesignVoicePreviewResponse> {
   const res = await api.post(
     API_ENDPOINTS.USER_VOICE_DESIGN_PREVIEWS,
-    { description },
-    { params: { model, group }, timeout: 90_000 }
+    { description, ...options },
+    { params: { model, group }, timeout: 120_000 }
   )
   const body = requireServerSuccess(res.data)
   const data = (body?.data ?? body) as
@@ -200,6 +217,7 @@ export async function previewDesignVoice(
   return {
     previews: Array.isArray(data?.previews) ? data.previews : [],
     description: data?.description || description,
+    model_id: data?.model_id,
     previews_left:
       typeof data?.previews_left === 'number' ? data.previews_left : 0,
   }
@@ -213,12 +231,13 @@ export async function previewRemixVoice(
   model: string,
   group: string,
   voiceId: string,
-  description: string
+  description: string,
+  options: Omit<DesignVoiceOptions, 'model_id' | 'quality' | 'reference_audio_base64'> = {}
 ): Promise<DesignVoicePreviewResponse> {
   const res = await api.post(
     API_ENDPOINTS.USER_VOICE_DESIGN_REMIXES,
-    { voice_id: voiceId, description },
-    { params: { model, group }, timeout: 90_000 }
+    { voice_id: voiceId, description, ...options },
+    { params: { model, group }, timeout: 120_000 }
   )
   const body = requireServerSuccess(res.data)
   const data = (body?.data ?? body) as
@@ -227,6 +246,7 @@ export async function previewRemixVoice(
   return {
     previews: Array.isArray(data?.previews) ? data.previews : [],
     description: data?.description || description,
+    model_id: data?.model_id,
     previews_left:
       typeof data?.previews_left === 'number' ? data.previews_left : 0,
   }
@@ -456,6 +476,9 @@ export async function synthesizeSpeech(
     if (settings.speed !== undefined) voiceSettings.speed = settings.speed
     if (settings.pitch !== undefined) voiceSettings.pitch = settings.pitch
     if (settings.vol !== undefined) voiceSettings.vol = settings.vol
+    if (settings.cloneStrength !== undefined) {
+      voiceSettings.clone_strength = settings.cloneStrength
+    }
     payload.voice_settings = voiceSettings
   }
   const res = await api.post(API_ENDPOINTS.SPEECH, payload, {

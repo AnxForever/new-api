@@ -1346,6 +1346,19 @@ export function PlaygroundVoice({
                           />
                         </div>
                       </div>
+                      {selectedVoiceIsOfficial ? (
+                        <TuningSlider
+                          format={(value) => `${Math.round(value * 100)}%`}
+                          label={t('Clone strength')}
+                          max={1}
+                          min={0}
+                          step={0.05}
+                          value={tuning.cloneStrength ?? 0.5}
+                          onChange={(value) =>
+                            updateSettings({ cloneStrength: value })
+                          }
+                        />
+                      ) : null}
                     </>
                   )}
                 </div>
@@ -1356,6 +1369,9 @@ export function PlaygroundVoice({
                     : ` ${t('The saved speed will be clamped for this provider.')}`}
                   {officialVoiceNames.length > 0
                     ? ` ${t('Voices marked “Official” accept square-bracket tags such as [whispers] and [laughs].')}`
+                    : ''}
+                  {selectedVoiceIsOfficial
+                    ? ` ${t('Clone strength only affects professional voice clones on eleven-v4.')}`
                     : ''}
                   {group === OFFICIAL_VOICE_GROUP && !selectedVoiceIsOfficial
                     ? ` ${t('This group only synthesizes official voices, so the current voice will be refused. Switch the group above, or pick a voice marked “Official”.')}`
@@ -1388,6 +1404,7 @@ export function PlaygroundVoice({
                         speed: 1,
                         pitch: 0,
                         vol: 1,
+                        cloneStrength: undefined,
                       })
                     }
                   >

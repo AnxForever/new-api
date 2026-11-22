@@ -155,6 +155,10 @@ function parseVoiceSettings(
       clampSetting(input.pitch, -12, 12, DEFAULT_VOICE_SETTINGS.pitch)
     ),
     vol: clampSetting(input.vol, 0.1, 2, DEFAULT_VOICE_SETTINGS.vol),
+    cloneStrength:
+      input.cloneStrength === undefined
+        ? undefined
+        : clampSetting(input.cloneStrength, 0, 1, 0.5),
   }
 }
 

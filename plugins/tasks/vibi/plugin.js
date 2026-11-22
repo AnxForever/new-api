@@ -243,7 +243,7 @@ function cleanVoiceSettings(settings, provider, allowElevenSpeed) {
   if (settings === undefined) return {};
   if (!plainObject(settings)) throw new Error("voice_settings must be an object");
   const allowed = provider === "elevenlabs"
-    ? ["stability", "similarity_boost", "style", "use_speaker_boost", ...(allowElevenSpeed === false ? [] : ["speed"])]
+    ? ["stability", "similarity_boost", "style", "use_speaker_boost", "clone_strength", ...(allowElevenSpeed === false ? [] : ["speed"])]
     : provider === "minimax"
       ? ["speed", "pitch", "vol"]
       : ["speed", "pitch"];
@@ -258,6 +258,9 @@ function cleanVoiceSettings(settings, provider, allowElevenSpeed) {
       output.use_speaker_boost = settings.use_speaker_boost;
     }
     if (allowElevenSpeed !== false && settings.speed !== undefined) output.speed = finiteNumber(settings.speed, "speed", 0.7, 1.2);
+    // Only honored by professional voice clones on eleven_v4; upstream rejects
+    // it otherwise, which surfaces as the task error.
+    if (settings.clone_strength !== undefined) output.clone_strength = finiteNumber(settings.clone_strength, "clone_strength", 0, 1);
     return output;
   }
   output.speed = settings.speed === undefined ? 1 : finiteNumber(settings.speed, "speed", 0.5, 2);
