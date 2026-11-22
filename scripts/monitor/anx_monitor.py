@@ -892,6 +892,86 @@ def handle_vibi_reenable(con: sqlite3.Connection, state: dict, dry: bool = False
     return 1
 
 
+# --- 客服工单提醒 -----------------------------------------------------------
+# 用户只有在客服里点「转人工」才会写 assistant_support_tickets，所以这张表里
+# 每一条没处理的行都代表「有人在等我回」。每轮 timer（5 分钟）检查一次：
+# 新工单立刻发信；同一张工单一直没处理，每 6 小时再补一封，避免第一封被淹没。
+SUPPORT_TICKET_KEY = "support_tickets"
+SUPPORT_TICKET_REPEAT_SECONDS = 6 * 3600
+SUPPORT_TICKET_PREVIEW_RUNES = 400
+SUPPORT_TICKET_SEEN_LIMIT = 500
+
+
+def handle_support_tickets(con: sqlite3.Connection, state: dict, dry: bool = False) -> int:
+    entry = state.get(SUPPORT_TICKET_KEY)
+    if not isinstance(entry, dict):
+        entry = {}
+    seen = entry.get("seen")
+    if not isinstance(seen, list):
+        seen = []
+    reminders = entry.get("last_reminder")
+    if not isinstance(reminders, dict):
+        reminders = {}
+    entry["seen"] = seen
+    entry["last_reminder"] = reminders
+    state[SUPPORT_TICKET_KEY] = entry
+
+    try:
+        rows = con.execute(
+            "select id, user_id, created_at, question from assistant_support_tickets"
+            " where status != 'resolved' order by created_at"
+        ).fetchall()
+    except sqlite3.Error as exc:
+        log(f"support ticket query failed: {type(exc).__name__}")
+        return 0
+
+    now = int(time.time())
+    open_ids = set()
+    due = []
+    for ticket_id, user_id, created_at, question in rows:
+        open_ids.add(ticket_id)
+        first = ticket_id not in seen
+        last = reminders.get(ticket_id)
+        if not first and isinstance(last, (int, float)) and now - last < SUPPORT_TICKET_REPEAT_SECONDS:
+            continue
+        due.append((ticket_id, user_id, created_at or 0, question or "", first))
+
+    # 已经处理掉的工单不再占状态位，避免 state.json 越积越大。
+    entry["seen"] = [item for item in seen if item in open_ids][-SUPPORT_TICKET_SEEN_LIMIT:]
+    entry["last_reminder"] = {k: v for k, v in reminders.items() if k in open_ids}
+    if not due:
+        return 0
+
+    new_count = sum(1 for item in due if item[4])
+    subject = (
+        f"客服有 {new_count} 张新工单" if new_count == len(due)
+        else f"客服还有 {len(due)} 张工单没处理"
+    )
+    lines = [f"现在共有 {len(rows)} 张未处理工单，其中 {new_count} 张是新的。", ""]
+    for ticket_id, user_id, created_at, question, first in due:
+        stamp = time.strftime("%m-%d %H:%M", time.localtime(created_at)) if created_at else "时间未知"
+        text = " ".join(question.split())
+        if len(text) > SUPPORT_TICKET_PREVIEW_RUNES:
+            text = text[:SUPPORT_TICKET_PREVIEW_RUNES] + "…"
+        lines.append(f"[{'新' if first else '仍未处理'}] {stamp} 用户 #{user_id}")
+        lines.append(f"  {text}")
+        lines.append("")
+    lines.append("回复地址：https://anxforever.shop/support-inbox")
+    body = "\n".join(lines)
+
+    if dry:
+        print("ALERT support-tickets", subject, "due=%d" % len(due))
+        return 0
+    if not send_mail(con, subject, body):
+        return 0
+    for ticket_id, _uid, _ts, _q, _first in due:
+        if ticket_id not in entry["seen"]:
+            entry["seen"].append(ticket_id)
+        entry["last_reminder"][ticket_id] = now
+    entry["seen"] = entry["seen"][-SUPPORT_TICKET_SEEN_LIMIT:]
+    return 1
+
+
 def send_mail(con: sqlite3.Connection, subject: str, body: str) -> bool:
     host = option(con, "SMTPServer")
     port = int(option(con, "SMTPPort", "465") or 465)
@@ -982,6 +1062,9 @@ def main() -> int:
     vibi_sent = handle_vibi_reenable(
         con, copy.deepcopy(state) if dry else state, dry=dry
     )
+    support_sent = handle_support_tickets(
+        con, copy.deepcopy(state) if dry else state, dry=dry
+    )
 
     if dry:
         handle_voice_incident(con, state, metrics, thresholds, dry=True)
@@ -1001,7 +1084,7 @@ def main() -> int:
         return 0 if ok else 1
 
     now = metrics["now"]
-    sent = handle_voice_incident(con, state, metrics, thresholds) + vibi_sent
+    sent = handle_voice_incident(con, state, metrics, thresholds) + vibi_sent + support_sent
     for alert in alerts:
         last = state["alerts"].get(alert["key"], 0)
         if now - last < alert["cooldown"]:

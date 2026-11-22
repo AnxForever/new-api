@@ -371,5 +371,88 @@ class VibiReenableTests(unittest.TestCase):
         self.assertEqual(monitor.handle_vibi_reenable(self.con, self.state), 0)
 
 
+class SupportTicketTests(unittest.TestCase):
+    """Every unresolved ticket is a person waiting; each one is mailed once."""
+
+    def setUp(self):
+        self.con = sqlite3.connect(":memory:")
+        self.addCleanup(self.con.close)
+        self.con.executescript(
+            "create table assistant_support_tickets("
+            " id text primary key, user_id integer, question text,"
+            " status text, created_at integer);"
+        )
+        self.state = {}
+        self.mails = []
+        mail = patch.object(monitor, "send_mail", side_effect=self._mail)
+        mail.start()
+        self.addCleanup(mail.stop)
+        clock = patch.object(monitor.time, "time", return_value=NOW)
+        clock.start()
+        self.addCleanup(clock.stop)
+
+    def _mail(self, con, subject, body):
+        self.mails.append((subject, body))
+        return True
+
+    def _ticket(self, ticket_id, user=7, status="open", age=600, question="音色用不了"):
+        self.con.execute(
+            "insert into assistant_support_tickets values(?,?,?,?,?)",
+            (ticket_id, user, question, status, NOW - age),
+        )
+
+    def test_a_new_ticket_is_mailed_once(self):
+        self._ticket("t1")
+        self.assertEqual(monitor.handle_support_tickets(self.con, self.state), 1)
+        self.assertEqual(len(self.mails), 1)
+        subject, body = self.mails[0]
+        self.assertIn("1 张新工单", subject)
+        self.assertIn("用户 #7", body)
+        self.assertIn("/support-inbox", body)
+        # The same ticket is not re-mailed on the next timer round.
+        self.assertEqual(monitor.handle_support_tickets(self.con, self.state), 0)
+        self.assertEqual(len(self.mails), 1)
+
+    def test_an_unanswered_ticket_is_reminded_again_after_the_repeat_window(self):
+        self._ticket("t1")
+        monitor.handle_support_tickets(self.con, self.state)
+        later = NOW + monitor.SUPPORT_TICKET_REPEAT_SECONDS + 1
+        with patch.object(monitor.time, "time", return_value=later):
+            self.assertEqual(monitor.handle_support_tickets(self.con, self.state), 1)
+        self.assertEqual(len(self.mails), 2)
+        self.assertIn("还有 1 张工单没处理", self.mails[1][0])
+
+    def test_a_resolved_ticket_is_never_mailed(self):
+        self._ticket("t1", status="resolved")
+        self.assertEqual(monitor.handle_support_tickets(self.con, self.state), 0)
+        self.assertEqual(self.mails, [])
+
+    def test_resolving_releases_the_state_slot(self):
+        self._ticket("t1")
+        monitor.handle_support_tickets(self.con, self.state)
+        self.con.execute("update assistant_support_tickets set status='resolved'")
+        self.assertEqual(monitor.handle_support_tickets(self.con, self.state), 0)
+        self.assertEqual(self.state[monitor.SUPPORT_TICKET_KEY]["seen"], [])
+        self.assertEqual(self.state[monitor.SUPPORT_TICKET_KEY]["last_reminder"], {})
+
+    def test_a_failed_mail_is_retried_next_round(self):
+        self._ticket("t1")
+        with patch.object(monitor, "send_mail", return_value=False):
+            self.assertEqual(monitor.handle_support_tickets(self.con, self.state), 0)
+        self.assertEqual(self.state[monitor.SUPPORT_TICKET_KEY]["seen"], [])
+        self.assertEqual(monitor.handle_support_tickets(self.con, self.state), 1)
+
+    def test_a_missing_table_is_silent(self):
+        self.con.execute("drop table assistant_support_tickets")
+        self.assertEqual(monitor.handle_support_tickets(self.con, self.state), 0)
+
+    def test_dry_run_reports_without_mailing(self):
+        self._ticket("t1")
+        self.assertEqual(
+            monitor.handle_support_tickets(self.con, self.state, dry=True), 0
+        )
+        self.assertEqual(self.mails, [])
+
+
 if __name__ == "__main__":
     unittest.main()
