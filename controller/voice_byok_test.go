@@ -1,13 +1,19 @@
 package controller
 
 import (
+	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gorilla/websocket"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestBYOKUpstreamMessageIsActionable(t *testing.T) {
@@ -230,5 +236,144 @@ func TestBYOKDialogueRejectsOversizedInput(t *testing.T) {
 				t.Fatalf("body = %q, want %q", recorder.Body.String(), tc.want)
 			}
 		})
+	}
+}
+
+func TestBYOKRealtimeRejectsMissingOrBadSubprotocolKey(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.GET("/realtime-stt", CreateBYOKRealtimeTranscription)
+
+	cases := []struct {
+		name     string
+		protocol string
+	}{
+		{"no subprotocol", ""},
+		{"short key", "elevenlabs-key.shortkey"},
+		{"space inside key", "elevenlabs-key.abc defghijklmnopqrstuvwxyz"},
+		{"wrong prefix", "openai-insecure-api-key." + strings.Repeat("k", 32)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, "/realtime-stt", nil)
+			if tc.protocol != "" {
+				request.Header.Set("Sec-WebSocket-Protocol", tc.protocol)
+			}
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, request)
+			require.NotEqual(t, "websocket", recorder.Header().Get("Upgrade"))
+			assert.Contains(t, recorder.Body.String(), "Key")
+		})
+	}
+}
+
+func TestBYOKRealtimeRejectsInvalidOptions(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.GET("/realtime-stt", CreateBYOKRealtimeTranscription)
+
+	cases := []struct {
+		query string
+		want  string
+	}{
+		{"model_id=scribe_v99", "不支持的实时转写模型"},
+		{"language_code=english", "ISO-639"},
+		{"commit_strategy=never", "commit_strategy"},
+		{"keyterms=" + strings.Repeat("w", 51), "50"},
+		{"diarize=sometimes", "布尔参数"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.query, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, "/realtime-stt?"+tc.query, nil)
+			request.Header.Set("Sec-WebSocket-Protocol", "elevenlabs-key."+strings.Repeat("k", 32))
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, request)
+			// Rejected before any upgrade or upstream dial happens.
+			require.NotEqual(t, "websocket", recorder.Header().Get("Upgrade"))
+			assert.Contains(t, recorder.Body.String(), tc.want)
+		})
+	}
+}
+
+func TestBYOKRealtimeRelaysFramesBetweenClientAndUpstream(t *testing.T) {
+	upstreamClosed := make(chan struct{})
+	var upstreamKey, upstreamPath, upstreamQuery string
+	upstreamUpgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamKey = r.Header.Get("Xi-Api-Key")
+		upstreamPath = r.URL.Path
+		upstreamQuery = r.URL.RawQuery
+		conn, err := upstreamUpgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		if err := conn.WriteMessage(websocket.TextMessage, []byte(`{"message_type":"session_started"}`)); err != nil {
+			return
+		}
+		_, data, err := conn.ReadMessage()
+		if err != nil {
+			close(upstreamClosed)
+			return
+		}
+		if err := conn.WriteMessage(websocket.TextMessage, data); err != nil {
+			return
+		}
+		for {
+			if _, _, err := conn.ReadMessage(); err != nil {
+				close(upstreamClosed)
+				return
+			}
+		}
+	}))
+	defer upstream.Close()
+	previous := byokAPIBase
+	byokAPIBase = upstream.URL
+	defer func() { byokAPIBase = previous }()
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.GET("/realtime-stt", CreateBYOKRealtimeTranscription)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	server := &http.Server{Handler: router, ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = server.Serve(listener) }()
+	defer func() { _ = server.Shutdown(context.Background()) }()
+
+	header := http.Header{}
+	header.Set("Sec-WebSocket-Protocol", "elevenlabs-key."+strings.Repeat("k", 32))
+	client, _, err := websocket.DefaultDialer.Dial(
+		"ws://"+listener.Addr().String()+"/realtime-stt?model_id=scribe_v3_live&language_code=zh",
+		header,
+	)
+	require.NoError(t, err)
+	defer client.Close()
+
+	_ = client.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_, message, err := client.ReadMessage()
+	require.NoError(t, err)
+	assert.Contains(t, string(message), "session_started")
+	assert.Equal(t, strings.Repeat("k", 32), upstreamKey)
+	assert.Equal(t, "/v1/speech-to-text/realtime", upstreamPath)
+	assert.Contains(t, upstreamQuery, "model_id=scribe_v3_live")
+	assert.Contains(t, upstreamQuery, "language_code=zh")
+	assert.Contains(t, upstreamQuery, "audio_format=pcm_16000")
+
+	chunk := []byte(`{"message_type":"input_audio_chunk","audio_base_64":"aGk=","commit":false,"sample_rate":16000}`)
+	require.NoError(t, client.WriteMessage(websocket.TextMessage, chunk))
+	_, message, err = client.ReadMessage()
+	require.NoError(t, err)
+	assert.Equal(t, string(chunk), string(message))
+
+	// The client going away must close the upstream socket too.
+	require.NoError(t, client.WriteControl(
+		websocket.CloseMessage,
+		websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""),
+		time.Now().Add(time.Second),
+	))
+	select {
+	case <-upstreamClosed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("upstream socket was not closed after the client hung up")
 	}
 }

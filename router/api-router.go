@@ -520,6 +520,9 @@ func SetApiRouter(router *gin.Engine) {
 			byokRoute.GET("/voices", controller.ListBYOKVoices)
 			byokRoute.POST("/speech/:voice_id", controller.CreateBYOKSpeech)
 			byokRoute.POST("/dialogue", controller.CreateBYOKDialogue)
+			// Live transcription relay. The socket upgrades in the handler;
+			// the caller's own key arrives in the WS subprotocol header.
+			byokRoute.GET("/realtime-stt", controller.CreateBYOKRealtimeTranscription)
 		}
 
 		taskRoute := apiRouter.Group("/task")

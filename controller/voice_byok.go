@@ -3,8 +3,10 @@ package controller
 import (
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/service"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gorilla/websocket"
 )
 
 // Bring-your-own-key voice generation. The key belongs to the caller: the
@@ -333,4 +336,190 @@ func byokUpstreamMessage(status int, payload []byte) string {
 		return "这段文字太长了，请拆成两段再生成"
 	}
 	return "ElevenLabs 拒绝了这次请求，请检查音色和模型后再试"
+}
+
+// ---- realtime speech-to-text (Scribe Live) ----
+//
+// The realtime endpoint is a plain frame relay between the browser microphone
+// session and the caller's own ElevenLabs socket: transcripts flow back the
+// way they came in, nothing is cached, billed or stored here, and the upstream
+// error events are passed through so the page can show them verbatim.
+
+const (
+	byokKeySubprotocolPrefix = "elevenlabs-key."
+	// 16 kHz mono PCM is what the browser capture produces and what the
+	// upstream declares through audio_format.
+	byokRealtimeAudioFormat = "pcm_16000"
+	// Audio chunks ride one JSON text frame each; a generous cap only guards
+	// against runaway clients.
+	byokRealtimeMaxFrame = 1 << 20
+)
+
+var (
+	byokLanguagePattern    = regexp.MustCompile(`^[a-z]{2,3}$`)
+	byokRealtimeModelIDs   = map[string]bool{"scribe_v3_live": true, "scribe_v2_realtime": true}
+	byokRealtimeCommitMode = map[string]bool{"manual": true, "vad": true, "turn_prediction": true}
+)
+
+// byokKeyFromSubprotocol reads the caller's key from the WebSocket handshake.
+// Browser clients cannot set custom headers on a WebSocket, so the key rides
+// the Sec-WebSocket-Protocol header instead of the URL, which access logs tend
+// to record. Errors must not repeat the key.
+func byokKeyFromSubprotocol(c *gin.Context) (string, bool) {
+	for _, protocol := range websocket.Subprotocols(c.Request) {
+		if !strings.HasPrefix(protocol, byokKeySubprotocolPrefix) {
+			continue
+		}
+		key := strings.TrimPrefix(protocol, byokKeySubprotocolPrefix)
+		if len(key) >= 20 && len(key) <= 200 && !strings.ContainsAny(key, " \t\r\n") {
+			return key, true
+		}
+		return "", false
+	}
+	return "", false
+}
+
+// byokRealtimeQuery forwards a whitelisted set of transcription options and
+// pins the wire format the browser capture produces.
+func byokRealtimeQuery(c *gin.Context) (string, bool) {
+	query := url.Values{}
+	model := strings.TrimSpace(c.Query("model_id"))
+	if model == "" {
+		model = "scribe_v3_live"
+	}
+	if !byokRealtimeModelIDs[model] {
+		common.ApiErrorMsg(c, "不支持的实时转写模型")
+		return "", false
+	}
+	query.Set("model_id", model)
+	query.Set("audio_format", byokRealtimeAudioFormat)
+	if language := strings.TrimSpace(c.Query("language_code")); language != "" {
+		if !byokLanguagePattern.MatchString(language) {
+			common.ApiErrorMsg(c, "language_code 必须是 ISO-639-1 或 ISO-639-3 代码")
+			return "", false
+		}
+		query.Set("language_code", language)
+	}
+	if strategy := strings.TrimSpace(c.Query("commit_strategy")); strategy != "" {
+		if !byokRealtimeCommitMode[strategy] {
+			common.ApiErrorMsg(c, "不支持的 commit_strategy")
+			return "", false
+		}
+		query.Set("commit_strategy", strategy)
+	}
+	keyterms := c.QueryArray("keyterms")
+	if len(keyterms) > 10 {
+		common.ApiErrorMsg(c, "keyterms 不能超过 10 个")
+		return "", false
+	}
+	for _, term := range keyterms {
+		term = strings.TrimSpace(term)
+		if term == "" || len(term) > 50 {
+			common.ApiErrorMsg(c, "keyterms 每个词不能超过 50 个字符")
+			return "", false
+		}
+		query.Add("keyterms", term)
+	}
+	for _, name := range []string{"diarize", "include_timestamps", "no_verbatim"} {
+		if value := c.Query(name); value != "" {
+			if value != "true" && value != "false" {
+				common.ApiErrorMsg(c, "布尔参数只能是 true 或 false")
+				return "", false
+			}
+			query.Set(name, value)
+		}
+	}
+	return query.Encode(), true
+}
+
+// byokRealtimeURL converts the configured API base into the realtime socket
+// address; tests point byokAPIBase at a local plain-HTTP server.
+func byokRealtimeURL(query string) string {
+	base := strings.TrimSuffix(byokAPIBase, "/")
+	if strings.HasPrefix(base, "https://") {
+		base = "wss://" + strings.TrimPrefix(base, "https://")
+	} else if strings.HasPrefix(base, "http://") {
+		base = "ws://" + strings.TrimPrefix(base, "http://")
+	}
+	return base + "/v1/speech-to-text/realtime?" + query
+}
+
+// CreateBYOKRealtimeTranscription relays a browser microphone session to the
+// caller's own ElevenLabs realtime speech-to-text socket. The key travels the
+// subprotocol header once; this process only shuttles frames between the two
+// sockets and never stores or logs one.
+func CreateBYOKRealtimeTranscription(c *gin.Context) {
+	key, ok := byokKeyFromSubprotocol(c)
+	if !ok {
+		common.ApiErrorMsg(c, "实时转写需要先连接一个有效的 ElevenLabs API Key")
+		return
+	}
+	query, ok := byokRealtimeQuery(c)
+	if !ok {
+		return
+	}
+	header := http.Header{}
+	header.Set("xi-api-key", key)
+	dialer := websocket.Dialer{
+		HandshakeTimeout: 10 * time.Second,
+		Proxy:            http.ProxyFromEnvironment,
+	}
+	target, _, err := dialer.Dial(byokRealtimeURL(query), header)
+	if err != nil {
+		// The dial failure text can carry handshake details but never the key
+		// itself (it was only ever a request header here).
+		common.ApiErrorMsg(c, "连接 ElevenLabs 实时转写失败，请检查网络后再试")
+		return
+	}
+	client, upgradeErr := upgrader.Upgrade(c.Writer, c.Request, nil)
+	if upgradeErr != nil {
+		// The upgrader already wrote its HTTP error response.
+		target.Close()
+		return
+	}
+	var clientMu, targetMu sync.Mutex
+	var shutdownOnce sync.Once
+	shutdown := func() {
+		shutdownOnce.Do(func() {
+			deadline := time.Now().Add(time.Second)
+			_ = client.WriteControl(
+				websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""),
+				deadline,
+			)
+			_ = target.WriteControl(
+				websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""),
+				deadline,
+			)
+			_ = client.Close()
+			_ = target.Close()
+		})
+	}
+	defer shutdown()
+	// One socket going down must unblock the reader parked on the other, so
+	// every pump exit tears both sockets down.
+	var pumps sync.WaitGroup
+	pumps.Add(2)
+	pump := func(read *websocket.Conn, write *websocket.Conn, writeMu *sync.Mutex) {
+		defer pumps.Done()
+		read.SetReadLimit(byokRealtimeMaxFrame)
+		for {
+			messageType, data, err := read.ReadMessage()
+			if err != nil {
+				shutdown()
+				return
+			}
+			writeMu.Lock()
+			writeErr := write.WriteMessage(messageType, data)
+			writeMu.Unlock()
+			if writeErr != nil {
+				shutdown()
+				return
+			}
+		}
+	}
+	go pump(client, target, &targetMu)
+	go pump(target, client, &clientMu)
+	pumps.Wait()
 }

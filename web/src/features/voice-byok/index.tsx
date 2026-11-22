@@ -60,6 +60,7 @@ import {
   MAX_DIALOGUE_VOICES,
   dialogueStats,
 } from './dialogue-script'
+import { RealtimeTranscribePanel } from './realtime-panel'
 import { ResultCard, type VoiceResult } from './result-card'
 import { ScriptEditor } from './script-editor'
 
@@ -173,7 +174,9 @@ function ModelSelect({
 export function VoiceBYOK() {
   const { t } = useTranslation()
   const [key, setKey] = useState(readStoredKey)
-  const [mode, setMode] = useState<'single' | 'dialogue'>('single')
+  const [mode, setMode] = useState<'single' | 'dialogue' | 'transcribe'>(
+    'single'
+  )
   const [draft, setDraft] = useState(() => readStoredKey())
   const [remember, setRemember] = useState(() => readStoredKey() !== '')
   const [keyExpanded, setKeyExpanded] = useState(false)
@@ -639,51 +642,61 @@ export function VoiceBYOK() {
             </p>
           ) : null}
 
-          <ScriptEditor
-            inputId={
-              mode === 'single' ? 'voice-byok-single' : 'voice-byok-dialogue'
-            }
-            value={mode === 'single' ? text : dialogueScript}
-            onChange={mode === 'single' ? setText : setDialogueScript}
-            ariaLabel={
-              mode === 'single'
-                ? t('Text to read aloud')
-                : t('Multi-speaker dialogue')
-            }
-            placeholder={
-              mode === 'single'
-                ? t('Type or paste the text to read aloud…')
-                : 'Alice: 你好，最近怎么样？\nBob: 挺好的，谢谢关心。'
-            }
-            count={mode === 'single' ? textChars : dialogue.totalChars}
-            maxCount={mode === 'single' ? MAX_CHARS : MAX_DIALOGUE_CHARS}
-            overLimitMessage={
-              mode === 'single' ? singleLimitMessage : dialogueLimitMessage
-            }
-            onSubmitShortcut={() => {
-              if (!canGenerate) return
-              if (mode === 'single') void generateSingle()
-              else void generateDialogue()
-            }}
-            toolbar={
-              <>
-                <div className='bg-muted flex rounded-lg p-0.5'>
-                  <Button
-                    size='xs'
-                    variant={mode === 'single' ? 'default' : 'ghost'}
-                    onClick={() => setMode('single')}
-                  >
-                    {t('Single line')}
-                  </Button>
-                  <Button
-                    size='xs'
-                    variant={mode === 'dialogue' ? 'default' : 'ghost'}
-                    onClick={() => setMode('dialogue')}
-                  >
-                    {t('Multi-speaker dialogue')}
-                  </Button>
-                </div>
-                {mode === 'single' ? (
+          <div className='bg-muted mx-auto flex w-fit rounded-lg p-0.5'>
+            <Button
+              size='xs'
+              variant={mode === 'single' ? 'default' : 'ghost'}
+              onClick={() => setMode('single')}
+            >
+              {t('Single line')}
+            </Button>
+            <Button
+              size='xs'
+              variant={mode === 'dialogue' ? 'default' : 'ghost'}
+              onClick={() => setMode('dialogue')}
+            >
+              {t('Multi-speaker dialogue')}
+            </Button>
+            <Button
+              size='xs'
+              variant={mode === 'transcribe' ? 'default' : 'ghost'}
+              onClick={() => setMode('transcribe')}
+            >
+              {t('Live transcription')}
+            </Button>
+          </div>
+
+          {mode === 'transcribe' ? (
+            <RealtimeTranscribePanel apiKey={key} />
+          ) : (
+            <ScriptEditor
+              inputId={
+                mode === 'single' ? 'voice-byok-single' : 'voice-byok-dialogue'
+              }
+              value={mode === 'single' ? text : dialogueScript}
+              onChange={mode === 'single' ? setText : setDialogueScript}
+              ariaLabel={
+                mode === 'single'
+                  ? t('Text to read aloud')
+                  : t('Multi-speaker dialogue')
+              }
+              placeholder={
+                mode === 'single'
+                  ? t('Type or paste the text to read aloud…')
+                  : 'Alice: 你好，最近怎么样？\nBob: 挺好的，谢谢关心。'
+              }
+              count={mode === 'single' ? textChars : dialogue.totalChars}
+              maxCount={mode === 'single' ? MAX_CHARS : MAX_DIALOGUE_CHARS}
+              overLimitMessage={
+                mode === 'single' ? singleLimitMessage : dialogueLimitMessage
+              }
+              onSubmitShortcut={() => {
+                if (!canGenerate) return
+                if (mode === 'single') void generateSingle()
+                else void generateDialogue()
+              }}
+              toolbar={
+                mode === 'single' ? (
                   <>
                     <VoiceSelect
                       voices={voiceList}
@@ -714,25 +727,25 @@ export function VoiceBYOK() {
                       </span>
                     </Button>
                   </>
-                ) : null}
-              </>
-            }
-            actions={
-              <Button
-                disabled={!canGenerate}
-                onClick={() => {
-                  if (!canGenerate) return
-                  if (mode === 'single') void generateSingle()
-                  else void generateDialogue()
-                }}
-              >
-                {busy ? <Loader2 className='size-4 animate-spin' /> : null}
-                {mode === 'single'
-                  ? t('Generate speech')
-                  : t('Generate dialogue')}
-              </Button>
-            }
-          />
+                ) : null
+              }
+              actions={
+                <Button
+                  disabled={!canGenerate}
+                  onClick={() => {
+                    if (!canGenerate) return
+                    if (mode === 'single') void generateSingle()
+                    else void generateDialogue()
+                  }}
+                >
+                  {busy ? <Loader2 className='size-4 animate-spin' /> : null}
+                  {mode === 'single'
+                    ? t('Generate speech')
+                    : t('Generate dialogue')}
+                </Button>
+              }
+            />
+          )}
 
           <p className='text-muted-foreground flex items-center justify-center gap-1 text-[11px]'>
             <ShieldCheck aria-hidden='true' className='size-3.5' />
