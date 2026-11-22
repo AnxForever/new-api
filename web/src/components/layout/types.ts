@@ -120,6 +120,8 @@ export type SidebarViewParent = {
 export type SidebarBadges = {
   /** Task models whose price needs attention, on the entries leading to model pricing */
   modelPricing?: string
+  /** Support tickets waiting for a reply, on the operator inbox entry */
+  supportTickets?: string
 }
 
 /**

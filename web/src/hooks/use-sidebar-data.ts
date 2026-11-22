@@ -177,6 +177,7 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             url: '/support-inbox',
             icon: Inbox,
             requiredRole: ROLE.ADMIN,
+            badge: badges.supportTickets,
           },
           {
             title: '作品墙',

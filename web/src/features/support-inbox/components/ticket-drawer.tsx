@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -39,6 +39,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { formatTimestamp } from '@/lib/format'
 
 import { buildKnowledgeDraft, resolveSupportTicket } from '../api'
+import { OPEN_SUPPORT_TICKETS_QUERY_KEY } from '../open-ticket-badge'
 import {
   parseTicketAttachments,
   parseTicketSources,
@@ -62,6 +63,7 @@ export function TicketDrawer({
   onResolved,
 }: TicketDrawerProps) {
   const { t } = useTranslation()
+  const queryClient = useQueryClient()
   const [resolution, setResolution] = useState('')
   const [copyState, setCopyState] = useState<CopyState>('idle')
   const [previewIndex, setPreviewIndex] = useState<number | null>(null)
@@ -78,6 +80,9 @@ export function TicketDrawer({
       await resolveSupportTicket(ticket.id, resolution.trim())
     },
     onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: OPEN_SUPPORT_TICKETS_QUERY_KEY,
+      })
       onResolved()
     },
   })
