@@ -389,6 +389,9 @@ func migrateDB() error {
 	if err != nil {
 		return err
 	}
+	if err := migrateRetireLegacyUserVoices(DB); err != nil {
+		return fmt.Errorf("retire legacy user voices: %w", err)
+	}
 	if err := InitializeUserAuthVersions(); err != nil {
 		return err
 	}

@@ -59,6 +59,44 @@ func TestFilterVisibleVoicesHidesOtherUsersPrivateClones(t *testing.T) {
 	assert.Len(t, admin.Voices, 4, "an admin sees every clone")
 }
 
+// The adapter still advertises every clone on the shared upstream account,
+// including the MiniMax-era rows the site no longer sells and clones with no
+// ownership record at all. Both would be a picker of guaranteed failures.
+func TestFilterVisibleVoicesDropsRetiredAndUnownedClones(t *testing.T) {
+	db := setupVoiceCatalogDB(t)
+	for _, voice := range []model.UserVoice{
+		{UserId: 7, VoiceId: "retired", Status: "done", Visibility: model.VoiceVisibilityPublic, Engine: model.VoiceEngineRetired},
+		{UserId: 7, VoiceId: "standard", Status: "done", Visibility: model.VoiceVisibilityPublic, Engine: model.VoiceEngineStandard},
+	} {
+		require.NoError(t, db.Create(&voice).Error)
+	}
+
+	catalog := voiceCatalogPayload{Voices: []voiceCatalogItem{
+		{VoiceId: "preset-1", Source: "preset"},
+		{VoiceId: "retired", Source: "cloned"},
+		{VoiceId: "standard", Source: "cloned"},
+		{VoiceId: "orphan", Source: "cloned"},
+	}}
+	filtered := filterVisibleVoices(catalog, 7, false)
+
+	ids := make([]string, 0, len(filtered.Voices))
+	for _, item := range filtered.Voices {
+		ids = append(ids, item.VoiceId)
+	}
+	assert.Equal(t, []string{"preset-1", "standard"}, ids)
+
+	admin := filterVisibleVoices(catalog, 9, true)
+	assert.Equal(t, []string{"preset-1", "standard"}, idsOf(admin), "an admin does not get the dead rows back either")
+}
+
+func idsOf(catalog voiceCatalogPayload) []string {
+	ids := make([]string, 0, len(catalog.Voices))
+	for _, item := range catalog.Voices {
+		ids = append(ids, item.VoiceId)
+	}
+	return ids
+}
+
 func TestFilterCatalogForGroupKeepsOnlySpeakableVoices(t *testing.T) {
 	catalog := voiceCatalogPayload{Voices: []voiceCatalogItem{
 		{VoiceId: "nina", Name: "Nina · 甜系少女", Source: "preset", Official: false},

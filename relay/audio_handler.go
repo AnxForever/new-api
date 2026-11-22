@@ -87,7 +87,7 @@ func resolveOwnVoice(c *gin.Context, group string, voice string) (string, string
 		}
 		if errors.Is(err, model.ErrNoUsableUserClone) || errors.Is(err, model.ErrUserVoiceNotReady) ||
 			errors.Is(err, model.ErrNoUsableOfficialClone) || errors.Is(err, model.ErrOfficialCloneStowed) ||
-			errors.Is(err, model.ErrOfficialCloneWrongGroup) {
+			errors.Is(err, model.ErrOfficialCloneWrongGroup) || errors.Is(err, model.ErrUserVoiceRetired) {
 			return "", "", types.NewError(err, types.ErrorCodeInvalidRequest, types.ErrOptionWithStatusCode(http.StatusBadRequest), types.ErrOptionWithSkipRetry())
 		}
 		return "", "", types.NewError(errors.New("读取音色失败"), types.ErrorCodeQueryDataError, types.ErrOptionWithSkipRetry())

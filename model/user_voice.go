@@ -23,10 +23,26 @@ const (
 	VoiceSourceDesign = "design"
 )
 
+// Which engine speaks a clone. Rows written before the site switched to the
+// official account carry no engine at all; they belong to the retired MiniMax
+// line, so every picker drops them (VoiceEngineRetired). A clone created today
+// is written as VoiceEngineStandard and is never mixed up with those rows.
+const (
+	VoiceEngineStandard = "standard"
+	VoiceEngineRetired  = "retired"
+)
+
+// speakableStandardCloneSQL matches a third-party clone that may still speak:
+// a new row (VoiceEngineStandard) or an old one written before Engine existed.
+// The empty-engine branch stays so a row created by an older release, or by a
+// process that has not restarted, is still usable; retired rows are excluded.
+const speakableStandardCloneSQL = "(engine IS NULL OR engine = '' OR engine = '" + VoiceEngineStandard + "')"
+
 var (
 	ErrNoUsableUserClone  = errors.New("还没有可用的克隆音色：请打开「音色工坊」页面，上传一段录音完成克隆，等列表里显示「已完成」后再用")
 	ErrUserVoiceForbidden = errors.New("这个音色是别人克隆的，只有本人能用：请换成你自己克隆的音色，或者选一个公开音色")
 	ErrUserVoiceNotReady  = errors.New("这个音色还在处理中：请打开「音色工坊」页面，等列表里显示「已完成」后再用")
+	ErrUserVoiceRetired   = errors.New("这个音色是早期（MiniMax）版本留下的，已经全面下架，不能再合成：请在音色列表里换一个音色")
 )
 
 // UserVoice records who cloned a voice. The upstream voice library is shared by
@@ -34,10 +50,12 @@ var (
 // delete a cloned voice; visibility decides whether other users may use it at
 // all. Rows created before the Visibility column existed default to public.
 //
-// Engine is empty for MiniMax clones and VoiceEngineOfficial for clones on the
-// official account. An official clone keeps VoiceId forever while its upstream
-// id changes on every restore, so UpstreamVoiceId is never serialized: it is an
-// account-internal id and handing it out would let callers skip the site id.
+// Engine is VoiceEngineStandard for a third-party (Vibi/MiniMax) clone,
+// VoiceEngineOfficial for a clone on the official account, and
+// VoiceEngineRetired for the MiniMax-era rows the site no longer sells. An
+// official clone keeps VoiceId forever while its upstream id changes on every
+// restore, so UpstreamVoiceId is never serialized: it is an account-internal
+// id and handing it out would let callers skip the site id.
 type UserVoice struct {
 	Id          int    `json:"id" gorm:"primaryKey"`
 	UserId      int    `json:"user_id" gorm:"index;not null"`
@@ -157,10 +175,12 @@ func GetUserVoiceByNameForGroup(userId int, name string, group string) (*UserVoi
 // the "my-clone" voice alias resolves to. Voices still processing are skipped
 // so an older working clone keeps serving until the new one is ready. Official
 // clones are skipped too: outside the official group they cannot synthesize,
-// so the alias keeps meaning the MiniMax clone it always meant there.
+// so the alias keeps meaning the third-party clone it always meant there.
+// Retired MiniMax-era rows are skipped as well, otherwise the alias would
+// point at a voice every picker has dropped.
 func GetPreferredUserVoice(userId int) (*UserVoice, error) {
 	var voice UserVoice
-	err := DB.Where("user_id = ? AND status = ? AND (engine IS NULL OR engine = '')", userId, "done").
+	err := DB.Where("user_id = ? AND status = ? AND "+speakableStandardCloneSQL, userId, "done").
 		Order("created_at DESC, id DESC").
 		First(&voice).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -212,6 +232,9 @@ func ResolveUserVoiceForGroup(userId int, voiceId string, isAdmin bool, group st
 	}
 	if record == nil {
 		return voiceId, voiceId, nil
+	}
+	if record.Engine == VoiceEngineRetired {
+		return "", "", ErrUserVoiceRetired
 	}
 	if NormalizeVoiceVisibility(record.Visibility) == VoiceVisibilityPrivate && !isAdmin && record.UserId != userId {
 		return "", "", ErrUserVoiceForbidden

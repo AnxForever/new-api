@@ -439,6 +439,13 @@ func filterVisibleVoices(catalog voiceCatalogPayload, userId int, isAdmin bool) 
 			if owned != nil && owned.Engine == model.VoiceEngineOfficial {
 				continue
 			}
+			// The MiniMax-era clones are still readable on the shared
+			// upstream account, so the adapter keeps advertising them. They
+			// belong to a product the site no longer sells, and advertising
+			// them leaves users on a voice that cannot synthesize.
+			if owned != nil && owned.Engine == model.VoiceEngineRetired {
+				continue
+			}
 			if owned != nil {
 				item.OwnedByMe = owned.UserId == userId
 				item.Visibility = model.NormalizeVoiceVisibility(owned.Visibility)
@@ -450,8 +457,9 @@ func filterVisibleVoices(catalog voiceCatalogPayload, userId int, isAdmin bool) 
 					continue
 				}
 			} else {
-				// 站点外克隆、或早于归属记录的音色：沿用全站共享的旧行为。
-				item.Visibility = model.VoiceVisibilityPublic
+				// 没有归属记录的克隆只可能来自已经停售的上游账号（站点外克隆
+				// 的时代已经结束），列出来等于给用户一堆点了就报错的音色。
+				continue
 			}
 			item.CanDelete = isAdmin || item.OwnedByMe
 		}
@@ -691,6 +699,7 @@ func CloneUserVoice(c *gin.Context) {
 		Gender:      voice.Gender,
 		Status:      voice.Status,
 		Visibility:  model.NormalizeNewVoiceVisibility(c.Query("visibility")),
+		Engine:      model.VoiceEngineStandard,
 	}
 	if err := model.CreateUserVoice(record); err != nil {
 		// The clone itself succeeded upstream; the record only carries
