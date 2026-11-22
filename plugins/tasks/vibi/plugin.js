@@ -456,6 +456,18 @@ function normalizeSttOptions(form) {
     throw new Error("unsupported entity_redaction_mode");
   }
   if (redaction.length && !detection.length) throw new Error("entity_redaction requires entity_detection");
+  const numbersFormat = optionalField(form, "numbers_format", 16);
+  if (numbersFormat && !["digits", "words"].includes(numbersFormat)) {
+    throw new Error("unsupported numbers_format");
+  }
+  const secondaryLanguages = optionalValues(form, "secondary_language_codes", 10, 3);
+  for (const code of secondaryLanguages) {
+    if (!LANGUAGE_CODE_PATTERN.test(code)) throw new Error("secondary_language_codes must be ISO-639-1 or ISO-639-3 codes");
+  }
+  const transcriptEdit = optionalField(form, "transcript_edit", 2000);
+  if (transcriptEdit && (detection.length || redaction.length || multiChannel)) {
+    throw new Error("transcript_edit cannot be combined with entity_detection, entity_redaction or use_multi_channel");
+  }
   const formats = sttFormats(form);
   if (formats.length && (!diarize || granularity === "none")) {
     throw new Error("additional_formats requires diarize=true and timestamps_granularity=word or character");
@@ -476,6 +488,9 @@ function normalizeSttOptions(form) {
     ...(detection.length ? { entity_detection: detection } : {}),
     ...(redaction.length ? { entity_redaction: redaction } : {}),
     ...(redaction.length ? { entity_redaction_mode: redactionMode } : {}),
+    ...(numbersFormat ? { numbers_format: numbersFormat } : {}),
+    ...(secondaryLanguages.length ? { secondary_language_codes: secondaryLanguages.map((code) => code.toLowerCase()) } : {}),
+    ...(transcriptEdit ? { transcript_edit: transcriptEdit } : {}),
     ...(formats.length ? { additional_formats: formats } : {}),
     artifact_formats: formats,
   };

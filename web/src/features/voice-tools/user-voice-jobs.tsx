@@ -805,6 +805,9 @@ export function TranscriptionForm(props: {
   const [diarize, setDiarize] = useState(false)
   const [numSpeakers, setNumSpeakers] = useState('')
   const [additional, setAdditional] = useState(false)
+  const [numbersFormat, setNumbersFormat] = useState('auto')
+  const [secondaryLanguages, setSecondaryLanguages] = useState('')
+  const [transcriptEdit, setTranscriptEdit] = useState('')
   const [busy, setBusy] = useState(false)
   const limit = props.limits?.upload_bytes ?? 64 * 1024 * 1024
 
@@ -820,6 +823,14 @@ export function TranscriptionForm(props: {
       )
       return
     }
+    const secondaryCodes = secondaryLanguages
+      .split(/[,\s]+/)
+      .filter(Boolean)
+      .map((code) => code.trim().toLowerCase())
+    if (secondaryCodes.some((code) => !/^[a-z]{2,3}$/.test(code))) {
+      toast.error(t('Secondary language codes must be ISO-639-1 or ISO-639-3 codes.'))
+      return
+    }
     const form = new FormData()
     form.append('model', props.billingModel)
     form.append('model_id', 'scribe_v3')
@@ -832,6 +843,15 @@ export function TranscriptionForm(props: {
     }
     if (additional) {
       form.append('additional_formats', 'srt')
+    }
+    if (numbersFormat !== 'auto') {
+      form.append('numbers_format', numbersFormat)
+    }
+    for (const code of secondaryCodes) {
+      form.append('secondary_language_codes', code)
+    }
+    if (transcriptEdit.trim()) {
+      form.append('transcript_edit', transcriptEdit.trim())
     }
     setBusy(true)
     try {
@@ -911,6 +931,45 @@ export function TranscriptionForm(props: {
             )}
           </p>
         ) : null}
+        <div className='grid gap-3 sm:grid-cols-2'>
+          <label className='space-y-1 text-sm'>
+            <span>{t('Number format')}</span>
+            <Select
+              value={numbersFormat}
+              onValueChange={(value) => value && setNumbersFormat(value)}
+            >
+              <SelectTrigger className='w-full'>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value='auto'>{t('Upstream default')}</SelectItem>
+                <SelectItem value='digits'>{t('Digits')}</SelectItem>
+                <SelectItem value='words'>{t('Words')}</SelectItem>
+              </SelectContent>
+            </Select>
+          </label>
+          <label className='space-y-1 text-sm'>
+            <span>{t('Secondary languages (optional)')}</span>
+            <Input
+              value={secondaryLanguages}
+              placeholder='en, yue'
+              onChange={(event) => setSecondaryLanguages(event.target.value)}
+            />
+            <span className='text-muted-foreground block text-xs'>
+              {t('Comma-separated ISO-639-1 or ISO-639-3 codes.')}
+            </span>
+          </label>
+        </div>
+        <label className='block space-y-1 text-sm'>
+          <span>{t('Transcript edit instruction (optional)')}</span>
+          <Textarea
+            rows={2}
+            maxLength={2000}
+            value={transcriptEdit}
+            placeholder={t('Describe how to edit the final transcript.')}
+            onChange={(event) => setTranscriptEdit(event.target.value)}
+          />
+        </label>
         {diarize ? (
           <label className='block space-y-1 text-sm'>
             <span>{t('Number of speakers (optional)')}</span>
