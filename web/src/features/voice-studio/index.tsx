@@ -38,6 +38,8 @@ import {
 } from '@/features/voice-tools/user-voice-jobs'
 import { WorkspaceGallery } from '@/features/voice-tools/workspace-gallery'
 
+import { VoiceCharacterPanel } from './components/voice-character-panel'
+import { VoiceProfilePanel } from './components/voice-profile-panel'
 import { VoiceStudioGuide } from './guide'
 
 const STUDIO_CACHE_KEY = 'newapi:voice-studio:groups:v1'
@@ -196,7 +198,11 @@ export function VoiceStudio() {
   }, [activeGroup, hasProbe, probedGroups, probedModels])
 
   const singlePanel = activeGroup ? (
-    <>
+    // One scroll owner for the whole page. The voice panel used to scroll on
+    // its own, which worked while it was the only thing below the toolbar;
+    // the saved-voice cards added after it would otherwise be pushed past the
+    // clipped edge on a phone, with no way to reach them.
+    <div className='min-h-0 flex-1 overflow-y-auto'>
       <VoiceStudioGuide />
       <PlaygroundVoice
         voice={voice}
@@ -204,7 +210,15 @@ export function VoiceStudio() {
         group={activeGroup}
         onGroupChange={setGroup}
       />
-    </>
+      <div className='mx-auto w-full max-w-7xl space-y-4 px-3 pt-4 pb-6 sm:px-4 md:px-8'>
+        <VoiceProfilePanel
+          group={activeGroup}
+          config={voice.config}
+          voiceName={voice.currentVoice?.name}
+        />
+        <VoiceCharacterPanel group={activeGroup} config={voice.config} />
+      </div>
+    </div>
   ) : (
     <div className='text-muted-foreground flex flex-1 items-center justify-center gap-2 py-20 text-sm'>
       {isLoading || isProbingSpeechGroups || isResolvingGroup ? (

@@ -145,6 +145,13 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/user/pronunciation-dictionaries":           accessTokenScopeRule("profile:write"),
 	"POST /api/user/pronunciation-dictionaries/:id/rules": accessTokenScopeRule("profile:write"),
 	"DELETE /api/user/pronunciation-dictionaries/:id":     accessTokenScopeRule("profile:write"),
+	"GET /api/user/voice-profiles":                        accessTokenScopeRule("profile:read"),
+	"POST /api/user/voice-profiles":                       accessTokenScopeRule("profile:write"),
+	"PUT /api/user/voice-profiles/:id":                    accessTokenScopeRule("profile:write"),
+	"DELETE /api/user/voice-profiles/:id":                 accessTokenScopeRule("profile:write"),
+	"GET /api/user/voice-characters":                      accessTokenScopeRule("profile:read"),
+	"POST /api/user/voice-characters":                     accessTokenScopeRule("profile:write"),
+	"DELETE /api/user/voice-characters/:id":               accessTokenScopeRule("profile:write"),
 	"POST /pg/audio/speech":                               accessTokenSessionRule,
 	// The vibi job facade mirrors the same clips and reports for the studio.
 	"GET /api/user/voice-jobs/history":          accessTokenScopeRule("profile:read"),

@@ -2,6 +2,7 @@ package relay
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -581,6 +582,125 @@ func annotateUnexplained(c *gin.Context, apiErr *types.NewAPIError) {
 	}
 }
 
+// resolveVoiceCharacter swaps a character name the client sent for the voice
+// bound to it. Chat clients carry one voice per request, so a group chat would
+// otherwise speak every character in the same voice; the name is the only
+// per-character value such a client can send. A string that already means a
+// voice keeps meaning that voice, so a binding can never shadow a preset or a
+// clone id.
+func resolveVoiceCharacter(c *gin.Context, group, voice string) (*model.VoiceCharacter, string) {
+	if model.DB == nil || c == nil {
+		return nil, voice
+	}
+	userId := c.GetInt("id")
+	if userId <= 0 {
+		return nil, voice
+	}
+	base, tuning, encoded := strings.Cut(strings.TrimSpace(voice), "~s~")
+	if base == "" || presetVoiceName(base) {
+		return nil, voice
+	}
+	if record, err := model.GetUserVoiceBySpeechId(base); err == nil && record != nil {
+		return nil, voice
+	}
+	character, err := model.GetVoiceCharacterByName(userId, group, base)
+	if err != nil || character == nil || strings.TrimSpace(character.VoiceId) == "" {
+		return nil, voice
+	}
+	bound := strings.TrimSpace(character.VoiceId)
+	if encoded {
+		bound += "~s~" + tuning
+	}
+	return character, bound
+}
+
+// applyVoiceProfileDefaults fills tuning the client did not send from the
+// caller's default voice profile. Chat clients (SillyTavern, Chatbox) only
+// know model + voice, so a profile saved in the studio is the only way the
+// per-character stability, effects and dictionary survive a client switch or
+// another device. Explicit request fields always win; a `~s~` tuning blob
+// already carries the caller's settings and is left alone. A character binding
+// supplies its own tuning instead of the default profile, which is what lets
+// two characters share one upstream voice with different settings.
+func applyVoiceProfileDefaults(c *gin.Context, info *relaycommon.RelayInfo, request *dto.AudioRequest, displayVoice, requestedVoice string, character *model.VoiceCharacter) {
+	if model.DB == nil || info == nil || request == nil {
+		return
+	}
+	userId := c.GetInt("id")
+	if userId <= 0 {
+		return
+	}
+	if strings.Contains(requestedVoice, "~s~") || strings.Contains(displayVoice, "~s~") {
+		return
+	}
+	if len(request.VoiceSettings) > 0 && len(request.AudioEffects) > 0 && len(request.PronunciationDictionaryIDs) > 0 {
+		return
+	}
+	settings, effects, dicts := "", "", ""
+	if character != nil {
+		settings, effects, dicts = character.Settings, character.Effects, character.DictionaryIds
+	} else {
+		profile := defaultVoiceProfileFor(userId, info.UsingGroup, displayVoice, requestedVoice)
+		if profile == nil {
+			return
+		}
+		settings, effects, dicts = profile.Settings, profile.Effects, profile.DictionaryIds
+	}
+	if len(request.VoiceSettings) == 0 && settings != "" && settings != "{}" {
+		var stored map[string]any
+		if common.UnmarshalJsonStr(settings, &stored) == nil {
+			// A top-level `speed` is the OpenAI field and must win over a
+			// profile that also stores a speed.
+			if request.Speed != nil {
+				delete(stored, "speed")
+			}
+			if len(stored) > 0 {
+				if encoded, err := common.Marshal(stored); err == nil {
+					request.VoiceSettings = encoded
+				}
+			}
+		}
+	}
+	if len(request.AudioEffects) == 0 && effects != "" && effects != "{}" {
+		request.AudioEffects = json.RawMessage(effects)
+	}
+	// Pronunciation dictionaries exist on the official account only; a profile
+	// saved in another group must not smuggle one into a route that rejects it.
+	if len(request.PronunciationDictionaryIDs) == 0 && info.UsingGroup == model.OfficialCloneGroup &&
+		dicts != "" && dicts != "[]" {
+		var ids []string
+		if common.UnmarshalJsonStr(dicts, &ids) == nil && len(ids) > 0 {
+			// A dictionary deleted after the profile was saved must not break
+			// synthesis; drop it and keep the rest of the profile.
+			if model.VerifyUserPronunciationDicts(userId, ids) == nil {
+				request.PronunciationDictionaryIDs = ids
+			}
+		}
+	}
+}
+
+// defaultVoiceProfileFor tries the id the site shows first, then the string
+// the client actually sent: a client may keep a preset name or a clone name
+// while the relay resolves it to an id.
+func defaultVoiceProfileFor(userId int, group, displayVoice, requestedVoice string) *model.VoiceProfile {
+	seen := map[string]bool{}
+	for _, raw := range []string{displayVoice, requestedVoice} {
+		voice := strings.TrimSpace(raw)
+		if voice == "" || seen[voice] {
+			continue
+		}
+		seen[voice] = true
+		profile, err := model.GetDefaultVoiceProfile(userId, group, voice)
+		if err != nil {
+			return nil
+		}
+		if profile != nil {
+			return profile
+		}
+	}
+	return nil
+}
+
 func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types.NewAPIError) {
 	info.InitChannelMeta(c)
 
@@ -610,6 +730,11 @@ func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 		}
 	}
 	audioReq.Voice = mapOfficialVoiceAlias(info.UsingGroup, audioReq.Voice)
+	requestedVoice := audioReq.Voice
+	character, characterVoice := resolveVoiceCharacter(c, info.UsingGroup, audioReq.Voice)
+	if character != nil {
+		audioReq.Voice = characterVoice
+	}
 	voice, displayVoice, newAPIError := resolveOwnVoice(c, info.UsingGroup, audioReq.Voice)
 	if newAPIError != nil {
 		return newAPIError
@@ -632,6 +757,7 @@ func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 	if err != nil {
 		return types.NewError(fmt.Errorf("failed to copy request to AudioRequest: %w", err), types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
 	}
+	applyVoiceProfileDefaults(c, info, request, displayVoice, requestedVoice, character)
 
 	err = helper.ModelMappedHelper(c, info, request)
 	if err != nil {

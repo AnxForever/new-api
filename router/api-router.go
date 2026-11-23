@@ -144,6 +144,18 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.POST("/pronunciation-dictionaries", middleware.UserCriticalRateLimit("voice-dict"), controller.CreatePronunciationDictionary)
 				selfRoute.POST("/pronunciation-dictionaries/:id/rules", middleware.UserCriticalRateLimit("voice-dict"), controller.UpdatePronunciationDictionary)
 				selfRoute.DELETE("/pronunciation-dictionaries/:id", controller.DeletePronunciationDictionary)
+				// Saved "how this character sounds" presets. The relay attaches
+				// the default profile when a speech request carries no tuning of
+				// its own, so chat clients keep their settings across devices.
+				selfRoute.GET("/voice-profiles", controller.ListVoiceProfiles)
+				selfRoute.POST("/voice-profiles", controller.CreateVoiceProfile)
+				selfRoute.PUT("/voice-profiles/:id", controller.UpdateVoiceProfile)
+				selfRoute.DELETE("/voice-profiles/:id", controller.DeleteVoiceProfile)
+				// Character bindings let a client send a character name as the
+				// voice; the relay swaps in the bound voice and its tuning.
+				selfRoute.GET("/voice-characters", controller.ListVoiceCharacters)
+				selfRoute.POST("/voice-characters", controller.SaveVoiceCharacter)
+				selfRoute.DELETE("/voice-characters/:id", controller.DeleteVoiceCharacter)
 				// Advanced upstream speech tools. Every task belongs to the
 				// shared provider account, so these stay admin-only until
 				// pricing and per-user ownership exist.

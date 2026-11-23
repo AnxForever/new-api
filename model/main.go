@@ -381,6 +381,8 @@ func migrateDB() error {
 		&AuthzRole{},
 		&UserAccessToken{},
 		&UserVoice{},
+		&VoiceProfile{},
+		&VoiceCharacter{},
 		&UserPronunciationDict{},
 		&VoiceLibraryItem{},
 		&VoiceCloneOp{},

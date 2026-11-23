@@ -18,8 +18,10 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestAudioHelperDoesNotReplayAnAcceptedGeneration(t *testing.T) {
@@ -590,4 +592,205 @@ func TestPromotedOfficialCopyFallsBackOutsideTheOfficialGroup(t *testing.T) {
 	require.NotNil(t, apiErr)
 	assert.Contains(t, apiErr.Error(), "API 密钥")
 	assert.Contains(t, apiErr.Error(), "语音-官方")
+}
+
+func TestVoiceProfileDefaultsFillOnlyMissingSpeechTuning(t *testing.T) {
+	previousDB := model.DB
+	db, err := gorm.Open(sqlite.Open("file:voice_profile_defaults?mode=memory&cache=shared"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	require.NoError(t, db.AutoMigrate(&model.VoiceProfile{}, &model.UserPronunciationDict{}))
+	model.DB = db
+	t.Cleanup(func() {
+		model.DB = previousDB
+		_ = sqlDB.Close()
+	})
+
+	require.NoError(t, model.CreateVoiceProfile(&model.VoiceProfile{
+		Id:            "profile-default",
+		UserId:        7,
+		Name:          "Sarah · calm",
+		VoiceId:       "Sarah",
+		Group:         model.OfficialCloneGroup,
+		Model:         "eleven-v4",
+		Settings:      `{"stability":0.3,"similarity_boost":0.8,"speed":0.9}`,
+		Effects:       `{"environment_id":"hall"}`,
+		DictionaryIds: `["dict-abc"]`,
+		IsDefault:     true,
+		CreatedAt:     1,
+		UpdatedAt:     1,
+	}))
+	require.NoError(t, db.Create(&model.UserPronunciationDict{
+		UserId: 7, DictId: "dict-abc", Name: "names", Rules: "[]",
+	}).Error)
+
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Set("id", 7)
+	info := &relaycommon.RelayInfo{UsingGroup: model.OfficialCloneGroup}
+
+	t.Run("fills a bare request", func(t *testing.T) {
+		request := &dto.AudioRequest{Model: "eleven-v4", Input: "hi", Voice: "Sarah"}
+		applyVoiceProfileDefaults(c, info, request, "Sarah", "Sarah", nil)
+
+		assert.JSONEq(t, `{"stability":0.3,"similarity_boost":0.8,"speed":0.9}`, string(request.VoiceSettings))
+		assert.JSONEq(t, `{"environment_id":"hall"}`, string(request.AudioEffects))
+		assert.Equal(t, []string{"dict-abc"}, request.PronunciationDictionaryIDs)
+	})
+
+	t.Run("explicit settings win", func(t *testing.T) {
+		request := &dto.AudioRequest{
+			Model: "eleven-v4", Input: "hi", Voice: "Sarah",
+			VoiceSettings: []byte(`{"style":0.9}`),
+		}
+		applyVoiceProfileDefaults(c, info, request, "Sarah", "Sarah", nil)
+
+		assert.JSONEq(t, `{"style":0.9}`, string(request.VoiceSettings))
+		assert.JSONEq(t, `{"environment_id":"hall"}`, string(request.AudioEffects))
+	})
+
+	t.Run("top-level speed drops the profile speed", func(t *testing.T) {
+		speed := 1.2
+		request := &dto.AudioRequest{Model: "eleven-v4", Input: "hi", Voice: "Sarah", Speed: &speed}
+		applyVoiceProfileDefaults(c, info, request, "Sarah", "Sarah", nil)
+
+		assert.JSONEq(t, `{"stability":0.3,"similarity_boost":0.8}`, string(request.VoiceSettings))
+	})
+
+	t.Run("an embedded tuning blob is left alone", func(t *testing.T) {
+		request := &dto.AudioRequest{Model: "eleven-v4", Input: "hi", Voice: "Sarah~s~abc"}
+		applyVoiceProfileDefaults(c, info, request, "Sarah~s~abc", "Sarah~s~abc", nil)
+
+		assert.Empty(t, request.VoiceSettings)
+		assert.Empty(t, request.AudioEffects)
+	})
+
+	t.Run("another group is not applied", func(t *testing.T) {
+		request := &dto.AudioRequest{Model: "eleven-v4", Input: "hi", Voice: "Sarah"}
+		applyVoiceProfileDefaults(c, &relaycommon.RelayInfo{UsingGroup: model.ThirdPartyCloneGroup}, request, "Sarah", "Sarah", nil)
+
+		assert.Empty(t, request.VoiceSettings)
+	})
+
+	t.Run("no user session means no lookup", func(t *testing.T) {
+		anonymous, _ := gin.CreateTestContext(httptest.NewRecorder())
+		request := &dto.AudioRequest{Model: "eleven-v4", Input: "hi", Voice: "Sarah"}
+		applyVoiceProfileDefaults(anonymous, info, request, "Sarah", "Sarah", nil)
+
+		assert.Empty(t, request.VoiceSettings)
+	})
+}
+
+func TestVoiceCharacterBindingAndTuning(t *testing.T) {
+	previousDB := model.DB
+	db, err := gorm.Open(sqlite.Open("file:voice_character_binding?mode=memory&cache=shared"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	require.NoError(t, db.AutoMigrate(&model.VoiceCharacter{}, &model.VoiceProfile{}, &model.UserPronunciationDict{}))
+	model.DB = db
+	t.Cleanup(func() {
+		model.DB = previousDB
+		_ = sqlDB.Close()
+	})
+
+	require.NoError(t, model.SaveVoiceCharacter(&model.VoiceCharacter{
+		Id:            "char-xia",
+		UserId:        7,
+		Name:          "小夏",
+		VoiceId:       "Sarah",
+		Group:         model.OfficialCloneGroup,
+		Model:         "eleven-v4",
+		Settings:      `{"stability":0.35,"similarity_boost":0.75}`,
+		Effects:       `{"environment_id":"hall"}`,
+		DictionaryIds: `["dict-abc"]`,
+	}))
+	require.NoError(t, model.SaveVoiceCharacter(&model.VoiceCharacter{
+		Id:      "char-mia",
+		UserId:  7,
+		Name:    "Mia Summers",
+		VoiceId: "Alice",
+		Group:   model.OfficialCloneGroup,
+		Model:   "eleven-v4",
+	}))
+	// A character may not shadow a preset: this one must be ignored.
+	require.NoError(t, model.SaveVoiceCharacter(&model.VoiceCharacter{
+		Id:      "char-sarah",
+		UserId:  7,
+		Name:    "Sarah",
+		VoiceId: "Bella",
+		Group:   model.OfficialCloneGroup,
+		Model:   "eleven-v4",
+	}))
+	require.NoError(t, db.Create(&model.UserPronunciationDict{
+		UserId: 7, DictId: "dict-abc", Name: "names", Rules: "[]",
+	}).Error)
+
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Set("id", 7)
+	info := &relaycommon.RelayInfo{UsingGroup: model.OfficialCloneGroup}
+
+	t.Run("resolves a name to its bound voice, ignoring case and spacing", func(t *testing.T) {
+		character, voice := resolveVoiceCharacter(c, model.OfficialCloneGroup, "mia   summers")
+		require.NotNil(t, character)
+		assert.Equal(t, "Alice", voice)
+	})
+
+	t.Run("keeps the tuning blob the client sent", func(t *testing.T) {
+		character, voice := resolveVoiceCharacter(c, model.OfficialCloneGroup, "小夏~s~eyJzdGVwIjoxfQ")
+		require.NotNil(t, character)
+		assert.Equal(t, "Sarah~s~eyJzdGVwIjoxfQ", voice)
+
+		request := &dto.AudioRequest{Model: "eleven-v4", Input: "hi", Voice: voice}
+		applyVoiceProfileDefaults(c, info, request, voice, "小夏~s~eyJzdGVwIjoxfQ", character)
+		assert.Empty(t, request.VoiceSettings)
+		assert.Empty(t, request.AudioEffects)
+	})
+
+	t.Run("a preset name is not shadowed by a character", func(t *testing.T) {
+		character, voice := resolveVoiceCharacter(c, model.OfficialCloneGroup, "Sarah")
+		assert.Nil(t, character)
+		assert.Equal(t, "Sarah", voice)
+	})
+
+	t.Run("an unbound name passes through", func(t *testing.T) {
+		character, voice := resolveVoiceCharacter(c, model.OfficialCloneGroup, "Nobody")
+		assert.Nil(t, character)
+		assert.Equal(t, "Nobody", voice)
+	})
+
+	t.Run("the character tuning fills only missing fields", func(t *testing.T) {
+		character, voice := resolveVoiceCharacter(c, model.OfficialCloneGroup, "小夏")
+		require.NotNil(t, character)
+		request := &dto.AudioRequest{Model: "eleven-v4", Input: "hi", Voice: voice}
+		applyVoiceProfileDefaults(c, info, request, voice, "小夏", character)
+
+		assert.JSONEq(t, `{"stability":0.35,"similarity_boost":0.75}`, string(request.VoiceSettings))
+		assert.JSONEq(t, `{"environment_id":"hall"}`, string(request.AudioEffects))
+		assert.Equal(t, []string{"dict-abc"}, request.PronunciationDictionaryIDs)
+	})
+
+	t.Run("explicit request tuning wins over the character", func(t *testing.T) {
+		character, voice := resolveVoiceCharacter(c, model.OfficialCloneGroup, "小夏")
+		require.NotNil(t, character)
+		request := &dto.AudioRequest{
+			Model: "eleven-v4", Input: "hi", Voice: voice,
+			VoiceSettings: []byte(`{"style":0.9}`),
+		}
+		applyVoiceProfileDefaults(c, info, request, voice, "小夏", character)
+
+		assert.JSONEq(t, `{"style":0.9}`, string(request.VoiceSettings))
+	})
+
+	t.Run("a dictionary is only attached in the official group", func(t *testing.T) {
+		character, _ := resolveVoiceCharacter(c, model.OfficialCloneGroup, "小夏")
+		require.NotNil(t, character)
+		request := &dto.AudioRequest{Model: "eleven-v4", Input: "hi", Voice: "Sarah"}
+		applyVoiceProfileDefaults(c, &relaycommon.RelayInfo{UsingGroup: model.ThirdPartyCloneGroup}, request, "Sarah", "小夏", character)
+
+		assert.Empty(t, request.PronunciationDictionaryIDs)
+		assert.JSONEq(t, `{"stability":0.35,"similarity_boost":0.75}`, string(request.VoiceSettings))
+	})
 }
