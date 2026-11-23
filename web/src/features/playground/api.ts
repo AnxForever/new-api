@@ -18,9 +18,9 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import i18next from 'i18next'
 
-import { api } from '@/lib/api'
-import { requireServerSuccess } from '@/lib/server-error-message'
 import { claimActivePlayback } from '@/hooks/use-audio-playback'
+import { api, getCommonHeaders, refreshAuthentication } from '@/lib/api'
+import { requireServerSuccess } from '@/lib/server-error-message'
 
 import { API_ENDPOINTS } from './constants'
 import type {
@@ -270,7 +270,10 @@ export async function previewRemixVoice(
   group: string,
   voiceId: string,
   description: string,
-  options: Omit<DesignVoiceOptions, 'model_id' | 'quality' | 'reference_audio_base64'> = {}
+  options: Omit<
+    DesignVoiceOptions,
+    'model_id' | 'quality' | 'reference_audio_base64'
+  > = {}
 ): Promise<DesignVoicePreviewResponse> {
   const res = await api.post(
     API_ENDPOINTS.USER_VOICE_DESIGN_REMIXES,
@@ -607,15 +610,36 @@ export async function synthesizeSpeechStream(
     effects
   )
   payload.stream_format = 'chunked'
-  const res = await fetch(API_ENDPOINTS.SPEECH, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-    signal,
-  })
+  const body = JSON.stringify(payload)
+  // The dashboard authenticates the speech route through the access token
+  // header, never through cookies alone, so this request must carry the same
+  // Authorization header the axios client sends, and recover from an expired
+  // token the same way: refresh once, replay once.
+  const post = (headers: Record<string, string>) =>
+    fetch(API_ENDPOINTS.SPEECH, {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+      body,
+      signal,
+    })
+  let res = await post(getCommonHeaders())
+  if (res.status === 401) {
+    const outcome = await refreshAuthentication()
+    if (outcome.kind === 'authenticated') {
+      res = await post({
+        ...getCommonHeaders(),
+        Authorization: `Bearer ${outcome.bundle.access_token}`,
+      })
+    } else if (outcome.kind === 'transient_error') {
+      throw speechStatusError(outcome.status ?? 0)
+    } else {
+      throw speechStatusError(401)
+    }
+  }
   if (!res.ok) {
     const text = await res.text().catch(() => '')
-    throw new Error(messageFromBody(text) || `speech failed (${res.status})`)
+    throw speechStatusError(res.status, text)
   }
   const contentType = res.headers.get('Content-Type') ?? ''
   const chunks: BlobPart[] = []
@@ -656,7 +680,9 @@ export async function synthesizeSpeechStream(
 
   try {
     await new Promise<void>((resolve, reject) => {
-      mediaSource.addEventListener('sourceopen', () => resolve(), { once: true })
+      mediaSource.addEventListener('sourceopen', () => resolve(), {
+        once: true,
+      })
       window.setTimeout(() => reject(new Error('media source timeout')), 5_000)
     })
     const sourceBuffer = mediaSource.addSourceBuffer('audio/mpeg')
@@ -706,6 +732,18 @@ export async function synthesizeSpeechStream(
 }
 
 const HAN = /[\u4e00-\u9fff]/
+
+/**
+ * Carry the HTTP status on the thrown error, the way an axios failure does, so
+ * `describeSpeechError` can tell a sign-in problem from a busy upstream.
+ */
+function speechStatusError(status: number, body = ''): Error {
+  const error = new Error(
+    messageFromBody(body) || `speech failed (${status})`
+  ) as Error & { response: { status: number; data: string } }
+  error.response = { status, data: body }
+  return error
+}
 
 function messageFromBody(body: unknown): string {
   if (typeof body === 'string') {
