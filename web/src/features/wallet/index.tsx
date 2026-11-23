@@ -35,6 +35,7 @@ import { RechargeFormCard } from './components/recharge-form-card'
 import { SubscriptionPlansCard } from './components/subscription-plans-card'
 import { TopupConfirmationCard } from './components/topup-confirmation-card'
 import { WalletStatsCard } from './components/wallet-stats-card'
+import { WechatRewardCard } from './components/wechat-reward-card'
 import { DEFAULT_DISCOUNT_RATE, PAYMENT_TYPES } from './constants'
 import {
   useTopupInfo,
@@ -339,6 +340,8 @@ function WalletContent(props: WalletProps) {
                 onPurchaseSuccess={fetchUser}
               />
             </div>
+
+            <WechatRewardCard userId={user?.id} />
 
             <AffiliateRewardsCard
               user={user}
