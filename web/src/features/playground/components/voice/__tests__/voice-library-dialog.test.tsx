@@ -125,6 +125,7 @@ beforeEach(() => {
 
 afterEach(() => {
   window.localStorage.removeItem('newapi:voice-guide:v1')
+  Reflect.deleteProperty(navigator, 'clipboard')
   client.clear()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
@@ -141,8 +142,22 @@ describe('voice library loading', () => {
       <LibraryHarness
         onSelect={onSelect}
         catalogVoices={[
-          { voice_id: 'alpha', name: 'Alpha', labels: {}, source: 'cloned', status: 'active', provider: 'elevenlabs' },
-          { voice_id: 'beta', name: 'Beta', labels: {}, source: 'cloned', status: 'active', provider: 'elevenlabs' },
+          {
+            voice_id: 'alpha',
+            name: 'Alpha',
+            labels: {},
+            source: 'cloned',
+            status: 'active',
+            provider: 'elevenlabs',
+          },
+          {
+            voice_id: 'beta',
+            name: 'Beta',
+            labels: {},
+            source: 'cloned',
+            status: 'active',
+            provider: 'elevenlabs',
+          },
         ]}
       />
     )
@@ -194,9 +209,10 @@ describe('voice library loading', () => {
     expect(
       screen.getByRole('button', { name: 'Official voices' })
     ).toHaveAttribute('aria-pressed', 'true')
-    expect(
-      screen.getByRole('button', { name: 'Site voices' })
-    ).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('button', { name: 'Site voices' })).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    )
     // The whole 21-voice premade catalog is shown and each entry is badged.
     expect(screen.getAllByText('Official · emotion tags')).toHaveLength(21)
     expect(getLibrary.mock.calls[0][0]).toMatchObject({
@@ -221,6 +237,23 @@ describe('voice library loading', () => {
     expect(onSelect).toHaveBeenCalledWith(officialVoices[0])
     expect(onSelect.mock.calls[0][0].official).toBe(true)
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  test('copies an official voice ID without using or closing the dialog', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+    render(<LibraryHarness />)
+
+    await screen.findByText('Official 1')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Copy voice ID' })[0])
+
+    expect(writeText).toHaveBeenCalledWith('official-1')
+    // Copying is a side action; the dialog stays open so people can keep
+    // browsing or still hit Use.
+    expect(screen.getByRole('dialog')).toBeVisible()
   })
 
   test('appends the next page when Load more is clicked', async () => {

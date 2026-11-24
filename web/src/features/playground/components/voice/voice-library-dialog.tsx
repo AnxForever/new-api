@@ -18,9 +18,10 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
 import type { TFunction } from 'i18next'
-import { Loader2, Play, RotateCcw, Search, Square } from 'lucide-react'
+import { Copy, Loader2, Play, RotateCcw, Search, Square } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
@@ -33,6 +34,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useAudioPlayback } from '@/hooks/use-audio-playback'
+import { copyToClipboard } from '@/lib/copy-to-clipboard'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -546,6 +548,14 @@ export function VoiceLibraryDialog({
     play(url, item.voice_id)
   }
 
+  // The ID on an official or community voice is exactly the `voice` value the
+  // API expects, so people can copy it and paste it into a client or share it.
+  const copyVoiceId = async (item: VoiceLibraryItem) => {
+    const copied = await copyToClipboard(item.voice_id)
+    if (copied) toast.success(t('Voice ID copied'))
+    else toast.error(t('Could not copy the voice ID'))
+  }
+
   const handleSelect = (item: VoiceLibraryItem) => {
     stopPreview()
     onSelect({
@@ -810,6 +820,17 @@ export function VoiceLibraryDialog({
               >
                 {previewIcon}
               </Button>
+              {source === 'official' || source === 'shared' ? (
+                <Button
+                  aria-label={t('Copy voice ID')}
+                  title={t('Copy voice ID for API calls')}
+                  size='icon'
+                  variant='ghost'
+                  onClick={() => void copyVoiceId(item)}
+                >
+                  <Copy className='size-4' />
+                </Button>
+              ) : null}
               <Button size='sm' onClick={() => handleSelect(item)}>
                 {t('Use')}
               </Button>
