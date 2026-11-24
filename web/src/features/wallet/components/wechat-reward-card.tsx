@@ -71,11 +71,6 @@ export function WechatRewardCard(props: { userId?: number }) {
                 'Put your user ID in the payment note (the number at the top of your profile).'
               )}
             </li>
-            <li>
-              {t(
-                'Send your user ID, the amount and a payment screenshot to the after-sales QQ group.'
-              )}
-            </li>
             <li>{t('The owner checks it and adds the quota by hand.')}</li>
           </ol>
           <p className='text-sm'>
