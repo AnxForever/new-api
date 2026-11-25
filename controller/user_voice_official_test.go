@@ -37,6 +37,8 @@ type fakeOfficialAdapter struct {
 	nextId       int
 	speechRoute  string
 	speechVoice  string
+	accountCode  int
+	accountReply string
 }
 
 func (f *fakeOfficialAdapter) serve(w http.ResponseWriter, r *http.Request) {
@@ -59,6 +61,11 @@ func (f *fakeOfficialAdapter) serve(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && path == "/v1/official-clones/quota":
 		payload, _ := common.Marshal(f.quota)
 		_, _ = w.Write(payload)
+	case r.Method == http.MethodGet && path == "/v1/official-account":
+		if f.accountCode != 0 {
+			w.WriteHeader(f.accountCode)
+		}
+		_, _ = w.Write([]byte(f.accountReply))
 	case r.Method == http.MethodPost && path == "/v1/official-clones":
 		f.createBody = body
 		f.createType = r.Header.Get("Content-Type")
@@ -788,4 +795,116 @@ func TestVoiceAdapterRequestReadsLargeDesignPreviews(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, status)
 	assert.Equal(t, len(big), len(payload), "the whole body must reach the handler")
+}
+
+// registerVoiceToolChannel stores the fixture channel and the ability that
+// routes eleven-v4 to it, the same lookup voiceToolChannel performs for the
+// API handler.
+func registerVoiceToolChannel(t *testing.T, db *gorm.DB, channel *model.Channel) {
+	t.Helper()
+	channel.Name = "voice-account-test"
+	channel.Group = "default"
+	channel.Status = common.ChannelStatusEnabled
+	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Ability{}))
+	require.NoError(t, db.Create(channel).Error)
+	require.NoError(t, db.Create(&model.Ability{
+		Group: "default", Model: "eleven-v4", ChannelId: channel.Id, Enabled: true,
+	}).Error)
+}
+
+func callVoiceAccountHealth(t *testing.T, db *gorm.DB, channel *model.Channel) *httptest.ResponseRecorder {
+	t.Helper()
+	registerVoiceToolChannel(t, db, channel)
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/user/voice-tools/account", nil)
+	c.Set("group", "default")
+	GetVoiceAccountHealth(c)
+	return recorder
+}
+
+func TestGetVoiceAccountHealthPassesThroughTheAdapter(t *testing.T) {
+	db, adapter, channel, _ := setupOfficialCloneTest(t, officialCloneQuota{})
+	adapter.accountReply = `{"checked_at":1764000000,` +
+		`"health":{"ok":true,"detail":""},` +
+		`"pool":{"total":2,"available":2,"resting":0},"reserve":2000,` +
+		`"accounts":[` +
+		`{"key_id":"ab12cd34","available":true,"resting":false,"error":"","used":123456,"limit":500000,"remaining":376544,"reset_unix":1797243291},` +
+		`{"key_id":"cd34ef56","available":false,"resting":false,"error":"status 401","used":null,"limit":null,"remaining":null,"reset_unix":null}]}`
+
+	recorder := callVoiceAccountHealth(t, db, channel)
+
+	var response struct {
+		Success bool `json:"success"`
+		Data    struct {
+			CheckedAt int64 `json:"checked_at"`
+			Health    struct {
+				Ok     bool   `json:"ok"`
+				Detail string `json:"detail"`
+			} `json:"health"`
+			Pool struct {
+				Total     int `json:"total"`
+				Available int `json:"available"`
+				Resting   int `json:"resting"`
+			} `json:"pool"`
+			Reserve  int `json:"reserve"`
+			Accounts []struct {
+				KeyId     string `json:"key_id"`
+				Available bool   `json:"available"`
+				Resting   bool   `json:"resting"`
+				Error     string `json:"error"`
+				Used      int64  `json:"used"`
+				Limit     int64  `json:"limit"`
+				Remaining int64  `json:"remaining"`
+				ResetUnix int64  `json:"reset_unix"`
+			} `json:"accounts"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+	require.True(t, response.Success)
+	assert.Equal(t, []string{"GET /v1/official-account"}, adapter.callsWith("GET /v1/official-account"))
+
+	assert.Equal(t, int64(1764000000), response.Data.CheckedAt)
+	assert.True(t, response.Data.Health.Ok)
+	assert.Equal(t, 2, response.Data.Pool.Total)
+	assert.Equal(t, 2, response.Data.Pool.Available)
+	assert.Zero(t, response.Data.Pool.Resting)
+	assert.Equal(t, 2000, response.Data.Reserve)
+
+	require.Len(t, response.Data.Accounts, 2)
+	first := response.Data.Accounts[0]
+	assert.Equal(t, "ab12cd34", first.KeyId)
+	assert.True(t, first.Available)
+	assert.False(t, first.Resting)
+	assert.Empty(t, first.Error)
+	assert.Equal(t, int64(123456), first.Used)
+	assert.Equal(t, int64(500000), first.Limit)
+	assert.Equal(t, int64(376544), first.Remaining)
+	assert.Equal(t, int64(1797243291), first.ResetUnix)
+
+	second := response.Data.Accounts[1]
+	assert.Equal(t, "cd34ef56", second.KeyId)
+	assert.False(t, second.Available)
+	assert.Equal(t, "status 401", second.Error)
+	assert.Zero(t, second.Used, "an unreadable key reports no numbers")
+	assert.Zero(t, second.Limit)
+	assert.Zero(t, second.Remaining)
+}
+
+func TestGetVoiceAccountHealthReportsAdapterFailures(t *testing.T) {
+	db, adapter, channel, _ := setupOfficialCloneTest(t, officialCloneQuota{})
+	adapter.accountCode = http.StatusBadGateway
+	adapter.accountReply = `{"error":{"message":"upstream unavailable"}}`
+
+	recorder := callVoiceAccountHealth(t, db, channel)
+
+	var response struct {
+		Success bool   `json:"success"`
+		Message string `json:"message"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+	assert.False(t, response.Success)
+	assert.Contains(t, response.Message, "语音服务暂时出错")
+	assert.Equal(t, []string{"GET /v1/official-account"}, adapter.callsWith("GET /v1/official-account"))
 }

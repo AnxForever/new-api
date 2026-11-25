@@ -3515,3 +3515,133 @@ class OfficialRealtimeTokenTests(unittest.TestCase):
         self.app.official_realtime_token(99999)
         _key, path = self.upstream.requests[0]
         self.assertIn("max_session_duration_seconds=1800", path)
+
+
+class OfficialCreditReportTests(unittest.TestCase):
+    """The admin panel reads each pooled key's own character credits.
+
+    Each key is its own account: one refused or unreadable key must not hide
+    the others, and a resting key must not be probed at all.
+    """
+
+    SUBSCRIPTION = "/v1/user/subscription"
+
+    def setUp(self):
+        for name in ("ELEVENLABS_API_KEY", "ELEVENLABS_API_KEY_FILE", "ELEVENLABS_API_KEYS_FILE"):
+            os.environ.pop(name, None)
+        os.environ["ELEVENLABS_API_KEYS"] = "key-a,key-b"
+        os.environ["ELEVENLABS_CREDIT_RESERVE"] = "0"
+        os.environ["VIBI_CACHE_DIR"] = tempfile.mkdtemp()
+        self.server = mod.Server(mod.Config("127.0.0.1:0"))
+        # The paired health verdict has its own tests; keeping it off the
+        # opener makes the per-key call log exact.
+        self.server.official_health_cached = lambda: (True, "")
+
+    def tearDown(self):
+        for name in ("ELEVENLABS_API_KEYS", "ELEVENLABS_CREDIT_RESERVE", "VIBI_CACHE_DIR"):
+            os.environ.pop(name, None)
+
+    @staticmethod
+    def subscription(used: int, limit: int = 500000, reset: int = 1797243291) -> dict:
+        return {
+            "character_count": used,
+            "character_limit": limit,
+            "next_character_count_reset_unix": reset,
+        }
+
+    @staticmethod
+    def key_id(key: str) -> str:
+        return mod.Client.official_key_id(key)[:8]
+
+    def test_each_key_reports_its_own_balance(self):
+        self.server.client.official_opener = RuledOpener(
+            {
+                ("key-a", "GET", self.SUBSCRIPTION): self.subscription(123456, 500000),
+                ("key-b", "GET", self.SUBSCRIPTION): self.subscription(900, 10000),
+            }
+        )
+        report = self.server.official_credit_report()
+        accounts = {item["key_id"]: item for item in report["accounts"]}
+        self.assertEqual(
+            set(accounts), {self.key_id("key-a"), self.key_id("key-b")}
+        )
+        self.assertEqual(len(self.key_id("key-a")), 8)
+        self.assertEqual(accounts[self.key_id("key-a")]["used"], 123456)
+        self.assertEqual(accounts[self.key_id("key-a")]["limit"], 500000)
+        self.assertEqual(accounts[self.key_id("key-a")]["remaining"], 376544)
+        self.assertEqual(accounts[self.key_id("key-b")]["used"], 900)
+        self.assertEqual(accounts[self.key_id("key-b")]["limit"], 10000)
+        self.assertEqual(accounts[self.key_id("key-b")]["remaining"], 9100)
+        self.assertEqual(report["pool"], {"total": 2, "available": 2, "resting": 0})
+
+    def test_a_refused_key_is_reported_without_hiding_the_other(self):
+        self.server.client.official_opener = RuledOpener(
+            {
+                ("key-a", "GET", self.SUBSCRIPTION): 401,
+                ("key-b", "GET", self.SUBSCRIPTION): self.subscription(10, 100),
+            }
+        )
+        report = self.server.official_credit_report()
+        accounts = {item["key_id"]: item for item in report["accounts"]}
+        refused = accounts[self.key_id("key-a")]
+        self.assertEqual(refused["error"], "status 401")
+        self.assertIsNone(refused["used"])
+        self.assertIsNone(refused["limit"])
+        self.assertIsNone(refused["remaining"])
+        self.assertEqual(accounts[self.key_id("key-b")]["remaining"], 90)
+        self.assertEqual(len(report["accounts"]), 2)
+
+    def test_a_resting_key_is_not_probed(self):
+        self.server.client.block_official_key("key-a")
+        self.server.client.official_opener = RuledOpener(
+            {("key-b", "GET", self.SUBSCRIPTION): self.subscription(1, 100)}
+        )
+        report = self.server.official_credit_report()
+        accounts = {item["key_id"]: item for item in report["accounts"]}
+        resting = accounts[self.key_id("key-a")]
+        self.assertFalse(resting["available"])
+        self.assertTrue(resting["resting"])
+        calls = self.server.client.official_opener.calls
+        self.assertFalse([call for call in calls if call[0] == "key-a"])
+        self.assertEqual(
+            [(call[0], call[1], call[2]) for call in calls],
+            [("key-b", "GET", self.SUBSCRIPTION)],
+        )
+        self.assertEqual(report["pool"], {"total": 2, "available": 1, "resting": 1})
+
+    def test_a_success_is_reused_for_the_ttl_window(self):
+        opener = RuledOpener(
+            {
+                ("key-a", "GET", self.SUBSCRIPTION): self.subscription(1, 100),
+                ("key-b", "GET", self.SUBSCRIPTION): self.subscription(2, 100),
+            }
+        )
+        self.server.client.official_opener = opener
+        first = self.server.official_credit_report()
+        calls = len(opener.calls)
+        second = self.server.official_credit_report()
+        self.assertEqual(len(opener.calls), calls)
+        self.assertEqual(
+            [item["remaining"] for item in second["accounts"]],
+            [item["remaining"] for item in first["accounts"]],
+        )
+
+    def test_a_cached_failure_keeps_its_reason_and_skips_the_request(self):
+        opener = RuledOpener(
+            {
+                ("key-a", "GET", self.SUBSCRIPTION): 500,
+                ("key-b", "GET", self.SUBSCRIPTION): self.subscription(10, 100),
+            }
+        )
+        self.server.client.official_opener = opener
+        first = self.server.official_credit_report()
+        calls = len(opener.calls)
+        second = self.server.official_credit_report()
+        self.assertEqual(len(opener.calls), calls)
+        accounts = {item["key_id"]: item for item in second["accounts"]}
+        self.assertEqual(accounts[self.key_id("key-a")]["error"], "status 500")
+        self.assertIsNone(accounts[self.key_id("key-a")]["used"])
+        self.assertEqual(
+            [item["remaining"] for item in second["accounts"]],
+            [item["remaining"] for item in first["accounts"]],
+        )

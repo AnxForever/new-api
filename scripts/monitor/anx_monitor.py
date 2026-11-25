@@ -30,6 +30,9 @@ STATE = Path("/var/lib/anx-monitor/state.json")
 LOGFILE = Path("/var/log/anx-monitor.log")
 ENV_FILE = Path("/etc/anx-monitor.env")
 STOREFRONT_ENV = Path("/opt/anx/services/storefront/.env")
+# 适配器的 EnvironmentFile；告警正文要描述它真实的行为，所以直接读它的开关，
+# 不再让运维在 /etc/anx-monitor.env 里维护第二份同名配置。
+ADAPTER_ENV_FILES = (Path("/opt/vibi-tts/vibi.env"), Path("/opt/anx/vibi-tts/vibi.env"))
 
 DEFAULTS = {
     "NEW_USERS_10M": "8",
@@ -46,6 +49,10 @@ DEFAULTS = {
     # 单渠道连续失败是常态级噪音，只有「整条链路零成功」或单渠道全灭才值得叫醒人。
     "IMAGE_ERRORS_30M": "3",
     "IMAGE_CHANNEL_ERRORS_30M": "4",
+    # 官方语音额度：按池内可用账号里最好的 max(remaining - reserve) 判断，
+    # 低于绝对值或剩余比例都告警；读不到额度另有独立告警，不按 0 处理。
+    "CREDITS_REMAINING_MIN": "5000",
+    "CREDITS_REMAINING_PERCENT": "15",
 }
 
 # /healthz?deep=1 会同步探测上游，适配器自身允许等待 20 秒。监控若只等 5 秒，
@@ -140,6 +147,36 @@ def probe(url: str, timeout: float) -> tuple[bool, int, str]:
 def http_ok(url: str, timeout: float = 5.0) -> tuple[bool, str]:
     ok, _, detail = probe(url, timeout)
     return ok, detail
+
+
+CREDITS_URL = "http://127.0.0.1:8090/v1/official-account"
+CREDITS_TIMEOUT_SECONDS = 5.0
+
+
+def collect_credits() -> dict | None:
+    """Read the adapter's read-only official-account report.
+
+    Returns None on any failure and stays silent: adapter unreachability is
+    already reported by handle_voice_incident, and that endpoint shares the
+    adapter's upstream reads.
+    """
+    try:
+        with urllib.request.urlopen(CREDITS_URL, timeout=CREDITS_TIMEOUT_SECONDS) as response:
+            payload = json.loads(response.read(65536).decode("utf-8", "replace"))
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+    if not isinstance(payload, dict) or not isinstance(payload.get("accounts"), list):
+        return None
+    return payload
+
+
+def adapter_allows_unverified_quota() -> bool:
+    """Mirror the adapter's ELEVENLABS_ALLOW_UNVERIFIED_QUOTA (off by default)."""
+    for path in ADAPTER_ENV_FILES:
+        value = env_file(path).get("ELEVENLABS_ALLOW_UNVERIFIED_QUOTA")
+        if value is not None:
+            return value.strip().lower() in ("1", "true", "yes", "on")
+    return False
 
 
 def deep_probe(url: str) -> tuple[bool, int, str]:
@@ -602,6 +639,78 @@ def evaluate(metrics: dict, thresholds: dict) -> list[dict]:
                 "body": "根分区剩余空间不足，请检查日志和缓存目录。",
             }
         )
+    # 官方语音额度：与 official_credit_check 同口径，取池内最好的可用账号；
+    # limit<=0 或读不到的账号既不算 0%，也不参与最佳值，避免误报。
+    credits = metrics.get("credits")
+    if isinstance(credits, dict):
+        accounts = [item for item in (credits.get("accounts") or []) if isinstance(item, dict)]
+        try:
+            reserve = max(0, int(credits.get("reserve") or 0))
+        except (TypeError, ValueError):
+            reserve = 0
+        best = None
+        readable = 0
+        for account in accounts:
+            used = account.get("used")
+            limit = account.get("limit")
+            if used is None or limit is None:
+                continue
+            readable += 1
+            remaining = account.get("remaining")
+            if account.get("available") is False or account.get("resting") or remaining is None:
+                continue
+            try:
+                limit, used, remaining = int(limit), int(used), int(remaining)
+            except (TypeError, ValueError):
+                continue
+            if limit <= 0:
+                continue
+            headroom = remaining - reserve
+            if best is None or headroom > best[0]:
+                best = (headroom, account.get("key_id") or "?", remaining, limit, used)
+        if best is not None:
+            headroom, key_id, remaining, limit, used = best
+            percent = (limit - used) / limit * 100
+            if (headroom < thresholds["CREDITS_REMAINING_MIN"]
+                    or percent < thresholds["CREDITS_REMAINING_PERCENT"]):
+                alerts.append(
+                    {
+                        "key": "credits-low",
+                        "cooldown": 21600,
+                        "subject": "官方语音额度不足",
+                        "body": (
+                            f"可用账号中额度最高的 {key_id} 剩余 {remaining}/{limit}"
+                            f" ({percent:.0f}%)，扣掉安全预留 {reserve} 后只剩 {headroom}。\n"
+                            f"阈值: 可用额度 < {thresholds['CREDITS_REMAINING_MIN']:.0f}"
+                            f" 或剩余比例 < {thresholds['CREDITS_REMAINING_PERCENT']:.0f}%。\n"
+                            "额度见底后官方合成会返回 429（speech_upstream_failed）；"
+                            "请到 ElevenLabs 后台充值，或把流量切到语音-第三方。"
+                        ),
+                    }
+                )
+        elif accounts and not readable and any(not item.get("resting") for item in accounts):
+            # 全是休息中的账号属于正常休息，不算读取失败。
+            if adapter_allows_unverified_quota():
+                outcome = (
+                    "适配器打开了 ELEVENLABS_ALLOW_UNVERIFIED_QUOTA，调用仍会继续，"
+                    "由上游在真实余额耗尽时自行拒绝（402/429）。"
+                )
+            else:
+                outcome = (
+                    "适配器未允许未验证额度，调用会 fail-closed：官方合成直接返回 "
+                    "429（speech_upstream_failed），直到至少一个账号恢复可读。"
+                )
+            alerts.append(
+                {
+                    "key": "credits-unreadable",
+                    "cooldown": 1800,
+                    "subject": "官方语音额度读取失败",
+                    "body": (
+                        "账号池里没有任何一个账号能读到已用/总量，无法判断还剩多少额度。\n"
+                        + outcome
+                    ),
+                }
+            )
     return alerts
 
 
@@ -1030,6 +1139,30 @@ def summary_body(metrics: dict) -> str:
     default_group = metrics["configured_default"] or "default"
     if not metrics["default_group_ok"]:
         default_group += " (无效)"
+    credits = metrics.get("credits")
+    if not isinstance(credits, dict):
+        credit_line = "额度读取失败"
+    else:
+        parts = []
+        for account in credits.get("accounts") or []:
+            if not isinstance(account, dict):
+                continue
+            key_id = str(account.get("key_id") or "?")
+            used, limit, remaining = account.get("used"), account.get("limit"), account.get("remaining")
+            if account.get("resting"):
+                parts.append(f"{key_id} 休息中")
+            elif not isinstance(used, int) or not isinstance(limit, int) or limit <= 0 \
+                    or not isinstance(remaining, int):
+                parts.append(f"{key_id} 额度读取失败")
+            else:
+                reset = account.get("reset_unix")
+                reset_text = (
+                    time.strftime("%Y-%m-%d", time.localtime(reset)) + " 重置"
+                    if isinstance(reset, int) else "重置日未知"
+                )
+                parts.append(f"{key_id} 剩余 {remaining}/{limit}"
+                             f" ({(limit - used) / limit:.0%})，{reset_text}")
+        credit_line = "；".join(parts) or "无账号"
     return (
         f"用户总数: {metrics['total_users']}\n"
         f"近 24 小时新增: {metrics['new_24h']}\n"
@@ -1041,6 +1174,7 @@ def summary_body(metrics: dict) -> str:
         f"近 30 分钟生图: 成功 {metrics['img_ok_30m']}，失败 {metrics['img_err_30m']}\n"
         f"默认分组: {default_group}\n"
         f"无效分组: {invalid}\n"
+        f"官方语音额度: {credit_line}\n"
         f"磁盘: {metrics['disk_percent']}%"
     )
 
@@ -1056,6 +1190,7 @@ def main() -> int:
 
     con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=10)
     metrics = collect(con, thresholds)
+    metrics["credits"] = collect_credits()
     alerts = evaluate(metrics, thresholds)
     state = load_state()
     handle_orbitix(con, copy.deepcopy(state) if dry else state, dry=dry, test=test)
@@ -1071,7 +1206,7 @@ def main() -> int:
         for alert in alerts:
             print("ALERT", alert["key"], alert["subject"])
         print(request_summary(metrics, "10m"))
-        print(json.dumps({k: metrics[k] for k in ("new_10m", "new_60m", "calls_10m", "err_10m", "active_users_10m", "disk_percent", "img_ok_30m", "img_err_30m")}, ensure_ascii=False))
+        print(json.dumps({k: metrics[k] for k in ("new_10m", "new_60m", "calls_10m", "err_10m", "active_users_10m", "disk_percent", "img_ok_30m", "img_err_30m", "credits")}, ensure_ascii=False))
         return 0
 
     if test:

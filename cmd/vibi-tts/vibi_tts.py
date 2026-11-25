@@ -3139,6 +3139,13 @@ class Server:
         # failure window, so one unreadable account must not blind the others.
         self.official_accounts: dict[str, tuple[float, dict]] = {}
         self.official_account_errors: dict[str, float] = {}
+        # The read-only credit report keeps its own snapshot: it is a slow
+        # per-key loop and must never sit on the hot balance gate's lock.
+        self.official_credit_lock = threading.Lock()
+        self.official_credit_cache: dict[str, tuple[float, dict | None]] = {}
+        # Failure time plus the short reason ("status 401", "transport"), so a
+        # cached failure keeps explaining itself instead of becoming generic.
+        self.official_credit_errors: dict[str, tuple[float, str]] = {}
         cfg.cache_dir.mkdir(parents=True, exist_ok=True)
         # A restart during an outage must not blank the picker down to the
         # compiled fallback: the last listing is what the account really had.
@@ -3908,6 +3915,99 @@ class Server:
             self.official_account_errors.pop(account_id, None)
         return dict(account)
 
+    def official_credit_report(self) -> dict:
+        """Read every pooled account's character credits, for the admin panel.
+
+        Each key is read with key_only=True: official_account() lets the
+        request fail over, so a balance could be cached, and then displayed,
+        under the wrong account. Accounts are read one by one because they
+        share nothing but the site, and one unreadable account must not hide
+        the others.
+
+        This is read-only in intent but not free of side effects: a refused
+        key rests for OFFICIAL_KEY_BLOCK_TTL and a transport failure counts
+        toward the read breaker, exactly as official_health() already does.
+        That is why callers poll no faster than a minute and failures are
+        cached for the same window as in official_account().
+        """
+        now = time.time()
+        available = set(self.client.official_keys_available())
+        accounts = []
+        for key in self.cfg.official_keys:
+            key_id = self.client.official_key_id(key)
+            entry = {
+                "key_id": key_id[:8],
+                "available": key in available,
+                "resting": key not in available,
+                "error": "",
+                "used": None,
+                "limit": None,
+                "remaining": None,
+                "reset_unix": 0,
+            }
+            if key not in available:
+                # Probing a resting key would answer 401 and push its rest
+                # window out by another full block, extending the outage on
+                # every refresh.
+                accounts.append(entry)
+                continue
+            with self.official_credit_lock:
+                cached = self.official_credit_cache.get(key_id)
+                recent_error = self.official_credit_errors.get(key_id)
+            if cached and now - cached[0] < OFFICIAL_ACCOUNT_TTL:
+                entry.update(cached[1])
+                accounts.append(entry)
+                continue
+            if recent_error and now - recent_error[0] < OFFICIAL_ACCOUNT_ERROR_TTL:
+                entry["error"] = recent_error[1]
+                accounts.append(entry)
+                continue
+            try:
+                subscription = self.client.official_subscription(key=key, key_only=True)
+            except OfficialAPIError as exc:
+                reason = f"status {exc.status}" if exc.status else "transport"
+                entry["error"] = reason
+                with self.official_credit_lock:
+                    self.official_credit_errors[key_id] = (now, reason)
+                accounts.append(entry)
+                continue
+            try:
+                used = max(0, int(subscription.get("character_count") or 0))
+                limit = max(0, int(subscription.get("character_limit") or 0))
+                reset = int(subscription.get("next_character_count_reset_unix") or 0)
+            except (AttributeError, TypeError, ValueError):
+                entry["error"] = "字段异常"
+                with self.official_credit_lock:
+                    self.official_credit_errors[key_id] = (now, "字段异常")
+                accounts.append(entry)
+                continue
+            snapshot = {
+                "used": used,
+                "limit": limit,
+                "remaining": limit - used,
+                "reset_unix": reset,
+            }
+            entry.update(snapshot)
+            with self.official_credit_lock:
+                self.official_credit_cache[key_id] = (now, snapshot)
+                self.official_credit_errors.pop(key_id, None)
+            accounts.append(entry)
+        # Same verdict the deep health check reports, so the panel and the
+        # alert mail never disagree about whether the official side answers.
+        ok, detail = self.official_health_cached()
+        available_count = sum(1 for item in accounts if item["available"])
+        return {
+            "checked_at": int(now),
+            "health": {"ok": ok, "detail": detail},
+            "pool": {
+                "total": len(accounts),
+                "available": available_count,
+                "resting": len(accounts) - available_count,
+            },
+            "reserve": self.cfg.official_credit_reserve,
+            "accounts": accounts,
+        }
+
     def official_budget_check(self, chars: int) -> str | None:
         """Reject a request before it can exceed either budget.
 
@@ -3984,6 +4084,16 @@ class Server:
                 self.official_accounts.clear()
             else:
                 self.official_accounts.pop(self.client.official_key_id(key), None)
+        with self.official_credit_lock:
+            if key is None:
+                self.official_credit_cache.clear()
+                self.official_credit_errors.clear()
+            else:
+                key_id = self.client.official_key_id(key)
+                self.official_credit_cache.pop(key_id, None)
+                # A key that just served a generation is readable again, so a
+                # stale failure must not keep it marked as broken.
+                self.official_credit_errors.pop(key_id, None)
 
     def official_realtime_token(self, max_duration_seconds: object) -> dict:
         """Mint a single-use token for a browser-side realtime Scribe session.
@@ -4745,6 +4855,9 @@ class Server:
         # usage snapshot taken before this generation.
         with self.official_account_lock:
             self.official_accounts.clear()
+        with self.official_credit_lock:
+            self.official_credit_cache.clear()
+            self.official_credit_errors.clear()
 
     def catalog(self) -> dict:
         official_voices = {}
@@ -6040,6 +6153,22 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error_json(502, "共享音色池暂时不可用，请稍后重试")
         return True
 
+    def handle_official_account(self, route: str) -> bool:
+        """Internal-only read of the pooled accounts' character credits.
+
+        Separate from /healthz: health answers "does the official side
+        answer", this answers "how much is left, per key". Read-only: nothing
+        here generates audio or spends credits.
+        """
+        prefix = "/v1/official-account"
+        if route != prefix:
+            return False
+        if self.command in ("GET", "HEAD"):
+            self.send_json(200, self.app.official_credit_report())
+        else:
+            self.send_error_json(404, "not found")
+        return True
+
     def send_bytes(self, status: int, content_type: str, data: bytes, filename: str | None = None) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type or "application/octet-stream")
@@ -6375,6 +6504,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.handle_official_clone(route):
             return
         if self.handle_official_library(route):
+            return
+        if self.handle_official_account(route):
             return
         stt_prefix = "/v1/voice-jobs/stt/"
         if route.startswith(stt_prefix):

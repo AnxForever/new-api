@@ -201,6 +201,9 @@ func SetApiRouter(router *gin.Engine) {
 					// are shared by every user, so the operator needs this
 					// before users start hitting slots_full.
 					voiceTools.GET("/official-clones", controller.GetAdminOfficialCloneOverview)
+					// Remaining official credits and per-key health. Read-only,
+					// and the adapter itself caches the upstream answer briefly.
+					voiceTools.GET("/account", middleware.DisableCache(), controller.GetVoiceAccountHealth)
 				}
 				selfRoute.PUT("/self", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.UpdateSelf)
 				selfRoute.DELETE("/self", middleware.DisableCache(), controller.DeleteSelf)

@@ -25,6 +25,7 @@ import {
   CreditCard,
   FileText,
   FlaskConical,
+  Gauge,
   Key,
   KeyRound,
   LayoutDashboard,
@@ -41,7 +42,6 @@ import {
   User,
   Users,
   Wallet,
-  Zap,
   Workflow,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -186,18 +186,15 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             requiredRole: ROLE.ADMIN,
           },
           {
-            // CPAMC 是 CLIProxyAPI 自带的面板，通过 nginx /cpa/ 反代并带 Basic Auth，
-            // 用整页跳转而不是前端路由
-            title: '反重力',
-            url: '/cpa/management.html',
-            icon: Zap,
-            external: true,
-            requiredRole: ROLE.ADMIN,
-          },
-          {
             title: t('Model Health'),
             url: '/upstream-health',
             icon: HeartPulse,
+          },
+          {
+            title: t('Voice Account Health'),
+            url: '/voice-health',
+            icon: Gauge,
+            requiredRole: ROLE.ADMIN,
           },
           {
             title: t('Shared account operations'),

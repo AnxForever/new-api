@@ -7,6 +7,7 @@ from pathlib import Path
 import sqlite3
 import sys
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -255,6 +256,7 @@ class MonitorTests(unittest.TestCase):
              patch.object(monitor.sqlite3, "connect", return_value=self.con), \
              patch.object(monitor, "load_state", return_value=state), \
              patch.object(monitor, "env_file", return_value={}), \
+             patch.object(monitor, "collect_credits", return_value=None), \
              patch.object(monitor, "probe_image_models", return_value=(True, "HTTP 200")), \
              patch.object(monitor, "send_mail") as mail, patch.object(monitor, "save_state") as save, \
              patch.object(monitor, "admin_api") as api, patch("sys.stdout", new_callable=io.StringIO):
@@ -292,6 +294,7 @@ class MonitorTests(unittest.TestCase):
              patch.object(monitor.sqlite3, "connect", return_value=self.con), \
              patch.object(monitor, "load_state", return_value=state), \
              patch.object(monitor, "env_file", return_value={}), \
+             patch.object(monitor, "collect_credits", return_value=None), \
              patch.object(monitor, "send_mail") as mail, \
              patch.object(monitor, "save_state") as save, \
              patch.object(monitor, "admin_api") as api, patch("sys.stdout", new_callable=io.StringIO):
@@ -452,6 +455,139 @@ class SupportTicketTests(unittest.TestCase):
             monitor.handle_support_tickets(self.con, self.state, dry=True), 0
         )
         self.assertEqual(self.mails, [])
+
+
+class CreditsAlertTests(unittest.TestCase):
+    """Official voice credits: only the pool's best usable balance may alert."""
+
+    def setUp(self):
+        self.thresholds = {key: float(value) for key, value in monitor.DEFAULTS.items()}
+
+    def metrics(self, credits=None):
+        counters = dict.fromkeys(
+            ("total", "success", "failed", "input", "upstream", "unknown",
+             "pending", "approximate", "attempt_errors", "attempt_upstream"), 0)
+        counters.update(groups=[], attempt_groups=[])
+        return {
+            "now": NOW, "total_users": 3, "new_24h": 0,
+            "services": {"new-api": True}, "facade_ok": True,
+            "new_10m": 0, "new_60m": 0, "calls_10m": 0, "err_10m": 0,
+            "active_users_10m": 0, "active_users_60m": 0,
+            "quota_60m": 0, "models_60m": [],
+            "requests_10m": dict(counters), "requests_60m": dict(counters),
+            "request_settle_seconds": 180, "request_history_seconds": 86400,
+            "img_ok_30m": 0, "img_err_30m": 0, "img_channels": [],
+            "default_group_ok": True, "configured_default": "default",
+            "invalid_groups": [], "disk_percent": 1.0, "credits": credits,
+        }
+
+    def account(self, key="ab12cd34", used=100000, limit=500000, remaining=400000,
+                available=True, resting=False, reset=1797243291, error=""):
+        return {"key_id": key, "available": available, "resting": resting, "error": error,
+                "used": used, "limit": limit, "remaining": remaining, "reset_unix": reset}
+
+    def credits(self, *accounts, reserve=2000):
+        return {"checked_at": NOW, "health": {"ok": True, "detail": ""},
+                "pool": {"total": len(accounts), "available": len(accounts), "resting": 0},
+                "reserve": reserve, "accounts": list(accounts)}
+
+    def keys(self, credits):
+        return [alert["key"] for alert in monitor.evaluate(self.metrics(credits), self.thresholds)]
+
+    def test_low_best_value_alerts_once_per_cooldown(self):
+        low = self.credits(self.account(used=494000, remaining=6000))
+        alerts = monitor.evaluate(self.metrics(low), self.thresholds)
+        self.assertEqual([alert["key"] for alert in alerts], ["credits-low"])
+        self.assertEqual(alerts[0]["cooldown"], 6 * 3600)
+        state = {"alerts": {}, "last_summary": time.strftime("%Y-%m-%d")}
+        self.assertEqual(self.run_main(low, state), 1)
+        self.assertEqual(self.run_main(low, state), 0)
+        self.assertEqual(state["alerts"]["credits-low"], NOW)
+
+    def test_balance_above_both_thresholds_is_silent(self):
+        healthy = self.credits(self.account(used=200000, remaining=300000))  # 60%
+        self.assertEqual(self.keys(healthy), [])
+        # Either bound is enough: 12% is under the percentage threshold although
+        # the leaked headroom (58000) is far above the absolute minimum.
+        percent_only = self.credits(self.account(used=440000, remaining=60000))
+        self.assertEqual(self.keys(percent_only), ["credits-low"])
+
+    def test_an_unreachable_endpoint_is_silent(self):
+        for outcome in (None, {}, {"accounts": "broken"}):
+            with self.subTest(credits=outcome):
+                self.assertEqual(self.keys(outcome), [])
+        self.assertIn("额度读取失败", monitor.summary_body(self.metrics(None)))
+        with patch.object(monitor.urllib.request, "urlopen", side_effect=OSError("refused")):
+            self.assertIsNone(monitor.collect_credits())
+
+    def test_collect_credits_parses_a_report_and_rejects_junk(self):
+        payload = self.credits(self.account())
+        body = io.BytesIO(json.dumps(payload).encode())
+        with patch.object(monitor.urllib.request, "urlopen", return_value=body):
+            self.assertEqual(monitor.collect_credits(), payload)
+        with patch.object(monitor.urllib.request, "urlopen", return_value=io.BytesIO(b"not json")):
+            self.assertIsNone(monitor.collect_credits())
+
+    def test_a_resting_key_never_sets_the_best_value(self):
+        resting = self.account(key="resting1", used=499000, remaining=1000, resting=True)
+        healthy = self.account(key="healthy1", used=200000, remaining=300000)
+        self.assertEqual(self.keys(self.credits(resting, healthy)), [])
+        # All keys resting is a normal pause, not an unreadable quota.
+        quiet = self.credits(self.account(key="r1", used=None, limit=None, remaining=None,
+                                          available=False, resting=True))
+        self.assertEqual(self.keys(quiet), [])
+
+    def test_zero_or_missing_limit_is_not_zero_percent(self):
+        zero = self.account(used=0, limit=0, remaining=0)
+        self.assertEqual(self.keys(self.credits(zero)), [])
+        null_limit = self.account(used=None, limit=None, remaining=None, available=False)
+        self.assertEqual(self.keys(self.credits(null_limit)), ["credits-unreadable"])
+
+    def test_all_keys_unreadable_explains_the_adapter_outcome(self):
+        unreadable = self.credits(
+            self.account(key="dead1", used=None, limit=None, remaining=None, available=False,
+                         error="status 401"),
+        )
+        alerts = monitor.evaluate(self.metrics(unreadable), self.thresholds)
+        self.assertEqual([alert["key"] for alert in alerts], ["credits-unreadable"])
+        self.assertEqual(alerts[0]["cooldown"], 1800)
+        self.assertIn("429", alerts[0]["body"])
+        self.assertIn("fail-closed", alerts[0]["body"])
+        with patch.object(monitor, "adapter_allows_unverified_quota", return_value=True):
+            body = monitor.evaluate(self.metrics(unreadable), self.thresholds)[0]["body"]
+        self.assertIn("自行拒绝", body)
+        self.assertNotIn("fail-closed", body)
+
+    def test_summary_lists_each_key_percentage_and_reset_day(self):
+        credits = self.credits(
+            self.account(key="ab12cd34", used=100000, remaining=400000),
+            self.account(key="resting1", used=None, limit=None, remaining=None,
+                         available=False, resting=True),
+            self.account(key="dead1", used=None, limit=None, remaining=None, available=False),
+        )
+        body = monitor.summary_body(self.metrics(credits))
+        self.assertIn("官方语音额度: ", body)
+        self.assertIn("ab12cd34 剩余 400000/500000 (80%)", body)
+        self.assertIn("2026-12-14 重置", body)
+        self.assertIn("resting1 休息中", body)
+        self.assertIn("dead1 额度读取失败", body)
+
+    def run_main(self, credits, state):
+        """Run the real send/cooldown loop with every other handler stubbed."""
+        with patch.object(monitor, "collect", return_value=self.metrics()), \
+             patch.object(monitor, "collect_credits", return_value=credits), \
+             patch.object(monitor.sys, "argv", ["monitor"]), \
+             patch.object(monitor.sqlite3, "connect", return_value=object()), \
+             patch.object(monitor, "load_state", return_value=state), \
+             patch.object(monitor, "save_state"), \
+             patch.object(monitor, "handle_voice_incident", return_value=0), \
+             patch.object(monitor, "handle_orbitix"), \
+             patch.object(monitor, "handle_vibi_reenable", return_value=0), \
+             patch.object(monitor, "handle_support_tickets", return_value=0), \
+             patch.object(monitor, "send_mail", return_value=True) as mail, \
+             patch("sys.stdout", new_callable=io.StringIO):
+            monitor.main()
+        return sum("额度不足" in call.args[1] for call in mail.call_args_list)
 
 
 if __name__ == "__main__":

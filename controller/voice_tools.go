@@ -314,6 +314,23 @@ func GetVoiceToolModels(c *gin.Context) {
 	writeVoiceToolJSON(c, status, payload)
 }
 
+// GetVoiceAccountHealth reports the official account's remaining monthly
+// credits and each key's health. It is a read-only proxy: the adapter reads the
+// subscription endpoint and may cache the answer for 20 seconds.
+func GetVoiceAccountHealth(c *gin.Context) {
+	channel, err := voiceToolChannel(c)
+	if err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	status, payload, err := voiceAdapterRequest(c.Request.Context(), channel, http.MethodGet, "/v1/official-account", nil, "")
+	if err != nil {
+		common.ApiErrorMsg(c, "读取官方账号额度失败: "+err.Error())
+		return
+	}
+	writeVoiceToolJSON(c, status, payload)
+}
+
 // proxyVoiceToolJSON forwards a JSON request to the adapter.
 func proxyVoiceToolJSON(c *gin.Context, path string, required bool) {
 	channel, err := voiceToolChannel(c)
