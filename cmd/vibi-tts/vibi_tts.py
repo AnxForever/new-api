@@ -1577,6 +1577,12 @@ class Client:
         # would hit 404 on the other one every other request.
         self.official_voice_key_lock = threading.Lock()
         self.official_voice_keys: dict[str, str] = {}
+        # Which accounts the pool listing places each voice on, by key id. A
+        # voice cloned to both accounts can then follow the balance instead of
+        # the account that happened to speak it first. A missing id means "not
+        # learned yet": only the upstream can say where an unlisted voice lives.
+        self.official_voice_holders_lock = threading.Lock()
+        self.official_voice_holders: dict[str, frozenset[str]] = {}
         # Site pronunciation dictionaries, mapped to the upstream object that
         # exists on each pooled account. Loaded on first use so a restart does
         # not need the account to answer before the first synthesis.
@@ -1612,6 +1618,42 @@ class Client:
                 self.official_voice_keys.pop(next(iter(self.official_voice_keys)))
             self.official_voice_keys[voice_id] = key
 
+    def official_voice_holders_of(self, voice_id: str) -> frozenset[str] | None:
+        """Accounts known to hold this voice, or None when nothing is known."""
+        with self.official_voice_holders_lock:
+            return self.official_voice_holders.get(voice_id)
+
+    def remember_official_voice_holder(self, voice_id: str, key: str) -> None:
+        """Record an account we know holds the voice, we just put it there."""
+        if not voice_id or not key:
+            return
+        key_id = self.official_key_id(key)
+        with self.official_voice_holders_lock:
+            known = self.official_voice_holders.get(voice_id, frozenset())
+            self.official_voice_holders[voice_id] = known | {key_id}
+
+    def forget_official_voice_holder(self, voice_id: str) -> None:
+        with self.official_voice_holders_lock:
+            self.official_voice_holders.pop(voice_id, None)
+
+    def official_voice_holder_snapshot(self) -> dict[str, list[str]]:
+        with self.official_voice_holders_lock:
+            return {
+                voice_id: sorted(held)
+                for voice_id, held in self.official_voice_holders.items()
+            }
+
+    def restore_official_voice_holders(self, raw: object) -> None:
+        if not isinstance(raw, dict):
+            return
+        restored = {
+            str(voice_id): frozenset(str(key_id) for key_id in held)
+            for voice_id, held in raw.items()
+            if isinstance(held, list) and held
+        }
+        with self.official_voice_holders_lock:
+            self.official_voice_holders = restored
+
     @staticmethod
     def official_key_id(key: str) -> str:
         """A stable, non-reversible name for a key, safe to log and cache."""
@@ -1634,8 +1676,16 @@ class Client:
         prefer: str | None = None,
         skip: frozenset[str] = frozenset(),
         only: bool = False,
+        order: tuple[str, ...] = (),
     ) -> str:
-        """Next key in the pool: `prefer` when still usable, else round-robin."""
+        """Next key in the pool: `prefer`, then `order`, else round-robin.
+
+        `order` is a caller's ranking, richest balance first, and is walked
+        before the blind round-robin so the pool follows the credit left on
+        each account. Keys outside it stay reachable as the last resort,
+        because a voice the listing missed still speaks on the account that
+        holds it.
+        """
         available = [key for key in self.official_keys_available() if key not in skip]
         # `only` means the caller cannot be served by any other account, so an
         # exhausted pool raises instead of handing back a different key.
@@ -1643,6 +1693,9 @@ class Client:
             return prefer
         if prefer and prefer in available:
             return prefer
+        for key in order:
+            if key in available:
+                return key
         if not available:
             raise OfficialAPIError(503)
         with self.official_key_lock:
@@ -2145,6 +2198,7 @@ class Client:
             with self.official_slots_lock:
                 self.official_slots_cache.pop(key_id, None)
             self.remember_official_voice_key(voice_id, key)
+            self.remember_official_voice_holder(voice_id, key)
             return {"voice_id": voice_id, "key_id": key_id}
         if last_error is not None:
             # The accounts were tried and refused. Only a real lack of room may
@@ -2184,6 +2238,7 @@ class Client:
                 raise
             with self.official_slots_lock:
                 self.official_slots_cache.pop(self.official_key_id(key), None)
+            self.forget_official_voice_holder(voice_id)
             return {"voice_id": voice_id, "removed": True}
         raise OfficialAPIError(404, detail="这个音色已经不在任何账号上了")
 
@@ -2194,6 +2249,7 @@ class Client:
         max_bytes: int,
         key: str | None = None,
         key_only: bool = False,
+        order: tuple[str, ...] = (),
     ) -> tuple[bytes, str, str]:
         """Send one official request, moving to the next key when refused.
 
@@ -2208,7 +2264,9 @@ class Client:
         factory that reports the dictionary missing on that account hands the
         call to the next key. `key_only` bounds the call to the preferred key,
         which dictionary bookkeeping needs: creating on another account would
-        mislabel where the object lives.
+        mislabel where the object lives. `order` ranks the accounts before the
+        blind round-robin, so a caller that knows the balances decides which
+        one serves first.
 
         Returns the body, its Content-Type and the key that served it.
         """
@@ -2216,7 +2274,9 @@ class Client:
         busy_rounds = 0
         preferred = key
         while True:
-            chosen = self.pick_official_key(prefer=key, skip=frozenset(tried), only=key_only)
+            chosen = self.pick_official_key(
+                prefer=key, skip=frozenset(tried), only=key_only, order=order
+            )
             key = None
             tried.add(chosen)
             if callable(request):
@@ -2460,6 +2520,7 @@ class Client:
         if key is not None:
             return self._official_voice_list_one(key)
         merged: dict[str, dict] = {}
+        holders: dict[str, set[str]] = {}
         answers = 0
         for pooled in self.cfg.official_keys:
             try:
@@ -2467,6 +2528,9 @@ class Client:
             except OfficialAPIError:
                 continue
             answers += 1
+            pooled_id = self.official_key_id(pooled)
+            for voice_id in listing:
+                holders.setdefault(voice_id, set()).add(pooled_id)
             # The same voice can carry a different name on each account
             # ("James Gao - Calm…" on one, "James " on the other). Letting the
             # later account overwrite the earlier one renamed voices in the
@@ -2485,6 +2549,14 @@ class Client:
                     kept["alt_names"] = names
         if not answers and self.cfg.official_keys:
             raise OfficialAPIError()
+        # Only a full listing may replace the holder map: an account that did
+        # not answer would otherwise look like an account that lost its voices,
+        # and the balance gate would refuse a voice it could still speak.
+        if answers == len(self.cfg.official_keys):
+            with self.official_voice_holders_lock:
+                self.official_voice_holders = {
+                    voice_id: frozenset(keys) for voice_id, keys in holders.items()
+                }
         return merged
 
     def _official_voice_list_one(self, key: str) -> dict[str, dict]:
@@ -2534,7 +2606,7 @@ class Client:
             raise OfficialAPIError(502)
         return payload
 
-    def official_voice_add(self, name: str, samples) -> str:
+    def official_voice_add(self, name: str, samples, key: str | None = None) -> str:
         """Create an Instant Voice Clone from one or more samples.
 
         A voice cloned on the provider's own site keeps every take it was
@@ -2542,6 +2614,10 @@ class Client:
         instant clone sound like its source. Rebuilding a stowed voice from a
         single take would hand the user back a worse voice than the one we
         took away, so every kept sample goes out in the same request.
+
+        `key` names the account the clone must land on; without one the pool
+        round-robins, which spreads clones without regard to who can pay for
+        them.
         """
         parts = [
             (str(filename or ""), str(content_type or ""), sample)
@@ -2576,10 +2652,17 @@ class Client:
             "/v1/voices/add",
             timeout=OFFICIAL_CLONE_TIMEOUT,
             form=(body, f"multipart/form-data; boundary={boundary}"),
+            key=key,
+            key_only=key is not None,
         )
         voice_id = payload.get("voice_id") if isinstance(payload, dict) else None
         if not isinstance(voice_id, str) or not VOICE_ID_RE.fullmatch(voice_id):
             raise OfficialAPIError(502)
+        if key:
+            # The clone took one slot; a later placement must not choose by
+            # the count from before it existed.
+            with self.official_slots_lock:
+                self.official_slots_cache.pop(self.official_key_id(key), None)
         return voice_id
 
     def official_voice_edit(self, voice_id: str, name: str) -> None:
@@ -2678,9 +2761,14 @@ class Client:
         key: str | None = None,
         dictionary_ids: list[str] | None = None,
         effects: dict | None = None,
+        order: tuple[str, ...] = (),
     ) -> bytes:
         if not self.official_keys:
             raise OfficialAPIError(503)
+        # A ranked pool from the caller already says where this voice may
+        # speak; only an unranked call falls back to the remembered owner.
+        if key is None and not order:
+            key = self.official_voice_key(voice)
         if model == "eleven_multilingual_v2":
             language = None
         body: dict[str, object] = {"text": text, "model_id": model}
@@ -2721,7 +2809,7 @@ class Client:
 
         try:
             audio, mime, used_key = self.official_request(
-                build, self.cfg.request_timeout, MAX_AUDIO, self.official_voice_key(voice) or key
+                build, self.cfg.request_timeout, MAX_AUDIO, key, order=order
             )
         except OfficialDictionaryUnknown as exc:
             raise OfficialAPIError(
@@ -2777,6 +2865,7 @@ class Client:
         key: str | None = None,
         dictionary_ids: list[str] | None = None,
         effects: dict | None = None,
+        order: tuple[str, ...] = (),
     ) -> tuple:
         """Open the official streaming TTS endpoint without draining it.
 
@@ -2792,6 +2881,10 @@ class Client:
         """
         if not self.official_keys:
             raise OfficialAPIError(503)
+        # Same rule as official_speech: a ranked pool decides where to start,
+        # and only an unranked call falls back to the remembered owner.
+        if key is None and not order:
+            key = self.official_voice_key(voice)
         if model == "eleven_multilingual_v2":
             language = None
         body: dict[str, object] = {"text": text, "model_id": model}
@@ -2834,7 +2927,9 @@ class Client:
         busy_rounds = 0
         preferred = key
         while True:
-            chosen = self.pick_official_key(prefer=key, skip=frozenset(tried))
+            chosen = self.pick_official_key(
+                prefer=key, skip=frozenset(tried), order=order
+            )
             key = None
             tried.add(chosen)
             try:
@@ -3321,6 +3416,12 @@ class Server:
             return {}
         if time.time() - saved_at > OFFICIAL_VOICE_INDEX_MAX_AGE:
             return {}
+        # The holder map ages with the listing it came from: after a restart it
+        # still says which account may speak each voice without spending a
+        # request on a listing nobody asked for.
+        self.client.restore_official_voice_holders(
+            raw.get("holders") if isinstance(raw, dict) else None
+        )
         return {
             voice_id: voice
             for voice_id, voice in voices.items()
@@ -3333,7 +3434,14 @@ class Server:
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_suffix(".tmp")
             tmp.write_text(
-                json.dumps({"saved_at": time.time(), "voices": index}, separators=(",", ":")),
+                json.dumps(
+                    {
+                        "saved_at": time.time(),
+                        "voices": index,
+                        "holders": self.client.official_voice_holder_snapshot(),
+                    },
+                    separators=(",", ":"),
+                ),
                 "utf-8",
             )
             tmp.replace(path)
@@ -4008,11 +4116,12 @@ class Server:
             "accounts": accounts,
         }
 
-    def official_budget_check(self, chars: int) -> str | None:
+    def official_budget_check(self, chars: int, voice: str | None = None) -> list[str]:
         """Reject a request before it can exceed either budget.
 
-        Returns the key that should serve the request, so the caller does not
-        pay for the balance check on one account and then speak on another.
+        Returns the keys that may serve the request, richest first, so the
+        caller does not pay for the balance check on one account and then
+        speak on another.
         """
         budget = self.cfg.official_monthly_char_budget
         if budget > 0:
@@ -4027,7 +4136,50 @@ class Server:
         estimate = max(
             1, math.ceil(max(0, chars) * self.cfg.official_credits_per_char)
         )
-        return self.official_credit_check(estimate)
+        keys, readable, unverified = self._official_credit_plan(estimate, voice)
+        if keys:
+            return keys
+        return [self._official_serving_key(readable, unverified, estimate)]
+
+    def _official_credit_plan(
+        self, credits: int, voice: str | None = None
+    ) -> tuple[list[str], int, str | None]:
+        """Ranked usable keys, how many accounts answered, first unreadable one.
+
+        `voice` narrows the pool to the accounts the listing places it on, so a
+        voice cloned to both accounts follows the balance instead of the
+        account that happened to speak it first. An unknown holder set keeps
+        the whole pool: only the upstream can say where an unlisted voice lives.
+        """
+        needed = max(1, int(credits))
+        holders = self.client.official_voice_holders_of(voice) if voice else None
+        available = self.client.official_keys_available()
+        if holders is not None and not any(
+            self.client.official_key_id(key) in holders for key in available
+        ):
+            # The voice exists, but every account holding it is resting. A
+            # quota error would send the user to re-clone a voice that comes
+            # back on its own in a few minutes.
+            raise OfficialVoiceAccountResting()
+        ranked: list[tuple[int, str]] = []
+        readable = 0
+        unverified: str | None = None
+        for key in available:
+            if holders is not None and self.client.official_key_id(key) not in holders:
+                continue
+            account = self.official_account(key)
+            if account is None:
+                unverified = unverified or key
+                continue
+            readable += 1
+            if account["limit"] <= 0:
+                continue
+            remaining = account["limit"] - account["used"]
+            if remaining - self.cfg.official_credit_reserve < needed:
+                continue
+            ranked.append((remaining, key))
+        ranked.sort(key=lambda item: item[0], reverse=True)
+        return [key for _, key in ranked], readable, unverified
 
     def official_credit_check(self, credits: int) -> str:
         """Pick the pooled account with the most headroom; return its key.
@@ -4040,27 +4192,20 @@ class Server:
         upstream enforce the limit.
         """
         needed = max(1, int(credits))
-        best: tuple[int, str] | None = None
-        readable = 0
-        for key in self.client.official_keys_available():
-            account = self.official_account(key)
-            if account is None:
-                if self.cfg.official_allow_unverified_quota:
-                    # Balance reads are down; probing the other accounts would
-                    # only add another timeout to every call. Serve now and let
-                    # the upstream answer 402 when the real balance runs out.
-                    return key
-                continue
-            readable += 1
-            if account["limit"] <= 0:
-                continue
-            remaining = account["limit"] - account["used"]
-            if remaining - self.cfg.official_credit_reserve < needed:
-                continue
-            if best is None or remaining > best[0]:
-                best = (remaining, key)
-        if best is not None:
-            return best[1]
+        keys, readable, unverified = self._official_credit_plan(credits)
+        if keys:
+            return keys[0]
+        return self._official_serving_key(readable, unverified, needed)
+
+    def _official_serving_key(
+        self, readable: int, unverified: str | None, needed: int
+    ) -> str:
+        """The one key left to try when no account showed enough headroom."""
+        if self.cfg.official_allow_unverified_quota and unverified:
+            # Balance reads are down; probing the other accounts would only add
+            # another timeout to every call. Serve now and let the upstream
+            # answer 402 when the real balance runs out.
+            return unverified
         if self.cfg.official_allow_unverified_quota and not readable:
             # Operator opt-in: serve with any key and let the upstream answer
             # 402 when the real balance runs out; the local monthly budget
@@ -4378,6 +4523,9 @@ class Server:
                 self.client.remember_official_voice_key(
                     str(item["generated_voice_id"]), key
                 )
+                self.client.remember_official_voice_holder(
+                    str(item["generated_voice_id"]), key
+                )
         self.official_credit_spent(key)
         # Pass the official payload through untouched: the Go side and the
         # studio render the provider's own preview fields.
@@ -4436,6 +4584,9 @@ class Server:
         for item in raw:
             if isinstance(item, dict) and item.get("generated_voice_id"):
                 self.client.remember_official_voice_key(
+                    str(item["generated_voice_id"]), key
+                )
+                self.client.remember_official_voice_holder(
                     str(item["generated_voice_id"]), key
                 )
         self.official_credit_spent(key)
@@ -4619,6 +4770,36 @@ class Server:
         except OSError:
             return False
 
+    def official_clone_key(self) -> str | None:
+        """The account a new clone should land on, or None to round-robin.
+
+        A clone costs one voice slot and is then spoken with the credits of
+        the account that holds it, so it belongs where there is room and, of
+        those accounts, the one with the most credit left. An account whose
+        slot count cannot be read goes behind the measured ones; with no room
+        anywhere the pool round-robins exactly as before.
+        """
+        ranked: list[tuple[int, str]] = []
+        spare: str | None = None
+        for key in self.client.official_keys_available():
+            slots = self.client.official_voice_slots(key)
+            if slots is None:
+                spare = spare or key
+                continue
+            if slots[1] - slots[0] <= OFFICIAL_LIBRARY_SLOT_RESERVE:
+                continue
+            account = self.official_account(key)
+            remaining = (
+                0
+                if account is None or account["limit"] <= 0
+                else account["limit"] - account["used"]
+            )
+            ranked.append((remaining, key))
+        if not ranked:
+            return spare
+        ranked.sort(key=lambda item: item[0], reverse=True)
+        return ranked[0][1]
+
     def official_clone_create(
         self, name, filename: str, content_type: str, sample: bytes
     ) -> dict:
@@ -4673,9 +4854,12 @@ class Server:
                 502, "upstream_error", "official clone sample could not be stored"
             ) from None
         try:
+            key = self.official_clone_key()
             voice_id = self.client.official_voice_add(
-                name, [(filename, media_type, sample)]
+                name, [(filename, media_type, sample)], key
             )
+            if key:
+                self.client.remember_official_voice_holder(voice_id, key)
         except BaseException:
             shutil.rmtree(staging, ignore_errors=True)
             raise
@@ -4712,7 +4896,10 @@ class Server:
             raise OfficialCloneError(404, "sample_missing", "录音不在了，无法重建")
         name = self.official_clone_name(name or meta.get("name"))
         self.official_clone_admit()
-        voice_id = self.client.official_voice_add(name, samples)
+        key = self.official_clone_key()
+        voice_id = self.client.official_voice_add(name, samples, key)
+        if key:
+            self.client.remember_official_voice_holder(voice_id, key)
         self.invalidate_official_voices()
         LOG.info(
             "official clone restored site=%s voice=%s takes=%d",
@@ -5592,7 +5779,7 @@ class Server:
             cached = self.cache_get(key)
             if cached:
                 return cached, "official-elevenlabs-cache"
-            speech_key = self.official_budget_check(len(text))
+            speech_keys = self.official_budget_check(len(text), voice)
             if not self.slots.acquire(timeout=self.cfg.queue_wait):
                 raise Busy("server busy: too many pending speech requests")
             try:
@@ -5605,9 +5792,10 @@ class Server:
                     text,
                     official_settings,
                     official_language,
-                    speech_key,
+                    speech_keys[0] if speech_keys else None,
                     dictionary_ids,
                     effects,
+                    order=tuple(speech_keys),
                 )
                 self.cache_put(key, data)
                 self.official_budget_add(len(text))
@@ -5706,9 +5894,7 @@ class Server:
                 f"该模型不支持官方音色（语音-官方 分组的可用模型："
                 f"{'、'.join(sorted(available))}）"
             )
-        speech_key = self.official_budget_check(len(text))
-        # A voice lives on one pooled account; affinity beats the budget pick.
-        speech_key = self.client.official_voice_key(voice) or speech_key
+        speech_keys = self.official_budget_check(len(text), voice)
         if not self.slots.acquire(timeout=self.cfg.queue_wait):
             raise Busy("server busy: too many pending speech requests")
         try:
@@ -5724,9 +5910,10 @@ class Server:
                 text,
                 official_settings,
                 language,
-                speech_key,
+                speech_keys[0] if speech_keys else None,
                 dictionary_ids,
                 effects,
+                order=tuple(speech_keys),
             )
         except Exception:
             self.slots.release()

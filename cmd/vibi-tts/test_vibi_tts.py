@@ -2015,12 +2015,26 @@ class OfficialVoiceIndexCacheTests(unittest.TestCase):
                 {
                     "saved_at": 0,
                     "voices": {"voice-1": {"voice_id": "voice-1"}},
+                    "holders": {"voice-1": ["abc"]},
                 }
             ),
             "utf-8",
         )
         restarted = mod.Server(mod.Config("127.0.0.1:0"))
         self.assertEqual(restarted.official_voice_index, {})
+        self.assertIsNone(restarted.client.official_voice_holders_of("voice-1"))
+
+    def test_the_holder_map_survives_a_restart(self):
+        server = mod.Server(mod.Config("127.0.0.1:0"))
+        server.client.remember_official_voice_holder("voice-1", "test-key")
+        server._store_official_voice_index(
+            {"voice-1": {"voice_id": "voice-1", "name": "A"}}
+        )
+        restarted = mod.Server(mod.Config("127.0.0.1:0"))
+        self.assertEqual(
+            restarted.client.official_voice_holders_of("voice-1"),
+            frozenset({restarted.client.official_key_id("test-key")}),
+        )
 
 
 class V3StabilityTests(unittest.TestCase):
@@ -2256,6 +2270,72 @@ class OfficialKeyPoolTests(unittest.TestCase):
         self.client.official_speech("eleven_v4", "voice-only-on-b", "hi", None, None)
         self.assertEqual(opener.used, ["key-b"])
 
+    def test_a_ranked_pool_starts_on_the_richest_account(self):
+        opener = PooledOpener(
+            {
+                "key-a": (b"ID3-audio", "audio/mpeg"),
+                "key-b": (b"ID3-audio", "audio/mpeg"),
+            }
+        )
+        self.client.official_opener = opener
+        # key-a is the remembered owner but is out of credit, so the caller's
+        # balance ranking must win over affinity.
+        self.client.remember_official_voice_key("shared-1", "key-a")
+        self.client.official_speech(
+            "eleven_v4",
+            "shared-1",
+            "hi",
+            None,
+            None,
+            None,
+            None,
+            None,
+            order=("key-b", "key-a"),
+        )
+        self.assertEqual(opener.used, ["key-b"])
+
+    def test_the_listing_records_which_accounts_hold_a_voice(self):
+        opener = PooledOpener(
+            {
+                "key-a": b'{"voices": [{"voice_id": "shared-1", "name": "Shared"}, {"voice_id": "onlya000001", "name": "A"}]}',
+                "key-b": b'{"voices": [{"voice_id": "shared-1", "name": "Shared"}]}',
+            }
+        )
+        self.client.official_opener = opener
+        self.client.official_voice_list()
+        key_a = self.client.official_key_id("key-a")
+        key_b = self.client.official_key_id("key-b")
+        self.assertEqual(
+            self.client.official_voice_holders_of("shared-1"), frozenset({key_a, key_b})
+        )
+        self.assertEqual(
+            self.client.official_voice_holders_of("onlya000001"), frozenset({key_a})
+        )
+        self.assertIsNone(self.client.official_voice_holders_of("never-seen"))
+
+    def test_a_partial_listing_keeps_the_holder_map_it_could_not_refresh(self):
+        self.client.remember_official_voice_holder("voice-1", "key-a")
+        self.client.remember_official_voice_holder("voice-1", "key-b")
+        opener = PooledOpener(
+            {
+                "key-a": b'{"voices": [{"voice_id": "voice-1", "name": "One"}]}',
+                "key-b": 500,
+            }
+        )
+        self.client.official_opener = opener
+        self.client.official_voice_list()
+        # An account that did not answer is not an account that lost its
+        # voices, so the two-account map must survive the one-account listing.
+        self.assertEqual(
+            self.client.official_voice_holders_of("voice-1"),
+            frozenset(
+                {
+                    self.client.official_key_id("key-a"),
+                    self.client.official_key_id("key-b"),
+                }
+            ),
+        )
+
 
 class OfficialCreditPoolTests(unittest.TestCase):
     def setUp(self):
@@ -2298,6 +2378,93 @@ class OfficialCreditPoolTests(unittest.TestCase):
         self.server.official_account = lambda key=None: None
         self.server.cfg.official_allow_unverified_quota = True
         self.assertIn(self.server.official_credit_check(10), ("key-a", "key-b"))
+
+    def _hold(self, voice: str, *keys: str) -> None:
+        for key in keys:
+            self.server.client.remember_official_voice_holder(voice, key)
+
+    def _balances(self, balances: dict) -> None:
+        self.server.official_account = lambda key=None: balances.get(key)
+
+    def test_a_voice_on_both_accounts_follows_the_balance(self):
+        self._hold("shared-1", "key-a", "key-b")
+        self._balances(
+            {
+                "key-a": {"used": 900, "limit": 1000},
+                "key-b": {"used": 100, "limit": 1000},
+            }
+        )
+        self.assertEqual(
+            self.server.official_budget_check(10, "shared-1"), ["key-b", "key-a"]
+        )
+
+    def test_a_voice_on_one_account_is_planned_only_there(self):
+        self._hold("only-a", "key-a")
+        self._balances(
+            {
+                "key-a": {"used": 900, "limit": 1000},
+                "key-b": {"used": 0, "limit": 1000},
+            }
+        )
+        # key-b has the credit but not the voice, so it is not a candidate.
+        self.assertEqual(
+            self.server.official_budget_check(10, "only-a"), ["key-a"]
+        )
+
+    def test_an_unknown_voice_keeps_the_whole_pool(self):
+        self._balances(
+            {
+                "key-a": {"used": 0, "limit": 1000},
+                "key-b": {"used": 0, "limit": 1000},
+            }
+        )
+        self.assertEqual(
+            self.server.official_budget_check(10, "never-seen"), ["key-a", "key-b"]
+        )
+
+    def test_a_voice_nobody_holding_it_can_afford_is_refused(self):
+        self._hold("only-a", "key-a")
+        self._balances(
+            {
+                "key-a": {"used": 999, "limit": 1000},
+                "key-b": {"used": 0, "limit": 1000},
+            }
+        )
+        with self.assertRaises(mod.OfficialQuotaError):
+            self.server.official_budget_check(10, "only-a")
+
+    def test_a_voice_whose_account_is_resting_is_not_reported_as_out_of_credit(self):
+        self._hold("only-a", "key-a")
+        self.server.client.block_official_key("key-a")
+        self._balances({k: {"used": 0, "limit": 1000} for k in ("key-a", "key-b")})
+        with self.assertRaises(mod.OfficialVoiceAccountResting):
+            self.server.official_budget_check(10, "only-a")
+
+    def test_a_new_clone_lands_on_the_richest_account_with_room(self):
+        self.server.client.official_voice_slots = lambda key: {
+            "key-a": (10, 30),
+            "key-b": (25, 30),
+        }[key]
+        self._balances(
+            {
+                "key-a": {"used": 100, "limit": 1000},
+                "key-b": {"used": 800, "limit": 1000},
+            }
+        )
+        self.assertEqual(self.server.official_clone_key(), "key-a")
+
+    def test_a_clone_skips_an_account_whose_slots_are_spent(self):
+        self.server.client.official_voice_slots = lambda key: {
+            "key-a": (28, 30),
+            "key-b": (10, 30),
+        }[key]
+        self._balances(
+            {
+                "key-a": {"used": 100, "limit": 1000},
+                "key-b": {"used": 900, "limit": 1000},
+            }
+        )
+        self.assertEqual(self.server.official_clone_key(), "key-b")
 
 
 class SecretListTests(unittest.TestCase):
