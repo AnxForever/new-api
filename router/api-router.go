@@ -204,6 +204,12 @@ func SetApiRouter(router *gin.Engine) {
 					// Remaining official credits and per-key health. Read-only,
 					// and the adapter itself caches the upstream answer briefly.
 					voiceTools.GET("/account", middleware.DisableCache(), controller.GetVoiceAccountHealth)
+					// Voices only one pooled account can speak cannot follow
+					// the balance. A copy on the other account fixes that at
+					// the cost of one voice slot, so the operator decides.
+					voiceTools.GET("/official-voices/mirrors", middleware.DisableCache(), controller.GetOfficialVoiceMirrors)
+					voiceTools.POST("/official-voices/mirrors", controller.CreateOfficialVoiceMirror)
+					voiceTools.DELETE("/official-voices/mirrors/:voiceId", controller.RemoveOfficialVoiceMirror)
 				}
 				selfRoute.PUT("/self", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.UpdateSelf)
 				selfRoute.DELETE("/self", middleware.DisableCache(), controller.DeleteSelf)

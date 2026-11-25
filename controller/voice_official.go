@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -424,4 +425,53 @@ func CreateOfficialVoiceFromDesign(c *gin.Context) {
 		"generated_voice_id": generated,
 	}
 	proxyOfficialVoiceJSON(c, "/v1/text-to-voice", payload)
+}
+
+// officialVoiceIdPattern is the adapter's own VOICE_ID_RE: the id is quoted
+// into an upstream URL, so the host refuses to forward anything else.
+var officialVoiceIdPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{2,63}$`)
+
+// GetOfficialVoiceMirrors lists the voices only one pooled account can speak,
+// the credits each account has left, and the copies already made. Reading
+// spends nothing; a copy spends one voice slot and makes the voice follow the
+// balance instead of staying pinned to one account.
+func GetOfficialVoiceMirrors(c *gin.Context) {
+	status, _, body, err := officialVoiceRequest(
+		c, http.MethodGet, "/v1/official-voices/mirrors", nil, "application/json",
+	)
+	if err != nil {
+		common.ApiErrorMsg(c, "官方语音服务请求失败: "+err.Error())
+		return
+	}
+	writeVoiceToolJSON(c, status, body)
+}
+
+// CreateOfficialVoiceMirror re-creates one exclusive voice on the other
+// account under a new upstream id. The site id does not change: the adapter
+// maps it to the id each account answers to.
+func CreateOfficialVoiceMirror(c *gin.Context) {
+	var req struct {
+		VoiceId string `json:"voice_id"`
+	}
+	if err := readOfficialVoiceJSON(c, &req); err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	voiceId := strings.TrimSpace(req.VoiceId)
+	if !officialVoiceIdPattern.MatchString(voiceId) {
+		common.ApiErrorMsg(c, "音色 ID 不正确")
+		return
+	}
+	proxyOfficialVoiceJSON(c, "/v1/official-voices/mirrors", map[string]any{"voice_id": voiceId})
+}
+
+// RemoveOfficialVoiceMirror deletes every copy of a voice, leaving the
+// original on the account that always held it.
+func RemoveOfficialVoiceMirror(c *gin.Context) {
+	voiceId := strings.TrimSpace(c.Param("voiceId"))
+	if !officialVoiceIdPattern.MatchString(voiceId) {
+		common.ApiErrorMsg(c, "音色 ID 不正确")
+		return
+	}
+	proxyOfficialVoiceJSON(c, "/v1/official-voices/mirrors/remove", map[string]any{"voice_id": voiceId})
 }

@@ -8,12 +8,21 @@ License, or (at your option) any later version.
 */
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 
-import { getVoiceAccountHealth } from '../api'
+import {
+  createVoiceMirror,
+  getVoiceAccountHealth,
+  getVoiceMirrorReport,
+  removeVoiceMirror,
+} from '../api'
 
-const { get } = vi.hoisted(() => ({ get: vi.fn() }))
+const { get, post, del } = vi.hoisted(() => ({
+  get: vi.fn(),
+  post: vi.fn(),
+  del: vi.fn(),
+}))
 
 vi.mock('@/lib/api', () => ({
-  api: { get },
+  api: { get, post, delete: del },
 }))
 
 describe('getVoiceAccountHealth', () => {
@@ -111,5 +120,144 @@ describe('getVoiceAccountHealth', () => {
     await expect(getVoiceAccountHealth()).rejects.toThrow(
       '查询语音渠道失败: no channel'
     )
+  })
+})
+
+describe('getVoiceMirrorReport', () => {
+  beforeEach(() => {
+    get.mockReset()
+  })
+
+  test('reads the admin mirror endpoint and keeps every field', async () => {
+    get.mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          accounts: [{ key_id: 'ab12cd34', remaining: 99123 }],
+          voices: [
+            {
+              voice_id: 'site-1',
+              name: 'Site',
+              category: 'cloned',
+              holder: 'ab12cd34',
+              mirrorable: true,
+              mirrored: ['cd34ef56'],
+            },
+          ],
+        },
+      },
+    })
+
+    const report = await getVoiceMirrorReport()
+
+    expect(get).toHaveBeenCalledWith(
+      '/api/user/voice-tools/official-voices/mirrors'
+    )
+    expect(report.accounts).toEqual([{ key_id: 'ab12cd34', remaining: 99123 }])
+    expect(report.voices[0]).toEqual({
+      voice_id: 'site-1',
+      name: 'Site',
+      category: 'cloned',
+      holder: 'ab12cd34',
+      mirrorable: true,
+      mirrored: ['cd34ef56'],
+    })
+  })
+
+  test('defaults a missing list and an unreadable balance', async () => {
+    get.mockResolvedValue({
+      data: {
+        success: true,
+        data: { accounts: [{ key_id: 'ab12cd34', remaining: null }] },
+      },
+    })
+
+    await expect(getVoiceMirrorReport()).resolves.toEqual({
+      accounts: [{ key_id: 'ab12cd34', remaining: null }],
+      voices: [],
+    })
+  })
+})
+
+describe('createVoiceMirror', () => {
+  beforeEach(() => {
+    post.mockReset()
+  })
+
+  test('posts the voice id and reports the new copy', async () => {
+    post.mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          voice_id: 'site-1',
+          mirrored: true,
+          mirror_voice_id: 'copy-b1',
+          key_id: 'cd34ef56',
+        },
+      },
+    })
+
+    const result = await createVoiceMirror('site-1')
+
+    expect(post).toHaveBeenCalledWith(
+      '/api/user/voice-tools/official-voices/mirrors',
+      { voice_id: 'site-1' }
+    )
+    expect(result).toEqual({
+      voice_id: 'site-1',
+      mirrored: true,
+      mirror_voice_id: 'copy-b1',
+      key_id: 'cd34ef56',
+    })
+  })
+
+  test('keeps the reason when no account could take a copy', async () => {
+    post.mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          voice_id: 'site-1',
+          mirrored: false,
+          reason: '另一个账号没有空闲音色位',
+        },
+      },
+    })
+
+    const result = await createVoiceMirror('site-1')
+
+    expect(result.mirrored).toBe(false)
+    expect(result.reason).toBe('另一个账号没有空闲音色位')
+  })
+
+  test('surfaces the server reason for a failed response', async () => {
+    post.mockResolvedValue({
+      data: { success: false, message: '官方语音服务请求失败' },
+    })
+
+    await expect(createVoiceMirror('site-1')).rejects.toThrow(
+      '官方语音服务请求失败'
+    )
+  })
+})
+
+describe('removeVoiceMirror', () => {
+  beforeEach(() => {
+    del.mockReset()
+  })
+
+  test('deletes by escaped voice id and returns the removed accounts', async () => {
+    del.mockResolvedValue({
+      data: {
+        success: true,
+        data: { voice_id: 'site-1', removed: ['cd34ef56'] },
+      },
+    })
+
+    const result = await removeVoiceMirror('site-1')
+
+    expect(del).toHaveBeenCalledWith(
+      '/api/user/voice-tools/official-voices/mirrors/site-1'
+    )
+    expect(result).toEqual({ voice_id: 'site-1', removed: ['cd34ef56'] })
   })
 })

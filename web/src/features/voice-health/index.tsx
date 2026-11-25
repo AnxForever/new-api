@@ -28,6 +28,7 @@ import { LoadingState } from '@/components/loading-state'
 
 import { VoiceAccountsTable } from './accounts-table'
 import { getVoiceAccountHealth } from './api'
+import { VoiceMirrorsPanel } from './mirrors-panel'
 import { VoiceHealthSummary } from './summary-cards'
 
 export function VoiceHealth() {
@@ -53,6 +54,7 @@ export function VoiceHealth() {
       <>
         <VoiceHealthSummary report={data} />
         <VoiceAccountsTable accounts={data.accounts} reserve={data.reserve} />
+        <VoiceMirrorsPanel />
       </>
     )
   } else if (data) {

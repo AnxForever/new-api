@@ -54,3 +54,40 @@ export interface VoiceAccountReport {
   reserve: number
   accounts: VoiceAccountCredit[]
 }
+
+/** One pooled account and the credits it has left, for the mirror list. */
+export interface VoiceMirrorAccount {
+  key_id: string
+  remaining: number | null
+}
+
+/**
+ * A voice that only one account can speak. A copy carries its own upstream id
+ * and is hidden from callers: the site voice id keeps routing to both.
+ */
+export interface VoiceMirrorVoice {
+  voice_id: string
+  name: string
+  category: string
+  holder: string
+  mirrorable: boolean
+  mirrored: string[]
+}
+
+export interface VoiceMirrorReport {
+  accounts: VoiceMirrorAccount[]
+  voices: VoiceMirrorVoice[]
+}
+
+export interface VoiceMirrorResult {
+  voice_id: string
+  mirrored: boolean
+  reason?: string
+  mirror_voice_id?: string
+  key_id?: string
+}
+
+export interface VoiceMirrorRemoval {
+  voice_id: string
+  removed: string[]
+}

@@ -19,9 +19,16 @@ For commercial licensing, please contact support@quantumnous.com
 import { api } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
-import type { VoiceAccountCredit, VoiceAccountReport } from './types'
+import type {
+  VoiceAccountCredit,
+  VoiceAccountReport,
+  VoiceMirrorReport,
+  VoiceMirrorRemoval,
+  VoiceMirrorResult,
+} from './types'
 
 const ENDPOINT = '/api/user/voice-tools/account'
+const MIRRORS_ENDPOINT = '/api/user/voice-tools/official-voices/mirrors'
 
 function normalizeCredit(raw: Partial<VoiceAccountCredit>): VoiceAccountCredit {
   return {
@@ -55,5 +62,67 @@ export async function getVoiceAccountHealth(): Promise<VoiceAccountReport> {
     accounts: Array.isArray(data?.accounts)
       ? data.accounts.map(normalizeCredit)
       : [],
+  }
+}
+
+/**
+ * Voices only one account can speak, next to what each account has left. The
+ * adapter derives the list from its merged voice listing, so this is free.
+ */
+export async function getVoiceMirrorReport(): Promise<VoiceMirrorReport> {
+  const res = await api.get(MIRRORS_ENDPOINT)
+  const body = requireServerSuccess(res.data)
+  const data = (body?.data ?? body) as Partial<VoiceMirrorReport> | undefined
+  return {
+    accounts: Array.isArray(data?.accounts)
+      ? data.accounts.map((raw) => ({
+          key_id: raw.key_id ?? '',
+          remaining: typeof raw.remaining === 'number' ? raw.remaining : null,
+        }))
+      : [],
+    voices: Array.isArray(data?.voices)
+      ? data.voices.map((raw) => ({
+          voice_id: raw.voice_id ?? '',
+          name: raw.name ?? '',
+          category: raw.category ?? '',
+          holder: raw.holder ?? '',
+          mirrorable: raw.mirrorable === true,
+          mirrored: Array.isArray(raw.mirrored) ? raw.mirrored : [],
+        }))
+      : [],
+  }
+}
+
+/** Copy an exclusive voice onto the other account; spends a voice slot. */
+export async function createVoiceMirror(
+  voiceId: string
+): Promise<VoiceMirrorResult> {
+  const res = await api.post(MIRRORS_ENDPOINT, { voice_id: voiceId })
+  const body = requireServerSuccess(res.data)
+  const data = (body?.data ?? body) as Partial<VoiceMirrorResult> | undefined
+  return {
+    voice_id: data?.voice_id ?? voiceId,
+    mirrored: data?.mirrored === true,
+    reason: typeof data?.reason === 'string' ? data.reason : undefined,
+    mirror_voice_id:
+      typeof data?.mirror_voice_id === 'string'
+        ? data.mirror_voice_id
+        : undefined,
+    key_id: typeof data?.key_id === 'string' ? data.key_id : undefined,
+  }
+}
+
+/** Delete every copy of a voice, keeping the original where it always was. */
+export async function removeVoiceMirror(
+  voiceId: string
+): Promise<VoiceMirrorRemoval> {
+  const res = await api.delete(
+    `${MIRRORS_ENDPOINT}/${encodeURIComponent(voiceId)}`
+  )
+  const body = requireServerSuccess(res.data)
+  const data = (body?.data ?? body) as Partial<VoiceMirrorRemoval> | undefined
+  return {
+    voice_id: data?.voice_id ?? voiceId,
+    removed: Array.isArray(data?.removed) ? data.removed.map(String) : [],
   }
 }

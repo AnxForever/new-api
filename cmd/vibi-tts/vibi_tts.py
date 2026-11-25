@@ -163,6 +163,7 @@ OFFICIAL_V3_STABILITY_STEPS = (0.0, 0.5, 1.0)
 # outage used to blank the picker down to the compiled fallback until the
 # account answered again.
 OFFICIAL_VOICE_INDEX_FILE = "official-voices.json"
+OFFICIAL_MIRROR_FILE = "official-mirrors.json"
 OFFICIAL_VOICE_INDEX_MAX_AGE = 7 * 24 * 3600
 # A pronunciation dictionary belongs to one account, and the pool has several.
 # Each dictionary is created on every configured key and the registry maps the
@@ -1583,6 +1584,13 @@ class Client:
         # learned yet": only the upstream can say where an unlisted voice lives.
         self.official_voice_holders_lock = threading.Lock()
         self.official_voice_holders: dict[str, frozenset[str]] = {}
+        # A voice the site knows by one id can exist on several accounts under
+        # different ids: a copy re-created from its samples is a new voice
+        # upstream. The site id stays the key callers use, and this maps it to
+        # the id each account answers to, so a request naming the site id
+        # speaks on whichever account the balance picked.
+        self.official_mirrors_lock = threading.Lock()
+        self.official_mirrors: dict[str, dict[str, str]] = {}
         # Site pronunciation dictionaries, mapped to the upstream object that
         # exists on each pooled account. Loaded on first use so a restart does
         # not need the account to answer before the first synthesis.
@@ -1627,7 +1635,12 @@ class Client:
         """Record an account we know holds the voice, we just put it there."""
         if not voice_id or not key:
             return
-        key_id = self.official_key_id(key)
+        self.remember_official_voice_holder_id(voice_id, self.official_key_id(key))
+
+    def remember_official_voice_holder_id(self, voice_id: str, key_id: str) -> None:
+        """Same, for callers that already hold the key id (mirrors, listings)."""
+        if not voice_id or not key_id:
+            return
         with self.official_voice_holders_lock:
             known = self.official_voice_holders.get(voice_id, frozenset())
             self.official_voice_holders[voice_id] = known | {key_id}
@@ -1635,6 +1648,18 @@ class Client:
     def forget_official_voice_holder(self, voice_id: str) -> None:
         with self.official_voice_holders_lock:
             self.official_voice_holders.pop(voice_id, None)
+
+    def forget_official_voice_holder_id(self, voice_id: str, key_id: str) -> None:
+        """Drop one account from a voice's holder set (a copy was removed)."""
+        with self.official_voice_holders_lock:
+            known = self.official_voice_holders.get(voice_id)
+            if not known or key_id not in known:
+                return
+            left = known - {key_id}
+            if left:
+                self.official_voice_holders[voice_id] = frozenset(left)
+            else:
+                self.official_voice_holders.pop(voice_id, None)
 
     def official_voice_holder_snapshot(self) -> dict[str, list[str]]:
         with self.official_voice_holders_lock:
@@ -1653,6 +1678,70 @@ class Client:
         }
         with self.official_voice_holders_lock:
             self.official_voice_holders = restored
+
+    def official_voice_for(self, key: str, voice_id: str) -> str:
+        """The id this account answers to for a site voice id."""
+        with self.official_mirrors_lock:
+            mirrors = self.official_mirrors.get(voice_id)
+            if not mirrors:
+                return voice_id
+            return mirrors.get(self.official_key_id(key), voice_id)
+
+    def official_mirror_ids(self) -> frozenset[str]:
+        """Copy ids, which are aliases of a site voice and never listed."""
+        with self.official_mirrors_lock:
+            return frozenset(
+                mirror_id
+                for mirrors in self.official_mirrors.values()
+                for mirror_id in mirrors.values()
+            )
+
+    def remember_official_mirror(
+        self, voice_id: str, key: str, mirror_id: str
+    ) -> None:
+        if not voice_id or not key or not mirror_id:
+            return
+        key_id = self.official_key_id(key)
+        with self.official_mirrors_lock:
+            mirrors = dict(self.official_mirrors.get(voice_id, {}))
+            mirrors[key_id] = mirror_id
+            self.official_mirrors[voice_id] = mirrors
+        self.remember_official_voice_holder_id(voice_id, key_id)
+
+    def forget_official_mirror(self, voice_id: str, key_id: str | None = None) -> None:
+        """Drop one copy, or every copy of a voice that no longer exists."""
+        with self.official_mirrors_lock:
+            if key_id is None:
+                self.official_mirrors.pop(voice_id, None)
+                return
+            mirrors = dict(self.official_mirrors.get(voice_id, {}))
+            mirrors.pop(key_id, None)
+            if mirrors:
+                self.official_mirrors[voice_id] = mirrors
+            else:
+                self.official_mirrors.pop(voice_id, None)
+
+    def official_mirror_snapshot(self) -> dict[str, dict[str, str]]:
+        with self.official_mirrors_lock:
+            return {
+                voice_id: dict(mirrors)
+                for voice_id, mirrors in self.official_mirrors.items()
+            }
+
+    def restore_official_mirrors(self, raw: object) -> None:
+        if not isinstance(raw, dict):
+            return
+        restored = {
+            str(voice_id): {
+                str(key_id): str(mirror_id)
+                for key_id, mirror_id in mirrors.items()
+                if isinstance(mirror_id, str) and mirror_id
+            }
+            for voice_id, mirrors in raw.items()
+            if isinstance(mirrors, dict) and mirrors
+        }
+        with self.official_mirrors_lock:
+            self.official_mirrors = restored
 
     @staticmethod
     def official_key_id(key: str) -> str:
@@ -2212,35 +2301,40 @@ class Client:
         )
 
     def official_voice_delete(self, voice_id: str) -> dict:
-        """Remove a voice from whichever account holds it; 404 elsewhere is fine."""
+        """Remove a voice and every mirrored copy; 404 elsewhere is fine."""
         if not self.official_keys:
             raise OfficialAPIError(503)
         voice_id = str(voice_id or "").strip()
         if not VOICE_ID_RE.fullmatch(voice_id):
             raise OfficialAPIError(400, detail="invalid voice id")
-        last_status = 404
-        for key in self.cfg.official_keys:
-            try:
-                self._official_json(
-                    "DELETE",
-                    f"/v1/voices/{urllib.parse.quote(voice_id, safe='')}",
-                    key=key,
-                    key_only=True,
-                    timeout=OFFICIAL_LIBRARY_TIMEOUT,
-                )
-            except OfficialAPIError as exc:
-                # The account that does not hold the voice answers 400
-                # ("voice was not found"), not 404, so both mean "try the next
-                # account" here.
-                if exc.status in (400, 404):
-                    last_status = 404
-                    continue
-                raise
-            with self.official_slots_lock:
-                self.official_slots_cache.pop(self.official_key_id(key), None)
-            self.forget_official_voice_holder(voice_id)
-            return {"voice_id": voice_id, "removed": True}
-        raise OfficialAPIError(404, detail="这个音色已经不在任何账号上了")
+        with self.official_mirrors_lock:
+            mirrors = dict(self.official_mirrors.get(voice_id, {}))
+        removed = False
+        # The site id and each copy's id live on different accounts, so every
+        # id is offered to every account; the account that does not hold it
+        # answers 400 ("voice was not found"), which only means "next".
+        for candidate in (voice_id, *mirrors.values()):
+            for key in self.cfg.official_keys:
+                try:
+                    self._official_json(
+                        "DELETE",
+                        f"/v1/voices/{urllib.parse.quote(candidate, safe='')}",
+                        key=key,
+                        key_only=True,
+                        timeout=OFFICIAL_LIBRARY_TIMEOUT,
+                    )
+                except OfficialAPIError as exc:
+                    if exc.status in (400, 404):
+                        continue
+                    raise
+                removed = True
+                with self.official_slots_lock:
+                    self.official_slots_cache.pop(self.official_key_id(key), None)
+        self.forget_official_mirror(voice_id)
+        self.forget_official_voice_holder(voice_id)
+        if not removed:
+            raise OfficialAPIError(404, detail="这个音色已经不在任何账号上了")
+        return {"voice_id": voice_id, "removed": True}
 
     def official_request(
         self,
@@ -2557,6 +2651,11 @@ class Client:
                 self.official_voice_holders = {
                     voice_id: frozenset(keys) for voice_id, keys in holders.items()
                 }
+            # A mirrored copy carries its own id, so the listing cannot say
+            # that the site voice is held by that account. The registry can.
+            for voice_id, mirrors in self.official_mirror_snapshot().items():
+                for key_id in mirrors:
+                    self.remember_official_voice_holder_id(voice_id, key_id)
         return merged
 
     def _official_voice_list_one(self, key: str) -> dict[str, dict]:
@@ -2664,6 +2763,19 @@ class Client:
             with self.official_slots_lock:
                 self.official_slots_cache.pop(self.official_key_id(key), None)
         return voice_id
+
+    def official_sample_audio(self, voice_id: str, sample_id: str, key: str) -> bytes:
+        """One kept take of a clone, as the provider stored it."""
+        request = urllib.request.Request(
+            self.cfg.official.base_url
+            + f"/v1/voices/{urllib.parse.quote(voice_id, safe='')}"
+            f"/samples/{urllib.parse.quote(sample_id, safe='')}/audio",
+            headers={"Accept": "audio/*", "User-Agent": USER_AGENT},
+        )
+        audio, _mime, _key = self.official_request(
+            request, OFFICIAL_ELEVENLABS_VOICE_TIMEOUT, MAX_AUDIO, key, key_only=True
+        )
+        return audio
 
     def official_voice_edit(self, voice_id: str, name: str) -> None:
         """Rename a voice in place; the id and the sample stay the same."""
@@ -2783,15 +2895,17 @@ class Client:
             body["voice_settings"] = official_settings
         if effects:
             body["audio_effects"] = effects
-        url = (
-            f"{self.cfg.official.base_url}/v1/text-to-speech/"
-            f"{urllib.parse.quote(voice, safe='')}?output_format="
-            f"{urllib.parse.quote(OFFICIAL_ELEVENLABS_OUTPUT_FORMAT, safe='')}"
-        )
 
         def build(chosen: str) -> urllib.request.Request:
-            # Dictionary locators name the upstream object, and every account
-            # has its own copy, so the body is built per key.
+            # Both the id and the dictionary locators name per-account
+            # objects: a mirrored voice is a re-created copy with its own id,
+            # and every account keeps its own dictionaries.
+            upstream_voice = self.official_voice_for(chosen, voice)
+            url = (
+                f"{self.cfg.official.base_url}/v1/text-to-speech/"
+                f"{urllib.parse.quote(upstream_voice, safe='')}?output_format="
+                f"{urllib.parse.quote(OFFICIAL_ELEVENLABS_OUTPUT_FORMAT, safe='')}"
+            )
             payload = dict(body)
             locators = self.official_dictionary_locators(dictionary_ids, chosen)
             if locators:
@@ -2899,15 +3013,16 @@ class Client:
             body["voice_settings"] = official_settings
         if effects:
             body["audio_effects"] = effects
-        url = (
-            f"{self.cfg.official.base_url}/v1/text-to-speech/"
-            f"{urllib.parse.quote(voice, safe='')}/stream?output_format="
-            f"{urllib.parse.quote(OFFICIAL_ELEVENLABS_OUTPUT_FORMAT, safe='')}"
-        )
 
         def build(chosen: str) -> urllib.request.Request:
-            # Dictionary locators name the upstream object, and every account
-            # has its own copy, so the body is built per key.
+            # Same per-account ids as official_speech: a mirrored voice has a
+            # different id on the account this call is about to use.
+            upstream_voice = self.official_voice_for(chosen, voice)
+            url = (
+                f"{self.cfg.official.base_url}/v1/text-to-speech/"
+                f"{urllib.parse.quote(upstream_voice, safe='')}/stream?output_format="
+                f"{urllib.parse.quote(OFFICIAL_ELEVENLABS_OUTPUT_FORMAT, safe='')}"
+            )
             payload = dict(body)
             locators = self.official_dictionary_locators(dictionary_ids, chosen)
             if locators:
@@ -3245,6 +3360,7 @@ class Server:
         # A restart during an outage must not blank the picker down to the
         # compiled fallback: the last listing is what the account really had.
         self.official_voice_index = self._load_official_voice_index()
+        self._load_official_mirrors()
 
     # ---- cache -----------------------------------------------------------
     def cache_path(self, key: str) -> Path:
@@ -3398,6 +3514,41 @@ class Server:
 
     def _official_voice_index_path(self) -> Path:
         return self.cfg.cache_dir / OFFICIAL_VOICE_INDEX_FILE
+
+    def _official_mirror_path(self) -> Path:
+        return self.cfg.cache_dir / OFFICIAL_MIRROR_FILE
+
+    def _load_official_mirrors(self) -> None:
+        """Restore the site-id to per-account-id map.
+
+        Unlike the listing this never expires: a copy exists upstream until it
+        is deleted, and forgetting the map would only make the site id 404 on
+        the account that holds the copy.
+        """
+        try:
+            raw = json.loads(self._official_mirror_path().read_text("utf-8"))
+        except (OSError, ValueError):
+            return
+        self.client.restore_official_mirrors(raw.get("mirrors") if isinstance(raw, dict) else None)
+        for voice_id, mirrors in self.client.official_mirror_snapshot().items():
+            for key_id in mirrors:
+                self.client.remember_official_voice_holder_id(voice_id, key_id)
+
+    def _store_official_mirrors(self) -> None:
+        path = self._official_mirror_path()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(
+                json.dumps(
+                    {"saved_at": time.time(), "mirrors": self.client.official_mirror_snapshot()},
+                    separators=(",", ":"),
+                ),
+                "utf-8",
+            )
+            tmp.replace(path)
+        except OSError as exc:
+            LOG.warning("official mirror cache write failed: %s", exc)
 
     def _load_official_voice_index(self) -> dict[str, dict]:
         """Restore the last account listing, ignoring anything stale.
@@ -3784,9 +3935,14 @@ class Server:
             # account, so merge them into the default library the studio's
             # official tab reads.
             known = {str(item.get("voice_id") or "") for item in voices}
+            copy_ids = self.client.official_mirror_ids()
             needle = (search or "").strip().lower()
             for voice_id, voice in official_index.items():
-                if voice_id in known or voice.get("category") == "cloned":
+                if (
+                    voice_id in known
+                    or voice_id in copy_ids
+                    or voice.get("category") == "cloned"
+                ):
                     continue
                 if needle:
                     haystack = (
@@ -4316,10 +4472,13 @@ class Server:
         # cannot speak keeps its own error instead of being looked up.
         if key not in OFFICIAL_VOICE_ALIAS_LOWER and name.capitalize() not in OFFICIAL_VOICE_UNAVAILABLE:
             index, _error = self.official_voice_map()
+            copy_ids = self.client.official_mirror_ids()
             for voice in index.values():
                 # A user's private clone must not capture a name another
-                # caller types; it is only reachable by its id.
-                if voice.get("category") == "cloned":
+                # caller types; it is only reachable by its id. The same goes
+                # for a mirrored copy, which shares its original's name and
+                # would otherwise shadow the site id that routes across both.
+                if voice.get("category") == "cloned" or str(voice.get("voice_id") or "") in copy_ids:
                     continue
                 curated = official_display_name(voice)
                 labels = [curated, curated.split("·")[0].strip()]
@@ -4770,6 +4929,211 @@ class Server:
         except OSError:
             return False
 
+    def official_mirror_report(self) -> dict:
+        """Exclusive voices and the copies that already exist, for the panel.
+
+        A voice on only one account cannot be balanced by routing, so the
+        operator needs the list of them next to the credit each account has
+        left. Whether a copy can be made is decided from the category: a
+        professional voice keeps its samples behind the provider's own
+        workspace, while instant clones and Voice Design voices expose theirs.
+        """
+        index, _error = self.official_voice_map()
+        accounts = []
+        for key in self.client.official_keys_available():
+            account = self.official_account(key)
+            remaining = (
+                None
+                if account is None or account["limit"] <= 0
+                else account["limit"] - account["used"]
+            )
+            accounts.append({"key_id": self.client.official_key_id(key)[:8], "remaining": remaining})
+        mirrors = self.client.official_mirror_snapshot()
+        copy_ids = self.client.official_mirror_ids()
+        voices = []
+        for voice_id, voice in sorted(index.items()):
+            if voice_id in copy_ids:
+                continue
+            copies = dict(mirrors.get(voice_id) or {})
+            # A copy puts the site id on a second account, but the voice is
+            # still exclusive: only the account holding the original counts.
+            holders = (
+                (self.client.official_voice_holders_of(voice_id) or frozenset())
+                - frozenset(copies)
+            )
+            if len(holders) != 1:
+                continue
+            category = str(voice.get("category") or "")
+            voices.append(
+                {
+                    "voice_id": voice_id,
+                    "name": str(voice.get("name") or ""),
+                    "category": category,
+                    "holder": sorted(holders)[0][:8],
+                    "mirrorable": category == "cloned" or category == "generated",
+                    "mirrored": sorted(key_id[:8] for key_id in copies),
+                }
+            )
+        return {"accounts": accounts, "voices": voices}
+
+    def official_mirror_create(self, voice_id: str) -> dict:
+        """Re-create an exclusive voice on the other account, under a new id.
+
+        The site id stays the one callers use; the registry maps it to the id
+        the copy got, so the balance gate can route between the two accounts.
+        """
+        voice_id = str(voice_id or "").strip()
+        if not VOICE_ID_RE.fullmatch(voice_id):
+            raise OfficialAPIError(400, detail="invalid voice id")
+        # A copy spends a voice slot, so read the listing first: an account
+        # that has held the voice since the last refresh must not get a
+        # duplicate, and the sample must come from the account that owns it.
+        self.invalidate_official_voices()
+        self.official_voice_map()
+        holders = self.client.official_voice_holders_of(voice_id)
+        if not holders:
+            raise OfficialAPIError(404, detail="账号列表里没有这个音色，先刷新音色列表再试")
+        available = self.client.official_keys_available()
+        source_keys = [
+            key for key in available if self.client.official_key_id(key) in holders
+        ]
+        if not source_keys:
+            raise OfficialAPIError(409, detail="这个音色所在的账号正在恢复，几分钟后再试")
+        candidates = []
+        copies = dict(self.client.official_mirror_snapshot().get(voice_id) or {})
+        untouched = [
+            key for key in available if self.client.official_key_id(key) not in holders
+        ]
+        for key in untouched:
+            slots = self.client.official_voice_slots(key)
+            if slots is None or slots[1] - slots[0] <= OFFICIAL_LIBRARY_SLOT_RESERVE:
+                continue
+            account = self.official_account(key)
+            remaining = (
+                0
+                if account is None or account["limit"] <= 0
+                else account["limit"] - account["used"]
+            )
+            candidates.append((remaining, key))
+        if not candidates:
+            if not untouched:
+                # Every other account already carries a copy; asking again is
+                # the operator checking the row, not an error.
+                return {
+                    "voice_id": voice_id,
+                    "mirrored": bool(copies),
+                    "reason": "另一个可用账号都已有副本" if copies else "没有另一个可用账号",
+                }
+            return {"voice_id": voice_id, "mirrored": False, "reason": "另一个账号没有空闲音色位"}
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        target = candidates[0][1]
+        name, samples = self._official_mirror_samples(voice_id, source_keys)
+        mirror_id = self.client.official_voice_add(name, samples, target)
+        self.client.remember_official_mirror(voice_id, target, mirror_id)
+        self._store_official_mirrors()
+        self.invalidate_official_voices(voice_id)
+        LOG.info(
+            "official mirror created voice=%s takes=%d key=%s",
+            voice_id,
+            len(samples),
+            self.client.official_key_id(target)[:8],
+        )
+        return {
+            "voice_id": voice_id,
+            "mirrored": True,
+            "mirror_voice_id": mirror_id,
+            "key_id": self.client.official_key_id(target)[:8],
+        }
+
+    def official_mirror_remove(self, voice_id: str) -> dict:
+        """Take back every copy, leaving the original voice alone."""
+        voice_id = str(voice_id or "").strip()
+        if not VOICE_ID_RE.fullmatch(voice_id):
+            raise OfficialAPIError(400, detail="invalid voice id")
+        mirrors = dict(self.client.official_mirror_snapshot().get(voice_id) or {})
+        removed = []
+        for key in self.cfg.official_keys:
+            key_id = self.client.official_key_id(key)
+            mirror_id = mirrors.get(key_id)
+            if not mirror_id:
+                continue
+            try:
+                self.client.official_voice_delete(mirror_id)
+            except OfficialAPIError as exc:
+                if exc.status != 404:
+                    raise
+            self.client.forget_official_voice_holder_id(voice_id, key_id)
+            self.client.forget_official_mirror(voice_id, key_id)
+            removed.append(key_id[:8])
+        self._store_official_mirrors()
+        self.invalidate_official_voices()
+        LOG.info("official mirror removed voice=%s copies=%d", voice_id, len(removed))
+        return {"voice_id": voice_id, "removed": removed}
+
+    def _official_mirror_samples(
+        self, voice_id: str, source_keys: list[str]
+    ) -> tuple[str, list[tuple[str, str, bytes]]]:
+        """The name and takes to rebuild a voice on another account.
+
+        The copy this site kept comes first: it needs no downloads and holds
+        the original upload order. Voices cloned on the provider's own site
+        still expose their takes, so they are fetched one by one.
+        """
+        try:
+            directory = self.official_clone_path(voice_id)
+        except OfficialCloneError:
+            directory = None
+        if directory is not None and directory.is_dir():
+            try:
+                samples, meta = self.official_clone_samples(directory)
+                if samples:
+                    return (
+                        self.official_clone_name(meta.get("name") or voice_id),
+                        samples,
+                    )
+            except OfficialCloneError as exc:
+                # The handler speaks OfficialAPIError; a broken kept bundle is
+                # the same refusal, just reported by the clone code.
+                raise OfficialAPIError(exc.status, detail=str(exc)) from None
+        detail = None
+        for key in source_keys:
+            try:
+                detail = self.client.official_voice(voice_id, key=key)
+                break
+            except OfficialAPIError:
+                continue
+        if detail is None:
+            raise OfficialAPIError(502, detail="读不到这个音色的资料，稍后再试")
+        samples = []
+        total = 0
+        for sample in detail.get("samples") or []:
+            if not isinstance(sample, dict) or not sample.get("sample_id"):
+                continue
+            try:
+                audio = self.client.official_sample_audio(
+                    voice_id, str(sample["sample_id"]), source_keys[0]
+                )
+            except OfficialAPIError:
+                continue
+            if not audio:
+                continue
+            if total + len(audio) > MAX_AUDIO:
+                break
+            total += len(audio)
+            samples.append(
+                (
+                    str(sample.get("file_name") or "sample.bin"),
+                    str(sample.get("mime_type") or "audio/mpeg"),
+                    audio,
+                )
+            )
+        if not samples:
+            raise OfficialAPIError(
+                409,
+                detail="这个音色的样本取不回来（多见于专业音色），需要到官方后台手工处理",
+            )
+        return self.official_clone_name(detail.get("name") or voice_id), samples
+
     def official_clone_key(self) -> str | None:
         """The account a new clone should land on, or None to round-robin.
 
@@ -5049,13 +5413,17 @@ class Server:
     def catalog(self) -> dict:
         official_voices = {}
         official_index, official_error = self.official_voice_map()
+        # A mirrored copy carries its own upstream id and the same name; only
+        # the site id belongs in the picker, or every mirrored voice shows up
+        # twice.
+        copy_ids = self.client.official_mirror_ids()
         # Every voice in the official account (premade, professional and any
         # Voice Design creation) can be synthesized officially. Instant clones
         # belong to one site user each, so the gateway lists them per owner;
         # they stay official for routing (official_voice_state) but are not
         # published to every caller here.
         for voice_id, voice in sorted(official_index.items()):
-            if voice.get("category") == "cloned":
+            if voice.get("category") == "cloned" or voice_id in copy_ids:
                 continue
             official_voices[voice_id] = self.official_voice_item(voice, "preset")
         listed = set(official_index)
@@ -6356,6 +6724,51 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error_json(404, "not found")
         return True
 
+    def handle_official_mirror(self, route: str) -> bool:
+        """Admin routes for copying a one-account voice onto the other account.
+
+        A copy spends one voice slot and is invisible to callers: they keep
+        using the site id, and the adapter substitutes the id the chosen
+        account knows. Reading is free; creating spends a slot, never credits.
+        """
+        prefix = "/v1/official-voices/mirrors"
+        if route != prefix and not route.startswith(prefix + "/"):
+            return False
+        tail = route[len(prefix):].strip("/")
+        if self.command in ("GET", "HEAD") and not tail:
+            self.send_json(200, self.app.official_mirror_report())
+            return True
+        if self.command != "POST" or tail not in ("", "remove"):
+            self.send_error_json(404, "not found")
+            return True
+        try:
+            body = self.body_bytes(MAX_BODY)
+            if body is None:
+                raise ValueError("request body is required")
+            payload = json.loads(body)
+            if not isinstance(payload, dict):
+                raise ValueError("request body must be a JSON object")
+            voice_id = str(payload.get("voice_id") or "").strip()
+            if not VOICE_ID_RE.fullmatch(voice_id):
+                raise ValueError("invalid voice id")
+            if tail == "remove":
+                self.send_json(200, self.app.official_mirror_remove(voice_id))
+            else:
+                self.send_json(200, self.app.official_mirror_create(voice_id))
+        except (ValueError, UnicodeDecodeError) as exc:
+            self.send_error_json(400, str(exc))
+        except OfficialCloneError as exc:
+            self.send_error_json(exc.status, str(exc))
+        except OfficialAPIError as exc:
+            LOG.warning(
+                "official mirror %s failed: status=%s detail=%s",
+                tail or "create",
+                exc.status or "transport",
+                exc.detail[:200],
+            )
+            self.send_error_json(exc.client_status, str(exc))
+        return True
+
     def send_bytes(self, status: int, content_type: str, data: bytes, filename: str | None = None) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type or "application/octet-stream")
@@ -6694,6 +7107,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.handle_official_account(route):
             return
+        if self.handle_official_mirror(route):
+            return
         stt_prefix = "/v1/voice-jobs/stt/"
         if route.startswith(stt_prefix):
             parts = route[len(stt_prefix):].split("/")
@@ -6904,6 +7319,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.handle_official_dictionaries(route):
             return
         if self.handle_official_library(route):
+            return
+        if self.handle_official_mirror(route):
             return
         if route == "/v1/voice-jobs/tts":
             body = self.body_bytes(MAX_BODY)

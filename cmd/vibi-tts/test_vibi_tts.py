@@ -2072,6 +2072,7 @@ class PooledOpener:
     def __init__(self, answers):
         self.answers = answers
         self.used = []
+        self.urls = []
 
     def open(self, request, timeout=None):
         key = next(
@@ -2080,6 +2081,7 @@ class PooledOpener:
             if name.lower() == "xi-api-key"
         )
         self.used.append(key)
+        self.urls.append(request.full_url)
         answer = self.answers[key]
         if isinstance(answer, list):
             answer = answer.pop(0) if len(answer) > 1 else answer[0]
@@ -2294,6 +2296,67 @@ class OfficialKeyPoolTests(unittest.TestCase):
         )
         self.assertEqual(opener.used, ["key-b"])
 
+    def test_a_mirrored_voice_is_synthesized_under_the_copy_id(self):
+        opener = PooledOpener(
+            {
+                "key-a": (b"ID3-audio", "audio/mpeg"),
+                "key-b": (b"ID3-audio", "audio/mpeg"),
+            }
+        )
+        self.client.official_opener = opener
+        self.client.remember_official_mirror("site-1", "key-b", "copy-b1")
+        self.client.official_speech(
+            "eleven_v4",
+            "site-1",
+            "hi",
+            None,
+            None,
+            None,
+            None,
+            None,
+            order=("key-b", "key-a"),
+        )
+        # The account that holds a copy answers to its own id, not the site id.
+        self.assertEqual(opener.used, ["key-b"])
+        self.assertIn("/v1/text-to-speech/copy-b1", opener.urls[0])
+
+    def test_a_voice_listing_keeps_the_accounts_that_hold_a_copy(self):
+        self.client.remember_official_mirror("site-1", "key-b", "copy-b1")
+        self.client.forget_official_voice_holder("site-1")
+        self.client.official_opener = PooledOpener(
+            {
+                "key-a": b'{"voices": [{"voice_id": "site-1", "name": "Site"}]}',
+                "key-b": b'{"voices": [{"voice_id": "copy-b1", "name": "Site"}]}',
+            }
+        )
+        self.client.official_voice_list()
+        # The listing knows the copy only under its own id; the registry is
+        # what says the site voice is reachable on that account too.
+        self.assertEqual(
+            self.client.official_voice_holders_of("site-1"),
+            frozenset(
+                {
+                    self.client.official_key_id("key-a"),
+                    self.client.official_key_id("key-b"),
+                }
+            ),
+        )
+
+    def test_deleting_a_voice_takes_its_copies_down(self):
+        self.client.remember_official_mirror("site-1", "key-b", "copy-b1")
+        opener = PooledOpener(
+            {
+                "key-a": b"{}",
+                "key-b": b"{}",
+            }
+        )
+        self.client.official_opener = opener
+        self.client.official_voice_delete("site-1")
+        deleted = [url.rsplit("/", 1)[-1] for url in opener.urls]
+        self.assertEqual(sorted(deleted), ["copy-b1", "copy-b1", "site-1", "site-1"])
+        self.assertEqual(self.client.official_mirror_ids(), frozenset())
+        self.assertIsNone(self.client.official_voice_holders_of("site-1"))
+
     def test_the_listing_records_which_accounts_hold_a_voice(self):
         opener = PooledOpener(
             {
@@ -2465,6 +2528,149 @@ class OfficialCreditPoolTests(unittest.TestCase):
             }
         )
         self.assertEqual(self.server.official_clone_key(), "key-b")
+
+
+class OfficialMirrorTests(unittest.TestCase):
+    def setUp(self):
+        for name in ("ELEVENLABS_API_KEY", "ELEVENLABS_API_KEY_FILE", "ELEVENLABS_API_KEYS_FILE"):
+            os.environ.pop(name, None)
+        os.environ["ELEVENLABS_API_KEYS"] = "key-a,key-b"
+        os.environ["ELEVENLABS_CREDIT_RESERVE"] = "0"
+        os.environ["VIBI_CACHE_DIR"] = tempfile.mkdtemp()
+        self.server = mod.Server(mod.Config("127.0.0.1:0"))
+        self.client = self.server.client
+        self.index = {
+            "site-1": {"voice_id": "site-1", "name": "Site", "category": "cloned"},
+            "site-2": {"voice_id": "site-2", "name": "Premade", "category": "premade"},
+        }
+        self.server.official_voice_map = lambda: (self.index, None)
+        self.server.official_account = lambda key=None: {"used": 100, "limit": 1000}
+        self.client.official_voice_slots = lambda key: (10, 30)
+        self.client.remember_official_voice_holder("site-1", "key-a")
+
+    def tearDown(self):
+        for name in ("ELEVENLABS_API_KEYS", "ELEVENLABS_CREDIT_RESERVE", "VIBI_CACHE_DIR"):
+            os.environ.pop(name, None)
+
+    def key_id(self, key: str) -> str:
+        return self.client.official_key_id(key)
+
+    def test_the_report_lists_a_voice_that_only_one_account_holds(self):
+        report = self.server.official_mirror_report()
+        self.assertEqual(
+            [voice["voice_id"] for voice in report["voices"]], ["site-1"]
+        )
+        voice = report["voices"][0]
+        self.assertEqual(voice["holder"], self.key_id("key-a")[:8])
+        self.assertTrue(voice["mirrorable"])
+        self.assertEqual(voice["mirrored"], [])
+        self.assertEqual(
+            {account["key_id"]: account["remaining"] for account in report["accounts"]},
+            {self.key_id("key-a")[:8]: 900, self.key_id("key-b")[:8]: 900},
+        )
+
+    def test_a_mirrored_voice_stays_in_the_report_until_the_copy_is_removed(self):
+        self.client.remember_official_mirror("site-1", "key-b", "copy-b1")
+        report = self.server.official_mirror_report()
+        # The copy puts the site id on key-b, but the original still lives on
+        # key-a, so the row must keep its mirror state instead of vanishing.
+        self.assertEqual(
+            [voice["voice_id"] for voice in report["voices"]], ["site-1"]
+        )
+        self.assertEqual(
+            report["voices"][0]["mirrored"], [self.key_id("key-b")[:8]]
+        )
+
+    def test_creating_a_mirror_maps_the_site_id_to_the_copy(self):
+        added = {}
+
+        def add(name, samples, key=None):
+            added["name"] = name
+            added["samples"] = samples
+            added["key"] = key
+            return "copy-b1"
+
+        self.client.official_voice_add = add
+        self.server._official_mirror_samples = lambda voice_id, source_keys: (
+            "Site",
+            [("take.mp3", "audio/mpeg", b"ID3-take")],
+        )
+        result = self.server.official_mirror_create("site-1")
+        self.assertEqual(
+            result,
+            {
+                "voice_id": "site-1",
+                "mirrored": True,
+                "mirror_voice_id": "copy-b1",
+                "key_id": self.key_id("key-b")[:8],
+            },
+        )
+        self.assertEqual(added["key"], "key-b")
+        self.assertEqual(added["samples"], [("take.mp3", "audio/mpeg", b"ID3-take")])
+        self.assertEqual(self.client.official_voice_for("key-b", "site-1"), "copy-b1")
+        self.assertEqual(
+            self.client.official_voice_holders_of("site-1"),
+            frozenset({self.key_id("key-a"), self.key_id("key-b")}),
+        )
+        with open(self.server._official_mirror_path(), encoding="utf-8") as stream:
+            saved = json.load(stream)
+        self.assertEqual(
+            saved["mirrors"],
+            {"site-1": {self.key_id("key-b"): "copy-b1"}},
+        )
+
+    def test_mirrors_survive_a_restart(self):
+        self.client.official_voice_add = lambda name, samples, key=None: "copy-b1"
+        self.server._official_mirror_samples = lambda voice_id, source_keys: (
+            "Site",
+            [("take.mp3", "audio/mpeg", b"ID3-take")],
+        )
+        self.server.official_mirror_create("site-1")
+        again = mod.Server(mod.Config("127.0.0.1:0"))
+        self.assertEqual(again.client.official_voice_for("key-b", "site-1"), "copy-b1")
+        self.assertIn(
+            again.client.official_key_id("key-b"),
+            again.client.official_voice_holders_of("site-1"),
+        )
+
+    def test_creating_again_reports_the_existing_copies(self):
+        self.client.remember_official_mirror("site-1", "key-b", "copy-b1")
+        self.server._official_mirror_samples = Mock(
+            side_effect=AssertionError("must not rebuild an existing copy")
+        )
+        result = self.server.official_mirror_create("site-1")
+        self.assertEqual(result["mirrored"], True)
+        self.assertEqual(result["reason"], "另一个可用账号都已有副本")
+
+    def test_an_account_without_a_free_slot_cannot_take_a_copy(self):
+        self.client.official_voice_slots = lambda key: (27, 30)
+        self.server._official_mirror_samples = Mock(
+            side_effect=AssertionError("must not upload without a slot")
+        )
+        result = self.server.official_mirror_create("site-1")
+        self.assertEqual(
+            result,
+            {
+                "voice_id": "site-1",
+                "mirrored": False,
+                "reason": "另一个账号没有空闲音色位",
+            },
+        )
+
+    def test_removing_a_mirror_deletes_the_copy_and_restores_one_holder(self):
+        self.client.remember_official_mirror("site-1", "key-b", "copy-b1")
+        deleted = []
+        self.client.official_voice_delete = lambda voice_id: (
+            deleted.append(voice_id) or {"removed": True}
+        )
+        result = self.server.official_mirror_remove("site-1")
+        self.assertEqual(result, {"voice_id": "site-1", "removed": [self.key_id("key-b")[:8]]})
+        self.assertEqual(deleted, ["copy-b1"])
+        self.assertEqual(self.client.official_mirror_snapshot(), {})
+        self.assertEqual(
+            self.client.official_voice_holders_of("site-1"),
+            frozenset({self.key_id("key-a")}),
+        )
 
 
 class SecretListTests(unittest.TestCase):

@@ -39,6 +39,9 @@ type fakeOfficialAdapter struct {
 	speechVoice  string
 	accountCode  int
 	accountReply string
+	mirrorCode   int
+	mirrorReply  string
+	mirrorBody   []byte
 }
 
 func (f *fakeOfficialAdapter) serve(w http.ResponseWriter, r *http.Request) {
@@ -66,6 +69,22 @@ func (f *fakeOfficialAdapter) serve(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(f.accountCode)
 		}
 		_, _ = w.Write([]byte(f.accountReply))
+	case r.Method == http.MethodGet && path == "/v1/official-voices/mirrors":
+		if f.mirrorCode != 0 {
+			w.WriteHeader(f.mirrorCode)
+		}
+		_, _ = w.Write([]byte(f.mirrorReply))
+	case r.Method == http.MethodPost &&
+		(path == "/v1/official-voices/mirrors" || path == "/v1/official-voices/mirrors/remove"):
+		f.mirrorBody = body
+		if f.mirrorCode != 0 {
+			w.WriteHeader(f.mirrorCode)
+		}
+		if f.mirrorReply != "" {
+			_, _ = w.Write([]byte(f.mirrorReply))
+			return
+		}
+		_, _ = w.Write([]byte(`{"voice_id":"site-1","mirrored":true,"mirror_voice_id":"copy-b1"}`))
 	case r.Method == http.MethodPost && path == "/v1/official-clones":
 		f.createBody = body
 		f.createType = r.Header.Get("Content-Type")
@@ -907,4 +926,119 @@ func TestGetVoiceAccountHealthReportsAdapterFailures(t *testing.T) {
 	assert.False(t, response.Success)
 	assert.Contains(t, response.Message, "语音服务暂时出错")
 	assert.Equal(t, []string{"GET /v1/official-account"}, adapter.callsWith("GET /v1/official-account"))
+}
+
+// callVoiceToolEndpoint invokes one admin voice-tool handler against the
+// fixture channel, the way the router does with the JSON envelope.
+func callVoiceToolEndpoint(t *testing.T, db *gorm.DB, channel *model.Channel, method, target, body string, params gin.Params, handler gin.HandlerFunc) *httptest.ResponseRecorder {
+	t.Helper()
+	registerVoiceToolChannel(t, db, channel)
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	var reader io.Reader
+	if body != "" {
+		reader = strings.NewReader(body)
+		c.Request = httptest.NewRequest(method, target, reader)
+		c.Request.Header.Set("Content-Type", "application/json")
+	} else {
+		c.Request = httptest.NewRequest(method, target, nil)
+	}
+	c.Params = params
+	c.Set("group", "default")
+	handler(c)
+	return recorder
+}
+
+func TestGetOfficialVoiceMirrorsPassesThroughTheAdapter(t *testing.T) {
+	db, adapter, channel, _ := setupOfficialCloneTest(t, officialCloneQuota{})
+	adapter.mirrorReply = `{"accounts":[{"key_id":"ab12cd34","remaining":99123}],` +
+		`"voices":[{"voice_id":"site-1","name":"Site","category":"cloned",` +
+		`"holder":"ab12cd34","mirrorable":true,"mirrored":[]}]}`
+
+	recorder := callVoiceToolEndpoint(t, db, channel, http.MethodGet,
+		"/api/user/voice-tools/official-voices/mirrors", "", nil, GetOfficialVoiceMirrors)
+
+	var response struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Accounts []struct {
+				KeyId     string `json:"key_id"`
+				Remaining int64  `json:"remaining"`
+			} `json:"accounts"`
+			Voices []struct {
+				VoiceId    string   `json:"voice_id"`
+				Holder     string   `json:"holder"`
+				Mirrorable bool     `json:"mirrorable"`
+				Mirrored   []string `json:"mirrored"`
+			} `json:"voices"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+	require.True(t, response.Success)
+	assert.Equal(t, []string{"GET /v1/official-voices/mirrors"}, adapter.callsWith("GET /v1/official-voices/mirrors"))
+	require.Len(t, response.Data.Accounts, 1)
+	assert.Equal(t, int64(99123), response.Data.Accounts[0].Remaining)
+	require.Len(t, response.Data.Voices, 1)
+	assert.Equal(t, "site-1", response.Data.Voices[0].VoiceId)
+	assert.True(t, response.Data.Voices[0].Mirrorable)
+	assert.Empty(t, response.Data.Voices[0].Mirrored)
+}
+
+func TestCreateOfficialVoiceMirrorForwardsTheVoiceId(t *testing.T) {
+	db, adapter, channel, _ := setupOfficialCloneTest(t, officialCloneQuota{})
+
+	recorder := callVoiceToolEndpoint(t, db, channel, http.MethodPost,
+		"/api/user/voice-tools/official-voices/mirrors", `{"voice_id":"site-1"}`, nil,
+		CreateOfficialVoiceMirror)
+
+	var response struct {
+		Success bool `json:"success"`
+		Data    struct {
+			MirrorVoiceId string `json:"mirror_voice_id"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+	require.True(t, response.Success)
+	assert.Equal(t, "copy-b1", response.Data.MirrorVoiceId)
+	assert.Equal(t, []string{"POST /v1/official-voices/mirrors"}, adapter.callsWith("POST /v1/official-voices/mirrors"))
+	assert.JSONEq(t, `{"voice_id":"site-1"}`, string(adapter.mirrorBody))
+}
+
+func TestRemoveOfficialVoiceMirrorForwardsTheVoiceId(t *testing.T) {
+	db, adapter, channel, _ := setupOfficialCloneTest(t, officialCloneQuota{})
+	adapter.mirrorReply = `{"voice_id":"site-1","removed":["ab12cd34"]}`
+
+	recorder := callVoiceToolEndpoint(t, db, channel, http.MethodDelete,
+		"/api/user/voice-tools/official-voices/mirrors/site-1", "",
+		gin.Params{{Key: "voiceId", Value: "site-1"}}, RemoveOfficialVoiceMirror)
+
+	var response struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Removed []string `json:"removed"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+	require.True(t, response.Success)
+	assert.Equal(t, []string{"ab12cd34"}, response.Data.Removed)
+	assert.Equal(t, []string{"POST /v1/official-voices/mirrors/remove"}, adapter.callsWith("POST /v1/official-voices/mirrors/remove"))
+	assert.JSONEq(t, `{"voice_id":"site-1"}`, string(adapter.mirrorBody))
+}
+
+func TestOfficialVoiceMirrorRefusesABadVoiceId(t *testing.T) {
+	db, adapter, channel, _ := setupOfficialCloneTest(t, officialCloneQuota{})
+
+	recorder := callVoiceToolEndpoint(t, db, channel, http.MethodPost,
+		"/api/user/voice-tools/official-voices/mirrors", `{"voice_id":"../etc"}`, nil,
+		CreateOfficialVoiceMirror)
+
+	var response struct {
+		Success bool   `json:"success"`
+		Message string `json:"message"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+	assert.False(t, response.Success)
+	assert.Contains(t, response.Message, "音色 ID")
+	assert.Empty(t, adapter.callsWith("POST /v1/official-voices/mirrors"))
 }
