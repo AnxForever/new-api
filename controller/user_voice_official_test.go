@@ -1042,3 +1042,76 @@ func TestOfficialVoiceMirrorRefusesABadVoiceId(t *testing.T) {
 	assert.Contains(t, response.Message, "音色 ID")
 	assert.Empty(t, adapter.callsWith("POST /v1/official-voices/mirrors"))
 }
+
+func TestRemoveOfficialVoiceMirrorRefusesABadVoiceId(t *testing.T) {
+	db, adapter, channel, _ := setupOfficialCloneTest(t, officialCloneQuota{})
+
+	recorder := callVoiceToolEndpoint(t, db, channel, http.MethodDelete,
+		"/api/user/voice-tools/official-voices/mirrors/../etc", "",
+		gin.Params{{Key: "voiceId", Value: "../etc"}}, RemoveOfficialVoiceMirror)
+
+	var response struct {
+		Success bool   `json:"success"`
+		Message string `json:"message"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+	assert.False(t, response.Success)
+	assert.Contains(t, response.Message, "音色 ID")
+	assert.Empty(t, adapter.callsWith("POST /v1/official-voices/mirrors/remove"))
+}
+
+func TestOfficialVoiceMirrorRelaysAnAdapterRefusal(t *testing.T) {
+	db, adapter, channel, _ := setupOfficialCloneTest(t, officialCloneQuota{})
+	adapter.mirrorCode = http.StatusConflict
+	adapter.mirrorReply = `{"error":{"code":"slots_full","message":"官方克隆名额已满"}}`
+
+	recorder := callVoiceToolEndpoint(t, db, channel, http.MethodPost,
+		"/api/user/voice-tools/official-voices/mirrors", `{"voice_id":"site-1"}`, nil,
+		CreateOfficialVoiceMirror)
+
+	var response struct {
+		Success bool   `json:"success"`
+		Message string `json:"message"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+	assert.False(t, response.Success)
+	assert.Contains(t, response.Message, "名额已满")
+	assert.Equal(t, []string{"POST /v1/official-voices/mirrors"}, adapter.callsWith("POST /v1/official-voices/mirrors"))
+}
+
+func TestGetOfficialVoiceMirrorsPassesThroughTheListingError(t *testing.T) {
+	db, adapter, channel, _ := setupOfficialCloneTest(t, officialCloneQuota{})
+	// A failed listing is reported in band: the route still answers 200, and
+	// the UI turns this field into a warning instead of an empty all-clear.
+	adapter.mirrorReply = `{"accounts":[],"voices":[],"official_error":"503"}`
+
+	recorder := callVoiceToolEndpoint(t, db, channel, http.MethodGet,
+		"/api/user/voice-tools/official-voices/mirrors", "", nil, GetOfficialVoiceMirrors)
+
+	var response struct {
+		Success bool `json:"success"`
+		Data    struct {
+			OfficialError string `json:"official_error"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+	require.True(t, response.Success)
+	assert.Equal(t, "503", response.Data.OfficialError)
+}
+
+func TestOfficialVoiceMirrorsRelayAnAdapterError(t *testing.T) {
+	db, adapter, channel, _ := setupOfficialCloneTest(t, officialCloneQuota{})
+	adapter.mirrorCode = http.StatusServiceUnavailable
+	adapter.mirrorReply = `{"error":{"code":"upstream_unavailable","message":"官方语音服务暂时不可用"}}`
+
+	recorder := callVoiceToolEndpoint(t, db, channel, http.MethodGet,
+		"/api/user/voice-tools/official-voices/mirrors", "", nil, GetOfficialVoiceMirrors)
+
+	var response struct {
+		Success bool   `json:"success"`
+		Message string `json:"message"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+	assert.False(t, response.Success)
+	assert.Contains(t, response.Message, "暂时不可用")
+}

@@ -144,6 +144,7 @@ describe('getVoiceMirrorReport', () => {
               mirrored: ['cd34ef56'],
             },
           ],
+          official_error: '官方语音列表读取失败',
         },
       },
     })
@@ -162,6 +163,7 @@ describe('getVoiceMirrorReport', () => {
       mirrorable: true,
       mirrored: ['cd34ef56'],
     })
+    expect(report.official_error).toBe('官方语音列表读取失败')
   })
 
   test('defaults a missing list and an unreadable balance', async () => {
@@ -175,6 +177,7 @@ describe('getVoiceMirrorReport', () => {
     await expect(getVoiceMirrorReport()).resolves.toEqual({
       accounts: [{ key_id: 'ab12cd34', remaining: null }],
       voices: [],
+      official_error: '',
     })
   })
 })

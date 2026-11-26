@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -30,33 +29,11 @@ type deleteAdapter struct {
 
 // setupDeleteUserVoiceTest wires a real channel + ability into an isolated
 // SQLite database so resolveVoiceChannel finds the adapter, exactly as it would
-// on a live site. model.InitDB runs because the shared SQL helpers (the quoted
-// "group" column) are only initialized there.
+// on a live site.
 func setupDeleteUserVoiceTest(t *testing.T, status int, body string) (*deleteAdapter, *gorm.DB) {
 	t.Helper()
 
-	previousDB, previousLogDB := model.DB, model.LOG_DB
-	previousType, previousLogType := common.MainDatabaseType(), common.LogDatabaseType()
-	previousMaster, previousCache, previousRedis, previousSQLite := common.IsMasterNode, common.MemoryCacheEnabled, common.RedisEnabled, common.SQLitePath
-	// Resolve the directory first so this cleanup runs after the pool closes;
-	// t.Cleanup is LIFO and TempDir's own removal would otherwise come first.
-	dir := t.TempDir()
-	t.Cleanup(func() {
-		if sqlDB, err := model.DB.DB(); err == nil {
-			_ = sqlDB.Close()
-		}
-		model.DB, model.LOG_DB = previousDB, previousLogDB
-		common.SetDatabaseTypes(previousType, previousLogType)
-		common.IsMasterNode, common.MemoryCacheEnabled, common.RedisEnabled, common.SQLitePath = previousMaster, previousCache, previousRedis, previousSQLite
-	})
-
-	t.Setenv("SQL_DSN", "")
-	t.Setenv("LOG_SQL_DSN", "")
-	common.IsMasterNode, common.MemoryCacheEnabled, common.RedisEnabled = false, false, false
-	common.SQLitePath = filepath.Join(dir, "voice-delete.db")
-	require.NoError(t, model.InitDB())
-	db := model.DB
-	model.LOG_DB = db
+	db := setupIsolatedVoiceDatabase(t)
 	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Ability{}, &model.UserVoice{}))
 
 	adapter := &deleteAdapter{}
@@ -112,7 +89,7 @@ func TestDeleteUserVoiceDropsTheRecordWhenUpstreamNeverHadTheVoice(t *testing.T)
 		status int
 		body   string
 	}{
-		"not found": {http.StatusNotFound, `{"error":{"message":"voice was not found"}}`},
+		"not found":          {http.StatusNotFound, `{"error":{"message":"voice was not found"}}`},
 		"gone with code 400": {http.StatusBadRequest, `{"detail":"voice does not exist"}`},
 	} {
 		t.Run(name, func(t *testing.T) {

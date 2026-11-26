@@ -54,7 +54,8 @@ function categoryLabel(category: string, t: (key: string) => string) {
   if (category === 'cloned') return t('Cloned')
   if (category === 'generated') return t('Generated')
   if (category === 'premade') return t('Premade')
-  return category || '-'
+  if (category === 'professional') return t('Professional')
+  return '-'
 }
 
 /**
@@ -100,13 +101,21 @@ export function VoiceMirrorsPanel() {
       if (action === 'create') {
         const result = await createVoiceMirror(voice.voice_id)
         if (result.mirrored) {
-          toast.success(t('A copy now speaks on another account.'))
+          toast.success(t('A copy now speaks on another account.'), {
+            description: t('Account {{key}}', { key: result.key_id || '-' }),
+          })
         } else {
-          toast.info(result.reason || t('No account could take a copy.'))
+          toast.info(t('No account could take a copy.'), {
+            description: result.reason || undefined,
+          })
         }
       } else {
-        await removeVoiceMirror(voice.voice_id)
-        toast.success(t('The copies were removed.'))
+        const removal = await removeVoiceMirror(voice.voice_id)
+        if (removal.removed.length === 0) {
+          toast.info(t('There was no copy to remove.'))
+        } else {
+          toast.success(t('The copies were removed.'))
+        }
       }
       setConfirmVoice(null)
       await load()
@@ -119,6 +128,7 @@ export function VoiceMirrorsPanel() {
 
   const accounts = report?.accounts ?? []
   const voices = report?.voices ?? []
+  const officialError = report?.official_error ?? ''
 
   return (
     <Card>
@@ -164,7 +174,20 @@ export function VoiceMirrorsPanel() {
           <Loader2 aria-hidden='true' className='size-4 animate-spin' />
         ) : null}
 
-        {!loading && voices.length === 0 ? (
+        {!loading && error === '' && officialError !== '' ? (
+          <p className='text-muted-foreground text-sm'>
+            {t(
+              'The official voice list could not be read just now, so this list is not known to be complete. Try again in a minute.'
+            )}
+          </p>
+        ) : null}
+
+        {/* A failed load leaves no report at all; the all-clear sentence would
+            claim the opposite of what the error above it says. */}
+        {!loading &&
+        error === '' &&
+        officialError === '' &&
+        voices.length === 0 ? (
           <p className='text-muted-foreground text-sm'>
             {t('Every voice can be spoken on more than one account.')}
           </p>

@@ -77,6 +77,8 @@ export interface VoiceMirrorVoice {
 export interface VoiceMirrorReport {
   accounts: VoiceMirrorAccount[]
   voices: VoiceMirrorVoice[]
+  /** Why the official voice listing could not be read; empty when it was. */
+  official_error?: string
 }
 
 export interface VoiceMirrorResult {

@@ -90,6 +90,8 @@ export async function getVoiceMirrorReport(): Promise<VoiceMirrorReport> {
           mirrored: Array.isArray(raw.mirrored) ? raw.mirrored : [],
         }))
       : [],
+    official_error:
+      typeof data?.official_error === 'string' ? data.official_error : '',
   }
 }
 

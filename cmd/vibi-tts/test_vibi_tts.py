@@ -2537,6 +2537,8 @@ class OfficialMirrorTests(unittest.TestCase):
         os.environ["ELEVENLABS_API_KEYS"] = "key-a,key-b"
         os.environ["ELEVENLABS_CREDIT_RESERVE"] = "0"
         os.environ["VIBI_CACHE_DIR"] = tempfile.mkdtemp()
+        self.clone_dir = tempfile.mkdtemp()
+        os.environ["OFFICIAL_CLONE_DIR"] = self.clone_dir
         self.server = mod.Server(mod.Config("127.0.0.1:0"))
         self.client = self.server.client
         self.index = {
@@ -2546,14 +2548,37 @@ class OfficialMirrorTests(unittest.TestCase):
         self.server.official_voice_map = lambda: (self.index, None)
         self.server.official_account = lambda key=None: {"used": 100, "limit": 1000}
         self.client.official_voice_slots = lambda key: (10, 30)
+        self.subscription = {
+            "voice_slots_used": 10,
+            "voice_limit": 30,
+            "voice_add_edit_counter": 2,
+            "max_voice_add_edits": 95,
+        }
+        self.client.official_subscription = lambda key=None, key_only=False: dict(
+            self.subscription
+        )
         self.client.remember_official_voice_holder("site-1", "key-a")
 
     def tearDown(self):
-        for name in ("ELEVENLABS_API_KEYS", "ELEVENLABS_CREDIT_RESERVE", "VIBI_CACHE_DIR"):
+        for name in (
+            "ELEVENLABS_API_KEYS",
+            "ELEVENLABS_CREDIT_RESERVE",
+            "VIBI_CACHE_DIR",
+            "OFFICIAL_CLONE_DIR",
+        ):
             os.environ.pop(name, None)
 
     def key_id(self, key: str) -> str:
         return self.client.official_key_id(key)
+
+    @staticmethod
+    def _quota(slots_used: int, edits_used: int) -> dict:
+        return {
+            "voice_slots_used": slots_used,
+            "voice_limit": 30,
+            "voice_add_edit_counter": edits_used,
+            "max_voice_add_edits": 95,
+        }
 
     def test_the_report_lists_a_voice_that_only_one_account_holds(self):
         report = self.server.official_mirror_report()
@@ -2633,13 +2658,13 @@ class OfficialMirrorTests(unittest.TestCase):
             again.client.official_voice_holders_of("site-1"),
         )
 
-    def test_creating_again_reports_the_existing_copies(self):
+    def test_creating_again_reports_the_existing_copy_without_claiming_a_new_one(self):
         self.client.remember_official_mirror("site-1", "key-b", "copy-b1")
         self.server._official_mirror_samples = Mock(
             side_effect=AssertionError("must not rebuild an existing copy")
         )
         result = self.server.official_mirror_create("site-1")
-        self.assertEqual(result["mirrored"], True)
+        self.assertEqual(result["mirrored"], False)
         self.assertEqual(result["reason"], "另一个可用账号都已有副本")
 
     def test_an_account_without_a_free_slot_cannot_take_a_copy(self):
@@ -2671,6 +2696,213 @@ class OfficialMirrorTests(unittest.TestCase):
             self.client.official_voice_holders_of("site-1"),
             frozenset({self.key_id("key-a")}),
         )
+
+    def start_adapter(self):
+        adapter = mod.AppServer(("127.0.0.1", 0), self.server)
+        thread = threading.Thread(
+            target=lambda: adapter.serve_forever(poll_interval=0.01), daemon=True
+        )
+        thread.start()
+        self.addCleanup(adapter.server_close)
+        self.addCleanup(thread.join, 2)
+        self.addCleanup(adapter.shutdown)
+        return f"http://127.0.0.1:{adapter.server_port}"
+
+    def request(self, base, method, path, payload=None):
+        data = None if payload is None else json.dumps(payload).encode()
+        headers = {"Content-Type": "application/json"} if data is not None else {}
+        request = Request(base + path, data=data, method=method, headers=headers)
+        try:
+            with urlopen(request, timeout=5) as response:
+                return response.status, json.loads(response.read())
+        except urllib.error.HTTPError as error:
+            return error.code, json.loads(error.read())
+
+    def test_a_failed_listing_is_exposed_instead_of_an_empty_report(self):
+        self.server.official_voice_map = lambda: ({}, 503)
+        report = self.server.official_mirror_report()
+        self.assertEqual(report["voices"], [])
+        self.assertEqual(report["official_error"], "503")
+        self.assertEqual(
+            {account["key_id"] for account in report["accounts"]},
+            {self.key_id("key-a")[:8], self.key_id("key-b")[:8]},
+        )
+
+    def test_a_working_listing_reports_no_error(self):
+        self.assertEqual(self.server.official_mirror_report()["official_error"], "")
+
+    def test_a_copy_is_refused_before_any_upload_when_the_target_has_no_slot(self):
+        added = Mock(side_effect=AssertionError("must not upload without an edit"))
+        self.client.official_voice_add = added
+        # The slot cache says there is room, but the account itself is full:
+        # the last word belongs to the account, and it arrives before upload.
+        self.subscription["voice_slots_used"] = 30
+        with self.assertRaises(mod.OfficialCloneError) as caught:
+            self.server.official_mirror_create("site-1")
+        self.assertEqual((caught.exception.status, caught.exception.code), (409, "slots_full"))
+        added.assert_not_called()
+
+    def test_the_admission_reads_the_account_the_copy_will_land_on(self):
+        quotas = {
+            "key-a": self._quota(slots_used=10, edits_used=95),
+            "key-b": self._quota(slots_used=10, edits_used=2),
+        }
+        self.client.official_subscription = lambda key=None, key_only=False: dict(
+            quotas[key or "key-a"]
+        )
+        added = []
+        self.client.official_voice_add = (
+            lambda name, samples, key=None: added.append(key) or "copy-b1"
+        )
+        self.server._official_mirror_samples = lambda voice_id, source_keys: (
+            "Site",
+            [("take.mp3", "audio/mpeg", b"ID3-take")],
+        )
+        # The account holding the voice is out of creates; the target has
+        # room, so the copy must go out instead of being refused for the
+        # holder's exhausted counter.
+        result = self.server.official_mirror_create("site-1")
+        self.assertTrue(result["mirrored"])
+        self.assertEqual(added, ["key-b"])
+
+    def test_a_target_out_of_creates_is_refused_before_any_upload(self):
+        quotas = {
+            "key-a": self._quota(slots_used=10, edits_used=2),
+            "key-b": self._quota(slots_used=10, edits_used=95),
+        }
+        self.client.official_subscription = lambda key=None, key_only=False: dict(
+            quotas[key or "key-a"]
+        )
+        added = Mock(side_effect=AssertionError("must not upload without an edit"))
+        self.client.official_voice_add = added
+        with self.assertRaises(mod.OfficialCloneError) as caught:
+            self.server.official_mirror_create("site-1")
+        self.assertEqual(
+            (caught.exception.status, caught.exception.code), (429, "edits_exhausted")
+        )
+        added.assert_not_called()
+
+    def test_an_unreadable_admission_does_not_block_a_rebuild_from_kept_takes(self):
+        self.client.official_subscription = Mock(side_effect=mod.OfficialAPIError(503))
+        added = []
+        self.client.official_voice_add = (
+            lambda name, samples, key=None: added.append(key) or "copy-b1"
+        )
+        self.server._official_mirror_samples = lambda voice_id, source_keys: (
+            "Site",
+            [("take.mp3", "audio/mpeg", b"ID3-take")],
+        )
+        result = self.server.official_mirror_create("site-1")
+        self.assertTrue(result["mirrored"])
+        self.assertEqual(added, ["key-b"])
+
+    def test_the_http_route_surfaces_the_clone_admission_refusal(self):
+        base = self.start_adapter()
+        added = Mock(side_effect=AssertionError("must not upload without an edit"))
+        self.client.official_voice_add = added
+        self.subscription["voice_add_edit_counter"] = 95
+        status, payload = self.request(
+            base, "POST", "/v1/official-voices/mirrors", {"voice_id": "site-1"}
+        )
+        # The machine code travels next to the sentence so a gateway can
+        # branch on it; the status is the refusal, not a transport failure.
+        self.assertEqual((status, payload["error"]["code"]), (429, "edits_exhausted"))
+        added.assert_not_called()
+
+    def test_the_mirror_routes_dispatch_create_report_and_remove(self):
+        base = self.start_adapter()
+        added = []
+
+        def add(name, samples, key=None):
+            added.append((name, samples, key))
+            return "copy-b1"
+
+        self.client.official_voice_add = add
+        self.server._official_mirror_samples = lambda voice_id, source_keys: (
+            "Site",
+            [("take.mp3", "audio/mpeg", b"ID3-take")],
+        )
+        status, payload = self.request(
+            base, "POST", "/v1/official-voices/mirrors", {"voice_id": "site-1"}
+        )
+        self.assertEqual(
+            (status, payload["mirror_voice_id"], payload["key_id"]),
+            (200, "copy-b1", self.key_id("key-b")[:8]),
+        )
+        self.assertEqual(added, [("Site", [("take.mp3", "audio/mpeg", b"ID3-take")], "key-b")])
+
+        status, payload = self.request(base, "GET", "/v1/official-voices/mirrors")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["official_error"], "")
+        self.assertEqual([voice["voice_id"] for voice in payload["voices"]], ["site-1"])
+
+        # A method the path does not accept, and a voice id that never reaches
+        # the app, are both refused by the route itself.
+        status, _ = self.request(base, "DELETE", "/v1/official-voices/mirrors")
+        self.assertEqual(status, 404)
+        for body in ({"voice_id": "../etc"}, {}):
+            status, _ = self.request(base, "POST", "/v1/official-voices/mirrors", body)
+            self.assertEqual(status, 400)
+        self.assertEqual(len(added), 1)
+
+        self.client.official_voice_delete = lambda voice_id: {"removed": True}
+        status, payload = self.request(
+            base, "DELETE", "/v1/official-voices/mirrors/remove", {"voice_id": "site-1"}
+        )
+        self.assertEqual((status, payload["voice_id"]), (200, "site-1"))
+        self.assertEqual(payload["removed"], [self.key_id("key-b")[:8]])
+
+    def test_kept_takes_rebuild_the_copy_without_any_upstream_call(self):
+        directory = os.path.join(self.clone_dir, "site-1")
+        os.makedirs(os.path.join(directory, "samples"))
+        for name, data in (("take-1.mp3", b"ID3-one"), ("take-2.mp3", b"ID3-two")):
+            with open(os.path.join(directory, "samples", name), "wb") as stream:
+                stream.write(data)
+        meta = {
+            "name": "我的声音",
+            "samples": [
+                {"file": "take-1.mp3", "filename": "录音1.mp3", "content_type": "audio/mpeg"},
+                {"file": "take-2.mp3", "filename": "录音2.mp3", "content_type": "audio/mpeg"},
+            ],
+        }
+        with open(os.path.join(directory, "meta.json"), "w", encoding="utf-8") as stream:
+            json.dump(meta, stream)
+        self.client.official_voice = Mock(
+            side_effect=AssertionError("kept takes need no upstream read")
+        )
+        name, samples = self.server._official_mirror_samples("site-1", ["key-a"])
+        self.assertEqual(name, "我的声音")
+        self.assertEqual(
+            samples,
+            [
+                ("录音1.mp3", "audio/mpeg", b"ID3-one"),
+                ("录音2.mp3", "audio/mpeg", b"ID3-two"),
+            ],
+        )
+
+    def test_a_voice_without_kept_takes_downloads_the_upstream_samples(self):
+        opener = RuledOpener(
+            {
+                ("key-a", "GET", "/v1/voices/site-1"): {
+                    "voice_id": "site-1",
+                    "name": "上游音色",
+                    "samples": [
+                        {
+                            "sample_id": "sample-1",
+                            "file_name": "upstream.mp3",
+                            "mime_type": "audio/mpeg",
+                        }
+                    ],
+                }
+            }
+        )
+        self.client.official_opener = opener
+        download = Mock(return_value=b"ID3-upstream")
+        self.client.official_sample_audio = download
+        name, samples = self.server._official_mirror_samples("site-1", ["key-a"])
+        self.assertEqual(name, "上游音色")
+        self.assertEqual(samples, [("upstream.mp3", "audio/mpeg", b"ID3-upstream")])
+        download.assert_called_once_with("site-1", "sample-1", "key-a")
 
 
 class SecretListTests(unittest.TestCase):

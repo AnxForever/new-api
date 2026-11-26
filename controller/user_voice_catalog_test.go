@@ -1,30 +1,55 @@
 package controller
 
 import (
-	"fmt"
-	"strings"
+	"path/filepath"
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
-	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
 
+// setupIsolatedVoiceDatabase points the process-wide database globals at a
+// fresh SQLite file for one test. model.InitDB runs because the shared SQL
+// helpers (the dialect-quoted "group" column and friends) are only initialized
+// there; a raw connection leaves them empty and every query built with them is
+// invalid. Every global it changes is restored when the test ends.
+func setupIsolatedVoiceDatabase(t *testing.T) *gorm.DB {
+	t.Helper()
+
+	previousDB, previousLogDB := model.DB, model.LOG_DB
+	previousType, previousLogType := common.MainDatabaseType(), common.LogDatabaseType()
+	previousMaster, previousCache, previousRedis, previousSQLite := common.IsMasterNode, common.MemoryCacheEnabled, common.RedisEnabled, common.SQLitePath
+	var db *gorm.DB
+	// Resolve the directory first so this cleanup runs after the pool closes;
+	// t.Cleanup is LIFO and TempDir's own removal would otherwise come first.
+	dir := t.TempDir()
+	t.Cleanup(func() {
+		if db != nil {
+			if sqlDB, err := db.DB(); err == nil {
+				_ = sqlDB.Close()
+			}
+		}
+		model.DB, model.LOG_DB = previousDB, previousLogDB
+		common.SetDatabaseTypes(previousType, previousLogType)
+		common.IsMasterNode, common.MemoryCacheEnabled, common.RedisEnabled, common.SQLitePath = previousMaster, previousCache, previousRedis, previousSQLite
+	})
+
+	t.Setenv("SQL_DSN", "")
+	t.Setenv("LOG_SQL_DSN", "")
+	common.IsMasterNode, common.MemoryCacheEnabled, common.RedisEnabled = false, false, false
+	common.SQLitePath = filepath.Join(dir, "voice.db")
+	require.NoError(t, model.InitDB())
+	db = model.DB
+	model.LOG_DB = db
+	return db
+}
+
 func setupVoiceCatalogDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	previous := model.DB
-	dsn := fmt.Sprintf("file:%s?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"))
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
-	require.NoError(t, err)
-	model.DB = db
-	t.Cleanup(func() {
-		model.DB = previous
-		if sqlDB, err := db.DB(); err == nil {
-			_ = sqlDB.Close()
-		}
-	})
+	db := setupIsolatedVoiceDatabase(t)
 	require.NoError(t, db.AutoMigrate(&model.UserVoice{}))
 	return db
 }

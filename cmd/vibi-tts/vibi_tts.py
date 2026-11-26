@@ -4802,8 +4802,8 @@ class Server:
         return payload, mime
 
     # ---- official clones (internal endpoints, the gateway owns users) ----
-    def official_clone_quota(self) -> dict:
-        payload = self.client.official_subscription()
+    def official_clone_quota(self, key: str | None = None) -> dict:
+        payload = self.client.official_subscription(key=key, key_only=key is not None)
         try:
             return {
                 "slots_used": int(payload["voice_slots_used"]),
@@ -4815,13 +4815,16 @@ class Server:
         except (KeyError, TypeError, ValueError):
             raise OfficialAPIError(502) from None
 
-    def official_clone_admit(self) -> None:
+    def official_clone_admit(self, key: str | None = None) -> None:
         """Refuse before uploading: a rejected add can still burn an edit.
 
         The gateway already checked and stowed under its own lock; this is the
-        last word from the account itself in case the two disagree.
+        last word from the account itself in case the two disagree. `key`
+        names the account that would spend the slot: callers that already
+        chose it must pass it, because a round-robin probe can read the other
+        account's counters.
         """
-        quota = self.official_clone_quota()
+        quota = self.official_clone_quota(key)
         if quota["edits_used"] >= quota["edit_limit"]:
             raise OfficialCloneError(
                 429, "edits_exhausted", "本月官方克隆次数已用完"
@@ -4938,7 +4941,7 @@ class Server:
         professional voice keeps its samples behind the provider's own
         workspace, while instant clones and Voice Design voices expose theirs.
         """
-        index, _error = self.official_voice_map()
+        index, official_error = self.official_voice_map()
         accounts = []
         for key in self.client.official_keys_available():
             account = self.official_account(key)
@@ -4974,7 +4977,13 @@ class Server:
                     "mirrored": sorted(key_id[:8] for key_id in copies),
                 }
             )
-        return {"accounts": accounts, "voices": voices}
+        return {
+            "accounts": accounts,
+            "voices": voices,
+            # An empty list after a failed listing would read as "every voice
+            # is on both accounts", which is the opposite of the truth.
+            "official_error": "" if official_error is None else str(official_error),
+        }
 
     def official_mirror_create(self, voice_id: str) -> dict:
         """Re-create an exclusive voice on the other account, under a new id.
@@ -4985,9 +4994,9 @@ class Server:
         voice_id = str(voice_id or "").strip()
         if not VOICE_ID_RE.fullmatch(voice_id):
             raise OfficialAPIError(400, detail="invalid voice id")
-        # A copy spends a voice slot, so read the listing first: an account
-        # that has held the voice since the last refresh must not get a
-        # duplicate, and the sample must come from the account that owns it.
+        # A copy is a real upstream voice, so read the listing first: an
+        # account that has held the voice since the last refresh must not get
+        # a duplicate, and the sample must come from the account that owns it.
         self.invalidate_official_voices()
         self.official_voice_map()
         holders = self.client.official_voice_holders_of(voice_id)
@@ -5018,15 +5027,28 @@ class Server:
         if not candidates:
             if not untouched:
                 # Every other account already carries a copy; asking again is
-                # the operator checking the row, not an error.
+                # the operator checking the row, not an error. The copy may
+                # exist, but this call did not make one: saying otherwise
+                # shows a success toast for a no-op.
                 return {
                     "voice_id": voice_id,
-                    "mirrored": bool(copies),
+                    "mirrored": False,
                     "reason": "另一个可用账号都已有副本" if copies else "没有另一个可用账号",
                 }
             return {"voice_id": voice_id, "mirrored": False, "reason": "另一个账号没有空闲音色位"}
         candidates.sort(key=lambda item: item[0], reverse=True)
         target = candidates[0][1]
+        # The copy lands on the target, so only the target's monthly create
+        # counter decides whether this call would burn an edit. A read-side
+        # stall must not block a rebuild from kept takes: the add itself is
+        # still the last word.
+        try:
+            self.official_clone_admit(target)
+        except OfficialAPIError:
+            LOG.warning(
+                "official mirror admission unreadable key=%s",
+                self.client.official_key_id(target)[:8],
+            )
         name, samples = self._official_mirror_samples(voice_id, source_keys)
         mirror_id = self.client.official_voice_add(name, samples, target)
         self.client.remember_official_mirror(voice_id, target, mirror_id)
@@ -6738,7 +6760,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.command in ("GET", "HEAD") and not tail:
             self.send_json(200, self.app.official_mirror_report())
             return True
-        if self.command != "POST" or tail not in ("", "remove"):
+        if tail == "remove":
+            allowed = self.command in ("POST", "DELETE")
+        elif tail == "":
+            allowed = self.command == "POST"
+        else:
+            allowed = False
+        if not allowed:
             self.send_error_json(404, "not found")
             return True
         try:
@@ -6758,7 +6786,10 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, UnicodeDecodeError) as exc:
             self.send_error_json(400, str(exc))
         except OfficialCloneError as exc:
-            self.send_error_json(exc.status, str(exc))
+            # Same shape as the clone-create route: the human message and the
+            # machine code the gateway knows (edits_exhausted / slots_full)
+            # travel together, so a caller can still branch on the code.
+            self.send_error_code(exc.status, exc.code, str(exc))
         except OfficialAPIError as exc:
             LOG.warning(
                 "official mirror %s failed: status=%s detail=%s",
@@ -7276,6 +7307,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.handle_owned_dubbing(route):
             return
         if self.handle_official_clone(route):
+            return
+        if self.handle_official_mirror(route):
             return
         task = self.task_route(route)
         if task and task[2] == "detail":
