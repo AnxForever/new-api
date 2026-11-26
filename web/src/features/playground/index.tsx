@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Link } from '@tanstack/react-router'
 import { AudioLines } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
@@ -111,13 +112,13 @@ export function Playground() {
             {t('Read replies aloud')}
           </label>
         ) : (
-          <a
+          <Link
             className='text-muted-foreground hover:text-foreground flex items-center gap-1.5 text-xs underline-offset-4 hover:underline'
-            href='/voice-studio'
+            to='/voice-studio'
           >
             <AudioLines className='size-3.5' />
             {t('Configure a voice to read replies aloud')}
-          </a>
+          </Link>
         )}
       </div>
 

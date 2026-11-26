@@ -25,7 +25,7 @@ import {
 } from '@tanstack/react-router'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterAll, afterEach, beforeAll, expect, test } from 'vitest'
+import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
 import { SearchProvider } from '@/context/search-provider'
 import { ROLE } from '@/lib/roles'
@@ -141,4 +141,41 @@ test('pages hidden in the sidebar settings stay out of search', async () => {
 
   expect(entries).not.toContain('Wallet')
   expect(entries).toContain('Profile')
+})
+
+test('searching for an external page opens a full page load', async () => {
+  const assign = vi.fn()
+  const originalLocation = window.location
+  // jsdom exposes `location.assign` as a non-configurable accessor, so replace
+  // the whole location object and keep the fields the app reads.
+  const fakeLocation = {
+    href: originalLocation.href,
+    origin: originalLocation.origin,
+    protocol: originalLocation.protocol,
+    host: originalLocation.host,
+    hostname: originalLocation.hostname,
+    port: originalLocation.port,
+    pathname: originalLocation.pathname,
+    search: originalLocation.search,
+    hash: originalLocation.hash,
+    assign,
+  } as unknown as Location
+  Object.defineProperty(window, 'location', {
+    configurable: true,
+    writable: true,
+    value: fakeLocation,
+  })
+
+  try {
+    await searchEntriesFor(ROLE.USER)
+    await userEvent.click(screen.getByRole('option', { name: 'Image Studio' }))
+
+    expect(assign).toHaveBeenCalledWith('/studio/')
+  } finally {
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      writable: true,
+      value: originalLocation,
+    })
+  }
 })

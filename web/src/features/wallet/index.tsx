@@ -270,6 +270,16 @@ function WalletContent(props: WalletProps) {
     []
   )
 
+  // The confirmation card is only worth the top spot while a checkout is in
+  // flight, pending, or failed. Otherwise it pushes the recharge form below the
+  // fold, which hurts everyone who just wants to top up.
+  const receiptActive = Boolean(
+    receipt.marker || receipt.error || receipt.pending
+  )
+  const confirmationCard = (
+    <TopupConfirmationCard receipt={receipt} onOpenHistory={openOwnHistory} />
+  )
+
   return (
     <>
       <SectionPageLayout>
@@ -292,10 +302,7 @@ function WalletContent(props: WalletProps) {
         <SectionPageLayout.Content>
           <div className='mx-auto flex w-full max-w-7xl flex-col gap-4 sm:gap-5'>
             <WalletStatsCard user={user} loading={userLoading} />
-            <TopupConfirmationCard
-              receipt={receipt}
-              onOpenHistory={openOwnHistory}
-            />
+            {receiptActive && confirmationCard}
 
             <div
               className={
@@ -342,6 +349,8 @@ function WalletContent(props: WalletProps) {
             </div>
 
             <WechatRewardCard userId={user?.id} />
+
+            {!receiptActive && confirmationCard}
 
             <AffiliateRewardsCard
               user={user}

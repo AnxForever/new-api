@@ -140,6 +140,10 @@ export function SidebarModulesSection({
         title: t('Security & Access'),
         description: t('Manage your security settings and account access'),
       },
+      support: {
+        title: t('My support requests'),
+        description: t('Follow up on tickets you sent to the site owner.'),
+      },
     },
     admin: {
       channel: {

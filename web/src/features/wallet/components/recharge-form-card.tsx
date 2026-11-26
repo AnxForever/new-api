@@ -489,6 +489,21 @@ export function RechargeFormCard({
             />
           </div>
         )}
+
+      <p className='text-muted-foreground border-t pt-3 text-xs sm:pt-4'>
+        <Trans
+          t={t}
+          i18nKey='Only have WeChat Pay? <link>Use the WeChat reward code</link> to have the owner credit your balance by hand.'
+          components={{
+            link: (
+              <a
+                href='#wallet-wechat-reward'
+                className='text-foreground underline underline-offset-4 hover:no-underline'
+              />
+            ),
+          }}
+        />
+      </p>
     </TitledCard>
   )
 }

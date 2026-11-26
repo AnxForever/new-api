@@ -20,6 +20,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import {
   ArrowRight,
+  AudioLines,
   BookOpen,
   Check,
   ChevronDown,
@@ -28,12 +29,14 @@ import {
   Copy,
   CreditCard,
   FileText,
+  Image as ImageIcon,
   KeyRound,
   ListChecks,
   RadioTower,
   ShieldCheck,
   TerminalSquare,
   Timer,
+  Wallet,
   type LucideIcon,
 } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
@@ -106,9 +109,11 @@ interface StartStep {
 interface QuickAction {
   title: string
   description: string
-  to: DashboardActionPath
+  to: string
   icon: LucideIcon
   adminOnly?: boolean
+  /** Same-origin static pages (e.g. /studio/) need a full page load. */
+  external?: boolean
 }
 
 interface RequestExample {
@@ -506,7 +511,13 @@ function QuickActionItem(props: { action: QuickAction }) {
     <Button
       variant='outline'
       className='h-auto justify-start rounded-xl px-3 py-3 text-left'
-      render={<Link to={props.action.to} />}
+      render={
+        props.action.external ? (
+          <a href={props.action.to} target='_blank' rel='noopener noreferrer' />
+        ) : (
+          <Link to={props.action.to} />
+        )
+      }
     >
       <span className='bg-muted flex size-9 shrink-0 items-center justify-center rounded-lg'>
         <Icon className='size-4' aria-hidden='true' />
@@ -531,7 +542,13 @@ function CompactQuickAction(props: { action: QuickAction }) {
       variant='outline'
       size='sm'
       className='bg-background/70 h-8 min-w-24 gap-1.5 px-2.5'
-      render={<Link to={props.action.to} />}
+      render={
+        props.action.external ? (
+          <a href={props.action.to} target='_blank' rel='noopener noreferrer' />
+        ) : (
+          <Link to={props.action.to} />
+        )
+      }
     >
       <Icon data-icon='inline-start' />
       <span>{props.action.title}</span>
@@ -647,11 +664,23 @@ export function OverviewDashboard() {
         icon: KeyRound,
       },
       {
-        title: t('Channels'),
-        description: t('Configure upstream providers and routing.'),
-        to: '/channels',
-        icon: RadioTower,
-        adminOnly: true,
+        title: t('Voice Studio'),
+        description: t('Turn text into speech with your voice models'),
+        to: '/voice-studio',
+        icon: AudioLines,
+      },
+      {
+        title: t('Image Studio'),
+        description: t('Generate images from a prompt'),
+        to: '/studio/',
+        external: true,
+        icon: ImageIcon,
+      },
+      {
+        title: t('Wallet'),
+        description: t('Top up balance and review spending'),
+        to: '/wallet',
+        icon: Wallet,
       },
       {
         title: t('Usage Logs'),
@@ -664,6 +693,20 @@ export function OverviewDashboard() {
         description: t('Review model rates before scaling traffic'),
         to: '/pricing',
         icon: BookOpen,
+      },
+      {
+        title: t('View client setup'),
+        description: t('Connect your app or desktop client'),
+        to: '/docs/',
+        external: true,
+        icon: BookOpen,
+      },
+      {
+        title: t('Channels'),
+        description: t('Configure upstream providers and routing.'),
+        to: '/channels',
+        icon: RadioTower,
+        adminOnly: true,
       },
     ],
     [t]
@@ -900,7 +943,9 @@ export function OverviewDashboard() {
                     </div>
 
                     <div className='flex flex-wrap items-center gap-2'>
-                      {visibleQuickActions.map((action) => (
+                      {/* Keep the collapsed strip to one row; the full list
+                          lives in the expanded setup guide. */}
+                      {visibleQuickActions.slice(0, 4).map((action) => (
                         <CompactQuickAction
                           key={action.title}
                           action={action}

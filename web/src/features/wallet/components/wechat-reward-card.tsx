@@ -31,7 +31,11 @@ export function WechatRewardCard(props: { userId?: number }) {
   const { t } = useTranslation()
   const idText = props.userId ? String(props.userId) : ''
   return (
-    <Card data-card-hover='false' className='bg-muted/20 py-0'>
+    <Card
+      id='wallet-wechat-reward'
+      data-card-hover='false'
+      className='bg-muted/20 scroll-mt-4 py-0'
+    >
       <CardContent className='grid gap-4 p-3 sm:p-4 lg:grid-cols-[220px_minmax(0,1fr)] lg:items-center'>
         <img
           alt={t('WeChat reward QR code')}
@@ -73,9 +77,18 @@ export function WechatRewardCard(props: { userId?: number }) {
             </li>
             <li>{t('The owner checks it and adds the quota by hand.')}</li>
           </ol>
-          <p className='text-sm'>
-            {t('After-sales QQ group')}:{' '}
+          <p className='flex flex-wrap items-center gap-2 text-sm'>
+            <span>{t('After-sales QQ group')}:</span>
             <span className='font-mono font-medium'>{SUPPORT_GROUP}</span>
+            <CopyButton
+              aria-label={t('Copy QQ group number')}
+              size='sm'
+              tooltip={t('Copy QQ group number')}
+              value={SUPPORT_GROUP}
+              variant='outline'
+            >
+              {t('Copy QQ group number')}
+            </CopyButton>
           </p>
           <p className='text-muted-foreground text-xs'>
             {t(

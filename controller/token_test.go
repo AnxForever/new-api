@@ -555,6 +555,39 @@ func TestUpdateTokenMasksKeyInResponse(t *testing.T) {
 	}
 }
 
+func TestAddTokenReturnsTheCreatedKey(t *testing.T) {
+	db := setupTokenControllerTestDB(t)
+
+	ctx, recorder := newAuthenticatedContext(t, http.MethodPost, "/api/token/", map[string]any{
+		"name":            "fresh-key",
+		"expired_time":    -1,
+		"unlimited_quota": true,
+		"group":           "default",
+	}, 1)
+	AddToken(ctx)
+
+	response := decodeAPIResponse(t, recorder)
+	require.True(t, response.Success, response.Message)
+
+	var created struct {
+		ID    int    `json:"id"`
+		Name  string `json:"name"`
+		Group string `json:"group"`
+		Key   string `json:"key"`
+	}
+	require.NoError(t, common.Unmarshal(response.Data, &created))
+	assert.Positive(t, created.ID)
+	assert.Equal(t, "fresh-key", created.Name)
+	assert.Equal(t, "default", created.Group)
+	assert.NotEmpty(t, created.Key)
+
+	// The returned key must be the stored one, so the console can show it once
+	// without a second lookup.
+	var saved model.Token
+	require.NoError(t, db.First(&saved, created.ID).Error)
+	assert.Equal(t, saved.GetFullKey(), created.Key)
+}
+
 func TestGetTokenKeyRequiresOwnershipAndReturnsFullKey(t *testing.T) {
 	db := setupTokenControllerTestDB(t)
 	token := seedToken(t, db, 1, "owned-token", "owner1234token5678")

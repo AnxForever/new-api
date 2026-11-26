@@ -635,7 +635,11 @@ describe('top-up confirmation', () => {
 })
 
 describe('wallet receipt and explicit administration', () => {
-  function mountWallet(admin: boolean, showHistory: boolean) {
+  function mountWallet(
+    admin: boolean,
+    showHistory: boolean,
+    status: TopupRecord['status'] = 'pending'
+  ) {
     signIn(1, admin ? 100 : 1)
     const requests: string[] = []
     api.defaults.adapter = (async (config) => {
@@ -643,7 +647,7 @@ describe('wallet receipt and explicit administration', () => {
       const path = (config.url ?? '').split('?')[0]
       if (path === '/api/user/self') return response(config, self())
       if (path === '/api/user/topup/self') {
-        return response(config, { items: [order()], total: 1 })
+        return response(config, { items: [order({ status })], total: 1 })
       }
       if (path === '/api/user/topup') {
         return response(config, {
@@ -720,5 +724,27 @@ describe('wallet receipt and explicit administration', () => {
     expect(
       requests.some((request) => request.startsWith('get /api/user/topup?'))
     ).toBe(false)
+  })
+
+  it('keeps the recharge form above the confirmation card while nothing is pending', async () => {
+    mountWallet(false, false, 'success')
+
+    const addFunds = await screen.findByText('Add Funds')
+    const confirmation = await screen.findByLabelText('Top-up confirmation')
+    expect(
+      addFunds.compareDocumentPosition(confirmation) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+  })
+
+  it('raises the confirmation card above the recharge form while a top-up is pending', async () => {
+    mountWallet(false, false, 'pending')
+
+    const addFunds = await screen.findByText('Add Funds')
+    const confirmation = await screen.findByLabelText('Top-up confirmation')
+    expect(
+      confirmation.compareDocumentPosition(addFunds) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
   })
 })

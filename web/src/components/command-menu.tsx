@@ -54,6 +54,17 @@ export function CommandMenu() {
     [setOpen]
   )
 
+  // Same-origin pages that are not console routes (e.g. /studio/) are served as
+  // static pages, so the SPA router would 404 on them. Hand those to the
+  // browser as a full page load.
+  const openNavItem = (url: string, external?: boolean) => {
+    if (external) {
+      window.location.assign(url)
+      return
+    }
+    navigate({ to: url })
+  }
+
   return (
     <CommandDialog modal open={open} onOpenChange={setOpen}>
       <Command>
@@ -70,7 +81,9 @@ export function CommandMenu() {
                         key={`${navItem.title}-${navItem.url}`}
                         value={navItem.title}
                         onSelect={() => {
-                          runCommand(() => navigate({ to: navItem.url }))
+                          runCommand(() =>
+                            openNavItem(String(navItem.url), navItem.external)
+                          )
                         }}
                       >
                         <div className='flex size-4 items-center justify-center'>
@@ -86,7 +99,9 @@ export function CommandMenu() {
                       key={`${navItem.title}-${subItem.url}`}
                       value={`${navItem.title}-${subItem.url}`}
                       onSelect={() => {
-                        runCommand(() => navigate({ to: subItem.url }))
+                        runCommand(() =>
+                          openNavItem(String(subItem.url), subItem.external)
+                        )
                       }}
                     >
                       <div className='flex size-4 items-center justify-center'>
@@ -99,7 +114,7 @@ export function CommandMenu() {
               </CommandGroup>
             ))}
             <CommandSeparator />
-            <CommandGroup heading='Theme'>
+            <CommandGroup heading={t('Theme')}>
               <CommandItem onSelect={() => runCommand(() => setTheme('light'))}>
                 <Sun /> <span>{t('Light')}</span>
               </CommandItem>

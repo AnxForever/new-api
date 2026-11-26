@@ -88,7 +88,7 @@ export function useTopNavLinks(): TopNavLink[] {
 
   // 生图工作台（静态页，与本站同源、共用账号）
   if (modules?.studio !== false) {
-    links.push({ title: '生图', href: '/studio/', external: true })
+    links.push({ title: t('Image Studio'), href: '/studio/', external: true })
   }
 
   // Docs (supports external links)
@@ -96,7 +96,9 @@ export function useTopNavLinks(): TopNavLink[] {
     if (docsLink) {
       links.push({ title: t('Docs'), href: docsLink, external: true })
     } else {
-      links.push({ title: t('Docs'), href: '/docs' })
+      // /docs/ is a static page rather than a console route, so it needs a
+      // full page load just like the other external entries.
+      links.push({ title: t('Docs'), href: '/docs/', external: true })
     }
   }
 

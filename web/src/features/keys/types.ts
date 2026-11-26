@@ -51,6 +51,17 @@ export const apiKeySchema = z.object({
 
 export type ApiKey = z.infer<typeof apiKeySchema>
 
+/**
+ * Payload returned by the create endpoint: the console shows the new key once
+ * so the user can copy it without hunting for it in the list.
+ */
+export interface CreatedApiKey {
+  id: number
+  name: string
+  group: string
+  key: string
+}
+
 // ============================================================================
 // API Request/Response Types
 // ============================================================================

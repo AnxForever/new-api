@@ -29,6 +29,7 @@ import {
   Key,
   KeyRound,
   LayoutDashboard,
+  LifeBuoy,
   ListTodo,
   MessageSquare,
   PlugZap,
@@ -82,7 +83,7 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
           },
           {
             // 生图工作台是独立静态页，用整页跳转而不是前端路由
-            title: '生图',
+            title: t('Image Studio'),
             url: '/studio/',
             icon: ImageIcon,
             external: true,
@@ -151,6 +152,11 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             url: '/security',
             icon: ShieldCheck,
           },
+          {
+            title: t('My support requests'),
+            url: '/support',
+            icon: LifeBuoy,
+          },
         ],
       },
       {
@@ -180,7 +186,7 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             badge: badges.supportTickets,
           },
           {
-            title: '作品墙',
+            title: t('Gallery'),
             url: '/gallery',
             icon: ImageIcon,
             requiredRole: ROLE.ADMIN,

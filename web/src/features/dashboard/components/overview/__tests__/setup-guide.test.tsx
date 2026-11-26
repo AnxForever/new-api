@@ -145,6 +145,38 @@ async function renderOverview() {
 }
 
 describe('overview setup guide', () => {
+  it('links the core workspaces and opens the external studios in a new tab', async () => {
+    window.localStorage.setItem(storageKey, 'expanded')
+    await renderOverview()
+
+    // Base UI renders these as links with `role="button"`, so scope by the
+    // "Recommended actions" card instead of querying by link role.
+    const recommendedActions = (await screen.findByText('Recommended actions'))
+      .parentElement?.parentElement
+    expect(recommendedActions).not.toBeNull()
+
+    const links = [
+      ...(recommendedActions?.querySelectorAll<HTMLAnchorElement>('a[href]') ??
+        []),
+    ]
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      '/keys',
+      '/voice-studio',
+      '/studio/',
+      '/wallet',
+      '/usage-logs',
+      '/pricing',
+      '/docs/',
+    ])
+
+    for (const link of links.filter((candidate) =>
+      ['/studio/', '/docs/'].includes(candidate.getAttribute('href') ?? '')
+    )) {
+      expect(link).toHaveAttribute('target', '_blank')
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    }
+  })
+
   it('uses the selected key group and chat purpose before offering a ready-to-run request', async () => {
     keyItems[0].group = '文本套餐'
     groupModels.文本套餐 = ['claude-sonnet-4-6']

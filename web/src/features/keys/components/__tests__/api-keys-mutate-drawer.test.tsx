@@ -404,6 +404,62 @@ describe('API key expiry across editing sessions', () => {
   )
 })
 
+describe('API key creation confirmation', () => {
+  test('shows the new key once instead of closing the drawer', async () => {
+    installApiFixtures([])
+    apiClient.post = async () => ({
+      data: {
+        success: true,
+        data: {
+          id: 9,
+          name: 'fresh',
+          group: 'default',
+          key: 'secret-key-123',
+        },
+      },
+    })
+    await renderCreateDrawer()
+
+    changeInput(getControlByLabel('Name'), 'fresh')
+    fireEvent.click(findButton('Save changes', true))
+
+    const created = await screen.findByTestId('created-api-key')
+    expect(created).toHaveTextContent('sk-secret-key-123')
+    expect(screen.getByRole('button', { name: 'Copy API Key' })).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: 'View client setup' })
+    ).toHaveAttribute('href', '/docs/')
+  })
+
+  test('keeps closing the drawer for a batch creation', async () => {
+    const createdPayloads: Array<Record<string, unknown>> = []
+    installApiFixtures(createdPayloads)
+    const close = vi.fn()
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    renderedDrawer = { queryClient }
+    render(
+      <QueryClientProvider client={queryClient}>
+        <I18nextProvider i18n={i18n}>
+          <ApiKeysProvider>
+            <ApiKeysMutateDrawer open onOpenChange={close} />
+          </ApiKeysProvider>
+        </I18nextProvider>
+      </QueryClientProvider>
+    )
+    await waitFor(() => expect(findButton('Save changes', false)).toBeEnabled())
+
+    changeInput(getControlByLabel('Name'), 'batch')
+    changeInput(getControlByLabel('Quantity'), '2')
+    fireEvent.click(findButton('Save changes', true))
+
+    await waitFor(() => expect(createdPayloads).toHaveLength(2))
+    await waitFor(() => expect(close).toHaveBeenCalledWith(false))
+    expect(screen.queryByTestId('created-api-key')).toBeNull()
+  })
+})
+
 describe('API keys mutate drawer user quota query switch', () => {
   test('sends false for a new key after the switch, which starts on, is turned off', async () => {
     const createdPayloads: Array<Record<string, unknown>> = []

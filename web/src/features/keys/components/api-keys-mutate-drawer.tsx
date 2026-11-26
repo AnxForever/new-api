@@ -18,12 +18,19 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQuery } from '@tanstack/react-query'
-import { ChevronDown, KeyRound, Settings2, WalletCards } from 'lucide-react'
+import {
+  ChevronDown,
+  Globe,
+  KeyRound,
+  Settings2,
+  WalletCards,
+} from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useForm, type SubmitErrorHandler } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { CopyButton } from '@/components/copy-button'
 import { DateTimePicker } from '@/components/datetime-picker'
 import {
   SideDrawerSection,
@@ -80,6 +87,7 @@ import {
   getTokenAutoGroups,
 } from '../api'
 import { ERROR_MESSAGES, SUCCESS_MESSAGES } from '../constants'
+import { useApiAddresses } from '../hooks/use-api-addresses'
 import {
   getApiKeyFormSchema,
   type ApiKeyFormValues,
@@ -87,7 +95,7 @@ import {
   transformFormDataToPayload,
   transformApiKeyToFormDefaults,
 } from '../lib'
-import type { ApiKey } from '../types'
+import type { ApiKey, CreatedApiKey } from '../types'
 import {
   ApiKeyGroupCombobox,
   type ApiKeyGroupOption,
@@ -111,7 +119,12 @@ export function ApiKeysMutateDrawer({
   const currentRowId = currentRow?.id
   const { triggerRefresh } = useApiKeys()
   const { status, loading: statusLoading } = useStatus()
+  const { addresses } = useApiAddresses()
+  const baseUrl = addresses[0]?.url ?? ''
   const [isSubmitting, setIsSubmitting] = useState(false)
+  // A single key is shown once, right after creation, so the user can copy it
+  // without hunting for it in the list.
+  const [createdKey, setCreatedKey] = useState<CreatedApiKey | null>(null)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [initializedTarget, setInitializedTarget] = useState<string | null>(
     null
@@ -212,6 +225,7 @@ export function ApiKeysMutateDrawer({
         getApiKeyFormDefaultValues(defaultUseAutoGroup && backendHasAuto)
       )
       setInitializedTarget(null)
+      setCreatedKey(null)
       return
     }
     if (
@@ -308,6 +322,7 @@ export function ApiKeysMutateDrawer({
         // Create mode - handle batch creation
         const count = data.tokenCount || 1
         let successCount = 0
+        let single: CreatedApiKey | null = null
 
         for (let i = 0; i < count; i++) {
           const result = await createApiKey({
@@ -319,6 +334,7 @@ export function ApiKeysMutateDrawer({
           })
           if (result.success) {
             successCount++
+            if (count === 1 && result.data?.key) single = result.data
           } else {
             handleServerError(result, t(ERROR_MESSAGES.CREATE_FAILED))
             break
@@ -326,13 +342,17 @@ export function ApiKeysMutateDrawer({
         }
 
         if (successCount > 0) {
+          triggerRefresh()
+          if (single) {
+            setCreatedKey(single)
+            return
+          }
           toast.success(
             t('Successfully created {{count}} API Key(s)', {
               count: successCount,
             })
           )
           onOpenChange(false)
-          triggerRefresh()
         }
       }
     } catch (error) {
@@ -369,6 +389,95 @@ export function ApiKeysMutateDrawer({
     : t('Enter quota in {{currency}}', { currency: currencyLabel })
   const autoGroupsMode = form.watch('auto_groups_mode')
   const unlimitedQuota = form.watch('unlimited_quota')
+
+  // A freshly created key is shown once, in place of the form, so the user can
+  // copy it together with the base URL without hunting for it in the list.
+  if (createdKey) {
+    const fullKey = `sk-${createdKey.key}`
+    return (
+      <Sheet open={open} onOpenChange={onOpenChange}>
+        <SheetContent
+          className={sideDrawerContentClassName('max-w-none sm:!max-w-[620px]')}
+        >
+          <SheetHeader className={sideDrawerHeaderClassName()}>
+            <SheetTitle>{t('API key created')}</SheetTitle>
+            <SheetDescription>
+              {t(
+                'Copy the key now. For your security it is shown in full only once.'
+              )}
+            </SheetDescription>
+          </SheetHeader>
+          <div className='flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5'>
+            <SideDrawerSection>
+              <SideDrawerSectionHeader
+                title={t('Your API key')}
+                description={t(
+                  'Paste it into your client as the bearer token.'
+                )}
+                icon={<KeyRound className='size-4' />}
+                iconTone='success'
+              />
+              <div className='flex items-center gap-2 rounded-lg border p-2'>
+                <code
+                  data-testid='created-api-key'
+                  className='bg-muted/40 min-w-0 flex-1 rounded px-2 py-1 font-mono text-xs break-all select-text'
+                >
+                  {fullKey}
+                </code>
+                <CopyButton
+                  value={fullKey}
+                  size='sm'
+                  tooltip={t('Copy API Key')}
+                  aria-label={t('Copy API Key')}
+                />
+              </div>
+              <p className='text-muted-foreground text-xs'>
+                {t('Name')}: {createdKey.name}
+              </p>
+            </SideDrawerSection>
+
+            <SideDrawerSection>
+              <SideDrawerSectionHeader
+                title={t('API Base URL')}
+                description={t('Use this address together with the key above.')}
+                icon={<Globe className='size-4' />}
+                iconTone='info'
+              />
+              <div className='flex items-center gap-2 rounded-lg border p-2'>
+                <code className='bg-muted/40 min-w-0 flex-1 rounded px-2 py-1 font-mono text-xs break-all select-text'>
+                  {baseUrl}
+                </code>
+                <CopyButton
+                  value={baseUrl}
+                  size='sm'
+                  tooltip={t('Copy API URL')}
+                  aria-label={`${t('Copy API URL')}: ${baseUrl}`}
+                />
+              </div>
+            </SideDrawerSection>
+          </div>
+          <SheetFooter className={sideDrawerFooterClassName()}>
+            <Button
+              variant='outline'
+              className='w-full sm:w-auto'
+              render={
+                <a href='/docs/' target='_blank' rel='noopener noreferrer' />
+              }
+            >
+              {t('View client setup')}
+            </Button>
+            <Button
+              type='button'
+              className='w-full sm:w-auto'
+              onClick={() => onOpenChange(false)}
+            >
+              {t('Done')}
+            </Button>
+          </SheetFooter>
+        </SheetContent>
+      </Sheet>
+    )
+  }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>

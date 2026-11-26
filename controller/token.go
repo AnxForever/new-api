@@ -371,9 +371,13 @@ func AddToken(c *gin.Context) {
 	}
 	params["id"] = cleanToken.Id
 	common.SetContextKey(c, constant.ContextKeyTokenAuditSucceeded, true)
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "",
+	// Return the new key so the console can show it once, right after creation,
+	// instead of making the user hunt for it in the list.
+	common.ApiSuccess(c, gin.H{
+		"id":    cleanToken.Id,
+		"name":  cleanToken.Name,
+		"group": cleanToken.Group,
+		"key":   cleanToken.GetFullKey(),
 	})
 }
 
