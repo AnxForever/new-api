@@ -25,8 +25,29 @@ const (
 	maxElevenWSFrameBytes     = 1 << 20
 )
 
+// elevenStreamOriginAllowed closes the cross-site WebSocket hijacking hole
+// without breaking the clients this endpoint exists for. An absent Origin is a
+// non-browser caller (CLI, SDK, server) and is fine; a same-host Origin is the
+// dashboard. A cross-origin page is only let in when it presents an explicit
+// xi-api-key, because a hijacking page rides the browser's own credentials and
+// cannot produce one. The token check still runs afterwards either way.
+func elevenStreamOriginAllowed(r *http.Request) bool {
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" {
+		return true
+	}
+	parsed, err := url.Parse(origin)
+	if err != nil || parsed.Host == "" {
+		return false
+	}
+	if strings.EqualFold(parsed.Host, r.Host) {
+		return true
+	}
+	return strings.TrimSpace(r.Header.Get("xi-api-key")) != ""
+}
+
 var elevenStreamUpgrader = websocket.Upgrader{
-	CheckOrigin: func(*http.Request) bool { return true },
+	CheckOrigin: elevenStreamOriginAllowed,
 }
 
 var elevenModelIDToSite = map[string]string{
@@ -404,6 +425,10 @@ func ElevenStreamInputWebSocket(c *gin.Context) {
 	// Upstream -> Client pump
 	go func() {
 		defer wg.Done()
+		// Closing the peer is what bounds the session: a peer that ignores the
+		// close frame we send would otherwise leave the other pump blocked in
+		// ReadMessage, wg.Wait() waiting, and this session's quota never settled.
+		defer func() { _ = clientWS.Close() }()
 		for {
 			msgType, data, readErr := upstreamWS.ReadMessage()
 			if readErr != nil {
@@ -428,6 +453,7 @@ func ElevenStreamInputWebSocket(c *gin.Context) {
 	// Client -> Upstream pump (validates, reserves incrementally, strips user key)
 	go func() {
 		defer wg.Done()
+		defer func() { _ = upstreamWS.Close() }()
 		for {
 			msgType, data, readErr := clientWS.ReadMessage()
 			if readErr != nil {
