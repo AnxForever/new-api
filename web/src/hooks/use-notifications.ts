@@ -94,9 +94,9 @@ export function useNotifications() {
   // Notification store
   const {
     lastReadNotice,
+    readAnnouncementKeys,
     markNoticeRead,
     markAnnouncementsRead,
-    isAnnouncementRead,
   } = useNotificationStore()
 
   // Extract notice content
@@ -110,10 +110,8 @@ export function useNotifications() {
       noticeContent && noticeContent !== lastReadNotice ? 1 : 0
 
     const announcementsUnread = announcements.filter(
-      (item: Record<string, unknown>) => {
-        const key = getAnnouncementKey(item)
-        return !isAnnouncementRead(key)
-      }
+      (item: Record<string, unknown>) =>
+        !readAnnouncementKeys.includes(getAnnouncementKey(item))
     ).length
 
     return {
@@ -121,7 +119,7 @@ export function useNotifications() {
       announcements: announcementsUnread,
       total: noticeUnread + announcementsUnread,
     }
-  }, [noticeContent, lastReadNotice, announcements, isAnnouncementRead])
+  }, [noticeContent, lastReadNotice, announcements, readAnnouncementKeys])
 
   const markAnnouncementsAsRead = () => {
     if (announcements.length > 0) {
@@ -130,6 +128,21 @@ export function useNotifications() {
       )
       markAnnouncementsRead(allKeys)
     }
+  }
+
+  // The announcement a console page should open as a blocking dialog: only the
+  // newest one, and only while it is unread. Older unread entries stay in the
+  // bell instead of popping one after another on every refresh.
+  const popupAnnouncement = useMemo<Record<string, unknown> | null>(() => {
+    const newest = announcements[0]
+    if (!newest) return null
+    return readAnnouncementKeys.includes(getAnnouncementKey(newest))
+      ? null
+      : newest
+  }, [announcements, readAnnouncementKeys])
+
+  const dismissAnnouncement = (item: Record<string, unknown>) => {
+    markAnnouncementsRead([getAnnouncementKey(item)])
   }
 
   // Handle popover open
@@ -181,6 +194,8 @@ export function useNotifications() {
     setPopoverOpen: handlePopoverOpenChange,
     activeTab,
     setActiveTab: handleTabChange,
+    popupAnnouncement,
+    dismissAnnouncement,
 
     // Actions
     openPopover: handleOpenPopover,
