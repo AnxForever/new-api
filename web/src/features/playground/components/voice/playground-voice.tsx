@@ -1965,7 +1965,7 @@ export function PlaygroundVoice({
                   aria-label={t(
                     'Search custom voices by name, language or gender'
                   )}
-                  className='ps-9 pe-9'
+                  className='px-9'
                 />
                 {voiceQuery ? (
                   <Button
