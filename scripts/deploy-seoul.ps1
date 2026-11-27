@@ -14,7 +14,13 @@
 #   powershell -File scripts/deploy-seoul.ps1 -Note "what changed"
 #   powershell -File scripts/deploy-seoul.ps1 -Binary .\new-api-linux-amd64 -Note "hotfix"
 #   powershell -File scripts/deploy-seoul.ps1 -SkipWeb -Note "backend only"
+#   powershell -File scripts/deploy-seoul.ps1 -SyncNginx -Note "nginx snippet too"
 #   powershell -File scripts/deploy-seoul.ps1 -DryRun
+#
+# -SyncNginx pushes scripts/vibi-deploy/voice-suite-locations.conf to
+# /etc/nginx/snippets/. The server verifies its sha256, backs up the current
+# file, and rolls the snippet back if nginx -t rejects it; nothing is reloaded
+# unless the test passes.
 #
 # Requirements:
 #   - bun + Go toolchain（用 -Binary / -SkipWebBuild 跳过构建时可不需要）
@@ -29,6 +35,8 @@ param(
     [switch]$SkipWebBuild,
     [switch]$SkipWeb,
     [switch]$KeepRemote,
+    [switch]$SyncNginx,
+    [string]$NginxSnippet = 'scripts/vibi-deploy/voice-suite-locations.conf',
     [switch]$DryRun
 )
 
@@ -104,6 +112,21 @@ if (-not $SkipWeb) {
     $WebSha256 = (Get-FileHash -Algorithm SHA256 -Path $WebTar).Hash.ToLower()
     Write-Host "    web dist: $WebDist"
     Write-Host "    web sha256: $WebSha256"
+}
+
+# The nginx snippet is small enough to ride along with the remote script
+# instead of R2: it is embedded as base64 and checked by sha256 on the server.
+$SnippetB64 = ''
+$SnippetSha = ''
+if ($SyncNginx) {
+    $SnippetPath = Join-Path $RepoRoot $NginxSnippet
+    if (-not (Test-Path $SnippetPath)) {
+        throw "nginx snippet not found: $SnippetPath"
+    }
+    $SnippetB64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($SnippetPath))
+    $SnippetSha = (Get-FileHash -Algorithm SHA256 -Path $SnippetPath).Hash.ToLower()
+    Write-Host "    nginx snippet: $SnippetPath"
+    Write-Host "    snippet sha256: $SnippetSha"
 }
 
 # ---------- 2. 上传到 R2 ----------
@@ -262,6 +285,25 @@ fi
 systemctl is-active new-api
 cat /opt/new-api/deploy-commit.txt
 
+# ---- nginx snippet (optional) ----
+if [ '__SYNCNGINX__' = '1' ]; then
+  SNIPPET=/etc/nginx/snippets/voice-suite-locations.conf
+  echo '__SNIPPET_B64__' | base64 -d > /tmp/voice-suite-locations.conf.new
+  echo '__SNIPPET_SHA__  /tmp/voice-suite-locations.conf.new' | sha256sum -c - || {
+    echo 'nginx snippet checksum mismatch; nginx left untouched'
+    exit 1
+  }
+  if [ -f "$SNIPPET" ]; then cp -a "$SNIPPET" "$SNIPPET.bak-$TS"; fi
+  install -m 0644 /tmp/voice-suite-locations.conf.new "$SNIPPET"
+  if ! nginx -t; then
+    echo 'nginx rejected the new snippet; restoring the previous one'
+    if [ -f "$SNIPPET.bak-$TS" ]; then cp -a "$SNIPPET.bak-$TS" "$SNIPPET"; fi
+    nginx -t && systemctl reload nginx
+    exit 1
+  fi
+  echo "nginx snippet installed (backup $SNIPPET.bak-$TS)"
+fi
+
 if command -v nginx >/dev/null 2>&1; then
   if nginx -t; then
     systemctl reload nginx
@@ -275,6 +317,8 @@ fi
 $Remote = $Remote.Replace('__URL__', $Url).Replace('__SHA__', $Sha256).
     Replace('__WEBURL__', [string]$WebUrl).Replace('__WEBSHA__', [string]$WebSha256).
     Replace('__SKIPWEB__', $(if ($SkipWeb) { '1' } else { '0' })).
+    Replace('__SYNCNGINX__', $(if ($SyncNginx) { '1' } else { '0' })).
+    Replace('__SNIPPET_B64__', $SnippetB64).Replace('__SNIPPET_SHA__', $SnippetSha).
     Replace('__COMMIT__', $Commit).Replace('__NOTE__', $SafeNote)
 
 $TempScript = Join-Path ([IO.Path]::GetTempPath()) "deploy-seoul-$Stamp.sh"
