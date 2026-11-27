@@ -2786,6 +2786,35 @@ class Client:
             timeout=OFFICIAL_ELEVENLABS_VOICE_TIMEOUT,
         )
 
+    def official_voice_labels(
+        self, voice_id: str, name: str, labels: dict[str, str], key: str
+    ) -> None:
+        """Attach display labels to a clone (metadata only, never the voice).
+
+        The provider's edit endpoint is multipart and requires the name on
+        every call; `labels` travels as one JSON-encoded form field.
+        """
+        boundary = "vibi-" + os.urandom(16).hex()
+        body = bytearray(
+            (
+                f"--{boundary}\r\n"
+                'Content-Disposition: form-data; name="name"\r\n\r\n'
+                f"{name}\r\n"
+                f"--{boundary}\r\n"
+                'Content-Disposition: form-data; name="labels"\r\n\r\n'
+                f"{json.dumps(labels, ensure_ascii=False)}\r\n"
+                f"--{boundary}--\r\n"
+            ).encode()
+        )
+        self._official_json(
+            "POST",
+            f"/v1/voices/{urllib.parse.quote(voice_id, safe='')}/edit",
+            timeout=OFFICIAL_ELEVENLABS_VOICE_TIMEOUT,
+            form=(bytes(body), f"multipart/form-data; boundary={boundary}"),
+            key=key,
+            key_only=key is not None,
+        )
+
     def official_audio(
         self, path: str, body: dict, timeout: float, key: str | None = None
     ) -> bytes:
@@ -5187,7 +5216,7 @@ class Server:
         return ranked[0][1]
 
     def official_clone_create(
-        self, name, filename: str, content_type: str, sample: bytes
+        self, name, filename: str, content_type: str, sample: bytes, labels=None
     ) -> dict:
         name = self.official_clone_name(name)
         if not sample:
@@ -5246,6 +5275,21 @@ class Server:
             )
             if key:
                 self.client.remember_official_voice_holder(voice_id, key)
+            # Labels are display metadata from the site (language/gender/accent).
+            # They never shape the voice, so a rejected edit must not fail a
+            # clone that already exists upstream.
+            cleaned = {
+                str(k): str(v)
+                for k, v in (labels or {}).items()
+                if str(k) and str(v).strip()
+            }
+            if cleaned and key:
+                try:
+                    self.client.official_voice_labels(voice_id, name, cleaned, key)
+                except (OfficialAPIError, RuntimeError) as exc:
+                    LOG.warning(
+                        "official clone labels failed voice=%s: %s", voice_id, exc
+                    )
         except BaseException:
             shutil.rmtree(staging, ignore_errors=True)
             raise
@@ -6521,6 +6565,11 @@ class Handler(BaseHTTPRequestHandler):
                         one("filename"),
                         self.headers.get("Content-Type") or "",
                         sample,
+                        {
+                            "language": one("language"),
+                            "gender": one("gender"),
+                            "accent": one("accent"),
+                        },
                     ),
                 )
             elif (

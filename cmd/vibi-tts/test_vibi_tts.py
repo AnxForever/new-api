@@ -1153,6 +1153,8 @@ class FakeOfficialState:
         self.adds = []
         self.deletes = []
         self.edits = []
+        self.label_edits = []
+        self.label_status = 200
         self.add_status = 200
         self.delete_status = 0
 
@@ -1200,6 +1202,21 @@ class FakeOfficialHandler(BaseHTTPRequestHandler):
                 fields.setdefault("files", []).append(value)
             else:
                 fields[name] = value
+        if self.path.startswith("/v1/voices/") and self.path.endswith("/edit"):
+            voice_id = self.path[len("/v1/voices/"):-len("/edit")]
+            if state.label_status != 200:
+                self.send_json(state.label_status, {"detail": "labels rejected"})
+                return
+            labels = json.loads(fields["labels"][2].decode() or "{}")
+            state.label_edits.append(
+                {
+                    "voice_id": voice_id,
+                    "name": fields["name"][2].decode(),
+                    "labels": labels,
+                }
+            )
+            self.send_json(200, {"status": "ok"})
+            return
         state.adds.append(fields)
         if state.add_status != 200:
             self.send_json(state.add_status, {"detail": "synthetic sample rejected"})
@@ -1287,11 +1304,49 @@ class OfficialCloneTests(unittest.TestCase):
         except urllib.error.HTTPError as error:
             return error.code, json.loads(error.read())
 
-    def create(self, sample=b"ID3-synthetic-sample", name="我的声音"):
-        query = mod.urllib.parse.urlencode({"name": name, "filename": "录音 \"1\".mp3"})
+    def create(self, sample=b"ID3-synthetic-sample", name="我的声音", labels=None):
+        query = {"name": name, "filename": "录音 \"1\".mp3"}
+        if labels:
+            query.update(labels)
         return self.call(
-            "POST", "/v1/official-clones?" + query, sample, "audio/mpeg"
+            "POST",
+            "/v1/official-clones?" + mod.urllib.parse.urlencode(query),
+            sample,
+            "audio/mpeg",
         )
+
+    def test_create_attaches_display_labels_upstream(self):
+        status, payload = self.create(
+            name="带标签",
+            labels={
+                "language": "Chinese (Mandarin)",
+                "gender": "Male",
+                "accent": "mandarin",
+            },
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            self.upstream.label_edits,
+            [
+                {
+                    "voice_id": payload["voice_id"],
+                    "name": "带标签",
+                    "labels": {
+                        "language": "Chinese (Mandarin)",
+                        "gender": "Male",
+                        "accent": "mandarin",
+                    },
+                }
+            ],
+        )
+
+    def test_create_survives_a_rejected_label_edit(self):
+        self.upstream.label_status = 422
+        status, payload = self.create(labels={"accent": "british"})
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["voice_id"])
+        self.assertEqual(self.upstream.label_edits, [])
+        self.assertEqual(len(self.upstream.adds), 1)
 
     def test_rename_edits_the_upstream_name_and_the_stored_meta(self):
         self.create()

@@ -20,31 +20,37 @@ import { useQuery } from '@tanstack/react-query'
 import {
   Archive,
   ChevronDown,
+  ChevronUp,
   Cloud,
   Copy,
   Download,
   Globe,
   LibraryBig,
   Link2Off,
+  ListChecks,
   Loader2,
   Lock,
   Mic,
   Pencil,
   Play,
   Plus,
+  Search,
   Share2,
   SlidersHorizontal,
   Sparkles,
   Square,
   Trash2,
   Volume2,
+  X,
 } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { Fragment, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import {
   Select,
@@ -86,6 +92,7 @@ import {
   type VoiceProvider,
   type VoiceModelTier,
 } from '../../lib/voice/voice-model-options'
+import { translateVoiceAccent } from '../../lib/voice/voice-library-labels'
 import type {
   GroupOption,
   VoiceAudioEffects,
@@ -123,6 +130,9 @@ function GenerationPlayIcon({ loading, speaking }: GenerationPlayIconProps) {
   return <Play className='size-4' />
 }
 
+/** Shared clones shown before the "show all" control; two full rows on xl. */
+const SHARED_VOICE_PREVIEW = 6
+
 function voiceStatusLabel(
   voice: VoiceOption,
   t: (key: string) => string
@@ -141,6 +151,21 @@ function isOfficialClone(voice: VoiceOption): boolean {
 /** Stowed official clones must be enabled before they can synthesize. */
 function isUnusableVoice(voice: VoiceOption): boolean {
   return voice.status === 'failed' || voice.status === 'stowed'
+}
+
+/** Matches a lowercased search query against the labels the card shows. */
+function voiceMatchesQuery(voice: VoiceOption, query: string): boolean {
+  if (!query) return true
+  return [
+    voice.name,
+    voice.labels?.language,
+    voice.labels?.gender,
+    voice.status,
+    voice.visibility,
+    voice.engine,
+  ]
+    .filter(Boolean)
+    .some((value) => String(value).toLowerCase().includes(query))
 }
 
 interface TuningSliderProps {
@@ -421,6 +446,14 @@ export function PlaygroundVoice({
   const [pendingGeneration, setPendingGeneration] =
     useState<VoiceGeneration | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
+  const [voiceQuery, setVoiceQuery] = useState('')
+  const [sharedVoicesExpanded, setSharedVoicesExpanded] = useState(false)
+  const [historySelectMode, setHistorySelectMode] = useState(false)
+  const [selectedHistoryKeys, setSelectedHistoryKeys] = useState<Set<string>>(
+    new Set()
+  )
+  const [pendingHistoryBatch, setPendingHistoryBatch] = useState(false)
+  const [isDeletingBatch, setIsDeletingBatch] = useState(false)
 
   const {
     config,
@@ -446,6 +479,7 @@ export function PlaygroundVoice({
     shareGeneration,
     unshareGeneration,
     deleteGeneration,
+    deleteGenerations,
     stopAudio,
     removeVoice,
     cloneVoice,
@@ -486,10 +520,30 @@ export function PlaygroundVoice({
     () => cloned.filter((item) => !item.owned_by_me),
     [cloned]
   )
-  const orderedCloned = useMemo(
-    () => [...myCloned, ...sharedCloned],
-    [myCloned, sharedCloned]
+  // A site can accumulate dozens of clones. Own voices stay visible; shared
+  // ones start folded to a few rows and open fully while searching.
+  const normalizedVoiceQuery = voiceQuery.trim().toLowerCase()
+  const filteredMyCloned = useMemo(
+    () => myCloned.filter((item) => voiceMatchesQuery(item, normalizedVoiceQuery)),
+    [myCloned, normalizedVoiceQuery]
   )
+  const filteredSharedCloned = useMemo(
+    () =>
+      sharedCloned.filter((item) => voiceMatchesQuery(item, normalizedVoiceQuery)),
+    [sharedCloned, normalizedVoiceQuery]
+  )
+  const visibleSharedCloned =
+    normalizedVoiceQuery || sharedVoicesExpanded
+      ? filteredSharedCloned
+      : filteredSharedCloned.slice(0, SHARED_VOICE_PREVIEW)
+  const customVoicesEmpty =
+    normalizedVoiceQuery !== '' &&
+    filteredMyCloned.length === 0 &&
+    filteredSharedCloned.length === 0
+  const customVoiceGroups = [
+    { key: 'mine', label: t('Your voices'), items: filteredMyCloned },
+    { key: 'shared', label: t('Shared voices'), items: visibleSharedCloned },
+  ].filter((group) => group.items.length > 0)
 
   // 自己的第三方克隆在「语音-官方」分组里用不了。用户不用重新录音：可以让这个
   // 音色自己念一段样本，再拿它去建一个官方克隆。
@@ -548,6 +602,13 @@ export function PlaygroundVoice({
   }
 
   const latest = generations[0]
+  const historyClips = generations.slice(1)
+  const selectedHistoryClips = historyClips.filter((item) =>
+    selectedHistoryKeys.has(item.key)
+  )
+  const allHistorySelected =
+    historyClips.length > 0 &&
+    selectedHistoryClips.length === historyClips.length
   const segments = useMemo(
     () => segmentSpeechText(text, config.segmentChars, config.segmentationMode),
     [text, config.segmentChars, config.segmentationMode]
@@ -1647,22 +1708,99 @@ export function PlaygroundVoice({
 
       {generations.length > 1 ? (
         <div className='space-y-2'>
-          <div className='flex items-center gap-2'>
+          <div className='flex flex-wrap items-center gap-2'>
             <Cloud className='text-muted-foreground size-4' />
             <p className='text-sm font-medium'>{t('History')}</p>
             {isHistoryLoading ? (
               <Loader2 className='text-muted-foreground size-3 animate-spin' />
             ) : null}
+            <div className='ms-auto flex flex-wrap items-center justify-end gap-1'>
+              {historySelectMode ? (
+                <>
+                  <span className='text-muted-foreground text-xs'>
+                    {t('{{count}} selected', {
+                      count: selectedHistoryClips.length,
+                    })}
+                  </span>
+                  <Button
+                    size='sm'
+                    variant='ghost'
+                    onClick={() => {
+                      setSelectedHistoryKeys(
+                        allHistorySelected
+                          ? new Set()
+                          : new Set(historyClips.map((item) => item.key))
+                      )
+                    }}
+                  >
+                    {allHistorySelected ? t('Clear selection') : t('Select all')}
+                  </Button>
+                  <Button
+                    size='sm'
+                    variant='destructive'
+                    disabled={selectedHistoryClips.length === 0}
+                    onClick={() => setPendingHistoryBatch(true)}
+                  >
+                    <Trash2 className='size-4' />
+                    {t('Delete selected')}
+                  </Button>
+                  <Button
+                    size='sm'
+                    variant='ghost'
+                    onClick={() => {
+                      setHistorySelectMode(false)
+                      setSelectedHistoryKeys(new Set())
+                    }}
+                  >
+                    {t('Cancel')}
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  size='sm'
+                  variant='ghost'
+                  onClick={() => setHistorySelectMode(true)}
+                >
+                  <ListChecks className='size-4' />
+                  {t('Select')}
+                </Button>
+              )}
+            </div>
           </div>
           <p className='text-muted-foreground text-xs'>
             {t('Saved clips stay here across devices. Share one with a link.')}
           </p>
           <div className='space-y-1'>
-            {generations.slice(1).map((item) => (
+            {historyClips.map((item) => {
+              const selected = selectedHistoryKeys.has(item.key)
+              const toggleSelected = () => {
+                setSelectedHistoryKeys((current) => {
+                  const next = new Set(current)
+                  if (next.has(item.key)) next.delete(item.key)
+                  else next.add(item.key)
+                  return next
+                })
+              }
+              return (
               <div
-                className='hover:bg-muted/40 flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2'
+                className={cn(
+                  'flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2',
+                  historySelectMode ? 'cursor-pointer' : 'hover:bg-muted/40',
+                  historySelectMode && selected
+                    ? 'border-primary bg-primary/5'
+                    : ''
+                )}
                 key={item.key}
+                onClick={historySelectMode ? toggleSelected : undefined}
               >
+                {historySelectMode ? (
+                  <Checkbox
+                    checked={selected}
+                    aria-label={t('Select clip')}
+                    onClick={(event) => event.stopPropagation()}
+                    onCheckedChange={() => toggleSelected()}
+                  />
+                ) : (
                 <Button
                   size='icon'
                   variant='ghost'
@@ -1675,6 +1813,7 @@ export function PlaygroundVoice({
                     speaking={speakingKey === item.key}
                   />
                 </Button>
+                )}
                 <div className='min-w-0 flex-1'>
                   <p className='truncate text-sm'>{item.text}</p>
                   <p className='text-muted-foreground text-xs'>
@@ -1693,6 +1832,7 @@ export function PlaygroundVoice({
                 {/* Five 40px touch targets would leave no room for the clip
                     text on a phone, so they take their own right-aligned row
                     below `sm` and collapse back into the row above it. */}
+                {historySelectMode ? null : (
                 <div className='flex w-full items-center justify-end gap-1 sm:contents'>
                   <Button
                     size='icon'
@@ -1734,8 +1874,10 @@ export function PlaygroundVoice({
                     <Trash2 className='size-4' />
                   </Button>
                 </div>
+                )}
               </div>
-            ))}
+              )
+            })}
           </div>
         </div>
       ) : null}
@@ -1807,9 +1949,57 @@ export function PlaygroundVoice({
             )}
           </button>
         ) : (
-          <div className='grid gap-2 sm:grid-cols-2 xl:grid-cols-3'>
-            {orderedCloned.map((item) => {
-              const status = voiceStatusLabel(item, t)
+          <div className='space-y-3'>
+            {cloned.length > SHARED_VOICE_PREVIEW ? (
+              <div className='relative'>
+                <Search
+                  className='text-muted-foreground pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2'
+                  aria-hidden='true'
+                />
+                <Input
+                  value={voiceQuery}
+                  onChange={(event) => setVoiceQuery(event.target.value)}
+                  placeholder={t(
+                    'Search custom voices by name, language or gender'
+                  )}
+                  aria-label={t(
+                    'Search custom voices by name, language or gender'
+                  )}
+                  className='ps-9 pe-9'
+                />
+                {voiceQuery ? (
+                  <Button
+                    size='icon'
+                    variant='ghost'
+                    className='absolute end-1 top-1/2 size-7 -translate-y-1/2'
+                    aria-label={t('Clear search')}
+                    onClick={() => setVoiceQuery('')}
+                  >
+                    <X className='size-4' />
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+
+            {customVoicesEmpty ? (
+              <p className='text-muted-foreground rounded-lg border border-dashed p-3 text-xs'>
+                {t('No custom voice matches your search.')}
+              </p>
+            ) : (
+              <div className='space-y-3'>
+                <div className='grid gap-2 sm:grid-cols-2 xl:grid-cols-3'>
+                  {customVoiceGroups.map((voiceGroup) => (
+                    <Fragment key={voiceGroup.key}>
+                      <div className='col-span-full flex items-center gap-2 pt-1'>
+                        <p className='text-muted-foreground text-xs font-medium'>
+                          {voiceGroup.label}
+                        </p>
+                        <Badge variant='secondary'>
+                          {voiceGroup.items.length}
+                        </Badge>
+                      </div>
+                      {voiceGroup.items.map((item) => {
+                        const status = voiceStatusLabel(item, t)
               return (
                 <div
                   className='flex flex-wrap items-center gap-2 rounded-xl border p-3 sm:gap-3'
@@ -1830,6 +2020,9 @@ export function PlaygroundVoice({
                     <p className='text-muted-foreground truncate text-xs'>
                       {item.labels?.language || t('Unknown language')}
                       {item.labels?.gender ? ` · ${item.labels.gender}` : ''}
+                      {item.labels?.accent
+                        ? ` · ${translateVoiceAccent(item.labels.accent, t)}`
+                        : ''}
                       {status ? ` · ${status}` : ''}
                       {item.owned_by_me
                         ? ` · ${
@@ -1971,7 +2164,33 @@ export function PlaygroundVoice({
                   </div>
                 </div>
               )
-            })}
+                      })}
+                    </Fragment>
+                  ))}
+                </div>
+                {!normalizedVoiceQuery &&
+                filteredSharedCloned.length > SHARED_VOICE_PREVIEW ? (
+                  <Button
+                    size='sm'
+                    variant='outline'
+                    className='w-full'
+                    aria-expanded={sharedVoicesExpanded}
+                    onClick={() => setSharedVoicesExpanded((open) => !open)}
+                  >
+                    {sharedVoicesExpanded ? (
+                      <ChevronUp className='size-4' />
+                    ) : (
+                      <ChevronDown className='size-4' />
+                    )}
+                    {sharedVoicesExpanded
+                      ? t('Show fewer shared voices')
+                      : t('Show all {{count}} shared voices', {
+                          count: filteredSharedCloned.length,
+                        })}
+                  </Button>
+                ) : null}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -2060,6 +2279,30 @@ export function PlaygroundVoice({
           const target = pendingGeneration
           setPendingGeneration(null)
           if (target) void deleteGeneration(target)
+        }}
+      />
+
+      <ConfirmDialog
+        open={pendingHistoryBatch}
+        onOpenChange={setPendingHistoryBatch}
+        title={t('Delete {{count}} clips?', {
+          count: selectedHistoryClips.length,
+        })}
+        desc={t(
+          'The audio is removed from your history. Shared links stop working.'
+        )}
+        destructive
+        confirmText={t('Delete')}
+        isLoading={isDeletingBatch}
+        handleConfirm={() => {
+          const targets = selectedHistoryClips
+          setIsDeletingBatch(true)
+          void deleteGenerations(targets).finally(() => {
+            setIsDeletingBatch(false)
+            setPendingHistoryBatch(false)
+            setHistorySelectMode(false)
+            setSelectedHistoryKeys(new Set())
+          })
         }}
       />
 

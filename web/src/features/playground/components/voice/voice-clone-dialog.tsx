@@ -43,7 +43,35 @@ import {
   OFFICIAL_VOICE_GROUP,
   THIRD_PARTY_VOICE_GROUP,
 } from '../../lib/voice/voice-model-options'
+import { translateVoiceAccent } from '../../lib/voice/voice-library-labels'
 import type { OfficialCloneQuota } from '../../types'
+
+/** Accent tokens the provider recognises; the value is stored as a voice label. */
+const ACCENT_OPTIONS = [
+  'mandarin',
+  'cantonese',
+  'standard',
+  'beijing',
+  'taiwanese',
+  'sichuan',
+  'northeastern',
+  'american',
+  'british',
+  'australian',
+  'canadian',
+  'indian',
+  'irish',
+  'scottish',
+  'new_zealand',
+  'south_african',
+  'transatlantic',
+  'european',
+  'italian',
+  'german',
+  'french',
+  'spanish',
+  'russian',
+]
 
 // The value is what the adapter expects in language_tag; the code only feeds
 // Intl.DisplayNames so the picker reads 中文 / 英语 instead of raw English.
@@ -159,6 +187,7 @@ export function VoiceCloneDialog({
   const [name, setName] = useState('')
   const [language, setLanguage] = useState('Chinese')
   const [gender, setGender] = useState('Female')
+  const [accent, setAccent] = useState('none')
   const [removeNoise, setRemoveNoise] = useState(true)
   const [visibility, setVisibility] = useState<'public' | 'private'>('private')
   const [previewText, setPreviewText] = useState('')
@@ -182,6 +211,13 @@ export function VoiceCloneDialog({
     value: item.value,
     label: languageLabel(item.code, item.value, displayLocale),
   }))
+  const accentItems = [
+    { value: 'none', label: t('No accent') },
+    ...ACCENT_OPTIONS.map((token) => ({
+      value: token,
+      label: translateVoiceAccent(token, t),
+    })),
+  ]
   const quota = quotaQuery.data
   const quotaLeft = quota ? officialQuotaLeft(quota) : null
   const quotaUnknown =
@@ -304,6 +340,7 @@ export function VoiceCloneDialog({
     setName('')
     setLanguage('Chinese')
     setGender('Female')
+    setAccent('none')
     setRemoveNoise(true)
     setVisibility('private')
     setPreviewText('')
@@ -335,6 +372,7 @@ export function VoiceCloneDialog({
     // Display metadata for the clone card; the backend stores it verbatim.
     form.append('language_tag', language)
     form.append('gender', gender)
+    if (accent !== 'none') form.append('accent', accent)
     if (visibility === 'public') form.append('consent', 'true')
     setIsSubmitting(true)
     const ok = await onCloneOfficial(form)
@@ -646,6 +684,34 @@ export function VoiceCloneDialog({
           </Select>
         </div>
       </div>
+
+      {/* 口音只是官方克隆的展示标签，不参与声音生成；标准引擎没有这个字段。 */}
+      {isOfficial ? (
+        <div className='space-y-2'>
+          <Label>{t('Accent')}</Label>
+          <Select
+            items={accentItems}
+            value={accent}
+            onValueChange={(value) => value && setAccent(value)}
+          >
+            <SelectTrigger className='w-full' aria-label={t('Accent')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {accentItems.map((item) => (
+                <SelectItem key={item.value} value={item.value}>
+                  {item.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <p className='text-muted-foreground text-xs'>
+            {t(
+              'Accent is a display label only. It does not change how the cloned voice sounds.'
+            )}
+          </p>
+        </div>
+      ) : null}
 
       <div className='space-y-2'>
         <Label>{t('Who can use this voice?')}</Label>

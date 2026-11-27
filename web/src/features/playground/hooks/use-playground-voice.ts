@@ -1087,6 +1087,43 @@ export function usePlaygroundVoice({
     [speakingKey, stopAudio, t]
   )
 
+  const deleteGenerations = useCallback(
+    async (targets: VoiceGeneration[]) => {
+      if (targets.length === 0) return
+      const removed: VoiceGeneration[] = []
+      // Sequential so a long list cannot flood the history endpoint.
+      for (const generation of targets) {
+        try {
+          if (generation.id) await deleteVoiceGeneration(generation.id)
+          removed.push(generation)
+        } catch {
+          // Keep going; the partial result is reported once below.
+        }
+      }
+      if (removed.length === 0) {
+        toast.error(t('Failed to delete voice clip'))
+        return
+      }
+      if (removed.some((item) => item.key === speakingKey)) stopAudio()
+      setGenerations((prev) => {
+        for (const target of removed) {
+          const match = prev.find((item) => item.key === target.key)
+          if (match?.url) {
+            URL.revokeObjectURL(match.url)
+            objectUrlsRef.current.delete(match.url)
+          }
+        }
+        const keys = new Set(removed.map((item) => item.key))
+        return prev.filter((item) => !keys.has(item.key))
+      })
+      toast.success(t('Deleted {{count}} clips', { count: removed.length }))
+      if (removed.length < targets.length) {
+        toast.error(t('Some clips could not be deleted'))
+      }
+    },
+    [speakingKey, stopAudio, t]
+  )
+
   const speak = useCallback(
     async (text: string, key: string) => {
       if (speakingKey === key) {
@@ -1367,6 +1404,7 @@ export function usePlaygroundVoice({
     shareGeneration,
     unshareGeneration,
     deleteGeneration,
+    deleteGenerations,
     stopAudio,
     removeVoice,
     cloneVoice,

@@ -77,6 +77,7 @@ type officialCloneVoice struct {
 	VoiceName   string `json:"voice_name"`
 	LanguageTag string `json:"language_tag"`
 	Gender      string `json:"gender"`
+	Accent      string `json:"accent,omitempty"`
 	Status      string `json:"status"`
 	Visibility  string `json:"visibility"`
 	Engine      string `json:"engine"`
@@ -90,6 +91,7 @@ func officialCloneView(record *model.UserVoice) officialCloneVoice {
 		VoiceName:   record.VoiceName,
 		LanguageTag: record.LanguageTag,
 		Gender:      record.Gender,
+		Accent:      record.Accent,
 		Status:      record.Status,
 		Visibility:  model.NormalizeVoiceVisibility(record.Visibility),
 		Engine:      model.VoiceEngineOfficial,
@@ -116,6 +118,9 @@ func appendOfficialClones(catalog voiceCatalogPayload, userId int, isAdmin bool)
 		}
 		if record.Gender != "" {
 			labels["gender"] = record.Gender
+		}
+		if record.Accent != "" {
+			labels["accent"] = record.Accent
 		}
 		catalog.Voices = append(catalog.Voices, voiceCatalogItem{
 			VoiceId:    record.VoiceId,
@@ -288,6 +293,7 @@ type officialCloneUpload struct {
 	Visibility  string
 	LanguageTag string
 	Gender      string
+	Accent      string
 	Audio       []byte
 	// PromotedFrom names the standard clone this one was rebuilt from.
 	PromotedFrom string
@@ -368,6 +374,7 @@ func readOfficialCloneUpload(c *gin.Context) (*officialCloneUpload, error) {
 		// "未知语言" forever. They are display metadata only.
 		LanguageTag: trimVoiceLabel(c.Request.FormValue("language_tag"), 64),
 		Gender:      trimVoiceLabel(c.Request.FormValue("gender"), 16),
+		Accent:      strings.ToLower(trimVoiceLabel(c.Request.FormValue("accent"), 32)),
 		Audio:       audio,
 	}, nil
 }
@@ -406,6 +413,17 @@ func createOfficialClone(ctx context.Context, channel *model.Channel, userId int
 	query := url.Values{}
 	query.Set("name", upload.Name)
 	query.Set("filename", upload.Filename)
+	// Labels travel to the adapter so it can attach them upstream after the
+	// clone exists; they are metadata and never shape the cloned voice.
+	if upload.LanguageTag != "" {
+		query.Set("language", upload.LanguageTag)
+	}
+	if upload.Gender != "" {
+		query.Set("gender", upload.Gender)
+	}
+	if upload.Accent != "" {
+		query.Set("accent", upload.Accent)
+	}
 	status, payload, err := voiceAdapterRequest(ctx, channel, http.MethodPost, "/v1/official-clones?"+query.Encode(), upload.Audio, upload.ContentType)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
@@ -435,6 +453,7 @@ func createOfficialClone(ctx context.Context, channel *model.Channel, userId int
 		UpstreamVoiceId: created.VoiceId,
 		LanguageTag:     upload.LanguageTag,
 		Gender:          upload.Gender,
+		Accent:          upload.Accent,
 		LastUsedAt:      now,
 		PromotedFrom:    upload.PromotedFrom,
 	}

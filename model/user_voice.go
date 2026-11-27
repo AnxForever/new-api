@@ -63,6 +63,10 @@ type UserVoice struct {
 	VoiceName   string `json:"voice_name" gorm:"type:varchar(128)"`
 	LanguageTag string `json:"language_tag" gorm:"type:varchar(64)"`
 	Gender      string `json:"gender" gorm:"type:varchar(16)"`
+	// Accent is the optional voice label ElevenLabs stores for official
+	// clones (american, british, ...). It is metadata only: it does not
+	// change how the cloned voice sounds.
+	Accent string `json:"accent,omitempty" gorm:"type:varchar(32)"`
 	Status      string `json:"status" gorm:"type:varchar(32)"`
 	Visibility  string `json:"visibility" gorm:"type:varchar(16);not null;default:public"`
 	CreatedAt   int64  `json:"created_at" gorm:"autoCreateTime"`

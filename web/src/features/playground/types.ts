@@ -168,6 +168,8 @@ export interface VoiceOption {
   labels: {
     gender?: string
     language?: string
+    /** Display label only; it never changes how the voice sounds. */
+    accent?: string
   }
   aliases?: string[]
   source: 'preset' | 'cloned' | string

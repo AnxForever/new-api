@@ -217,6 +217,27 @@ func TestCreateOfficialCloneStowsTheLongestIdleVoice(t *testing.T) {
 	assert.Equal(t, int64(1), ops)
 }
 
+func TestCreateOfficialClonePassesDisplayLabels(t *testing.T) {
+	_, adapter, channel, _ := setupOfficialCloneTest(t, officialCloneQuota{SlotsUsed: 1, SlotLimit: 30, EditsUsed: 0, EditLimit: 95})
+	upload := testUpload()
+	upload.LanguageTag = "Chinese (Mandarin)"
+	upload.Gender = "Male"
+	upload.Accent = "mandarin"
+
+	record, err := createOfficialClone(context.Background(), channel, 9, false, upload)
+	require.NoError(t, err)
+
+	call := adapter.callsWith("POST /v1/official-clones?")[0]
+	assert.Contains(t, call, "language=Chinese+%28Mandarin%29")
+	assert.Contains(t, call, "gender=Male")
+	assert.Contains(t, call, "accent=mandarin")
+
+	stored, err := model.GetUserVoiceByVoiceId(record.VoiceId)
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	assert.Equal(t, "mandarin", stored.Accent)
+}
+
 func TestCreateOfficialCloneRefusesWhenNothingIsIdle(t *testing.T) {
 	db, adapter, channel, notices := setupOfficialCloneTest(t, officialCloneQuota{SlotsUsed: 30, SlotLimit: 30, EditsUsed: 3, EditLimit: 95})
 	now := common.GetTimestamp()
