@@ -483,12 +483,15 @@ func ElevenStreamInputWebSocket(c *gin.Context) {
 					nextChars := totalChars + chunkRunes
 					nextQuota, snap, clamp, qErr := service.ComputeVoiceCharQuota(siteModel, userCache.Group, usingGroup, nextChars)
 					if qErr != nil || clamp != nil {
+						// A saturated quota must end the session instead of
+						// wrapping, but the clamp still has to reach the consume
+						// log, so it is carried into the settlement below.
+						lastClamp = clamp
 						sendWSClose(clientWS, &clientWriteMu, websocket.ClosePolicyViolation, "billing calculation failed")
 						sendWSClose(upstreamWS, &upWriteMu, websocket.CloseNormalClosure, "")
 						return
 					}
 					info.TieredBillingSnapshot = snap
-					lastClamp = clamp
 					if info.Billing == nil {
 						if preErr := service.PreConsumeBilling(c, nextQuota, info); preErr != nil {
 							sendWSClose(clientWS, &clientWriteMu, websocket.ClosePolicyViolation, "insufficient quota")
@@ -526,7 +529,9 @@ func ElevenStreamInputWebSocket(c *gin.Context) {
 
 	wg.Wait()
 
-	if info.Billing != nil || totalChars > 0 {
+	// A clamp alone still settles: the refund path is where the saturation
+	// marker reaches the consume log.
+	if info.Billing != nil || totalChars > 0 || lastClamp != nil {
 		service.SettleVoiceOperationBilling(
 			c,
 			info,
