@@ -70,6 +70,10 @@ new-api-linux-amd64
 .tmp-*/
 *.playwright-mcp/
 
+# 本地工具状态与临时检查目录，切勿提交
+.zcode/
+tmpcheck/
+
 # 本地 CC 渠道复刻包与其副本，切勿提交
 claude-code-channel-package
 claude-code-channel-package.zip
