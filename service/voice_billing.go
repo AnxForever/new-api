@@ -122,8 +122,12 @@ func NewVoiceBillingRelayInfo(c *gin.Context, modelName, usingGroup string, isSe
 	actualGroupRatio, specialRatio, hasSpecial := ResolveEffectiveGroupRatio(userCache.Group, usingGroup)
 	modelRatio, _, _ := ratio_setting.GetModelRatio(modelName)
 	info := &relaycommon.RelayInfo{
-		RequestId:             c.GetString(common.RequestIdKey),
-		UserId:                userId,
+		RequestId: c.GetString(common.RequestIdKey),
+		UserId:    userId,
+		// ChannelId and the rest of the channel metadata live on an embedded
+		// *ChannelMeta, and settling assigns info.ChannelId. Leaving it nil
+		// panicked on every successful billed voice call.
+		ChannelMeta:           &relaycommon.ChannelMeta{},
 		TokenId:               c.GetInt("token_id"),
 		TokenKey:              c.GetString("token_key"),
 		TokenUnlimited:        c.GetBool("token_unlimited_quota"),
@@ -156,6 +160,11 @@ func SettleVoiceOperationBilling(c *gin.Context, info *relaycommon.RelayInfo, ch
 		return
 	}
 	noteQuotaClamp(info, clamp)
+	if info.ChannelMeta == nil {
+		// RelayInfo embeds *ChannelMeta; writing ChannelId through a nil one
+		// panics. Keep a caller that built RelayInfo by hand from crashing here.
+		info.ChannelMeta = &relaycommon.ChannelMeta{}
+	}
 	info.ChannelId = channelId
 	if err := SettleBilling(c, info, actualQuota); err != nil {
 		logger.LogError(c, common.LogText("error settling voice operation billing: %s", err.Error()))
