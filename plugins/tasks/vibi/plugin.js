@@ -77,6 +77,16 @@ const TTS_MODEL_LIMITS = {
 // requires language_code and rejects anything but "en". The studio always
 // sends the UI language, so pin these models to English instead of failing.
 const ELEVEN_ENGLISH_ONLY_MODELS = new Set(["eleven_flash_v2", "eleven_turbo_v2"]);
+// Cantonese (yue) exists only in the v3/v4 family. The flash/turbo v2.5 and
+// multilingual v2 models answer 400 "language_code 'yue' is not supported",
+// so the studio offering Cantonese next to every model used to create a job
+// the supplier always rejected. Fail before the task is created and charged.
+const ELEVEN_CANTONESE_MODELS = new Set([
+  "eleven_v3",
+  "eleven_v3_conversational",
+  ELEVEN_V4_MODEL,
+  ELEVEN_V4_TURBO_MODEL,
+]);
 const MODELS = [
   "vibi-tts-async",
   "vibi-dialogue",
@@ -292,6 +302,15 @@ function normalizeTTSConfig(input, options) {
   }
   const estimatedCredits = ceilCredits(characterCount * model.ratio * (exportTranscript ? 1.15 : 1), true);
   const jobLanguage = provider === "elevenlabs" && ELEVEN_ENGLISH_ONLY_MODELS.has(modelId) ? "en" : language;
+  // flash/turbo v2.5 and multilingual v2 cannot speak Cantonese at all, while
+  // the studio lists it for every model. Reject here with the models that can,
+  // so the user is never charged for a job the supplier refuses.
+  if (provider === "elevenlabs" && jobLanguage.toLowerCase() === "yue" && !ELEVEN_CANTONESE_MODELS.has(modelId)) {
+    throw new Error(
+      "粤语（yue）只有 eleven-v3、eleven-v4、eleven-v4-turbo 能合成，当前模型不支持：" +
+        "请把模型换成这三个之一，或者把语言改成别的再试"
+    );
+  }
   return {
     provider: provider,
     model_id: modelId,

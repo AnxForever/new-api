@@ -355,6 +355,26 @@ func TestBuiltInVibiNativeTaskAndBillingContract(t *testing.T) {
 	multilingualRequestBody := ttsIntent["requestBody"].(map[string]any)
 	assert.Equal(t, "en", multilingualRequestBody["language_code"], "language-capable models keep the requested language")
 
+	// Cantonese exists only on the v3/v4 family. The studio lists it for every
+	// model, so a flash v2.5 job must be refused before submission instead of
+	// reaching the supplier's 400 and staying charged.
+	_, err = plugin.Engine.CallPath(t.Context(), "native", []string{"decodeTTS"}, map[string]any{
+		"body": map[string]any{"kind": "json", "value": map[string]any{
+			"provider": "elevenlabs", "model_id": "eleven_flash_v2_5",
+			"voice_id": "rv30Fd6w5bnbL0kHzWlr", "language_code": "yue", "text": "你好",
+		}},
+	})
+	require.ErrorContains(t, err, "粤语")
+	cantoneseValue, err := plugin.Engine.CallPath(t.Context(), "native", []string{"decodeTTS"}, map[string]any{
+		"body": map[string]any{"kind": "json", "value": map[string]any{
+			"provider": "elevenlabs", "model_id": "eleven_v3",
+			"voice_id": "rv30Fd6w5bnbL0kHzWlr", "language_code": "yue", "text": "你好",
+		}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "yue", cantoneseValue.(map[string]any)["requestBody"].(map[string]any)["language_code"],
+		"the v3/v4 family keeps Cantonese")
+
 	dialogueText := "Alice: 你好\r\n继续\t说\nBob: 再见"
 	dialogueValue, err := plugin.Engine.CallPath(t.Context(), "native", []string{"decodeDialogue"}, map[string]any{
 		"body": map[string]any{"kind": "json", "value": map[string]any{
