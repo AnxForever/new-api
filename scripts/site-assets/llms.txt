@@ -179,11 +179,15 @@ curl -X POST https://anxforever.shop/v1/text-to-speech/Sarah \
    音质取决于第三方通道。只有 `语音-官方` 组按官方引擎、官方价合成。
 3. **第三方专属的中文音色**：`Lulu`、`星河`、`阿曼`、`小凡`、`小宸`、`婷婷`
    只能走 `语音-第三方`。`Nina`、`珊珊`、`Yun`、`Jason` 两边都有，哪个组都能用。
-   **官方组也有中文音色**（男女都有），实测可用：男 `Yu`、`Jason`、`Evan`、`James Gao`、`Adam Li`；
-   女 `Stacy`、`Sage`、`Yun`、`Helen`、`Jamy`。只写名字（空格前那个词）即可，例如 `Evan`。
-4. **OpenAI 内置名**（`alloy` `nova` `onyx` `shimmer` `echo` `fable` `ash` `ballad` `coral` `sage` `verse`）
+   **官方组人机恋 / RP 实测音色红榜**：
+   - 中文男声推荐：温柔青年 `予淮`（`fvyMHYPSW5LVgsl7bx57`）、阳光少年 `Yu`（`fQj4gJSexpu8RDE2Ii5m`，`eleven-v3` 配 `[笑]` 最自然）、清冷张力 `谢执原装`（`kVere5KrU6M9xvcPfYZs`）、稳重低音 `Siqi Liu`（`W8lBaQb9YIoddhxfQNLP`）、柔和知性 `Danyu Zhao`（`BWN0mOtkGHghA3CYFzFK`）、角色向公开音色 `秦彻`/`陆沉`/`夏以昼`/`谢屿`/`颗粒熟男`、经典短名 `Evan`/`Jason`/`James Gao`/`Adam Li`。
+   - 中文女声推荐：`Stacy`、`Sage`、`Yun`、`Helen`、`Jamy`。短名不区分大小写（例如 `Evan`），带中文圆括号的公开音色优先填 Voice ID。
+4. **实测模型 & 标签经验**：
+   - `eleven-v3` 中文表现力和情绪标签最自然；`eleven-flash-v2.5` 延迟最低（高并发/省额度优选）。
+   - **避免在中文男声上用 `eleven-v4` 强行触发 `[低语]` / `[whispers]`**：实测容易产生砂纸失真，轻柔语气请切到 `eleven-v3` 并靠文本停顿（`……`）表达。
+5. **OpenAI 内置名**（`alloy` `nova` `onyx` `shimmer` `echo` `fable` `ash` `ballad` `coral` `sage` `verse`）
    两边都接受，但映射到不同音色：官方组映射到官方音色，第三方组映射到中文预置；具体见 `/v1/voices` 的 `aliases`。
-5. **克隆音色两个组都能用**：在 `/voice-studio` 上传 10 秒–5 分钟录音克隆。
+6. **克隆 & 捏声线（两个组都能用）**：在 `/voice-studio` 上传 10 秒–5 分钟录音克隆（录音有底噪可在克隆前点「去噪提纯」用 Audio Isolation 先清理，需 >= 4.6 秒）；也可用 Voice Design / Remix 从描述生成或二改音色。
    - 官方引擎克隆：只在 `语音-官方` 组用；填克隆名字、Voice ID，或 `my-clone`（官方组里指最新的官方克隆）。
    - 标准引擎克隆：在 `语音-第三方` 组直接用；**在 `语音-官方` 组用时，服务端会在第一次请求时
      自动把它搬成官方克隆**（这次请求多等约 30 秒，之后直接复用，不会重复搬），无需人工操作。
@@ -390,6 +394,10 @@ curl -X POST https://anxforever.shop/v1/text-to-speech/Sarah \
   "endpoints": {
     "speech_openai": "POST /v1/audio/speech",
     "speech_eleven": "POST /v1/text-to-speech/{voice_id}",
+    "speech_eleven_timestamps": "POST /v1/text-to-speech/{voice_id}/with-timestamps",
+    "speech_eleven_stream_ws": "WSS /v1/text-to-speech/{voice_id}/stream-input",
+    "sound_generation": "POST /v1/sound-generation",
+    "audio_isolation": "POST /v1/audio-isolation",
     "speech_minimax": "POST /v1/t2a_v2",
     "voices": "GET /v1/voices",
     "models": "GET /v1/models",

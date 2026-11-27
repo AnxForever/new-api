@@ -38,6 +38,7 @@ import { Switch } from '@/components/ui/switch'
 import { toIntlLocale } from '@/i18n/languages'
 import { cn } from '@/lib/utils'
 
+import { isolateAudio } from '@/features/voice-tools/api'
 import { getOfficialCloneQuota } from '../../api'
 import {
   OFFICIAL_VOICE_GROUP,
@@ -192,6 +193,8 @@ export function VoiceCloneDialog({
   const [visibility, setVisibility] = useState<'public' | 'private'>('private')
   const [previewText, setPreviewText] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [isIsolating, setIsIsolating] = useState(false)
+  const [isolatedApplied, setIsolatedApplied] = useState(false)
   const [elapsed, setElapsed] = useState(0)
   const [confirmPublic, setConfirmPublic] = useState(false)
 
@@ -299,10 +302,11 @@ export function VoiceCloneDialog({
   }, [sampleUrl])
 
   // 选完就能先听一遍，不用等提交完才发现选错了文件。
-  const chooseSample = (next: File | null) => {
+  const chooseSample = (next: File | null, fromIsolation = false) => {
     setFile(next)
     setSampleSeconds(0)
     setSampleError('')
+    setIsolatedApplied(fromIsolation)
     setSampleUrl(next ? URL.createObjectURL(next) : '')
     if (next && next.size > MAX_SAMPLE_BYTES) {
       setSampleError(
@@ -311,6 +315,32 @@ export function VoiceCloneDialog({
           { size: formatSampleSize(next.size) }
         )
       )
+    }
+  }
+
+  const isolateSample = async () => {
+    if (!file || isIsolating || isSubmitting || sampleError) return
+    if (sampleSeconds > 0 && sampleSeconds < 4.6) {
+      toast.error(
+        t('Audio isolation needs at least 5 seconds of speech.')
+      )
+      return
+    }
+    setIsIsolating(true)
+    try {
+      const cleaned = await isolateAudio(file, 'user')
+      const baseName = file.name.replace(/\.[^.]+$/, '') || 'sample'
+      const cleanedFile = new File([cleaned], `${baseName}-clean.mp3`, {
+        type: cleaned.type || 'audio/mpeg',
+      })
+      chooseSample(cleanedFile, true)
+      toast.success(
+        t('Background noise removed. Preview the purified sample below.')
+      )
+    } catch (error) {
+      toast.error((error as Error).message)
+    } finally {
+      setIsIsolating(false)
     }
   }
 
@@ -342,6 +372,8 @@ export function VoiceCloneDialog({
     setGender('Female')
     setAccent('none')
     setRemoveNoise(true)
+    setIsolatedApplied(false)
+    setIsIsolating(false)
     setVisibility('private')
     setPreviewText('')
     if (inputRef.current) inputRef.current.value = ''
@@ -627,6 +659,29 @@ export function VoiceCloneDialog({
                 )}
               </p>
             ) : null}
+            <div className='flex flex-wrap items-center justify-between gap-2 pt-1'>
+              <Button
+                type='button'
+                variant='outline'
+                size='sm'
+                disabled={
+                  isIsolating ||
+                  isSubmitting ||
+                  !!sampleError ||
+                  (sampleSeconds > 0 && sampleSeconds < 4.6)
+                }
+                onClick={() => void isolateSample()}
+              >
+                {isIsolating
+                  ? t('Purifying audio…')
+                  : isolatedApplied
+                    ? t('Purified sample ready')
+                    : t('Purify sample with Audio Isolation')}
+              </Button>
+              <span className='text-muted-foreground text-xs'>
+                {t('Strips BGM and noise first (>= 5s).')}
+              </span>
+            </div>
           </div>
         ) : null}
       </div>

@@ -137,13 +137,18 @@ export async function removeVoiceLibraryItem(id: number): Promise<void> {
   requireServerSuccess(res.data)
 }
 
-export async function createSoundEffect(params: {
-  text: string
-  duration_seconds?: number
-  prompt_influence?: number
-  loop?: boolean
-}): Promise<Blob> {
-  const res = await api.post(`${BASE}/sound-effects`, params, {
+export async function createSoundEffect(
+  params: {
+    text: string
+    duration_seconds?: number
+    prompt_influence?: number
+    loop?: boolean
+  },
+  scope: 'admin' | 'user' = 'admin'
+): Promise<Blob> {
+  const url =
+    scope === 'user' ? '/api/user/voices/sound-effects' : `${BASE}/sound-effects`
+  const res = await api.post(url, params, {
     responseType: 'blob',
   })
   return requireAudioBlob(res.data as Blob)
@@ -192,10 +197,15 @@ export interface ForcedAlignmentCharacter {
 
 // The clip has to be at least ~4.6 seconds; the upstream answers 400
 // `audio_too_short` otherwise, which `requireAudioBlob` surfaces verbatim.
-export async function isolateAudio(file: File): Promise<Blob> {
+export async function isolateAudio(
+  file: File,
+  scope: 'admin' | 'user' = 'admin'
+): Promise<Blob> {
   const form = new FormData()
   form.append('audio', file)
-  const res = await api.post(`${BASE}/audio-isolation`, form, {
+  const url =
+    scope === 'user' ? '/api/user/voices/isolate' : `${BASE}/audio-isolation`
+  const res = await api.post(url, form, {
     // Isolation takes 100+ seconds on a ten-second clip.
     timeout: 300_000,
     responseType: 'blob',

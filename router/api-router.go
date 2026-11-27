@@ -120,6 +120,9 @@ func SetApiRouter(router *gin.Engine) {
 				// Read-only document: names the presets, reverb spaces and noise
 				// beds the official speech route can reference in audio_effects.
 				selfRoute.GET("/voices/audio-effects/catalog", controller.GetOfficialAudioEffectsCatalog)
+				// User-accessible billed official utilities (rate-limited + pre-consumed).
+				selfRoute.POST("/voices/isolate", middleware.UserCriticalRateLimit("voice-isolate"), controller.CreateUserAudioIsolation)
+				selfRoute.POST("/voices/sound-effects", middleware.UserCriticalRateLimit("voice-sfx"), controller.CreateUserSoundEffect)
 				selfRoute.POST("/voices/clone", middleware.UserCriticalRateLimit("voice-clone"), controller.CloneUserVoice)
 				// One-sentence voice design: previews from a description, then
 				// save the chosen take as an official voice the caller owns.

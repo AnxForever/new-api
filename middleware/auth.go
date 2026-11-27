@@ -597,13 +597,30 @@ func TokenAuthReadOnly() func(c *gin.Context) {
 // It is deliberately narrow: the header is honoured for voice discovery and
 // ignored everywhere else, and an explicit Authorization header always wins,
 // so a broken bearer token is not silently rescued by the other header.
-func applyElevenLabsKeyAuthorization(header http.Header, path string) {
+func applyElevenLabsKeyAuthorization(header http.Header, rawURLQuery string, path string) {
 	if !strings.HasPrefix(path, "/v1/voices") &&
-		!strings.HasPrefix(path, "/v1/audio/voices") {
+		!strings.HasPrefix(path, "/v1/audio/voices") &&
+		!strings.HasPrefix(path, "/v1/text-to-speech/") &&
+		path != "/v1/sound-generation" &&
+		path != "/v1/audio-isolation" {
 		return
 	}
-	key := header.Get("xi-api-key")
-	if key == "" || header.Get("Authorization") != "" {
+	if header.Get("Authorization") != "" {
+		return
+	}
+	key := strings.TrimSpace(header.Get("xi-api-key"))
+	if key == "" && rawURLQuery != "" {
+		// ElevenLabs WebSocket SDKs and browser sockets cannot always send custom
+		// headers on upgrade and may pass xi-api-key as a query parameter.
+		for pair := range strings.SplitSeq(rawURLQuery, "&") {
+			name, val, ok := strings.Cut(pair, "=")
+			if ok && name == "xi-api-key" && strings.TrimSpace(val) != "" {
+				key = strings.TrimSpace(val)
+				break
+			}
+		}
+	}
+	if key == "" {
 		return
 	}
 	header.Set("Authorization", "Bearer "+key)
@@ -625,7 +642,7 @@ func TokenAuth() func(c *gin.Context) {
 		// can be filtered to the token's group and the caller's own clones can
 		// be appended; without this header both fixes are invisible to native
 		// clients and they keep sending voices their group refuses.
-		applyElevenLabsKeyAuthorization(c.Request.Header, c.Request.URL.Path)
+		applyElevenLabsKeyAuthorization(c.Request.Header, c.Request.URL.RawQuery, c.Request.URL.Path)
 		// gemini api 从query中获取key
 		if c.Request.URL.Path == "/v1/models" ||
 			strings.HasPrefix(c.Request.URL.Path, "/v1beta/models") ||

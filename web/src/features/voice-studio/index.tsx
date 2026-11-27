@@ -36,7 +36,12 @@ import {
   MediaTaskForm,
   TranscriptionForm,
 } from '@/features/voice-tools/user-voice-jobs'
+import {
+  OfficialAudioIsolationPanel,
+  OfficialSoundEffectPanel,
+} from '@/features/voice-tools/official-tools'
 import { WorkspaceGallery } from '@/features/voice-tools/workspace-gallery'
+import { OFFICIAL_VOICE_GROUP } from '@/features/playground/lib/voice/voice-model-options'
 
 import { VoiceCharacterPanel } from './components/voice-character-panel'
 import { VoiceProfilePanel } from './components/voice-profile-panel'
@@ -49,6 +54,7 @@ type StudioMode =
   | 'works'
   | 'tts'
   | 'dialogue'
+  | 'sfx'
   | 'stt'
   | 'changer'
   | 'dubbing'
@@ -58,6 +64,7 @@ const MODES: Array<{ value: StudioMode; label: string }> = [
   { value: 'works', label: 'My works' },
   { value: 'tts', label: 'Long speech' },
   { value: 'dialogue', label: 'Dialogue' },
+  { value: 'sfx', label: 'Sound effects' },
   { value: 'stt', label: 'Speech to text' },
   { value: 'changer', label: 'Voice changer' },
   { value: 'dubbing', label: 'AI dubbing' },
@@ -173,8 +180,12 @@ export function VoiceStudio() {
   // A task the site does not sell (no model, no price, no credit reserve) is
   // a dead button for everyone; drop it instead of showing an apology page.
   // Group-only gaps stay visible so the panel can say which group to pick.
+  const hasOfficialAccess =
+    activeGroup === OFFICIAL_VOICE_GROUP ||
+    speechGroups.some((item) => item.value === OFFICIAL_VOICE_GROUP)
   const visibleModes = MODES.filter((item) => {
     if (item.value === 'single' || item.value === 'works') return true
+    if (item.value === 'sfx') return hasOfficialAccess
     const reason = actionReason(item.value)
     return !reason || reason === 'group_unavailable'
   })
@@ -284,6 +295,12 @@ export function VoiceStudio() {
                   models={models}
                 />
               </ActionUnavailable>
+            ) : null}
+            {mode === 'sfx' ? (
+              <div className='space-y-4'>
+                <OfficialSoundEffectPanel scope='user' />
+                <OfficialAudioIsolationPanel scope='user' />
+              </div>
             ) : null}
             {mode === 'stt' ? (
               <ActionUnavailable

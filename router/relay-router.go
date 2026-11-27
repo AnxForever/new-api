@@ -105,6 +105,13 @@ func SetRelayRouter(router *gin.Engine) {
 		})
 	}
 	{
+		elevenRouter := relayV1Router.Group("")
+		elevenRouter.GET("/text-to-speech/:voice_id/stream-input", controller.ElevenStreamInputWebSocket)
+		elevenRouter.POST("/text-to-speech/:voice_id/with-timestamps", controller.CreateElevenWithTimestamps)
+		elevenRouter.POST("/sound-generation", controller.CreateAPISoundEffect)
+		elevenRouter.POST("/audio-isolation", controller.CreateAPIAudioIsolation)
+	}
+	{
 		//http router
 		httpRouter := relayV1Router.Group("")
 		httpRouter.Use(middleware.Distribute())

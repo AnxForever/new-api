@@ -86,6 +86,17 @@ export function VoiceStudioGuide() {
               )}
             </span>
           </li>
+          <li className='flex gap-2'>
+            <span className='text-muted-foreground w-4 shrink-0 font-medium'>
+              4
+            </span>
+            <span>
+              <strong>{t('Pick eleven-v3 for natural Chinese RP.')}</strong>{' '}
+              {t(
+                'Prefer eleven-v3 for expressive Chinese reads and natural tags like [laughs]; avoid forcing [whispers] on eleven-v4. Clean noisy clone samples with Audio Isolation before cloning.'
+              )}
+            </span>
+          </li>
         </ol>
 
         <p className='text-muted-foreground text-xs'>

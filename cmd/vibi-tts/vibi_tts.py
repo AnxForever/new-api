@@ -3127,6 +3127,105 @@ class Client:
             except (urllib.error.URLError, socket.timeout, TimeoutError):
                 raise OfficialAPIError() from None
 
+    def official_speech_with_timestamps(
+        self,
+        model: str,
+        voice: str,
+        text: str,
+        output_format: str = OFFICIAL_ELEVENLABS_OUTPUT_FORMAT,
+        settings: dict | None = None,
+        language: str | None = None,
+        key: str | None = None,
+        dictionary_ids: list[str] | None = None,
+        effects: dict | None = None,
+        order: tuple[str, ...] = (),
+    ) -> tuple[dict, str]:
+        """Call ElevenLabs /v1/text-to-speech/{voice}/with-timestamps."""
+        if not self.official_keys:
+            raise OfficialAPIError(503)
+        if key is None and not order:
+            key = self.official_voice_key(voice)
+        if model == "eleven_multilingual_v2":
+            language = None
+        body: dict[str, object] = {"text": text, "model_id": model}
+        if language:
+            body["language_code"] = language
+        official_settings = {
+            name: value
+            for name, value in (settings or {}).items()
+            if name in OFFICIAL_ELEVENLABS_VOICE_SETTINGS
+        }
+        if official_settings:
+            body["voice_settings"] = official_settings
+        if effects:
+            body["audio_effects"] = effects
+
+        def build(chosen: str) -> urllib.request.Request:
+            upstream_voice = self.official_voice_for(chosen, voice)
+            url = (
+                f"{self.cfg.official.base_url}/v1/text-to-speech/"
+                f"{urllib.parse.quote(upstream_voice, safe='')}/with-timestamps?output_format="
+                f"{urllib.parse.quote(output_format or OFFICIAL_ELEVENLABS_OUTPUT_FORMAT, safe='')}"
+            )
+            payload = dict(body)
+            locators = self.official_dictionary_locators(dictionary_ids, chosen)
+            if locators:
+                payload["pronunciation_dictionary_locators"] = locators
+            return urllib.request.Request(
+                url,
+                data=json.dumps(payload, separators=(",", ":")).encode(),
+                method="POST",
+                headers={
+                    "Accept": "application/json",
+                    "Content-Type": "application/json",
+                    "User-Agent": USER_AGENT,
+                },
+            )
+
+        try:
+            raw, mime, used_key = self.official_request(
+                build, self.cfg.request_timeout, MAX_BODY * 16, key, order=order
+            )
+        except OfficialDictionaryUnknown as exc:
+            raise OfficialAPIError(
+                404,
+                generation_request=True,
+                detail=f"发音词典已不存在（{exc}），请在音色工坊里重新保存一次",
+            ) from None
+        except OfficialDictionaryKeyMissing:
+            raise OfficialAPIError(
+                503,
+                generation_request=True,
+                detail="这个发音词典还没同步到任何账号，请把它重新保存一次再试",
+            ) from None
+        except OfficialAPIError as exc:
+            if (
+                exc.status in (400, 404)
+                and is_voice_not_found_detail(exc.detail)
+                and self.official_voice_account_resting(voice)
+            ):
+                raise OfficialVoiceAccountResting() from None
+            if (
+                exc.status == 503
+                and self.official_keys
+                and not self.official_keys_available()
+            ):
+                raise OfficialVoiceAccountResting() from None
+            raise OfficialAPIError(
+                exc.status,
+                generation_request=True,
+                submit_unknown=exc.status == 0 or exc.status >= 500,
+                detail=exc.detail,
+            ) from None
+        self.remember_official_voice_key(voice, used_key)
+        try:
+            parsed = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            raise OfficialAPIError(502, generation_request=True, submit_unknown=True) from None
+        if not isinstance(parsed, dict) or not parsed.get("audio_base64"):
+            raise OfficialAPIError(502, generation_request=True, submit_unknown=True)
+        return parsed, used_key
+
     def request(self, method: str, url: str, api_key: str, body: dict | None = None,
                 timeout: float | None = None, *, retry_auth: bool = True) -> tuple[int, bytes]:
         data = json.dumps(body).encode() if body is not None else None
@@ -6358,6 +6457,107 @@ class Server:
             self.slots.release()
             raise OfficialAPIError(502)
 
+    def synthesize_official_with_timestamps(
+        self,
+        model_alias: str,
+        voice: str,
+        text: str,
+        output_format: str = OFFICIAL_ELEVENLABS_OUTPUT_FORMAT,
+        settings: dict | None = None,
+        language: str | None = None,
+        dictionary_ids: list[str] | None = None,
+        effects: dict | None = None,
+    ) -> dict:
+        """Official ElevenLabs /with-timestamps synthesis returning JSON."""
+        model = MODEL_ALIASES.get(model_alias.lower().strip())
+        if model is None or model in MINIMAX_MODEL_IDS or model == CAPCUT_MODEL:
+            raise SpeechInputError(
+                f"with-timestamps 只支持官方 ElevenLabs 模型，不支持 {model_alias!r}"
+            )
+        if self.official_voice_state(voice) == "not_official":
+            raise SpeechInputError(
+                "with-timestamps 仅支持官方通道的音色：请使用 语音-官方 分组里的音色"
+            )
+        if model in ENGLISH_ONLY_MODELS:
+            if language and language.lower() != "en":
+                raise SpeechInputError(
+                    "This model supports English only; select language en or a multilingual model"
+                )
+            language = "en"
+        available = self.official_models()
+        if available and model not in available:
+            raise SpeechInputError(
+                f"该模型不支持官方音色（语音-官方 分组的可用模型："
+                f"{'、'.join(sorted(available))}）"
+            )
+        speech_keys = self.official_budget_check(len(text), voice)
+        if not self.slots.acquire(timeout=self.cfg.queue_wait):
+            raise Busy("server busy: too many pending speech requests")
+        try:
+            official_settings = {
+                key: value
+                for key, value in (settings or {}).items()
+                if key in OFFICIAL_ELEVENLABS_VOICE_SETTINGS
+            }
+            official_settings = snap_v3_stability(model, official_settings) or {}
+            result, _used_key = self.client.official_speech_with_timestamps(
+                model,
+                voice,
+                text,
+                output_format or OFFICIAL_ELEVENLABS_OUTPUT_FORMAT,
+                official_settings,
+                language,
+                speech_keys[0] if speech_keys else None,
+                dictionary_ids,
+                effects,
+                order=tuple(speech_keys),
+            )
+            self.official_budget_add(len(text))
+            return result
+        finally:
+            self.slots.release()
+
+    def official_ws_target(
+        self,
+        model_alias: str,
+        voice: str,
+        dictionary_ids: list[str] | None = None,
+    ) -> dict:
+        """Resolve an official WebSocket stream-input target and pooled key."""
+        model = MODEL_ALIASES.get((model_alias or "eleven-flash-v2.5").lower().strip())
+        if model is None or model in MINIMAX_MODEL_IDS or model == CAPCUT_MODEL:
+            raise SpeechInputError(
+                f"stream-input 只支持官方 ElevenLabs 模型，不支持 {model_alias!r}"
+            )
+        if self.official_voice_state(voice) == "not_official":
+            raise SpeechInputError(
+                "stream-input WebSocket 仅支持官方通道的音色：请使用 语音-官方 分组里的音色"
+            )
+        if not self.client.official_keys:
+            raise OfficialAPIError(503)
+        speech_keys = self.official_budget_check(100, voice)
+        preferred = speech_keys[0] if speech_keys else self.client.official_voice_key(voice)
+        chosen = self.client.pick_official_key(
+            prefer=preferred,
+            order=tuple(speech_keys),
+        )
+        upstream_voice = self.client.official_voice_for(chosen, voice)
+        locators = self.client.official_dictionary_locators(dictionary_ids, chosen)
+        base = self.cfg.official.base_url.rstrip("/")
+        if base.startswith("https://"):
+            ws_base = "wss://" + base[len("https://"):]
+        elif base.startswith("http://"):
+            ws_base = "ws://" + base[len("http://"):]
+        else:
+            ws_base = base
+        return {
+            "ws_url": f"{ws_base}/v1/text-to-speech/{urllib.parse.quote(upstream_voice, safe='')}/stream-input",
+            "xi_api_key": chosen,
+            "model_id": model,
+            "upstream_voice_id": upstream_voice,
+            "dictionary_locators": locators,
+        }
+
         settled = False
 
         def finish() -> None:
@@ -7484,6 +7684,12 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/v1/voices/clone":
             self.handle_clone()
             return
+        if route == "/v1/audio/speech/with-timestamps":
+            self.handle_speech_with_timestamps(parsed.query)
+            return
+        if route == "/v1/internal/official-speech-ws-target":
+            self.handle_official_ws_target()
+            return
         prefix = "/v1/voices/"
         if route.startswith(prefix) and route.endswith("/retry"):
             voice_id = route[len(prefix): -len("/retry")].strip("/")
@@ -7701,6 +7907,130 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(audio)))
         self.end_headers()
         self.wfile.write(audio)
+
+    def handle_speech_with_timestamps(self, raw_query: str) -> None:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0 or length > MAX_BODY:
+            self.send_error_json(400, "invalid request body", "speech_input_invalid")
+            return
+        try:
+            req = json.loads(self.rfile.read(length))
+        except (ValueError, UnicodeDecodeError):
+            self.send_error_json(400, "invalid JSON body", "speech_input_invalid")
+            return
+        alias = str(req.get("model") or "eleven-v3")
+        model = MODEL_ALIASES.get(alias.lower().strip())
+        if not model:
+            self.send_error_json(400, f"unknown model {alias!r}", "speech_input_invalid")
+            return
+        text = str(req.get("input") or "")
+        if not text.strip():
+            self.send_error_json(400, "input is required", "speech_input_invalid")
+            return
+        if len(text) > MODEL_LIMITS.get(model, 5000):
+            self.send_error_json(
+                400,
+                f"input exceeds {MODEL_LIMITS[model]} characters for {model}",
+                "speech_input_invalid",
+            )
+            return
+        query_params = urllib.parse.parse_qs(raw_query)
+        output_format = (
+            str(req.get("output_format") or "")
+            or (query_params.get("output_format") or [""])[0]
+            or OFFICIAL_ELEVENLABS_OUTPUT_FORMAT
+        ).strip()
+        try:
+            voice_token, embedded = split_voice_param(str(req.get("voice") or ""))
+            settings = normalize_voice_settings(embedded.get("settings"), "elevenlabs")
+            settings.update(normalize_voice_settings(req.get("voice_settings"), "elevenlabs"))
+            if req.get("speed") is not None:
+                settings["speed"] = clamp_speed(req.get("speed"), "elevenlabs")
+            language = normalize_language(
+                str(
+                    embedded.get("language")
+                    or req.get("language_code")
+                    or req.get("language")
+                    or ""
+                )
+            )
+            dictionary_ids = normalize_dictionary_ids(req.get("pronunciation_dictionary_ids"))
+            effects = normalize_audio_effects(req.get("audio_effects"))
+            voice = self.app.resolve_voice(voice_token)
+            payload = self.app.synthesize_official_with_timestamps(
+                alias,
+                voice,
+                text,
+                output_format,
+                settings,
+                language or None,
+                dictionary_ids,
+                effects,
+            )
+        except Busy as exc:
+            self.send_error_json(429, str(exc), "speech_upstream_failed")
+            return
+        except SpeechInputError as exc:
+            self.send_error_json(400, str(exc), "speech_input_invalid")
+            return
+        except OfficialQuotaError as exc:
+            self.send_error_json(429, str(exc), "speech_upstream_failed")
+            return
+        except OfficialVoiceAccountResting:
+            self.send_error_json(
+                429,
+                "这个音色所在的官方通道正在短暂恢复，请等几分钟再试。",
+                "speech_upstream_failed",
+            )
+            return
+        except OfficialAPIError as exc:
+            code = "speech_upstream_failed"
+            message = str(exc)
+            if exc.status in (401, 403):
+                code = "upstream_auth_failed"
+            elif exc.status in (400, 404) and is_voice_not_found_detail(exc.detail):
+                code = "speech_input_invalid"
+            self.send_error_json(exc.client_status, message, code)
+            return
+        body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("X-Character-Count", str(len(text)))
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def handle_official_ws_target(self) -> None:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0 or length > MAX_BODY:
+            self.send_error_json(400, "invalid request body", "speech_input_invalid")
+            return
+        try:
+            req = json.loads(self.rfile.read(length))
+        except (ValueError, UnicodeDecodeError):
+            self.send_error_json(400, "invalid JSON body", "speech_input_invalid")
+            return
+        try:
+            voice_token, _ = split_voice_param(str(req.get("voice") or ""))
+            voice = self.app.resolve_voice(voice_token)
+            alias = str(req.get("model") or "eleven-flash-v2.5")
+            dictionary_ids = normalize_dictionary_ids(req.get("pronunciation_dictionary_ids"))
+            info = self.app.official_ws_target(alias, voice, dictionary_ids)
+        except SpeechInputError as exc:
+            self.send_error_json(400, str(exc), "speech_input_invalid")
+            return
+        except OfficialQuotaError as exc:
+            self.send_error_json(429, str(exc), "speech_upstream_failed")
+            return
+        except OfficialAPIError as exc:
+            self.send_error_json(exc.client_status, str(exc), "speech_upstream_failed")
+            return
+        body = json.dumps(info, separators=(",", ":")).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def stream_official_speech(
         self,

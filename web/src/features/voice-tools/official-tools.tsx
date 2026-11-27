@@ -87,7 +87,10 @@ function useGeneratedAudio() {
   return [audio, setAudio] as const
 }
 
-export function OfficialSoundEffectPanel() {
+export function OfficialSoundEffectPanel(props?: {
+  scope?: 'admin' | 'user'
+}) {
+  const scope = props?.scope ?? 'admin'
   const { t } = useTranslation()
   const [text, setText] = useState('')
   const [duration, setDuration] = useState('auto')
@@ -100,12 +103,15 @@ export function OfficialSoundEffectPanel() {
     if (!text.trim()) return
     setBusy(true)
     try {
-      const blob = await createSoundEffect({
-        text: text.trim(),
-        prompt_influence: influence,
-        loop,
-        ...(duration === 'auto' ? {} : { duration_seconds: Number(duration) }),
-      })
+      const blob = await createSoundEffect(
+        {
+          text: text.trim(),
+          prompt_influence: influence,
+          loop,
+          ...(duration === 'auto' ? {} : { duration_seconds: Number(duration) }),
+        },
+        scope
+      )
       setAudio({ blob, url: URL.createObjectURL(blob) })
       toast.success(t('Sound effect generated'))
     } catch (error) {
@@ -287,7 +293,10 @@ export function OfficialMusicPanel() {
   )
 }
 
-export function OfficialAudioIsolationPanel() {
+export function OfficialAudioIsolationPanel(props?: {
+  scope?: 'admin' | 'user'
+}) {
+  const scope = props?.scope ?? 'admin'
   const { t } = useTranslation()
   const [file, setFile] = useState<File | null>(null)
   const [sourceUrl, setSourceUrl] = useState('')
@@ -308,7 +317,7 @@ export function OfficialAudioIsolationPanel() {
     if (!file) return
     setBusy(true)
     try {
-      const blob = await isolateAudio(file)
+      const blob = await isolateAudio(file, scope)
       setAudio({ blob, url: URL.createObjectURL(blob) })
       toast.success(t('Background noise removed'))
     } catch (error) {

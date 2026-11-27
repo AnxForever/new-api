@@ -210,3 +210,48 @@ func TestDeepSeekBuiltinBilling(t *testing.T) {
 		assert.Equal(t, 375, result.ActualQuotaAfterGroup, model)
 	}
 }
+
+func TestVoiceTaskAndUtilityBuiltinBilling(t *testing.T) {
+	settings := config.GlobalConfig.Get("billing_setting").(*billing_setting.BillingSetting)
+	saved := *settings
+	savedRatios, savedPrices := ratio_setting.ModelRatio2JSONString(), ratio_setting.ModelPrice2JSONString()
+	t.Cleanup(func() {
+		*settings = saved
+		require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(savedRatios))
+		require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(savedPrices))
+	})
+	*settings = billing_setting.BillingSetting{
+		BillingMode:       map[string]string{},
+		BillingExpr:       map[string]string{},
+		PluginBillingExpr: map[string]string{},
+	}
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{}`))
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{}`))
+
+	dialogueExpr, _, ok := billing_setting.ResolveTaskBillingExpr("vibi", "vibi-dialogue", "vibi-dialogue")
+	require.True(t, ok)
+	dialogueRes, err := billingexpr.ComputeTieredQuotaWithRequest(&billingexpr.BillingSnapshot{
+		ExprString: dialogueExpr, ExprHash: billingexpr.ExprHashString(dialogueExpr),
+		GroupRatio: 0.83, QuotaPerUnit: 500000, TaskUsageBilling: true,
+	}, billingexpr.TokenParams{}, billingexpr.RequestInput{Usage: map[string]any{"credits": 1000.0}})
+	require.NoError(t, err)
+	assert.Equal(t, 99600, dialogueRes.ActualQuotaAfterGroup)
+
+	isoExpr, ok := billing_setting.GetBillingExpr("eleven-audio-isolation")
+	require.True(t, ok)
+	isoRes, err := billingexpr.ComputeTieredQuotaWithRequest(&billingexpr.BillingSnapshot{
+		ExprString: isoExpr, ExprHash: billingexpr.ExprHashString(isoExpr),
+		GroupRatio: 1, QuotaPerUnit: 500000, TaskUsageBilling: true,
+	}, billingexpr.TokenParams{}, billingexpr.RequestInput{Usage: map[string]any{"seconds": 60.0}})
+	require.NoError(t, err)
+	assert.Equal(t, 60000, isoRes.ActualQuotaAfterGroup)
+
+	sfxExpr, ok := billing_setting.GetBillingExpr("eleven-sound-generation")
+	require.True(t, ok)
+	sfxRes, err := billingexpr.ComputeTieredQuotaWithRequest(&billingexpr.BillingSnapshot{
+		ExprString: sfxExpr, ExprHash: billingexpr.ExprHashString(sfxExpr),
+		GroupRatio: 1, QuotaPerUnit: 500000, TaskUsageBilling: true,
+	}, billingexpr.TokenParams{}, billingexpr.RequestInput{Usage: map[string]any{"seconds": 5.0}})
+	require.NoError(t, err)
+	assert.Equal(t, 10000, sfxRes.ActualQuotaAfterGroup)
+}

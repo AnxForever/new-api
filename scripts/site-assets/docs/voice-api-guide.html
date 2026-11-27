@@ -157,10 +157,11 @@
     <table>
       <thead><tr><th>填这个</th><th>实际使用</th><th>说明</th></tr></thead>
       <tbody>
+        <tr><td><code>eleven-v3</code> / <code>eleven_v3</code></td><td>eleven-v3</td><td>中文情感表现与自然度推荐</td></tr>
         <tr><td><code>tts-1</code></td><td>eleven-v4-turbo</td><td>默认，速度与质量均衡</td></tr>
         <tr><td><code>tts-1-hd</code></td><td>eleven-v4</td><td>更自然，单价更高</td></tr>
         <tr><td><code>gpt-4o-mini-tts</code></td><td>eleven-v4-turbo</td><td>兼容名，效果同 tts-1</td></tr>
-        <tr><td><code>eleven-flash-v2.5</code></td><td>同名</td><td>最快的一档</td></tr>
+        <tr><td><code>eleven-flash-v2.5</code></td><td>同名</td><td>最快的一档，低延迟首选</td></tr>
         <tr><td><code>eleven-v4</code></td><td>同名</td><td>直接写上游模型名</td></tr>
       </tbody>
     </table>
@@ -236,7 +237,14 @@
     <li>克隆与合成的计费以工坊页面和价格页显示为准；先用一句短话试跑，再批量用。</li>
     <li>合成失败不扣额度（日志里计费为 0）——所以配置填错时放心重试，先看报错再改。</li>
     <li>想知道自己的令牌能用哪些模型：<code>curl https://anxforever.shop/v1/models -H "Authorization: Bearer sk-你的令牌"</code>。</li>
-    <li>客户端只支持 ElevenLabs 协议时：地址填 <code>https://anxforever.shop</code>，Key 仍用本站令牌，Voice 填站内 Voice ID，<code>model_id</code> 要用下划线写法（<code>eleven_v4</code>、<code>eleven_turbo_v2_5</code>、<code>eleven_flash_v2_5</code>）；写 <code>eleven-v4</code> 会报 <code>unknown model_id</code>。这条路径的语速同样只按 <code>0.7 – 1.2</code> 生效，超出会夹到边界，不报错。</li>
+    <li>客户端只支持 ElevenLabs 协议时：地址填 <code>https://anxforever.shop</code>，Key 仍用本站令牌（支持 <code>Authorization: Bearer</code> 或 <code>xi-api-key</code>），Voice 填站内 Voice ID，<code>model_id</code> 要用下划线写法（<code>eleven_v3</code>、<code>eleven_v4</code>、<code>eleven_turbo_v2_5</code>、<code>eleven_flash_v2_5</code>）；HTTP 路径同时支持：
+      <ul>
+        <li><code>POST /v1/text-to-speech/{voice_id}/with-timestamps</code>：返回带字符级时间轴的 JSON（<code>audio_base64</code> + <code>alignment</code>），做字幕、卡拉 OK、Digital Human 口型同步直接用。</li>
+        <li><code>wss://anxforever.shop/v1/text-to-speech/{voice_id}/stream-input</code>：ElevenLabs WebSocket 流式合成（支持 BOS、逐句推送、<code>flush</code>、<code>isFinal</code> 与实时时间轴）。</li>
+        <li><code>POST /v1/sound-generation</code> &amp; <code>POST /v1/audio-isolation</code>：生成环境音效 / 剥离人声背景噪音，按官方统一标准计费。</li>
+      </ul>
+    </li>
+    <li>需要在 Claude Desktop / Cursor / AI Agent 里直接配音与生成音效？仓库内 <code>scripts/anx-voice-mcp/</code> 提供了零依赖的轻量开源 MCP 脚本，填上 <code>ANX_API_KEY</code> 即可使用。</li>
   </ul>
 
   <p class="footnote">本文对应 2026-11-12 的线上配置。若之后调整了分组、模型或音色，以站内「音色工坊」和价格页显示为准。</p>
