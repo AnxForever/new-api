@@ -281,4 +281,42 @@ describe('clone voice page', () => {
     }
     client.clear()
   })
+  test('lays the clone flow out as ordered steps with the per-user budget', async () => {
+    const client = renderPage()
+
+    const sample = await screen.findByText('1. Voice sample')
+    const details = screen.getByText('2. Voice details')
+    const submit = screen.getByText('3. Create the clone')
+
+    expect(
+      sample.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+    expect(
+      details.compareDocumentPosition(submit) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+    expect(
+      await screen.findByText(
+        'This month’s official clone budget has 95 left; you can create 2 more official voices.'
+      )
+    ).toBeInTheDocument()
+
+    client.clear()
+  })
+
+  test('blocks cloning when the shared official slots are exhausted', async () => {
+    vi.mocked(getOfficialCloneQuota).mockResolvedValueOnce({
+      ...quota,
+      account: { ...quota.account, slots_used: 30 },
+    })
+    const client = renderPage()
+
+    await screen.findByText(
+      'The shared official voice slots are full. Put one away or delete a voice first.'
+    )
+    expect(
+      screen.getByRole('button', { name: 'Create the clone' })
+    ).toBeDisabled()
+
+    client.clear()
+  })
 })

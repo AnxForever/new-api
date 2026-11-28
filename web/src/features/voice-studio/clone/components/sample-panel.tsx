@@ -29,7 +29,7 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import { FilePicker } from '@/components/ui/file-picker'
-import { AudioScrubber, MicrophoneWaveform } from '@/components/ui/waveform'
+import { AudioScrubber, StreamWaveform } from '@/components/ui/waveform'
 import { cn } from '@/lib/utils'
 
 import { useVoiceRecorder } from '../hooks/use-voice-recorder'
@@ -173,7 +173,7 @@ export function CloneSamplePanel(props: CloneSamplePanelProps) {
 
         {recording ? (
           <div className='space-y-3 rounded-xl border p-3'>
-            <MicrophoneWaveform
+            <StreamWaveform
               active
               stream={recorder.stream}
               height={56}

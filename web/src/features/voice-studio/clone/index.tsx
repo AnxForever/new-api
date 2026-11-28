@@ -44,6 +44,7 @@ import {
 } from './components/details-panel'
 import { CloneResultPanel } from './components/result-panel'
 import { CloneSamplePanel } from './components/sample-panel'
+import { CloneSubmitPanel } from './components/submit-panel'
 import { CLONE_PREVIEW_TEXT, SAMPLE_LIMITS } from './constants'
 import {
   computePeaks,
@@ -151,6 +152,10 @@ export function CloneVoicePage() {
   } else if (quota?.ops === 0) {
     blocked = t(
       'Official voices can be created or enabled only a limited number of times in 30 days.'
+    )
+  } else if (quota?.slots === 0) {
+    blocked = t(
+      'The shared official voice slots are full. Put one away or delete a voice first.'
     )
   }
 
@@ -314,7 +319,7 @@ export function CloneVoicePage() {
   }
 
   return (
-    <div className='mx-auto w-full max-w-5xl space-y-5 p-4 sm:p-6'>
+    <div className='mx-auto w-full max-w-3xl space-y-5 p-4 sm:p-6'>
       <div className='flex flex-wrap items-center justify-between gap-2'>
         <Button
           type='button'
@@ -338,42 +343,42 @@ export function CloneVoicePage() {
         </p>
       </header>
 
-      <div className='grid gap-5 lg:grid-cols-[1.1fr_0.9fr]'>
-        <CloneSamplePanel
-          file={file}
-          url={sampleUrl}
-          duration={sampleDuration}
-          peaks={peaks}
-          error={sampleError}
-          warning={sampleWarning}
-          disabled={submitting}
-          onSelect={(next) => void handleSample(next)}
-          onClear={clearSample}
-        />
-        <CloneDetailsPanel
-          name={name}
-          onNameChange={setName}
-          language={language}
-          onLanguageChange={setLanguage}
-          gender={gender}
-          onGenderChange={setGender}
-          accent={accent}
-          onAccentChange={setAccent}
-          visibility={visibility}
-          onVisibilityChange={(next) => {
-            if (next === 'public') {
-              setConfirmPublic(true)
-              return
-            }
-            setVisibility('private')
-          }}
-          quota={quota}
-          blocked={blocked}
-          submitting={submitting}
-          canSubmit={Boolean(file && name.trim() && !blocked)}
-          onSubmit={() => void submit()}
-        />
-      </div>
+      <CloneSamplePanel
+        file={file}
+        url={sampleUrl}
+        duration={sampleDuration}
+        peaks={peaks}
+        error={sampleError}
+        warning={sampleWarning}
+        disabled={submitting}
+        onSelect={(next) => void handleSample(next)}
+        onClear={clearSample}
+      />
+      <CloneDetailsPanel
+        name={name}
+        onNameChange={setName}
+        language={language}
+        onLanguageChange={setLanguage}
+        gender={gender}
+        onGenderChange={setGender}
+        accent={accent}
+        onAccentChange={setAccent}
+        visibility={visibility}
+        onVisibilityChange={(next) => {
+          if (next === 'public') {
+            setConfirmPublic(true)
+            return
+          }
+          setVisibility('private')
+        }}
+      />
+      <CloneSubmitPanel
+        quota={quota}
+        blocked={blocked}
+        submitting={submitting}
+        canSubmit={Boolean(file && name.trim() && !blocked)}
+        onSubmit={() => void submit()}
+      />
 
       <ConfirmDialog
         open={confirmPublic}

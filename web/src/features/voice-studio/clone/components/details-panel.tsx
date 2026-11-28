@@ -18,7 +18,6 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useTranslation } from 'react-i18next'
 
-import { Button } from '@/components/ui/button'
 import {
   Card,
   CardContent,
@@ -58,11 +57,6 @@ interface CloneDetailsPanelProps {
   onAccentChange: (value: string) => void
   visibility: 'public' | 'private'
   onVisibilityChange: (value: 'public' | 'private') => void
-  quota: CloneQuotaLeft | null
-  blocked: string
-  submitting: boolean
-  canSubmit: boolean
-  onSubmit: () => void
 }
 
 function languageLabel(
@@ -209,33 +203,6 @@ export function CloneDetailsPanel(props: CloneDetailsPanelProps) {
               : t('A public voice can be used by every user of this site.')}
           </p>
         </div>
-
-        {props.quota ? (
-          <p className='text-muted-foreground text-xs'>
-            {t(
-              'Official clones this month: {{edits}} left; your slots: {{slots}} left.',
-              {
-                edits: props.quota.edits,
-                slots: props.quota.slots,
-              }
-            )}
-          </p>
-        ) : null}
-
-        {props.blocked ? (
-          <p className='text-xs text-amber-600 dark:text-amber-400'>
-            {props.blocked}
-          </p>
-        ) : null}
-
-        <Button
-          type='button'
-          className='w-full'
-          onClick={props.onSubmit}
-          disabled={!props.canSubmit || props.submitting}
-        >
-          {props.submitting ? t('Creating the clone…') : t('Create the clone')}
-        </Button>
       </CardContent>
     </Card>
   )
