@@ -360,17 +360,18 @@ export async function restoreUserVoice(
   requireServerSuccess(res.data)
 }
 
-/** Rename an official clone. The recording, the voice id and the slot it
- * holds all stay the same. */
+/** Rename an official clone and, optionally, update its display labels.
+ * The recording, the voice id and the slot it holds all stay the same. */
 export async function renameUserVoice(
   model: string,
   group: string,
   voiceId: string,
-  name: string
+  name: string,
+  labels?: { language_tag?: string; gender?: string; accent?: string }
 ): Promise<void> {
   const res = await api.post(
     `${API_ENDPOINTS.USER_VOICES}/${encodeURIComponent(voiceId)}/rename`,
-    { name },
+    { name, ...labels },
     { params: { model, group } }
   )
   requireServerSuccess(res.data)

@@ -156,6 +156,30 @@ func TestPickStowableOfficialClones(t *testing.T) {
 	assert.Empty(t, none)
 }
 
+func TestUpdateOfficialCloneLabelsChangesOnlyLabels(t *testing.T) {
+	useOfficialCloneDB(t)
+	record := &UserVoice{
+		UserId:      1,
+		VoiceId:     "site-labels",
+		VoiceName:   "旧名",
+		Engine:      VoiceEngineOfficial,
+		Status:      VoiceStatusDone,
+		LanguageTag: "Chinese",
+		Gender:      "Female",
+	}
+	require.NoError(t, DB.Create(record).Error)
+
+	require.NoError(t, UpdateOfficialCloneLabels(record.Id, "English", "Male", "british"))
+
+	stored, err := GetUserVoiceByVoiceId("site-labels")
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	assert.Equal(t, "English", stored.LanguageTag)
+	assert.Equal(t, "Male", stored.Gender)
+	assert.Equal(t, "british", stored.Accent)
+	assert.Equal(t, "旧名", stored.VoiceName)
+}
+
 func TestMarkOfficialCloneRestoredRequiresStowed(t *testing.T) {
 	useOfficialCloneDB(t)
 	voice := &UserVoice{UserId: 3, VoiceId: "site", UpstreamVoiceId: "up-1", Engine: VoiceEngineOfficial, Status: VoiceStatusDone}

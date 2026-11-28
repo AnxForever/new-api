@@ -622,7 +622,10 @@ func RenameUserVoice(c *gin.Context) {
 		return
 	}
 	var body struct {
-		Name string `json:"name"`
+		Name        string  `json:"name"`
+		LanguageTag *string `json:"language_tag"`
+		Gender      *string `json:"gender"`
+		Accent      *string `json:"accent"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		common.ApiErrorMsg(c, "请先给音色起个名字")
@@ -678,6 +681,30 @@ func RenameUserVoice(c *gin.Context) {
 		return
 	}
 	record.VoiceName = name
+	// 语言、性别、口音只影响列表里的展示和筛选，不参与 TTS 请求，所以直接
+	// 存本站记录即可，不需要再走一次上游。
+	if body.LanguageTag != nil || body.Gender != nil || body.Accent != nil {
+		languageTag := record.LanguageTag
+		gender := record.Gender
+		accent := record.Accent
+		if body.LanguageTag != nil {
+			languageTag = trimVoiceLabel(*body.LanguageTag, 64)
+		}
+		if body.Gender != nil {
+			gender = trimVoiceLabel(*body.Gender, 16)
+		}
+		if body.Accent != nil {
+			accent = strings.ToLower(trimVoiceLabel(*body.Accent, 32))
+		}
+		if err := model.UpdateOfficialCloneLabels(record.Id, languageTag, gender, accent); err != nil {
+			common.SysError("failed to update official clone labels: " + err.Error())
+			common.ApiErrorMsg(c, "名字改好了，但语言/性别标签没存下来，请刷新页面再试")
+			return
+		}
+		record.LanguageTag = languageTag
+		record.Gender = gender
+		record.Accent = accent
+	}
 	common.ApiSuccess(c, officialCloneView(record))
 }
 

@@ -38,73 +38,14 @@ import { Switch } from '@/components/ui/switch'
 import { toIntlLocale } from '@/i18n/languages'
 import { cn } from '@/lib/utils'
 
-import { isolateAudio } from '@/features/voice-tools/api'
 import { getOfficialCloneQuota } from '../../api'
 import {
   OFFICIAL_VOICE_GROUP,
   THIRD_PARTY_VOICE_GROUP,
 } from '../../lib/voice/voice-model-options'
-import { translateVoiceAccent } from '../../lib/voice/voice-library-labels'
 import type { OfficialCloneQuota } from '../../types'
 
-/** Accent tokens the provider recognises; the value is stored as a voice label. */
-const ACCENT_OPTIONS = [
-  'mandarin',
-  'cantonese',
-  'standard',
-  'beijing',
-  'taiwanese',
-  'sichuan',
-  'northeastern',
-  'american',
-  'british',
-  'australian',
-  'canadian',
-  'indian',
-  'irish',
-  'scottish',
-  'new_zealand',
-  'south_african',
-  'transatlantic',
-  'european',
-  'italian',
-  'german',
-  'french',
-  'spanish',
-  'russian',
-]
-
-// The value is what the adapter expects in language_tag; the code only feeds
-// Intl.DisplayNames so the picker reads 中文 / 英语 instead of raw English.
-const LANGUAGES: Array<{ value: string; code: string }> = [
-  { value: 'Chinese', code: 'zh' },
-  { value: 'English', code: 'en' },
-  { value: 'Japanese', code: 'ja' },
-  { value: 'Korean', code: 'ko' },
-  { value: 'Vietnamese', code: 'vi' },
-  { value: 'Spanish', code: 'es' },
-  { value: 'French', code: 'fr' },
-  { value: 'German', code: 'de' },
-  { value: 'Portuguese', code: 'pt' },
-  { value: 'Russian', code: 'ru' },
-]
-
-function languageLabel(
-  code: string,
-  fallback: string,
-  locale: string | undefined
-) {
-  try {
-    return (
-      new Intl.DisplayNames(locale ? [locale] : undefined, {
-        type: 'language',
-      }).of(code) || fallback
-    )
-  } catch {
-    return fallback
-  }
-}
-
+// 语言、性别、口音都是克隆完成后的展示标签，克隆时不需要选。
 const PREVIEW_TEXT: Record<string, string> = {
   Chinese: '你好，这是我的自定义音色试听。',
   English: 'Hello, this is a preview of my cloned voice.',
@@ -186,15 +127,10 @@ export function VoiceCloneDialog({
   const [sampleSeconds, setSampleSeconds] = useState(0)
   const [sampleError, setSampleError] = useState('')
   const [name, setName] = useState('')
-  const [language, setLanguage] = useState('Chinese')
-  const [gender, setGender] = useState('Female')
-  const [accent, setAccent] = useState('none')
   const [removeNoise, setRemoveNoise] = useState(true)
   const [visibility, setVisibility] = useState<'public' | 'private'>('private')
   const [previewText, setPreviewText] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [isIsolating, setIsIsolating] = useState(false)
-  const [isolatedApplied, setIsolatedApplied] = useState(false)
   const [elapsed, setElapsed] = useState(0)
   const [confirmPublic, setConfirmPublic] = useState(false)
 
@@ -209,18 +145,6 @@ export function VoiceCloneDialog({
     retry: 1,
     retryDelay: 1500,
   })
-  const displayLocale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
-  const languageItems = LANGUAGES.map((item) => ({
-    value: item.value,
-    label: languageLabel(item.code, item.value, displayLocale),
-  }))
-  const accentItems = [
-    { value: 'none', label: t('No accent') },
-    ...ACCENT_OPTIONS.map((token) => ({
-      value: token,
-      label: translateVoiceAccent(token, t),
-    })),
-  ]
   const quota = quotaQuery.data
   const quotaLeft = quota ? officialQuotaLeft(quota) : null
   const quotaUnknown =
@@ -302,11 +226,10 @@ export function VoiceCloneDialog({
   }, [sampleUrl])
 
   // 选完就能先听一遍，不用等提交完才发现选错了文件。
-  const chooseSample = (next: File | null, fromIsolation = false) => {
+  const chooseSample = (next: File | null) => {
     setFile(next)
     setSampleSeconds(0)
     setSampleError('')
-    setIsolatedApplied(fromIsolation)
     setSampleUrl(next ? URL.createObjectURL(next) : '')
     if (next && next.size > MAX_SAMPLE_BYTES) {
       setSampleError(
@@ -315,32 +238,6 @@ export function VoiceCloneDialog({
           { size: formatSampleSize(next.size) }
         )
       )
-    }
-  }
-
-  const isolateSample = async () => {
-    if (!file || isIsolating || isSubmitting || sampleError) return
-    if (sampleSeconds > 0 && sampleSeconds < 4.6) {
-      toast.error(
-        t('Audio isolation needs at least 5 seconds of speech.')
-      )
-      return
-    }
-    setIsIsolating(true)
-    try {
-      const cleaned = await isolateAudio(file, 'user')
-      const baseName = file.name.replace(/\.[^.]+$/, '') || 'sample'
-      const cleanedFile = new File([cleaned], `${baseName}-clean.mp3`, {
-        type: cleaned.type || 'audio/mpeg',
-      })
-      chooseSample(cleanedFile, true)
-      toast.success(
-        t('Background noise removed. Preview the purified sample below.')
-      )
-    } catch (error) {
-      toast.error((error as Error).message)
-    } finally {
-      setIsIsolating(false)
     }
   }
 
@@ -368,12 +265,7 @@ export function VoiceCloneDialog({
     setSampleSeconds(0)
     setSampleError('')
     setName('')
-    setLanguage('Chinese')
-    setGender('Female')
-    setAccent('none')
     setRemoveNoise(true)
-    setIsolatedApplied(false)
-    setIsIsolating(false)
     setVisibility('private')
     setPreviewText('')
     if (inputRef.current) inputRef.current.value = ''
@@ -401,10 +293,8 @@ export function VoiceCloneDialog({
     form.append('file', sample)
     form.append('name', name.trim())
     form.append('visibility', visibility)
-    // Display metadata for the clone card; the backend stores it verbatim.
-    form.append('language_tag', language)
-    form.append('gender', gender)
-    if (accent !== 'none') form.append('accent', accent)
+    // 语言、性别、口音都是克隆完成后的展示标签；官方克隆不带这些选项，
+    // 这里只传必填的名字和可见性，标签留空由用户之后在音色卡片里补。
     if (visibility === 'public') form.append('consent', 'true')
     setIsSubmitting(true)
     const ok = await onCloneOfficial(form)
@@ -426,13 +316,8 @@ export function VoiceCloneDialog({
     const form = new FormData()
     form.append('file', file)
     form.append('voice_name', name.trim())
-    form.append('language_tag', language)
-    form.append('gender', gender)
     form.append('need_noise_reduction', removeNoise ? 'true' : 'false')
-    form.append(
-      'preview_text',
-      previewText.trim() || PREVIEW_TEXT[language] || PREVIEW_TEXT.English
-    )
+    form.append('preview_text', previewText.trim() || PREVIEW_TEXT.English)
     setIsSubmitting(true)
     const ok = await onClone(form, visibility)
     setIsSubmitting(false)
@@ -659,29 +544,6 @@ export function VoiceCloneDialog({
                 )}
               </p>
             ) : null}
-            <div className='flex flex-wrap items-center justify-between gap-2 pt-1'>
-              <Button
-                type='button'
-                variant='outline'
-                size='sm'
-                disabled={
-                  isIsolating ||
-                  isSubmitting ||
-                  !!sampleError ||
-                  (sampleSeconds > 0 && sampleSeconds < 4.6)
-                }
-                onClick={() => void isolateSample()}
-              >
-                {isIsolating
-                  ? t('Purifying audio…')
-                  : isolatedApplied
-                    ? t('Purified sample ready')
-                    : t('Purify sample with Audio Isolation')}
-              </Button>
-              <span className='text-muted-foreground text-xs'>
-                {t('Strips BGM and noise first (>= 5s).')}
-              </span>
-            </div>
           </div>
         ) : null}
       </div>
@@ -697,76 +559,8 @@ export function VoiceCloneDialog({
         />
       </div>
 
-      {/* 语言和性别两个引擎都要：官方克隆以前不带这两个字段，列表里永远显示
-          "未知语言"。试听文本和降噪只有标准引擎用得上。 */}
-      <div className='grid grid-cols-2 gap-3'>
-        <div className='space-y-2'>
-          <Label>{t('Language')}</Label>
-          <Select
-            items={languageItems}
-            value={language}
-            onValueChange={(value) => value && setLanguage(value)}
-          >
-            <SelectTrigger className='w-full'>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {languageItems.map((item) => (
-                <SelectItem key={item.value} value={item.value}>
-                  {item.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className='space-y-2'>
-          <Label>{t('Gender')}</Label>
-          <Select
-            items={[
-              { value: 'Female', label: t('Female') },
-              { value: 'Male', label: t('Male') },
-            ]}
-            value={gender}
-            onValueChange={(value) => value && setGender(value)}
-          >
-            <SelectTrigger className='w-full'>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value='Female'>{t('Female')}</SelectItem>
-              <SelectItem value='Male'>{t('Male')}</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-      </div>
-
-      {/* 口音只是官方克隆的展示标签，不参与声音生成；标准引擎没有这个字段。 */}
-      {isOfficial ? (
-        <div className='space-y-2'>
-          <Label>{t('Accent')}</Label>
-          <Select
-            items={accentItems}
-            value={accent}
-            onValueChange={(value) => value && setAccent(value)}
-          >
-            <SelectTrigger className='w-full' aria-label={t('Accent')}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {accentItems.map((item) => (
-                <SelectItem key={item.value} value={item.value}>
-                  {item.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <p className='text-muted-foreground text-xs'>
-            {t(
-              'Accent is a display label only. It does not change how the cloned voice sounds.'
-            )}
-          </p>
-        </div>
-      ) : null}
+      {/* 语言、性别、口音都是克隆完成后的展示标签，不参与声音生成。官方
+          克隆本身只有录音和名字，这些标签在音色卡片里随时可以改。 */}
 
       <div className='space-y-2'>
         <Label>{t('Who can use this voice?')}</Label>
@@ -809,7 +603,7 @@ export function VoiceCloneDialog({
               id='voice-preview'
               maxLength={200}
               value={previewText}
-              placeholder={PREVIEW_TEXT[language] ?? PREVIEW_TEXT.English}
+              placeholder={PREVIEW_TEXT.English}
               onChange={(event) => setPreviewText(event.target.value)}
             />
           </div>

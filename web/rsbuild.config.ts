@@ -16,12 +16,47 @@ export default defineConfig(({ envMode }) => {
     'http://localhost:3000'
 
   const isProd = envMode === 'production'
+  // The session-cookie guard only accepts the site's own origin. A browser on
+  // localhost would otherwise get AUTH_ORIGIN_FORBIDDEN when it refreshes the
+  // session through the dev proxy, so present the upstream origin to the API.
+  const proxyHeaders = {
+    Origin: serverUrl,
+    Referer: `${serverUrl}/`,
+  }
+  // Production issues session cookies with `Secure`, and a browser drops those
+  // on a plain-HTTP dev origin that is not localhost (e.g. the LAN address the
+  // dev server also prints). Login then appears to succeed and bounce straight
+  // back to /sign-in. Only the dev proxy strips the flag; the real deployment
+  // keeps it.
+  const stripSecureCookie = (proxyRes: {
+    headers: Record<string, string | string[] | undefined>
+  }) => {
+    const raw = proxyRes.headers['set-cookie']
+    if (!raw) return
+    const lines = Array.isArray(raw) ? raw : [raw]
+    proxyRes.headers['set-cookie'] = lines.map((line) =>
+      line.replaceAll(/;\s*Secure/gi, '')
+    )
+  }
   const devProxy = Object.fromEntries(
     (['/api', '/v1', '/mj', '/pg'] as const).map((key) => [
       key,
-      { target: serverUrl, changeOrigin: true },
+      {
+        target: serverUrl,
+        changeOrigin: true,
+        headers: proxyHeaders,
+        on: { proxyRes: stripSecureCookie },
+      },
     ])
-  ) as Record<string, { target: string; changeOrigin: boolean }>
+  ) as Record<
+    string,
+    {
+      target: string
+      changeOrigin: boolean
+      headers: Record<string, string>
+      on: { proxyRes: (proxyRes: { headers: Record<string, unknown> }) => void }
+    }
+  >
 
   return {
     plugins: [pluginReact(), pluginTailwindcss({ optimize: false })],

@@ -62,6 +62,7 @@ import { Route as AuthenticatedUsersIndexRouteImport } from './routes/_authentic
 import { Route as AuthenticatedVoiceByokIndexRouteImport } from './routes/_authenticated/voice-byok/index'
 import { Route as AuthenticatedVoiceHealthIndexRouteImport } from './routes/_authenticated/voice-health/index'
 import { Route as AuthenticatedVoiceStudioIndexRouteImport } from './routes/_authenticated/voice-studio/index'
+import { Route as AuthenticatedVoiceStudioCloneRouteImport } from './routes/_authenticated/voice-studio/clone'
 import { Route as AuthenticatedVoiceToolsIndexRouteImport } from './routes/_authenticated/voice-tools/index'
 import { Route as AuthenticatedWalletIndexRouteImport } from './routes/_authenticated/wallet/index'
 import { Route as PricingModelIdIndexRouteImport } from './routes/pricing/$modelId/index'
@@ -371,6 +372,12 @@ const AuthenticatedVoiceStudioIndexRoute =
     path: '/voice-studio/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedVoiceStudioCloneRoute =
+  AuthenticatedVoiceStudioCloneRouteImport.update({
+    id: '/voice-studio/clone',
+    path: '/voice-studio/clone',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedVoiceToolsIndexRoute =
   AuthenticatedVoiceToolsIndexRouteImport.update({
     id: '/voice-tools/',
@@ -522,6 +529,7 @@ export interface FileRoutesByFullPath {
   '/models/$section': typeof AuthenticatedModelsSectionRoute
   '/usage-logs/$section': typeof AuthenticatedUsageLogsSectionRoute
   '/usage-logs/audit': typeof AuthenticatedUsageLogsAuditRoute
+  '/voice-studio/clone': typeof AuthenticatedVoiceStudioCloneRoute
   '/channels/': typeof AuthenticatedChannelsIndexRoute
   '/dashboard/': typeof AuthenticatedDashboardIndexRoute
   '/gallery/': typeof AuthenticatedGalleryIndexRoute
@@ -594,6 +602,7 @@ export interface FileRoutesByTo {
   '/models/$section': typeof AuthenticatedModelsSectionRoute
   '/usage-logs/$section': typeof AuthenticatedUsageLogsSectionRoute
   '/usage-logs/audit': typeof AuthenticatedUsageLogsAuditRoute
+  '/voice-studio/clone': typeof AuthenticatedVoiceStudioCloneRoute
   '/channels': typeof AuthenticatedChannelsIndexRoute
   '/dashboard': typeof AuthenticatedDashboardIndexRoute
   '/gallery': typeof AuthenticatedGalleryIndexRoute
@@ -670,6 +679,7 @@ export interface FileRoutesById {
   '/_authenticated/models/$section': typeof AuthenticatedModelsSectionRoute
   '/_authenticated/usage-logs/$section': typeof AuthenticatedUsageLogsSectionRoute
   '/_authenticated/usage-logs/audit': typeof AuthenticatedUsageLogsAuditRoute
+  '/_authenticated/voice-studio/clone': typeof AuthenticatedVoiceStudioCloneRoute
   '/_authenticated/channels/': typeof AuthenticatedChannelsIndexRoute
   '/_authenticated/dashboard/': typeof AuthenticatedDashboardIndexRoute
   '/_authenticated/gallery/': typeof AuthenticatedGalleryIndexRoute
@@ -745,6 +755,7 @@ export interface FileRouteTypes {
     | '/models/$section'
     | '/usage-logs/$section'
     | '/usage-logs/audit'
+    | '/voice-studio/clone'
     | '/channels/'
     | '/dashboard/'
     | '/gallery/'
@@ -817,6 +828,7 @@ export interface FileRouteTypes {
     | '/models/$section'
     | '/usage-logs/$section'
     | '/usage-logs/audit'
+    | '/voice-studio/clone'
     | '/channels'
     | '/dashboard'
     | '/gallery'
@@ -892,6 +904,7 @@ export interface FileRouteTypes {
     | '/_authenticated/models/$section'
     | '/_authenticated/usage-logs/$section'
     | '/_authenticated/usage-logs/audit'
+    | '/_authenticated/voice-studio/clone'
     | '/_authenticated/channels/'
     | '/_authenticated/dashboard/'
     | '/_authenticated/gallery/'
@@ -1327,6 +1340,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedVoiceStudioIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/voice-studio/clone': {
+      id: '/_authenticated/voice-studio/clone'
+      path: '/voice-studio/clone'
+      fullPath: '/voice-studio/clone'
+      preLoaderRoute: typeof AuthenticatedVoiceStudioCloneRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/voice-tools/': {
       id: '/_authenticated/voice-tools/'
       path: '/voice-tools'
@@ -1570,6 +1590,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedModelsSectionRoute: typeof AuthenticatedModelsSectionRoute
   AuthenticatedUsageLogsSectionRoute: typeof AuthenticatedUsageLogsSectionRoute
   AuthenticatedUsageLogsAuditRoute: typeof AuthenticatedUsageLogsAuditRoute
+  AuthenticatedVoiceStudioCloneRoute: typeof AuthenticatedVoiceStudioCloneRoute
   AuthenticatedChannelsIndexRoute: typeof AuthenticatedChannelsIndexRoute
   AuthenticatedDashboardIndexRoute: typeof AuthenticatedDashboardIndexRoute
   AuthenticatedGalleryIndexRoute: typeof AuthenticatedGalleryIndexRoute
@@ -1605,6 +1626,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedModelsSectionRoute: AuthenticatedModelsSectionRoute,
   AuthenticatedUsageLogsSectionRoute: AuthenticatedUsageLogsSectionRoute,
   AuthenticatedUsageLogsAuditRoute: AuthenticatedUsageLogsAuditRoute,
+  AuthenticatedVoiceStudioCloneRoute: AuthenticatedVoiceStudioCloneRoute,
   AuthenticatedChannelsIndexRoute: AuthenticatedChannelsIndexRoute,
   AuthenticatedDashboardIndexRoute: AuthenticatedDashboardIndexRoute,
   AuthenticatedGalleryIndexRoute: AuthenticatedGalleryIndexRoute,

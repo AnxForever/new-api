@@ -1294,13 +1294,17 @@ export function usePlaygroundVoice({
     [config.model, group, loadCatalog, t]
   )
 
-  // 改名只改上游和本站的显示名，不花名额也不占每月次数。
+  // 改名和语言/性别/口音标签都只改站内展示，不花名额也不占每月次数。
   const renameVoice = useCallback(
-    async (voiceId: string, name: string): Promise<boolean> => {
+    async (
+      voiceId: string,
+      name: string,
+      labels?: { language_tag?: string; gender?: string; accent?: string }
+    ): Promise<boolean> => {
       try {
-        await renameUserVoice(config.model, group, voiceId, name)
+        await renameUserVoice(config.model, group, voiceId, name, labels)
         await loadCatalog()
-        toast.success(t('Voice renamed'))
+        toast.success(t('Voice updated'))
         return true
       } catch (error) {
         toast.error(await describeSpeechError(error))

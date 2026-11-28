@@ -222,6 +222,18 @@ func RenameOfficialClone(id int, name string) error {
 		Update("voice_name", name).Error
 }
 
+// UpdateOfficialCloneLabels changes only the display labels of an official
+// clone. They are metadata for the voice card and the picker filters; the TTS
+// request never reads them, so no upstream call is involved.
+func UpdateOfficialCloneLabels(id int, languageTag, gender, accent string) error {
+	return DB.Model(&UserVoice{}).Where("id = ?", id).
+		Updates(map[string]any{
+			"language_tag": languageTag,
+			"gender":       gender,
+			"accent":       accent,
+		}).Error
+}
+
 func MarkOfficialCloneStowed(id int, now int64) error {
 	return DB.Model(&UserVoice{}).Where("id = ? AND status = ?", id, VoiceStatusDone).
 		Updates(map[string]any{"status": VoiceStatusStowed, "stowed_at": now}).Error

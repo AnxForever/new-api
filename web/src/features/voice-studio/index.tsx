@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
+import { useNavigate } from '@tanstack/react-router'
 import { Loader2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -26,8 +27,15 @@ import { getUserGroups } from '@/features/playground/api'
 import { PlaygroundVoice } from '@/features/playground/components/voice/playground-voice'
 import { usePlaygroundVoice } from '@/features/playground/hooks/use-playground-voice'
 import { useSpeechGroups } from '@/features/playground/hooks/use-speech-groups'
-import { preferredSpeechGroup } from '@/features/playground/lib/voice/voice-model-options'
+import {
+  OFFICIAL_VOICE_GROUP,
+  preferredSpeechGroup,
+} from '@/features/playground/lib/voice/voice-model-options'
 import type { GroupOption, ModelOption } from '@/features/playground/types'
+import {
+  OfficialAudioIsolationPanel,
+  OfficialSoundEffectPanel,
+} from '@/features/voice-tools/official-tools'
 import { useUserVoiceContext } from '@/features/voice-tools/use-user-voice-context'
 import {
   ActionUnavailable,
@@ -36,12 +44,7 @@ import {
   MediaTaskForm,
   TranscriptionForm,
 } from '@/features/voice-tools/user-voice-jobs'
-import {
-  OfficialAudioIsolationPanel,
-  OfficialSoundEffectPanel,
-} from '@/features/voice-tools/official-tools'
 import { WorkspaceGallery } from '@/features/voice-tools/workspace-gallery'
-import { OFFICIAL_VOICE_GROUP } from '@/features/playground/lib/voice/voice-model-options'
 
 import { VoiceCharacterPanel } from './components/voice-character-panel'
 import { VoiceProfilePanel } from './components/voice-profile-panel'
@@ -123,6 +126,7 @@ function writeStudioCache(cache: StudioCache): void {
  */
 export function VoiceStudio() {
   const { t } = useTranslation()
+  const navigate = useNavigate()
   const cached = useMemo(readStudioCache, [])
   const { data: groups = [], isLoading } = useQuery({
     queryKey: ['playground-groups'],
@@ -256,6 +260,14 @@ export function VoiceStudio() {
               {t(item.label)}
             </Button>
           ))}
+          <Button
+            size='sm'
+            variant='outline'
+            className='px-2 sm:ml-auto'
+            onClick={() => void navigate({ to: '/voice-studio/clone' })}
+          >
+            {t('Clone a voice')}
+          </Button>
         </div>
       </div>
       {mode === 'single' ? (
