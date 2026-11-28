@@ -41,7 +41,11 @@ var builtinBillingExpr = map[string]string{
 	// - vibi-dialogue: $0.00024 per reported upstream credit (~$0.20/1k chars at 0.83 official group ratio).
 	// - eleven-audio-isolation: 1,000 credits/min ≈ $0.12/min ($0.002/sec).
 	// - eleven-sound-generation: $0.004/sec (5s auto default ≈ $0.02/request).
+	// - eleven-music: 67 credits/sec measured on the live account; priced at the
+	//   same credits-to-USD rate as sound generation ($0.000333/credit, ~1.4x
+	//   the raw credit cost), so 3s ≈ $0.07 and the 2-minute cap ≈ $2.64.
 	"vibi-dialogue":           `tier("standard", u("credits") * 0.00024)`,
 	"eleven-audio-isolation":  `tier("standard", u("seconds") * 0.002)`,
 	"eleven-sound-generation": `tier("standard", u("seconds") * 0.004)`,
+	"eleven-music":            `tier("standard", u("seconds") * 0.022)`,
 }

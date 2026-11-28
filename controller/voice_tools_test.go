@@ -3,6 +3,7 @@ package controller
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -37,4 +38,32 @@ func TestWriteVoiceToolJSONAcceptsEmptyDeleteResponse(t *testing.T) {
 	writeVoiceToolJSON(c, http.StatusNoContent, nil)
 	require.Equal(t, http.StatusOK, recorder.Code)
 	require.Contains(t, recorder.Body.String(), `"success":true`)
+}
+
+// The requested music length becomes a billing multiplier, so every bound must
+// be enforced before the handler resolves a channel or pre-consumes quota.
+func TestAPIMusicRejectsInvalidRequests(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{"empty prompt", `{"prompt":"   ","music_length_ms":30000}`, "请填写音乐描述"},
+		{"prompt too long", `{"prompt":"` + strings.Repeat("音", 2001) + `","music_length_ms":30000}`, "音乐描述不能超过 2000 个字符"},
+		{"length too short", `{"prompt":"soft piano","music_length_ms":2999}`, "音乐时长必须在 3 秒到 2 分钟之间"},
+		{"length too long", `{"prompt":"soft piano","music_length_ms":120001}`, "音乐时长必须在 3 秒到 2 分钟之间"},
+		{"negative length", `{"prompt":"soft piano","music_length_ms":-5000}`, "音乐时长必须在 3 秒到 2 分钟之间"},
+		{"unknown model", `{"prompt":"soft piano","music_length_ms":30000,"model_id":"music_v9"}`, "不支持的音乐模型"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/music", strings.NewReader(tc.body))
+			handleBilledMusic(c, false)
+			require.Equal(t, http.StatusBadRequest, recorder.Code)
+			require.Contains(t, recorder.Body.String(), tc.want)
+		})
+	}
 }

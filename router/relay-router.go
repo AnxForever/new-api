@@ -110,6 +110,7 @@ func SetRelayRouter(router *gin.Engine) {
 		elevenRouter.POST("/text-to-speech/:voice_id/with-timestamps", controller.CreateElevenWithTimestamps)
 		elevenRouter.POST("/sound-generation", controller.CreateAPISoundEffect)
 		elevenRouter.POST("/audio-isolation", controller.CreateAPIAudioIsolation)
+		elevenRouter.POST("/music", controller.CreateAPIMusic)
 	}
 	{
 		//http router

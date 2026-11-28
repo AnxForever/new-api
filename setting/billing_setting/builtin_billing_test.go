@@ -254,4 +254,13 @@ func TestVoiceTaskAndUtilityBuiltinBilling(t *testing.T) {
 	}, billingexpr.TokenParams{}, billingexpr.RequestInput{Usage: map[string]any{"seconds": 5.0}})
 	require.NoError(t, err)
 	assert.Equal(t, 10000, sfxRes.ActualQuotaAfterGroup)
+
+	musicExpr, ok := billing_setting.GetBillingExpr("eleven-music")
+	require.True(t, ok)
+	musicRes, err := billingexpr.ComputeTieredQuotaWithRequest(&billingexpr.BillingSnapshot{
+		ExprString: musicExpr, ExprHash: billingexpr.ExprHashString(musicExpr),
+		GroupRatio: 1, QuotaPerUnit: 500000, TaskUsageBilling: true,
+	}, billingexpr.TokenParams{}, billingexpr.RequestInput{Usage: map[string]any{"seconds": 60.0}})
+	require.NoError(t, err)
+	assert.Equal(t, 660000, musicRes.ActualQuotaAfterGroup)
 }

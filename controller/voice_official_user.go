@@ -28,6 +28,7 @@ import (
 const (
 	modelAudioIsolation = "eleven-audio-isolation"
 	modelSoundEffect    = "eleven-sound-generation"
+	modelMusic          = "eleven-music"
 
 	maxUserVoiceIsolationBytes = 20 << 20
 	minIsolationSeconds        = 4.6
@@ -36,6 +37,13 @@ const (
 	minSFXSeconds              = 0.5
 	maxSFXSeconds              = 30.0
 	maxSFXPromptRunes          = 1000
+	// The upstream music endpoint accepts 3 s to 5 min; the adapter caps a
+	// single track at two minutes to bound one request's credit spend, so the
+	// billable ceiling matches what can actually be produced.
+	defaultMusicLengthMS = 30000
+	minMusicLengthMS     = 3000
+	maxMusicLengthMS     = 120000
+	maxMusicPromptRunes  = 2000
 )
 
 // CreateUserAudioIsolation bills dashboard users for ElevenLabs Audio
@@ -62,7 +70,21 @@ func CreateAPISoundEffect(c *gin.Context) {
 	handleBilledSoundEffect(c, false)
 }
 
+// CreateAPIMusic exposes ElevenLabs-compatible /v1/music for API key callers
+// with per-second quota pre-consume and settlement.
+func CreateAPIMusic(c *gin.Context) {
+	handleBilledMusic(c, false)
+}
+
 func resolveOfficialVoiceBillingChannel(c *gin.Context, modelName string, isSession bool) (*model.Channel, string, error) {
+	return resolveOfficialVoiceBillingChannelForPath(c, modelName, "/v1/audio/speech", isSession)
+}
+
+// resolveOfficialVoiceBillingChannelForPath is the same lookup, but requires
+// the channel to serve the requested upstream path. Music lives on /v1/music,
+// so an advanced custom channel configured for speech alone must not be picked
+// for it.
+func resolveOfficialVoiceBillingChannelForPath(c *gin.Context, modelName, requestPath string, isSession bool) (*model.Channel, string, error) {
 	userId := c.GetInt("id")
 	userCache, err := model.GetUserCache(userId)
 	if err != nil {
@@ -94,7 +116,7 @@ func resolveOfficialVoiceBillingChannel(c *gin.Context, modelName string, isSess
 		}
 	}
 
-	voiceFilter := []dto.ChannelFilter{{Kind: dto.FilterRequestPath, RequestPath: "/v1/audio/speech"}}
+	voiceFilter := []dto.ChannelFilter{{Kind: dto.FilterRequestPath, RequestPath: requestPath}}
 	for _, candidateModel := range []string{modelName, "eleven-v4", "eleven-v3", "tts-1"} {
 		if strings.TrimSpace(candidateModel) == "" {
 			continue
@@ -501,6 +523,141 @@ func handleBilledSoundEffect(c *gin.Context, isSession bool) {
 		int(math.Ceil(billSeconds)),
 		clamp,
 		[]*common.Message{common.NewMessage(fmt.Sprintf("Sound effect %.1fs", billSeconds))},
+	)
+	c.Data(http.StatusOK, contentType, audioBytes)
+}
+
+// handleBilledMusic generates a music track on the official account and bills
+// the requested length. The length is bounded before it becomes a billing
+// multiplier, and the pre-consumed quota is refunded whenever the upstream
+// call fails.
+func handleBilledMusic(c *gin.Context, isSession bool) {
+	if c.Request.Body == nil {
+		respondVoiceRequestError(c, isSession, http.StatusBadRequest, "请求体不能为空")
+		return
+	}
+	var req officialMusicRequest
+	if err := common.DecodeJson(io.LimitReader(c.Request.Body, maxOfficialVoiceJSON), &req); err != nil {
+		respondVoiceRequestError(c, isSession, http.StatusBadRequest, "请求参数格式不正确")
+		return
+	}
+	prompt := strings.TrimSpace(req.Prompt)
+	if prompt == "" {
+		respondVoiceRequestError(c, isSession, http.StatusBadRequest, "请填写音乐描述")
+		return
+	}
+	if utf8.RuneCountInString(prompt) > maxMusicPromptRunes {
+		respondVoiceRequestError(c, isSession, http.StatusBadRequest, "音乐描述不能超过 2000 个字符")
+		return
+	}
+	length := req.MusicLengthMS
+	if length == 0 {
+		length = defaultMusicLengthMS
+	}
+	if length < minMusicLengthMS || length > maxMusicLengthMS {
+		respondVoiceRequestError(c, isSession, http.StatusBadRequest, "音乐时长必须在 3 秒到 2 分钟之间")
+		return
+	}
+	modelID := strings.TrimSpace(req.ModelID)
+	if modelID == "" {
+		modelID = "music_v2_5"
+	}
+	if modelID != "music_v1" && modelID != "music_v2" && modelID != "music_v2_5" {
+		respondVoiceRequestError(c, isSession, http.StatusBadRequest, "不支持的音乐模型，可选 music_v1、music_v2、music_v2_5")
+		return
+	}
+	payload := map[string]any{
+		"prompt":          prompt,
+		"music_length_ms": length,
+		"model_id":        modelID,
+	}
+	if req.ForceInstrumental {
+		payload["force_instrumental"] = true
+	}
+	billSeconds := float64(length) / 1000
+
+	channel, usingGroup, err := resolveOfficialVoiceBillingChannelForPath(c, modelMusic, "/v1/music", isSession)
+	if err != nil {
+		respondVoiceRequestError(c, isSession, http.StatusForbidden, err.Error())
+		return
+	}
+	userCache, err := model.GetUserCache(c.GetInt("id"))
+	if err != nil {
+		respondVoiceRequestError(c, isSession, http.StatusInternalServerError, "读取用户信息失败")
+		return
+	}
+	usageFacts := map[string]any{"seconds": billSeconds}
+	quota, snap, clamp, err := service.ComputeVoiceUsageQuota(modelMusic, userCache.Group, usingGroup, usageFacts)
+	if err != nil {
+		respondVoiceRequestError(c, isSession, http.StatusInternalServerError, "计费配置出错，请联系站长")
+		return
+	}
+	info, err := service.NewVoiceBillingRelayInfo(c, modelMusic, usingGroup, isSession, snap, clamp)
+	if err != nil {
+		respondVoiceRequestError(c, isSession, http.StatusInternalServerError, "初始化计费会话失败")
+		return
+	}
+	if apiErr := service.PreConsumeBilling(c, quota, info); apiErr != nil {
+		respondVoiceBillingError(c, isSession, apiErr)
+		return
+	}
+
+	encoded, err := common.Marshal(payload)
+	if err != nil {
+		service.SettleVoiceOperationBilling(c, info, channel.Id, 0, int(math.Ceil(billSeconds)), clamp, []*common.Message{common.NewMessage("Music encode failed")})
+		respondVoiceRequestError(c, isSession, http.StatusInternalServerError, "编码请求失败")
+		return
+	}
+	keys := channel.GetKeys()
+	httpReq, err := http.NewRequestWithContext(
+		c.Request.Context(),
+		http.MethodPost,
+		strings.TrimRight(channel.GetBaseURL(), "/")+"/v1/music",
+		bytes.NewReader(encoded),
+	)
+	if err != nil {
+		service.SettleVoiceOperationBilling(c, info, channel.Id, 0, int(math.Ceil(billSeconds)), clamp, []*common.Message{common.NewMessage("Music request invalid")})
+		respondVoiceRequestError(c, isSession, http.StatusInternalServerError, "请求上游失败")
+		return
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Accept", "audio/mpeg")
+	httpReq.Header.Set("Authorization", "Bearer "+keys[0])
+
+	resp, err := officialVoiceClient.Do(httpReq)
+	if err != nil {
+		service.SettleVoiceOperationBilling(c, info, channel.Id, 0, int(math.Ceil(billSeconds)), clamp, []*common.Message{common.NewMessage("Music upstream request failed")})
+		respondVoiceRequestError(c, isSession, http.StatusBadGateway, "音乐生成服务请求失败，额度已退还，请稍后再试")
+		return
+	}
+	defer service.CloseResponseBodyGracefully(resp)
+	audioBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxOfficialVoiceAudio+1))
+	if err != nil || len(audioBytes) > maxOfficialVoiceAudio {
+		service.SettleVoiceOperationBilling(c, info, channel.Id, 0, int(math.Ceil(billSeconds)), clamp, []*common.Message{common.NewMessage("Music response read failed")})
+		respondVoiceRequestError(c, isSession, http.StatusBadGateway, "读取音乐结果失败，额度已退还，请稍后再试")
+		return
+	}
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices || len(audioBytes) == 0 {
+		service.SettleVoiceOperationBilling(c, info, channel.Id, 0, int(math.Ceil(billSeconds)), clamp, []*common.Message{common.NewMessage("Music upstream rejected")})
+		status := resp.StatusCode
+		if status < http.StatusBadRequest {
+			status = http.StatusBadGateway
+		}
+		respondVoiceRequestError(c, isSession, status, upstreamVoiceMessage(resp.StatusCode, audioBytes))
+		return
+	}
+	contentType := resp.Header.Get("Content-Type")
+	if !strings.HasPrefix(contentType, "audio/") {
+		contentType = "audio/mpeg"
+	}
+	service.SettleVoiceOperationBilling(
+		c,
+		info,
+		channel.Id,
+		quota,
+		int(math.Ceil(billSeconds)),
+		clamp,
+		[]*common.Message{common.NewMessage(fmt.Sprintf("Music %.1fs (%s)", billSeconds, modelID))},
 	)
 	c.Data(http.StatusOK, contentType, audioBytes)
 }
