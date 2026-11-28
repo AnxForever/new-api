@@ -29,6 +29,7 @@
     "The official engine receives the recording as-is. Creation usually finishes in a few seconds.": "Công cụ chính thức dùng bản ghi nguyên bản; việc tạo thường hoàn tất trong vài giây.",
     "Who can use it?": "Who can use it?",
     "This month’s official clone budget has {{edits}} left; you can create {{clones}} more official voices.": "Tháng này còn {{edits}} lượt tạo bản sao chính thức; bạn có thể tạo thêm {{clones}} giọng chính thức.",
+    "This month’s official clone budget has {{edits}} left. Admins are exempt from the per-user voice limit.": "Tháng này còn {{edits}} lượt tạo bản sao chính thức. Quản trị viên không bị giới hạn số giọng mỗi người.",
     "Creating the clone…": "Creating the clone…",
     "Create the clone": "Create the clone",
     "Clone created": "Clone created",

@@ -29,6 +29,7 @@
     "The official engine receives the recording as-is. Creation usually finishes in a few seconds.": "公式エンジンは録音をそのまま使用し、通常は数秒で作成が完了します。",
     "Who can use it?": "Who can use it?",
     "This month’s official clone budget has {{edits}} left; you can create {{clones}} more official voices.": "今月の公式クローン枠は残り {{edits}} 回、公式音声はあと {{clones}} 個作成できます。",
+    "This month’s official clone budget has {{edits}} left. Admins are exempt from the per-user voice limit.": "今月の公式クローン枠は残り {{edits}} 回です。管理者はユーザーごとの音声数制限の対象外です。",
     "Creating the clone…": "Creating the clone…",
     "Create the clone": "Create the clone",
     "Clone created": "Clone created",

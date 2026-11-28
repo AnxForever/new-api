@@ -37,6 +37,8 @@ import {
   OFFICIAL_VOICE_GROUP,
 } from '@/features/playground/lib/voice/voice-model-options'
 import { handleServerError } from '@/lib/handle-server-error'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
 import {
   CloneDetailsPanel,
@@ -56,6 +58,10 @@ import {
 export function CloneVoicePage() {
   const { t } = useTranslation()
   const navigate = useNavigate()
+  // The server exempts admins from the per-user clone count and the 30-day
+  // operation limit, so the page must not block them on those two numbers.
+  const user = useAuthStore((state) => state.auth.user)
+  const isAdmin = Boolean(user?.role && user.role >= ROLE.ADMIN)
 
   const [file, setFile] = useState<File | null>(null)
   const [sampleUrl, setSampleUrl] = useState('')
@@ -145,11 +151,11 @@ export function CloneVoicePage() {
     blocked = t(
       'This month’s official clone edits are used up. Try again after the quota resets.'
     )
-  } else if (quota?.clones === 0) {
+  } else if (!isAdmin && quota?.clones === 0) {
     blocked = t(
       'You already have the maximum number of official voices. Put one away or delete it first.'
     )
-  } else if (quota?.ops === 0) {
+  } else if (!isAdmin && quota?.ops === 0) {
     blocked = t(
       'Official voices can be created or enabled only a limited number of times in 30 days.'
     )
@@ -374,6 +380,7 @@ export function CloneVoicePage() {
       />
       <CloneSubmitPanel
         quota={quota}
+        isAdmin={isAdmin}
         blocked={blocked}
         submitting={submitting}
         canSubmit={Boolean(file && name.trim() && !blocked)}

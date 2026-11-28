@@ -29,6 +29,7 @@
     "The official engine receives the recording as-is. Creation usually finishes in a few seconds.": "官方引擎會原樣使用錄音，通常幾秒內完成建立。",
     "Who can use it?": "誰可以使用？",
     "This month’s official clone budget has {{edits}} left; you can create {{clones}} more official voices.": "本月官方複製額度剩 {{edits}} 次；你還能建立 {{clones}} 個官方音色。",
+    "This month’s official clone budget has {{edits}} left. Admins are exempt from the per-user voice limit.": "本月官方複製額度剩 {{edits}} 次。管理員不受每人音色數量限制。",
     "Creating the clone…": "正在建立複製…",
     "Create the clone": "建立複製",
     "Clone created": "複製已建立",

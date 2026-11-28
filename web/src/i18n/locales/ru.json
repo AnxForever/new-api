@@ -29,6 +29,7 @@
     "The official engine receives the recording as-is. Creation usually finishes in a few seconds.": "Официальный движок использует запись как есть; создание обычно занимает несколько секунд.",
     "Who can use it?": "Who can use it?",
     "This month’s official clone budget has {{edits}} left; you can create {{clones}} more official voices.": "В этом месяце осталось {{edits}} официальных клонирований; можно создать ещё {{clones}} официальных голосов.",
+    "This month’s official clone budget has {{edits}} left. Admins are exempt from the per-user voice limit.": "В этом месяце осталось {{edits}} официальных клонирований. Администраторы не ограничены лимитом на пользователя.",
     "Creating the clone…": "Creating the clone…",
     "Create the clone": "Create the clone",
     "Clone created": "Clone created",

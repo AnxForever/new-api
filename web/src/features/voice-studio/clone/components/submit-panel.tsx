@@ -32,6 +32,7 @@ import type { CloneQuotaLeft } from './details-panel'
 
 interface CloneSubmitPanelProps {
   quota: CloneQuotaLeft | null
+  isAdmin: boolean
   blocked: string
   submitting: boolean
   canSubmit: boolean
@@ -54,10 +55,15 @@ export function CloneSubmitPanel(props: CloneSubmitPanelProps) {
       <CardContent className='space-y-3'>
         {props.quota ? (
           <p className='text-muted-foreground text-xs'>
-            {t(
-              'This month’s official clone budget has {{edits}} left; you can create {{clones}} more official voices.',
-              { edits: props.quota.edits, clones: props.quota.clones }
-            )}
+            {props.isAdmin
+              ? t(
+                  'This month’s official clone budget has {{edits}} left. Admins are exempt from the per-user voice limit.',
+                  { edits: props.quota.edits }
+                )
+              : t(
+                  'This month’s official clone budget has {{edits}} left; you can create {{clones}} more official voices.',
+                  { edits: props.quota.edits, clones: props.quota.clones }
+                )}
           </p>
         ) : null}
 
