@@ -714,6 +714,7 @@
   "relay max idle conns per host: %d": "转发连接池每个主机的最大空闲连接数: %d",
   "relay max idle conns: %d": "转发连接池的最大空闲连接数: %d",
   "relay timeout seconds: %d": "转发超时: %d 秒",
+  "request canceled by the caller before the upstream answered": "客户端已断开，已取消上游请求",
   "reranker response body: %s": "重排序响应体: %s",
   "reserve adjusted task billing error: %s": "按调整后的任务费用补扣预扣费失败: %s",
   "responses stream failed after output was delivered, billing the delivered output: %s": "Responses 流中途失败，已输出的内容照常计费: %s",

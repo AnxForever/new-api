@@ -592,6 +592,11 @@ func annotateUnexplained(c *gin.Context, apiErr *types.NewAPIError) {
 	if apiErr == nil {
 		return
 	}
+	// A caller that hung up is not an upstream failure to explain; every hint
+	// below is about text or settings, and none of them can be acted on.
+	if apiErr.GetErrorCode() == types.ErrorCodeClientCanceled {
+		return
+	}
 	original := apiErr.Error()
 	if hasHan(original) {
 		return

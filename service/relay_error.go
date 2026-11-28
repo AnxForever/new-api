@@ -87,6 +87,12 @@ func ProcessChannelError(c *gin.Context, channelError types.ChannelError, err *t
 	if err == nil {
 		return
 	}
+	// The caller hung up, so no channel failed and the request's owner has
+	// nothing to act on: the attempt was already logged where the cancel was
+	// detected, and it belongs neither in the error log nor in channel health.
+	if err.GetErrorCode() == types.ErrorCodeClientCanceled {
+		return
+	}
 	upstreamURLs := common.UpstreamAddresses(c)
 	logger.LogError(c, common.LogText("channel error (channel #%d, status code: %d): %s", channelError.ChannelId, err.StatusCode, common.LocalLogPreview(err.MaskSensitiveErrorWithStatusCode(upstreamURLs...))))
 	if ShouldDisableChannel(err) && channelError.AutoBan {

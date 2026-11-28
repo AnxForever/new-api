@@ -67,6 +67,10 @@ const (
 	ErrorCodeReadRequestBodyFailed ErrorCode = "read_request_body_failed"
 	ErrorCodeConvertRequestFailed  ErrorCode = "convert_request_failed"
 	ErrorCodeAccessDenied          ErrorCode = "access_denied"
+	// ErrorCodeClientCanceled marks a request whose caller closed the
+	// connection: the relay stops without retrying and reports no upstream
+	// failure of its own.
+	ErrorCodeClientCanceled ErrorCode = "client_canceled"
 
 	// request error
 	ErrorCodeBadRequestBody ErrorCode = "bad_request_body"

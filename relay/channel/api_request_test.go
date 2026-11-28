@@ -10,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/constant"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -47,6 +48,11 @@ func TestDoAPIRequestInheritsClientCancellation(t *testing.T) {
 		require.NoError(t, response.Body.Close())
 	}
 	require.Error(t, err)
+	var apiErr *types.NewAPIError
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, types.ErrorCodeClientCanceled, apiErr.GetErrorCode())
+	assert.Equal(t, 499, apiErr.StatusCode, "a caller abort is a 499, not an upstream 500")
+	assert.True(t, types.IsSkipRetryError(apiErr), "a request nobody waits for must not be replayed")
 	assert.Empty(t, requests, "a cancelled assistant turn must not start an upstream request")
 }
 

@@ -1,6 +1,7 @@
 package channel
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -551,6 +552,20 @@ func DoRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 	return doRequest(c, req, info)
 }
 
+// statusClientClosedRequest is nginx's convention for a caller that closed the
+// connection before the answer was ready. In the normal case nobody reads this
+// response; the status keeps the request log honest instead of blaming the
+// upstream with a 500.
+const statusClientClosedRequest = 499
+
+// callerGone reports whether the downstream caller closed the request. The
+// relay's request context is canceled in that case, so a canceled upstream call
+// is local: the provider did not fail, and replaying the attempt would re-run
+// work nobody is waiting for.
+func callerGone(c *gin.Context) bool {
+	return c != nil && c.Request != nil && errors.Is(c.Request.Context().Err(), context.Canceled)
+}
+
 // keepUpstreamRedirectResponse stops net/http from following redirects while
 // returning the upstream 3xx response to the relay without an extra error.
 func keepUpstreamRedirectResponse(_ *http.Request, _ []*http.Request) error {
@@ -591,6 +606,18 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 	common2.SetContextKey(c, appconstant.ContextKeyUpstreamRequestOrigin, req.URL.Scheme+"://"+req.URL.Host)
 	resp, err := relayClient.Do(req)
 	if err != nil {
+		// A caller that hung up cancels this context; no upstream failure
+		// happened, so the attempt ends here without a retry and without the
+		// "upstream did not answer" wording the transport errors get.
+		if callerGone(c) {
+			logger.LogInfo(c, common2.LogText("request canceled by the caller before the upstream answered"))
+			return nil, types.NewErrorWithStatusCode(
+				errors.New("the caller closed the connection before the upstream answered"),
+				types.ErrorCodeClientCanceled,
+				statusClientClosedRequest,
+				types.ErrOptionWithSkipRetry(),
+			)
+		}
 		// A url.Error quotes the request URL, whose query may carry a
 		// credential: log its operation, the host and the cause only.
 		reason := err.Error()

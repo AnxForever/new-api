@@ -330,6 +330,12 @@ func TestAnnotateUnexplainedNeverLeavesEnglish(t *testing.T) {
 	chinese := failure("官方语音这会儿太忙了（ElevenLabs HTTP 429）", http.StatusTooManyRequests)
 	annotateUnexplained(nil, chinese)
 	assert.Equal(t, "官方语音这会儿太忙了（ElevenLabs HTTP 429）", chinese.ToOpenAIError().Message)
+
+	// A caller that hung up is not an upstream failure to explain: every hint
+	// this pass adds is about text or settings, and none of them applies.
+	canceled := types.NewErrorWithStatusCode(errors.New("the caller closed the connection before the upstream answered"), types.ErrorCodeClientCanceled, 499, types.ErrOptionWithSkipRetry())
+	annotateUnexplained(nil, canceled)
+	assert.Equal(t, "the caller closed the connection before the upstream answered", canceled.Error())
 }
 
 func TestAnnotateOfficialVoiceMismatchNamesTheRejectedId(t *testing.T) {
