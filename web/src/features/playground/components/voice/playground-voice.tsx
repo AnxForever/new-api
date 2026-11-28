@@ -1262,7 +1262,27 @@ export function PlaygroundVoice({
             <Select
               items={voiceItems}
               value={config.voiceId}
-              onValueChange={(value) => value && updateConfig('voiceId', value)}
+              onValueChange={(value) => {
+                if (!value) return
+                updateConfig('voiceId', value)
+                // A voice may carry the take its owner approved; selecting it
+                // must play that take, not the panel defaults.
+                const pinned = catalog.voices.find(
+                  (item) => item.voice_id === value
+                )?.default_settings
+                if (!pinned) return
+                const patch: {
+                  stability?: number
+                  similarityBoost?: number
+                } = {}
+                if (typeof pinned.stability === 'number') {
+                  patch.stability = pinned.stability
+                }
+                if (typeof pinned.similarity_boost === 'number') {
+                  patch.similarityBoost = pinned.similarity_boost
+                }
+                if (Object.keys(patch).length > 0) updateSettings(patch)
+              }}
             >
               <SelectTrigger size='sm' className='w-full sm:w-72'>
                 <SelectValue placeholder={t('Voice')} />

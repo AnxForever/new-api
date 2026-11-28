@@ -2,8 +2,10 @@ package model
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 
+	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
 )
 
@@ -66,11 +68,11 @@ type UserVoice struct {
 	// Accent is the optional voice label ElevenLabs stores for official
 	// clones (american, british, ...). It is metadata only: it does not
 	// change how the cloned voice sounds.
-	Accent string `json:"accent,omitempty" gorm:"type:varchar(32)"`
-	Status      string `json:"status" gorm:"type:varchar(32)"`
-	Visibility  string `json:"visibility" gorm:"type:varchar(16);not null;default:public"`
-	CreatedAt   int64  `json:"created_at" gorm:"autoCreateTime"`
-	Engine      string `json:"engine,omitempty" gorm:"type:varchar(16);not null;default:''"`
+	Accent     string `json:"accent,omitempty" gorm:"type:varchar(32)"`
+	Status     string `json:"status" gorm:"type:varchar(32)"`
+	Visibility string `json:"visibility" gorm:"type:varchar(16);not null;default:public"`
+	CreatedAt  int64  `json:"created_at" gorm:"autoCreateTime"`
+	Engine     string `json:"engine,omitempty" gorm:"type:varchar(16);not null;default:''"`
 	// Source: sample (uploaded recording, restorable) or design (one-sentence
 	// generation, no recording). Empty on old rows means sample.
 	Source          string `json:"source,omitempty" gorm:"type:varchar(16);not null;default:'sample'"`
@@ -278,4 +280,73 @@ func UpdateUserVoiceVisibility(voiceId string, visibility string) error {
 
 func DeleteUserVoiceRecord(voiceId string) error {
 	return DB.Where("voice_id = ?", voiceId).Delete(&UserVoice{}).Error
+}
+
+// voiceTuningOptionPrefix names the per-voice approved tuning kept in the
+// option map. An administrator stores it when the take a customer signed off
+// must be the one every caller hears, instead of asking each caller to move
+// the sliders to match.
+const voiceTuningOptionPrefix = "VoiceTuning:"
+
+// SetVoiceTuningDefault stores the approved stability / similarity for one
+// voice. Only the two settings the official engine renders personality with
+// are accepted; everything else is left to the caller.
+func SetVoiceTuningDefault(voiceId string, settings map[string]any) error {
+	voiceId = strings.TrimSpace(voiceId)
+	if voiceId == "" {
+		return errors.New("voice id is empty")
+	}
+	clean := make(map[string]any, len(settings))
+	for key, value := range settings {
+		switch key {
+		case "stability", "similarity_boost":
+		default:
+			return fmt.Errorf("unsupported voice tuning key: %s", key)
+		}
+		var number float64
+		switch typed := value.(type) {
+		case float64:
+			number = typed
+		case int:
+			number = float64(typed)
+		default:
+			return fmt.Errorf("%s must be a number", key)
+		}
+		if number < 0 || number > 1 {
+			return fmt.Errorf("%s must be between 0 and 1", key)
+		}
+		clean[key] = number
+	}
+	if len(clean) == 0 {
+		return errors.New("voice tuning is empty")
+	}
+	encoded, err := common.Marshal(clean)
+	if err != nil {
+		return err
+	}
+	common.OptionMapRWMutex.Lock()
+	if common.OptionMap == nil {
+		common.OptionMap = map[string]string{}
+	}
+	common.OptionMapRWMutex.Unlock()
+	return UpdateOption(voiceTuningOptionPrefix+voiceId, string(encoded))
+}
+
+// GetVoiceTuningDefault returns the approved tuning for a voice, if any.
+func GetVoiceTuningDefault(voiceId string) map[string]any {
+	voiceId = strings.TrimSpace(voiceId)
+	if voiceId == "" {
+		return nil
+	}
+	common.OptionMapRWMutex.RLock()
+	raw := common.OptionMap[voiceTuningOptionPrefix+voiceId]
+	common.OptionMapRWMutex.RUnlock()
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var settings map[string]any
+	if err := common.UnmarshalJsonStr(raw, &settings); err != nil || len(settings) == 0 {
+		return nil
+	}
+	return settings
 }

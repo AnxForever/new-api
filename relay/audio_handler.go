@@ -636,6 +636,19 @@ func applyVoiceProfileDefaults(c *gin.Context, info *relaycommon.RelayInfo, requ
 	if len(request.VoiceSettings) > 0 && len(request.AudioEffects) > 0 && len(request.PronunciationDictionaryIDs) > 0 {
 		return
 	}
+	// A pinned tuning is the voice's identity: an administrator signed off that
+	// take, so it outranks a profile saved by whoever happens to be calling.
+	if len(request.VoiceSettings) == 0 {
+		voiceId, _, _ := strings.Cut(strings.TrimSpace(displayVoice), "~s~")
+		if voiceId == "" {
+			voiceId, _, _ = strings.Cut(strings.TrimSpace(requestedVoice), "~s~")
+		}
+		if tuning := model.GetVoiceTuningDefault(voiceId); tuning != nil {
+			if encoded, err := common.Marshal(tuning); err == nil {
+				request.VoiceSettings = encoded
+			}
+		}
+	}
 	settings, effects, dicts := "", "", ""
 	if character != nil {
 		settings, effects, dicts = character.Settings, character.Effects, character.DictionaryIds

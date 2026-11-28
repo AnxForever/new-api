@@ -56,6 +56,10 @@ type voiceCatalogItem struct {
 	Id     string `json:"id,omitempty"`
 	Locale string `json:"locale,omitempty"`
 	Gender string `json:"gender,omitempty"`
+	// DefaultSettings is the tuning an administrator pinned for this voice.
+	// The picker applies it when the voice is selected, so the take that was
+	// signed off is what a user hears without moving any slider.
+	DefaultSettings map[string]any `json:"default_settings,omitempty"`
 }
 
 type voiceCatalogPayload struct {

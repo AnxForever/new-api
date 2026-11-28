@@ -82,20 +82,24 @@ type officialCloneVoice struct {
 	Visibility  string `json:"visibility"`
 	Engine      string `json:"engine"`
 	Official    bool   `json:"official"`
+	// DefaultSettings is the approved stability / similarity pinned for this
+	// clone; see model.SetVoiceTuningDefault.
+	DefaultSettings map[string]any `json:"default_settings,omitempty"`
 }
 
 func officialCloneView(record *model.UserVoice) officialCloneVoice {
 	return officialCloneVoice{
-		Id:          record.VoiceId,
-		VoiceId:     record.VoiceId,
-		VoiceName:   record.VoiceName,
-		LanguageTag: record.LanguageTag,
-		Gender:      record.Gender,
-		Accent:      record.Accent,
-		Status:      record.Status,
-		Visibility:  model.NormalizeVoiceVisibility(record.Visibility),
-		Engine:      model.VoiceEngineOfficial,
-		Official:    true,
+		Id:              record.VoiceId,
+		VoiceId:         record.VoiceId,
+		VoiceName:       record.VoiceName,
+		LanguageTag:     record.LanguageTag,
+		Gender:          record.Gender,
+		Accent:          record.Accent,
+		Status:          record.Status,
+		Visibility:      model.NormalizeVoiceVisibility(record.Visibility),
+		Engine:          model.VoiceEngineOfficial,
+		Official:        true,
+		DefaultSettings: model.GetVoiceTuningDefault(record.VoiceId),
 	}
 }
 
@@ -137,6 +141,8 @@ func appendOfficialClones(catalog voiceCatalogPayload, userId int, isAdmin bool)
 			Engine:     model.VoiceEngineOfficial,
 			Locale:     record.LanguageTag,
 			Gender:     record.Gender,
+			// The picker prefills these so a pinned take plays as approved.
+			DefaultSettings: model.GetVoiceTuningDefault(record.VoiceId),
 		})
 	}
 	return catalog

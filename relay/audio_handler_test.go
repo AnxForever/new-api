@@ -639,6 +639,27 @@ func TestVoiceProfileDefaultsFillOnlyMissingSpeechTuning(t *testing.T) {
 		assert.Equal(t, []string{"dict-abc"}, request.PronunciationDictionaryIDs)
 	})
 
+	t.Run("a pinned voice tuning outranks the saved profile", func(t *testing.T) {
+		common.OptionMapRWMutex.Lock()
+		if common.OptionMap == nil {
+			common.OptionMap = map[string]string{}
+		}
+		common.OptionMap["VoiceTuning:Sarah"] = `{"stability":0.2,"similarity_boost":0.9}`
+		common.OptionMapRWMutex.Unlock()
+		t.Cleanup(func() {
+			common.OptionMapRWMutex.Lock()
+			delete(common.OptionMap, "VoiceTuning:Sarah")
+			common.OptionMapRWMutex.Unlock()
+		})
+
+		request := &dto.AudioRequest{Model: "eleven-v4", Input: "hi", Voice: "Sarah"}
+		applyVoiceProfileDefaults(c, info, request, "Sarah", "Sarah", nil)
+
+		assert.JSONEq(t, `{"stability":0.2,"similarity_boost":0.9}`, string(request.VoiceSettings))
+		// Effects and dictionaries still come from the profile.
+		assert.JSONEq(t, `{"environment_id":"hall"}`, string(request.AudioEffects))
+	})
+
 	t.Run("explicit settings win", func(t *testing.T) {
 		request := &dto.AudioRequest{
 			Model: "eleven-v4", Input: "hi", Voice: "Sarah",

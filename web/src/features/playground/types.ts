@@ -186,6 +186,12 @@ export interface VoiceOption {
   /** "official" for ElevenLabs instant clones; absent for standard clones.
    * Official clones can be stowed (status "stowed") and restored on demand. */
   engine?: 'official' | string
+  /** Tuning an administrator pinned for this voice. The picker applies it on
+   * selection so the approved take plays without touching the sliders. */
+  default_settings?: {
+    stability?: number
+    similarity_boost?: number
+  }
 }
 
 /** Site-wide ElevenLabs slots plus the caller's own official clone limits. */

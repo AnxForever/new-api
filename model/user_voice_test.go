@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -152,4 +153,31 @@ func TestGetPreferredUserVoice(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, preferred)
 	assert.Equal(t, "newer", preferred.VoiceId)
+}
+
+func TestVoiceTuningDefaultStoresOnlyApprovedSettings(t *testing.T) {
+	useUserVoiceDB(t)
+	common.OptionMapRWMutex.Lock()
+	if common.OptionMap == nil {
+		common.OptionMap = map[string]string{}
+	}
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		delete(common.OptionMap, voiceTuningOptionPrefix+"voice-tuned")
+		common.OptionMapRWMutex.Unlock()
+	})
+
+	require.NoError(t, SetVoiceTuningDefault("voice-tuned", map[string]any{
+		"stability": 0.2, "similarity_boost": 0.9,
+	}))
+
+	stored := GetVoiceTuningDefault("voice-tuned")
+	require.NotNil(t, stored)
+	assert.InDelta(t, 0.2, stored["stability"], 1e-9)
+	assert.InDelta(t, 0.9, stored["similarity_boost"], 1e-9)
+
+	assert.Error(t, SetVoiceTuningDefault("voice-tuned", map[string]any{"style": 0.5}))
+	assert.Error(t, SetVoiceTuningDefault("voice-tuned", map[string]any{"stability": 1.5}))
+	assert.Nil(t, GetVoiceTuningDefault("voice-untuned"))
 }
