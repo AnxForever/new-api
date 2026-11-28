@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -349,4 +350,79 @@ func GetVoiceTuningDefault(voiceId string) map[string]any {
 		return nil
 	}
 	return settings
+}
+
+// voiceIdCandidatePattern keeps the near-miss lookup to strings that could be
+// a site id at all; anything else is passed to the provider unchanged.
+var voiceIdCandidatePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{10,64}$`)
+
+// FindVoiceIdNearMiss returns the public site voice whose id differs from the
+// caller's by at most two characters. Ids are copied by hand, and a dropped
+// pair of characters otherwise travels all the way to the provider, which can
+// only answer "not found" without naming the id the caller meant.
+func FindVoiceIdNearMiss(voiceId string) (string, bool) {
+	if DB == nil || !voiceIdCandidatePattern.MatchString(voiceId) {
+		return "", false
+	}
+	prefix := voiceId
+	if len(prefix) > 6 {
+		prefix = prefix[:6]
+	}
+	var ids []string
+	if err := DB.Model(&UserVoice{}).
+		Where("voice_id LIKE ? AND visibility = ?", prefix+"%", VoiceVisibilityPublic).
+		Limit(50).Pluck("voice_id", &ids).Error; err != nil {
+		return "", false
+	}
+	for _, candidate := range ids {
+		if candidate == voiceId {
+			continue
+		}
+		if len(candidate)-len(voiceId) > 2 || len(voiceId)-len(candidate) > 2 {
+			continue
+		}
+		if editDistanceAtMost(candidate, voiceId, 2) {
+			return candidate, true
+		}
+	}
+	return "", false
+}
+
+// editDistanceAtMost reports whether a and b are within maxEdits substitutions,
+// insertions or deletions. It exits as soon as a row exceeds the budget, so a
+// long unrelated id costs almost nothing.
+func editDistanceAtMost(a, b string, maxEdits int) bool {
+	if a == b {
+		return true
+	}
+	if len(a) < len(b) {
+		a, b = b, a
+	}
+	if len(a)-len(b) > maxEdits {
+		return false
+	}
+	previous := make([]int, len(b)+1)
+	current := make([]int, len(b)+1)
+	for j := range previous {
+		previous[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		current[0] = i
+		best := current[0]
+		for j := 1; j <= len(b); j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			current[j] = min(previous[j]+1, current[j-1]+1, previous[j-1]+cost)
+			if current[j] < best {
+				best = current[j]
+			}
+		}
+		if best > maxEdits {
+			return false
+		}
+		copy(previous, current)
+	}
+	return previous[len(b)] <= maxEdits
 }

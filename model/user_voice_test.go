@@ -181,3 +181,20 @@ func TestVoiceTuningDefaultStoresOnlyApprovedSettings(t *testing.T) {
 	assert.Error(t, SetVoiceTuningDefault("voice-tuned", map[string]any{"stability": 1.5}))
 	assert.Nil(t, GetVoiceTuningDefault("voice-untuned"))
 }
+
+func TestFindVoiceIdNearMissSuggestsTheFullId(t *testing.T) {
+	useUserVoiceDB(t)
+	require.NoError(t, DB.Create(&UserVoice{
+		UserId: 1, VoiceId: "XnDe1QuQLXqPVpkCCA3O", VoiceName: "猫猫鱼",
+		Engine: VoiceEngineOfficial, Status: VoiceStatusDone, Visibility: VoiceVisibilityPublic,
+	}).Error)
+
+	got, ok := FindVoiceIdNearMiss("XnDe1QLXqPVpkCCA3O")
+	require.True(t, ok)
+	assert.Equal(t, "XnDe1QuQLXqPVpkCCA3O", got)
+
+	_, ok = FindVoiceIdNearMiss("abcdefghijklmnopqrst")
+	assert.False(t, ok)
+	_, ok = FindVoiceIdNearMiss("short")
+	assert.False(t, ok)
+}

@@ -815,3 +815,30 @@ func TestVoiceCharacterBindingAndTuning(t *testing.T) {
 		assert.JSONEq(t, `{"stability":0.35,"similarity_boost":0.75}`, string(request.VoiceSettings))
 	})
 }
+
+func TestRejectUnknownVoiceIdSuggestsTheSiteId(t *testing.T) {
+	previousDB := model.DB
+	db, err := gorm.Open(sqlite.Open("file:voice_near_miss?mode=memory&cache=shared"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	require.NoError(t, db.AutoMigrate(&model.UserVoice{}))
+	model.DB = db
+	t.Cleanup(func() {
+		model.DB = previousDB
+		_ = sqlDB.Close()
+	})
+	require.NoError(t, db.Create(&model.UserVoice{
+		UserId: 1, VoiceId: "XnDe1QuQLXqPVpkCCA3O", VoiceName: "猫猫鱼",
+		Engine: model.VoiceEngineOfficial, Status: model.VoiceStatusDone,
+		Visibility: model.VoiceVisibilityPublic,
+	}).Error)
+
+	apiErr := rejectUnknownVoiceId("XnDe1QLXqPVpkCCA3O")
+	require.NotNil(t, apiErr)
+	assert.Contains(t, apiErr.Error(), "XnDe1QuQLXqPVpkCCA3O")
+
+	assert.Nil(t, rejectUnknownVoiceId("XnDe1QuQLXqPVpkCCA3O"))
+	assert.Nil(t, rejectUnknownVoiceId("Sarah"))
+}

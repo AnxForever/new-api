@@ -226,6 +226,33 @@ func ensureVoiceUsable(c *gin.Context, voiceId string) *types.NewAPIError {
 	return nil
 }
 
+// rejectUnknownVoiceId refuses an id that is within a couple of characters of
+// a live site voice instead of sending it upstream, where the provider can only
+// answer "not found". The caller almost always dropped characters while
+// copying; naming the real id fixes it in one paste.
+func rejectUnknownVoiceId(voice string) *types.NewAPIError {
+	if model.DB == nil {
+		return nil
+	}
+	base, _, _ := strings.Cut(strings.TrimSpace(voice), "~s~")
+	if base == "" || presetVoiceName(base) {
+		return nil
+	}
+	if record, err := model.GetUserVoiceBySpeechId(base); err != nil || record != nil {
+		return nil
+	}
+	near, ok := model.FindVoiceIdNearMiss(base)
+	if !ok {
+		return nil
+	}
+	return types.NewError(
+		fmt.Errorf("你填的音色 ID「%s」和本站音色「%s」只差一两个字符，多半是复制时少了或多了字符：从音色工坊的列表里复制完整的 ID 再试。", base, near),
+		types.ErrorCodeInvalidRequest,
+		types.ErrOptionWithStatusCode(http.StatusBadRequest),
+		types.ErrOptionWithSkipRetry(),
+	)
+}
+
 // voiceIdPattern keeps only the characters a provider voice id can contain, so
 // a rejected arbitrary client string cannot reshape the error text.
 var voiceIdPattern = regexp.MustCompile(`[^A-Za-z0-9_-]`)
@@ -258,6 +285,8 @@ func voiceRejected(text string) bool {
 		"a voice with voice_id",
 		"an invalid id has been received",
 		"unknown voice",
+		"官方音色库里也找不到",
+		"找不到这个音色",
 	} {
 		if strings.Contains(text, marker) {
 			return true
@@ -757,6 +786,9 @@ func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 		return newAPIError
 	}
 	audioReq.Voice = voice
+	if newAPIError := rejectUnknownVoiceId(audioReq.Voice); newAPIError != nil {
+		return newAPIError
+	}
 	if newAPIError := ensureVoiceUsable(c, audioReq.Voice); newAPIError != nil {
 		return newAPIError
 	}
