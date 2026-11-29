@@ -181,6 +181,8 @@ export interface OfficialCloneOverview {
   }
   limits: {
     per_user: number
+    per_user_legacy: number
+    legacy_cutoff: number
     ops_30d: number
     idle_seconds: number
   }

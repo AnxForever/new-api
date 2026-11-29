@@ -8521,7 +8521,7 @@
     "All clones": "克隆总数",
     "Usable now": "可用中",
     "Owners": "涉及用户",
-    "Per user: {{clones}} clones, {{ops}} creates/restores per 30 days; idle {{days}} days puts a clone away.": "每人最多 {{clones}} 个官方克隆；30 天内最多新建或启用 {{ops}} 次；闲置 {{days}} 天自动收起。",
+    "Per user: {{clones}} clones ({{legacy}} for accounts registered before {{cutoff}}); {{ops}} creates/restores per 30 days; idle {{days}} days puts a clone away.": "每人最多 {{clones}} 个官方克隆（{{cutoff}} 之前注册的账号为 {{legacy}} 个）；30 天内最多新建或启用 {{ops}} 次；闲置 {{days}} 天自动收起。",
     "Put away within 24 hours": "24 小时内会被收起",
     "Put away at": "收起时间",
     "Holders": "占用明细",

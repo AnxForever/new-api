@@ -8521,7 +8521,7 @@
     "All clones": "All clones",
     "Usable now": "Usable now",
     "Owners": "Owners",
-    "Per user: {{clones}} clones, {{ops}} creates/restores per 30 days; idle {{days}} days puts a clone away.": "Per user: {{clones}} clones, {{ops}} creates/restores per 30 days; idle {{days}} days puts a clone away.",
+    "Per user: {{clones}} clones ({{legacy}} for accounts registered before {{cutoff}}); {{ops}} creates/restores per 30 days; idle {{days}} days puts a clone away.": "Per user: {{clones}} clones ({{legacy}} for accounts registered before {{cutoff}}); {{ops}} creates/restores per 30 days; idle {{days}} days puts a clone away.",
     "Put away within 24 hours": "Put away within 24 hours",
     "Put away at": "Put away at",
     "Holders": "Holders",

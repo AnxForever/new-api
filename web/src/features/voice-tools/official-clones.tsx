@@ -196,9 +196,11 @@ export function OfficialClonesPanel() {
           {overview ? (
             <p className='text-muted-foreground text-xs'>
               {t(
-                'Per user: {{clones}} clones, {{ops}} creates/restores per 30 days; idle {{days}} days puts a clone away.',
+                'Per user: {{clones}} clones ({{legacy}} for accounts registered before {{cutoff}}); {{ops}} creates/restores per 30 days; idle {{days}} days puts a clone away.',
                 {
                   clones: overview.limits.per_user,
+                  legacy: overview.limits.per_user_legacy,
+                  cutoff: formatUnix(overview.limits.legacy_cutoff),
                   ops: overview.limits.ops_30d,
                   days: idleDays,
                 }

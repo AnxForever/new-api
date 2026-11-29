@@ -558,6 +558,8 @@ func TestAdminOfficialCloneOverviewShowsHoldersAndNearStow(t *testing.T) {
 	assert.Equal(t, 1, response.Data.Totals["stowed"])
 	assert.Equal(t, 2, response.Data.Totals["owners"])
 	assert.Equal(t, model.OfficialCloneMaxPerUser, response.Data.Limits["per_user"])
+	assert.Equal(t, model.OfficialCloneMaxPerLegacyUser, response.Data.Limits["per_user_legacy"])
+	assert.Equal(t, int(model.OfficialCloneLegacyCutoff), response.Data.Limits["legacy_cutoff"])
 
 	// The busiest owner comes first, and the stowed clone still counts.
 	require.Len(t, response.Data.Users, 2)

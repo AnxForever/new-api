@@ -108,7 +108,14 @@ export async function getOfficialCloneOverview(): Promise<OfficialCloneOverview>
     | undefined
   return {
     totals: { all: 0, active: 0, stowed: 0, owners: 0, ...data?.totals },
-    limits: { per_user: 0, ops_30d: 0, idle_seconds: 0, ...data?.limits },
+    limits: {
+      per_user: 0,
+      per_user_legacy: 0,
+      legacy_cutoff: 0,
+      ops_30d: 0,
+      idle_seconds: 0,
+      ...data?.limits,
+    },
     users: Array.isArray(data?.users) ? data.users : [],
     near_stow: Array.isArray(data?.near_stow) ? data.near_stow : [],
   }
