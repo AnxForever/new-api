@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -264,13 +265,16 @@ func TestCreateOfficialClonePerUserLimits(t *testing.T) {
 	db, adapter, channel, _ := setupOfficialCloneTest(t, officialCloneQuota{SlotsUsed: 1, SlotLimit: 30, EditsUsed: 1, EditLimit: 95})
 	now := common.GetTimestamp()
 
-	// 两个官方克隆（已收起的也算）就到上限了。
-	require.NoError(t, db.Create(&model.UserVoice{UserId: 7, VoiceId: "a", Engine: model.VoiceEngineOfficial, Status: model.VoiceStatusDone}).Error)
+	require.NoError(t, db.AutoMigrate(&model.User{}))
+	require.NoError(t, db.Create(&model.User{Id: 7, Username: "new-user", AffCode: "aff-new", CreatedAt: model.OfficialCloneLegacyCutoff}).Error)
+	require.NoError(t, db.Create(&model.User{Id: 10, Username: "old-user", AffCode: "aff-old", CreatedAt: model.OfficialCloneLegacyCutoff - 1}).Error)
+
+	// 截止时间之后注册的用户：一个官方克隆就到上限了，已收起的也算；标准引擎克隆不算。
 	require.NoError(t, db.Create(&model.UserVoice{UserId: 7, VoiceId: "b", Engine: model.VoiceEngineOfficial, Status: model.VoiceStatusStowed}).Error)
 	require.NoError(t, db.Create(&model.UserVoice{UserId: 7, VoiceId: "minimax", Status: "done"}).Error)
 	_, err := createOfficialClone(context.Background(), channel, 7, false, testUpload())
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "每人最多 2 个官方克隆")
+	assert.Contains(t, err.Error(), "每人最多 1 个官方克隆")
 
 	// 30 天内 5 次新建/启用；更早的不算。
 	for i := 0; i < model.OfficialCloneMaxOps; i++ {
@@ -286,6 +290,14 @@ func TestCreateOfficialClonePerUserLimits(t *testing.T) {
 	assert.Empty(t, adapter.calls, "per-user limits are checked before the adapter")
 	_, err = createOfficialClone(context.Background(), channel, 9, false, testUpload())
 	require.NoError(t, err)
+
+	// 截止时间之前注册的老用户仍然可以有两个。
+	require.NoError(t, db.Create(&model.UserVoice{UserId: 10, VoiceId: "c", Engine: model.VoiceEngineOfficial, Status: model.VoiceStatusDone}).Error)
+	_, err = createOfficialClone(context.Background(), channel, 10, false, testUpload())
+	require.NoError(t, err)
+	_, err = createOfficialClone(context.Background(), channel, 10, false, testUpload())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "每人最多 2 个官方克隆")
 }
 
 func TestRestoreOfficialClone(t *testing.T) {
@@ -1135,4 +1147,347 @@ func TestOfficialVoiceMirrorsRelayAnAdapterError(t *testing.T) {
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
 	assert.False(t, response.Success)
 	assert.Contains(t, response.Message, "暂时不可用")
+}
+
+func TestNormalizeBilledMusicRequest(t *testing.T) {
+	tests := []struct {
+		name          string
+		req           officialMusicRequest
+		outputFormat  string
+		wantSeconds   float64
+		wantModel     string
+		wantPath      string
+		wantPayload   map[string]any
+		absentPayload []string
+		wantErr       string
+	}{
+		{
+			name:        "prompt defaults to 30 seconds",
+			req:         officialMusicRequest{Prompt: " jazzy piano "},
+			wantSeconds: 30,
+			wantModel:   "music_v2_5",
+			wantPath:    "/v1/music",
+			wantPayload: map[string]any{
+				"prompt":          "jazzy piano",
+				"music_length_ms": 30000,
+			},
+			absentPayload: []string{"composition_plan", "force_instrumental", "seed", "finetune_id", "respect_sections_durations", "store_for_inpainting", "sign_with_c2pa"},
+		},
+		{
+			name:        "prompt honours the ten minute ceiling",
+			req:         officialMusicRequest{Prompt: "epic orchestral suite", MusicLengthMS: 600000},
+			wantSeconds: 600,
+			wantModel:   "music_v2_5",
+			wantPath:    "/v1/music",
+			wantPayload: map[string]any{"music_length_ms": 600000},
+		},
+		{
+			name:    "prompt below the minimum length is refused",
+			req:     officialMusicRequest{Prompt: "too short", MusicLengthMS: 2999},
+			wantErr: "3 秒",
+		},
+		{
+			name:    "prompt above the ten minute ceiling is refused",
+			req:     officialMusicRequest{Prompt: "too long", MusicLengthMS: 600001},
+			wantErr: "10 分钟",
+		},
+		{
+			name:    "prompt past the rune limit is refused",
+			req:     officialMusicRequest{Prompt: strings.Repeat("长", 2001)},
+			wantErr: "2000 个字符",
+		},
+		{
+			name:        "force_instrumental rides along with a prompt",
+			req:         officialMusicRequest{Prompt: "drums only", ForceInstrumental: true},
+			wantSeconds: 30,
+			wantModel:   "music_v2_5",
+			wantPath:    "/v1/music",
+			wantPayload: map[string]any{"force_instrumental": true},
+		},
+		{
+			name:    "prompt and composition plan are mutually exclusive",
+			req:     officialMusicRequest{Prompt: "song", CompositionPlan: json.RawMessage(`{"chunks":[{"duration_ms":30000}]}`)},
+			wantErr: "二选一",
+		},
+		{
+			name:    "a request without prompt or plan is refused",
+			req:     officialMusicRequest{},
+			wantErr: "请填写音乐描述或作曲计划",
+		},
+		{
+			name:    "an unknown model is refused",
+			req:     officialMusicRequest{Prompt: "song", ModelID: "music_v9"},
+			wantErr: "不支持的音乐模型",
+		},
+		{
+			name:        "a named model is forwarded",
+			req:         officialMusicRequest{Prompt: "song", ModelID: "music_v1"},
+			wantSeconds: 30,
+			wantModel:   "music_v1",
+			wantPath:    "/v1/music",
+			wantPayload: map[string]any{"model_id": "music_v1"},
+		},
+		{
+			name: "a composition plan commits to its chunk durations",
+			req: officialMusicRequest{CompositionPlan: json.RawMessage(
+				`{"chunks":[{"text":"[intro]","duration_ms":30000},{"duration_ms":45000}]}`)},
+			wantSeconds: 75,
+			wantModel:   "music_v2_5",
+			wantPath:    "/v1/music",
+			wantPayload: map[string]any{
+				"composition_plan": map[string]any{
+					"chunks": []any{
+						map[string]any{"text": "[intro]", "duration_ms": float64(30000)},
+						map[string]any{"duration_ms": float64(45000)},
+					},
+				},
+			},
+			absentPayload: []string{"prompt", "music_length_ms"},
+		},
+		{
+			name: "music_v1 plan sections commit to their durations",
+			req: officialMusicRequest{ModelID: "music_v1", CompositionPlan: json.RawMessage(
+				`{"sections":[{"section_name":"verse","duration_ms":60000}]}`)},
+			wantSeconds: 60,
+			wantModel:   "music_v1",
+			wantPath:    "/v1/music",
+			wantPayload: map[string]any{"model_id": "music_v1"},
+		},
+		{
+			name:    "a plan section below the upstream minimum is refused",
+			req:     officialMusicRequest{CompositionPlan: json.RawMessage(`{"chunks":[{"duration_ms":2999}]}`)},
+			wantErr: "3000 到 120000 毫秒",
+		},
+		{
+			name:    "a plan section above two minutes is refused",
+			req:     officialMusicRequest{CompositionPlan: json.RawMessage(`{"chunks":[{"duration_ms":120001}]}`)},
+			wantErr: "3000 到 120000 毫秒",
+		},
+		{
+			name:    "a fractional plan section duration is refused",
+			req:     officialMusicRequest{CompositionPlan: json.RawMessage(`{"chunks":[{"duration_ms":3000.5}]}`)},
+			wantErr: "3000 到 120000 毫秒",
+		},
+		{
+			name:    "a plan section without a duration is refused",
+			req:     officialMusicRequest{CompositionPlan: json.RawMessage(`{"chunks":[{"text":"[intro]"}]}`)},
+			wantErr: "duration_ms",
+		},
+		{
+			name:    "a plan past the section cap is refused",
+			req:     officialMusicRequest{CompositionPlan: json.RawMessage(`{"chunks":[` + strings.TrimSuffix(strings.Repeat(`{"duration_ms":3000},`, 101), ",") + `]}`)},
+			wantErr: "段落",
+		},
+		{
+			name:    "a plan totalling more than ten minutes is refused",
+			req:     officialMusicRequest{CompositionPlan: json.RawMessage(`{"chunks":[` + strings.TrimSuffix(strings.Repeat(`{"duration_ms":120000},`, 6), ",") + `]}`)},
+			wantErr: "10 分钟",
+		},
+		{
+			name:    "a plan cannot carry music_length_ms",
+			req:     officialMusicRequest{CompositionPlan: json.RawMessage(`{"chunks":[{"duration_ms":30000}]}`), MusicLengthMS: 30000},
+			wantErr: "music_length_ms 仅支持",
+		},
+		{
+			name:    "a plan cannot carry force_instrumental",
+			req:     officialMusicRequest{CompositionPlan: json.RawMessage(`{"chunks":[{"duration_ms":30000}]}`), ForceInstrumental: true},
+			wantErr: "force_instrumental 仅支持",
+		},
+		{
+			name:    "a malformed plan body is refused",
+			req:     officialMusicRequest{CompositionPlan: json.RawMessage(`"oops"`)},
+			wantErr: "作曲计划格式不正确",
+		},
+		{
+			name: "optional fields forward only when set",
+			req: officialMusicRequest{
+				Prompt:                   "song",
+				Seed:                     intPtr(42),
+				FinetuneID:               " ft_1 ",
+				RespectSectionsDurations: boolPtr(false),
+				StoreForInpainting:       boolPtr(true),
+				SignWithC2PA:             boolPtr(false),
+				WithTimestamps:           boolPtr(true),
+			},
+			wantSeconds: 30,
+			wantModel:   "music_v2_5",
+			wantPath:    "/v1/music",
+			wantPayload: map[string]any{
+				"seed":                       42,
+				"finetune_id":                "ft_1",
+				"respect_sections_durations": false,
+				"store_for_inpainting":       true,
+				"sign_with_c2pa":             false,
+				"with_timestamps":            true,
+			},
+		},
+		{
+			name:          "absent optional fields stay out of the payload",
+			req:           officialMusicRequest{Prompt: "song"},
+			wantSeconds:   30,
+			wantModel:     "music_v2_5",
+			wantPath:      "/v1/music",
+			absentPayload: []string{"seed", "finetune_id", "respect_sections_durations", "store_for_inpainting", "sign_with_c2pa"},
+		},
+		{
+			name:         "output_format is appended as the upstream query",
+			req:          officialMusicRequest{Prompt: "song"},
+			outputFormat: "mp3_44100_128",
+			wantSeconds:  30,
+			wantModel:    "music_v2_5",
+			wantPath:     "/v1/music?output_format=mp3_44100_128",
+		},
+		{
+			name:         "an output_format with foreign characters is refused",
+			req:          officialMusicRequest{Prompt: "song"},
+			outputFormat: "mp3 44100",
+			wantErr:      "output_format",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			billed, err := normalizeBilledMusicRequest(tt.req, tt.outputFormat)
+			if tt.wantErr != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, billed)
+			assert.Equal(t, tt.wantSeconds, billed.billSeconds)
+			assert.Equal(t, tt.wantModel, billed.modelID)
+			assert.Equal(t, tt.wantPath, billed.upstreamPath)
+			for key, want := range tt.wantPayload {
+				value, ok := billed.payload[key]
+				require.True(t, ok, "payload should carry %s", key)
+				assert.Equal(t, want, value)
+			}
+			for _, key := range tt.absentPayload {
+				_, ok := billed.payload[key]
+				assert.False(t, ok, "payload should not carry %s", key)
+			}
+		})
+	}
+}
+
+func TestNormalizeMusicPlanRequest(t *testing.T) {
+	tests := []struct {
+		name    string
+		req     musicPlanRequest
+		want    map[string]any
+		absent  []string
+		wantErr string
+	}{
+		{
+			name: "prompt with default model omits optional fields",
+			req:  musicPlanRequest{Prompt: "  lofi beats to study  "},
+			want: map[string]any{
+				"prompt":   "lofi beats to study",
+				"model_id": "music_v2_5",
+			},
+			absent: []string{"music_length_ms", "source_composition_plan"},
+		},
+		{
+			name: "length, model and source plan are forwarded",
+			req: musicPlanRequest{
+				Prompt:                "make chorus louder",
+				MusicLengthMS:         45000,
+				ModelID:               "music_v1",
+				SourceCompositionPlan: json.RawMessage(`{"sections":[{"section_name":"intro","duration_ms":15000}]}`),
+			},
+			want: map[string]any{
+				"prompt":          "make chorus louder",
+				"model_id":        "music_v1",
+				"music_length_ms": 45000,
+				"source_composition_plan": map[string]any{
+					"sections": []any{
+						map[string]any{"section_name": "intro", "duration_ms": float64(15000)},
+					},
+				},
+			},
+		},
+		{
+			name:    "empty prompt is refused",
+			req:     musicPlanRequest{Prompt: "   "},
+			wantErr: "请填写音乐描述",
+		},
+		{
+			name:    "length below 3s is refused",
+			req:     musicPlanRequest{Prompt: "short", MusicLengthMS: 2000},
+			wantErr: "3 秒到 10 分钟",
+		},
+		{
+			name:    "unknown model is refused",
+			req:     musicPlanRequest{Prompt: "song", ModelID: "music_v99"},
+			wantErr: "不支持的音乐模型",
+		},
+		{
+			name:    "malformed source plan is refused",
+			req:     musicPlanRequest{Prompt: "song", SourceCompositionPlan: json.RawMessage(`"bad"`)},
+			wantErr: "作曲计划格式不正确",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := normalizeMusicPlanRequest(tt.req)
+			if tt.wantErr != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			for k, v := range tt.want {
+				assert.Equal(t, v, got[k])
+			}
+			for _, k := range tt.absent {
+				_, exists := got[k]
+				assert.False(t, exists, "payload should not carry %s", k)
+			}
+		})
+	}
+}
+
+func TestMusicEndpointModeHelpers(t *testing.T) {
+	assert.Equal(t, "/v1/music", musicEndpointStandard.withQuery(""))
+	assert.Equal(t, "/v1/music/stream?output_format=opus_48000_128", musicEndpointStream.withQuery("opus_48000_128"))
+	assert.Equal(t, "/v1/music/detailed?output_format=mp3_44100_192", musicEndpointDetailed.withQuery("mp3_44100_192"))
+	assert.True(t, musicEndpointDetailed.isAllowedContentType("multipart/mixed; boundary=abc"))
+	assert.False(t, musicEndpointDetailed.isAllowedContentType("audio/mpeg"))
+	assert.True(t, musicEndpointStream.isAllowedContentType("audio/mpeg"))
+}
+
+func TestNormalizeStemVariationID(t *testing.T) {
+	tests := []struct {
+		name    string
+		raw     string
+		want    string
+		wantErr string
+	}{
+		{name: "empty defaults to six stems", raw: "", want: "six_stems_v1"},
+		{name: "two stems accepted", raw: " two_stems_v1 ", want: "two_stems_v1"},
+		{name: "six stems accepted", raw: "six_stems_v1", want: "six_stems_v1"},
+		{name: "unknown variation rejected", raw: "four_stems_v1", wantErr: "不支持的分轨模式"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := normalizeStemVariationID(tt.raw)
+			if tt.wantErr != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func intPtr(value int) *int {
+	return &value
+}
+
+func boolPtr(value bool) *bool {
+	return &value
 }

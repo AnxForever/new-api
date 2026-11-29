@@ -5300,7 +5300,9 @@ class Server:
             if slots is None:
                 spare = spare or key
                 continue
-            if slots[1] - slots[0] <= OFFICIAL_LIBRARY_SLOT_RESERVE:
+            # Clones may take the last free slot: the reserve exists to keep
+            # curation and mirroring away from the room clones need.
+            if slots[0] >= slots[1]:
                 continue
             account = self.official_account(key)
             remaining = (
@@ -5326,7 +5328,8 @@ class Server:
         media_type = (content_type or "").split(";", 1)[0].strip().lower()
         if not re.fullmatch(r"(audio|video)/[a-z0-9.+-]{1,64}", media_type):
             media_type = "application/octet-stream"
-        self.official_clone_admit()
+        key = self.official_clone_key()
+        self.official_clone_admit(key)
         root = self.cfg.official_clone_dir
         # Write the sample before spending an edit: a full disk discovered
         # after the upload would leave a clone that can never be restored.
@@ -5368,7 +5371,6 @@ class Server:
                 502, "upstream_error", "official clone sample could not be stored"
             ) from None
         try:
-            key = self.official_clone_key()
             voice_id = self.client.official_voice_add(
                 name, [(filename, media_type, sample)], key
             )
@@ -5424,8 +5426,8 @@ class Server:
         if not samples:
             raise OfficialCloneError(404, "sample_missing", "录音不在了，无法重建")
         name = self.official_clone_name(name or meta.get("name"))
-        self.official_clone_admit()
         key = self.official_clone_key()
+        self.official_clone_admit(key)
         voice_id = self.client.official_voice_add(name, samples, key)
         if key:
             self.client.remember_official_voice_holder(voice_id, key)
@@ -6743,7 +6745,12 @@ class Handler(BaseHTTPRequestHandler):
 
         try:
             if self.command in ("GET", "HEAD") and parts == ["quota"]:
-                self.send_json(200, self.app.official_clone_quota())
+                # The gateway gates and stows on this answer, so it must
+                # describe the account a new clone would land on, not
+                # whichever account the round-robin happens to read.
+                self.send_json(
+                    200, self.app.official_clone_quota(self.app.official_clone_key())
+                )
             elif self.command == "POST" and not parts:
                 try:
                     length = int(self.headers.get("Content-Length") or 0)

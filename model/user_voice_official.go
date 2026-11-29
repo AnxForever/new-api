@@ -27,11 +27,15 @@ const (
 	// presets. It is the only group that can use a standard-engine clone.
 	ThirdPartyCloneGroup = "语音-第三方"
 
-	OfficialCloneMaxPerUser   = 2
-	OfficialCloneMaxOps       = 5
-	OfficialCloneOpsWindow    = 30 * 24 * 60 * 60
-	OfficialCloneIdleForStow  = 7 * 24 * 60 * 60
-	officialCloneTouchSeconds = 60 * 60
+	// Users registered before OfficialCloneLegacyCutoff (2026-11-30 00:00
+	// +08:00) keep the original two clones; later sign-ups get one.
+	OfficialCloneMaxPerUser             = 1
+	OfficialCloneMaxPerLegacyUser       = 2
+	OfficialCloneLegacyCutoff     int64 = 1795968000
+	OfficialCloneMaxOps                 = 5
+	OfficialCloneOpsWindow              = 30 * 24 * 60 * 60
+	OfficialCloneIdleForStow            = 7 * 24 * 60 * 60
+	officialCloneTouchSeconds           = 60 * 60
 
 	VoiceCloneOpCreate  = "create"
 	VoiceCloneOpRestore = "restore"
@@ -164,7 +168,15 @@ func touchOfficialCloneUsage(record *UserVoice, now int64) {
 // Every gate and the studio quota read the limit through this function so a
 // later entitlement (for example one slot per amount recharged) only has to
 // change one place instead of every caller.
+//
+// A registration time that cannot be read counts as a new user, so a lookup
+// failure never grants the larger legacy allowance.
 func OfficialCloneLimitForUser(userId int) int {
+	var createdAt int64
+	err := DB.Model(&User{}).Select("created_at").Where("id = ?", userId).Scan(&createdAt).Error
+	if err == nil && createdAt > 0 && createdAt < OfficialCloneLegacyCutoff {
+		return OfficialCloneMaxPerLegacyUser
+	}
 	return OfficialCloneMaxPerUser
 }
 
