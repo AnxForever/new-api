@@ -258,7 +258,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' -A 'Mozilla/5.0 Chrome/131.0' \
 `anxforever.shop` 的 NS 是阿里云 `dns15/16.hichina.com`，但**该域名不在当前云账号下**：
 DNS API 返回 `IncorrectDomainUser`。因此 `ai.anxforever.shop` 记录无法由代码创建。
 
-在域名控制台加一条 `ai` A 记录指向 `47.80.16.126` 后，执行：
+在域名控制台加一条 `ai` A 记录指向生产机公网 IP（本机 `migrate/.env` 里记着）后，执行：
 
 ```sh
 # 1. 给 ai 子域签证书

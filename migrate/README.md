@@ -7,12 +7,12 @@
 | 项 | 值 |
 |---|---|
 | 实例 | 阿里云轻量应用服务器（实例 ID 见本机 `migrate/.env` 的 `SWAS_INSTANCE`，不入库） |
-| 公网 IP | 47.80.16.126（ap-northeast-2 首尔） |
+| 公网 IP | 生产机公网地址（不记录在仓库里） |
 | 系统 | Ubuntu 22.04.5 LTS / 2C 1.6G / 40G |
 | 版本 | new-api v1.0.0-rc.47（官方最新） |
 | 安装路径 | `/opt/new-api`，数据 `/opt/new-api/data/new-api.db` |
 | 运行方式 | systemd `new-api.service`，已 enable |
-| 反向代理 | nginx `new-api.stylekit.top` → 127.0.0.1:3000 |
+| 反向代理 | nginx `<站点域名>` → 127.0.0.1:3000 |
 | 数据 | 16 渠道 / 20 用户 / 37 token / 21669 日志，integrity ok |
 
 ## 接入方式（唯一可用，已沉淀为脚本）
