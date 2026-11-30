@@ -61,10 +61,33 @@ export const OFFICIAL_VOICE_MODELS = [
   'eleven-v4-turbo',
 ] as const
 
+/** The official model that sells library voices whose authors charge extra.
+ * Channel 72 lists it next to the three flat-price models. */
+export const COMMERCIAL_VOICE_MODEL = 'eleven-v4-commercial'
+
 export function isOfficialVoiceModel(model: string): boolean {
   return (OFFICIAL_VOICE_MODELS as readonly string[]).includes(
     model.trim().toLowerCase()
   )
+}
+
+export function isCommercialVoiceModel(model: string): boolean {
+  return model.trim().toLowerCase() === COMMERCIAL_VOICE_MODEL
+}
+
+/** The model a library voice requires. Commercial voices name their own model
+ * (the flat-price ones refuse them); every other voice can use any model, and
+ * the caller must then leave the commercial model if it was selected.
+ * Returns undefined when no switch is needed or the channel no longer lists
+ * the required model. */
+export function requiredVoiceModel(
+  voice: { commercial?: boolean; commercial_model?: string },
+  models: readonly { value: string }[]
+): string | undefined {
+  if (voice.commercial !== true) return undefined
+  const model = voice.commercial_model?.trim()
+  if (!model) return undefined
+  return models.some((item) => item.value === model) ? model : undefined
 }
 
 /** Default to the official group: it is where keys are created without a
@@ -259,6 +282,12 @@ const MODEL_META: Record<string, VoiceModelMeta> = {
   'eleven-v4': {
     label: 'v4',
     description: 'Most expressive; tune with stability and similarity.',
+    tier: 'standard',
+  },
+  'eleven-v4-commercial': {
+    label: 'v4 Commercial · 3×',
+    description:
+      'For library voices whose authors charge a commercial fee (3× price).',
     tier: 'standard',
   },
   'eleven-v3': {

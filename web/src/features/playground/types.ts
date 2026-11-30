@@ -262,6 +262,12 @@ export interface VoiceLibraryItem {
   /** The upstream refused this voice until its owner completes voice
    * verification on elevenlabs.io; synthesis keeps failing until then. */
   verification_required?: boolean
+  /** The author charges extra per character for this library voice, so it can
+   * only be spoken through `commercial_model` at `commercial_rate` times the
+   * normal price. */
+  commercial?: boolean
+  commercial_rate?: number
+  commercial_model?: string
 }
 
 export interface VoiceLibraryPage {

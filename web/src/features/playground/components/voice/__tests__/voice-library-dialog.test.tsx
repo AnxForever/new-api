@@ -390,4 +390,50 @@ describe('voice library loading', () => {
       getLibrary.mock.calls.some((call) => call[0].source === 'minimax')
     ).toBe(true)
   })
+
+  test('a commercial library voice shows its extra price and keeps its model on use', async () => {
+    const onSelect = vi.fn()
+    const commercial: VoiceLibraryItem = {
+      voice_id: 'paid-voice',
+      name: 'Paid',
+      preview_url: 'https://audio.example.test/paid.mp3',
+      source: 'library',
+      provider: 'elevenlabs',
+      official: true,
+      commercial: true,
+      commercial_rate: 3,
+      commercial_model: 'eleven-v4-commercial',
+    }
+    getLibrary.mockImplementation(async (params) => {
+      let voices: VoiceLibraryItem[] = [alpha, beta]
+      if (params.source === 'shared') voices = [commercial]
+      if (params.source === 'default') voices = officialVoices
+      return {
+        voices,
+        page: params.page ?? 0,
+        has_more: false,
+        source: params.source,
+      }
+    })
+    render(<LibraryHarness onSelect={onSelect} />)
+    await screen.findByText('Official 1')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'ElevenLabs community library' })
+    )
+
+    expect(await screen.findByText('Paid')).toBeVisible()
+    // The price is visible before choosing, not only on the bill.
+    expect(screen.getByText('3× price')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Use' }))
+
+    expect(onSelect).toHaveBeenCalledWith(
+      expect.objectContaining({
+        voice_id: 'paid-voice',
+        commercial: true,
+        commercial_rate: 3,
+        commercial_model: 'eleven-v4-commercial',
+        official: true,
+      })
+    )
+  })
 })

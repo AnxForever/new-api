@@ -785,6 +785,19 @@ export function VoiceLibraryDialog({
                       {t('Official · emotion tags')}
                     </span>
                   ) : null}
+                  {item.commercial ? (
+                    <span
+                      title={t(
+                        'This library voice charges {{rate}}× the normal price. Choosing it switches the model automatically.',
+                        { rate: item.commercial_rate ?? 3 }
+                      )}
+                      className='shrink-0 rounded bg-violet-100 px-1.5 py-0.5 text-[10px] font-medium text-violet-700 dark:bg-violet-400/15 dark:text-violet-300'
+                    >
+                      {t('{{rate}}× price', {
+                        rate: item.commercial_rate ?? 3,
+                      })}
+                    </span>
+                  ) : null}
                   {item.verification_required ? (
                     <span
                       title={t(

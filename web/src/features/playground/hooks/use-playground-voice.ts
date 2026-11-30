@@ -62,8 +62,11 @@ import {
   getVoiceProviderForVoice,
   getVoiceProviders,
   getVoiceSpeedRange,
+  isCommercialVoiceModel,
   isOfficialVoice,
   OFFICIAL_VOICE_GROUP,
+  preferredVoiceModel,
+  requiredVoiceModel,
   switchVoiceProvider,
   THIRD_PARTY_VOICE_GROUP,
   type VoiceProvider,
@@ -397,6 +400,21 @@ export function usePlaygroundVoice({
               libraryVoice = { voice_id: value, name: value }
             }
             selectedVoice = catalogVoice ?? libraryVoice
+            // Re-picking a library voice from the picker must keep the price
+            // aligned the same way the library dialog does.
+            if (prev.libraryVoice?.voice_id === value) {
+              const required = requiredVoiceModel(prev.libraryVoice, models)
+              if (required) {
+                next.model = required
+                next.provider = getVoiceProviderForModel(required)
+              } else if (isCommercialVoiceModel(prev.model)) {
+                const fallback = preferredVoiceModel(models, 'elevenlabs')
+                if (fallback) {
+                  next.model = fallback
+                  next.provider = getVoiceProviderForModel(fallback)
+                }
+              }
+            }
           }
           next.voiceProvider = getVoiceProviderForVoice(
             selectedVoice,
@@ -407,7 +425,7 @@ export function usePlaygroundVoice({
         return next
       })
     },
-    [catalog.voices]
+    [catalog.voices, models]
   )
 
   const selectLibraryVoice = useCallback(
@@ -415,6 +433,11 @@ export function usePlaygroundVoice({
       const voiceProvider =
         getVoiceProviderForVoice(voice) ??
         getVoiceProviderForModel(config.model)
+      const required = requiredVoiceModel(voice, models)
+      const leavingCommercial =
+        !required && isCommercialVoiceModel(config.model)
+          ? preferredVoiceModel(models, 'elevenlabs')
+          : undefined
       setConfigState((prev) => {
         const next = {
           ...prev,
@@ -426,11 +449,29 @@ export function usePlaygroundVoice({
             official: isOfficialVoice(voice),
           },
         }
+        if (required) {
+          next.model = required
+          next.provider = getVoiceProviderForModel(required)
+        } else if (leavingCommercial) {
+          next.model = leavingCommercial
+          next.provider = getVoiceProviderForModel(leavingCommercial)
+        }
         saveVoiceConfig(next)
         return next
       })
+      // The price changes with the model, so say so instead of letting the
+      // picker change silently.
+      if (required) {
+        toast.info(t('Switched to the 3× model for this voice.'))
+      } else if (leavingCommercial) {
+        toast.info(
+          t('Switched back to {{model}}; this voice has no commercial fee.', {
+            model: leavingCommercial,
+          })
+        )
+      }
     },
-    [config.model]
+    [config.model, models, t]
   )
 
   const updateSettings = useCallback((patch: Partial<VoiceSettings>) => {
