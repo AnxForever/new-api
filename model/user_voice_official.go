@@ -27,11 +27,13 @@ const (
 	// presets. It is the only group that can use a standard-engine clone.
 	ThirdPartyCloneGroup = "语音-第三方"
 
-	// Users registered before OfficialCloneLegacyCutoff (2026-11-30 00:00
-	// +08:00) keep the original two clones; later sign-ups get one.
+	// Users registered before OfficialCloneLegacyCutoff (2026-11-29 00:00
+	// +08:00) keep the original two clones; later sign-ups get one. The
+	// cutoff is the start of the day the one-clone rule was written, so an
+	// account created hours earlier that day is not treated as legacy.
 	OfficialCloneMaxPerUser             = 1
 	OfficialCloneMaxPerLegacyUser       = 2
-	OfficialCloneLegacyCutoff     int64 = 1795968000
+	OfficialCloneLegacyCutoff     int64 = 1795881600
 	OfficialCloneMaxOps                 = 5
 	OfficialCloneOpsWindow              = 30 * 24 * 60 * 60
 	OfficialCloneIdleForStow            = 7 * 24 * 60 * 60
