@@ -281,7 +281,7 @@ export default function AssistantPanel(props: {
     if (!files?.length) return
     setImageError(null)
     try {
-      const blocked = await chat.addImages(Array.from(files))
+      const blocked = await chat.addImages([...files])
       if (blocked) setImageError(blocked)
     } catch (error) {
       setImageError(

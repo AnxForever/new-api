@@ -27,9 +27,11 @@ interface DataTableBulkActionsProps {
 }
 
 export function DataTableBulkActions({ table }: DataTableBulkActionsProps) {
+  // The shared toolbar requires children; the user table renders no bulk
+  // action buttons of its own, so it passes the empty ReactNode.
   return (
     <BulkActionsToolbar table={table} entityName='user'>
-      <></>
+      {null}
     </BulkActionsToolbar>
   )
 }

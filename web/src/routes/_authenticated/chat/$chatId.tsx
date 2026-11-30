@@ -158,6 +158,13 @@ function ChatRouteComponent() {
       src={iframeSrc}
       key={iframeSrc}
       className='h-full w-full border-0'
+      // The preset is a full third-party chat app (admin-configured URL), so
+      // the sandbox keeps its own origin and scripts but blocks top-level
+      // navigation and the other implicit frame powers. The same-origin +
+      // allow-scripts pair is required for the app's own storage and APIs;
+      // the rule cannot know the configured origin, so it is silenced here.
+      // eslint-disable-next-line react/iframe-missing-sandbox
+      sandbox='allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads'
       allow='camera; microphone'
       title={`Chat preset: ${preset.name}`}
     />

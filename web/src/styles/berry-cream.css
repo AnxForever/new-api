@@ -416,7 +416,7 @@ body[data-theme-preset='berry-cream'] {
 }
 
 [data-theme-preset='berry-cream'] .anx-auth-form-card {
-  background-color: #fffdf7;
+  background-color: var(--card);
   border: 1.5px solid var(--berry-stroke);
   box-shadow: var(--berry-shadow);
 }
@@ -488,11 +488,30 @@ body[data-theme-preset='berry-cream'] {
   box-shadow: var(--berry-shadow);
 }
 
-[data-theme-preset='berry-cream'] .berry-search-pill:focus {
+[data-theme-preset='berry-cream'] .berry-search-pill:focus,
+[data-theme-preset='berry-cream'] .berry-search-pill:focus-within {
   border-color: var(--berry-stroke);
   box-shadow:
     0 0 0 3px var(--berry-focus-ring),
     var(--berry-shadow);
+}
+
+/* Hover-revealed item actions remain reachable via keyboard focus and touch devices. */
+.berry-hover-action {
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+
+.group:hover .berry-hover-action,
+.group:focus-within .berry-hover-action,
+.berry-hover-action:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .berry-hover-action {
+    opacity: 1;
+  }
 }
 
 /* Phones: full-size sticker shadows and radii crowd a 375px canvas, so the

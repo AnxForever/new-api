@@ -533,7 +533,7 @@ export function useAssistantChat() {
       }
       return true
     },
-    [closeRequest, persistNow, updateItems]
+    [closeRequest, persistNow, replaceAttachments, updateItems]
   )
 
   const turnContext = useCallback((assistantId: string) => {
