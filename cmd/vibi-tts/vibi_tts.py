@@ -1268,6 +1268,27 @@ def is_voice_not_found_detail(detail: str) -> bool:
     )
 
 
+def is_voice_access_denied_detail(detail: str) -> bool:
+    """Does an upstream refusal mean this voice must be verified first?
+
+    ElevenLabs answers a clone it has flagged with a 401 whose detail reads
+    "This voice requires verification. Please verify your voice to continue."
+    (code voice_access_denied, status detected_captcha_voice). The account and
+    every other voice on it are fine, so this must neither rest the key nor be
+    reported as an account-auth failure.
+    """
+    text = str(detail or "").casefold()
+    return any(
+        marker in text
+        for marker in (
+            "voice_access_denied",
+            "detected_captcha_voice",
+            "requires verification",
+            "verify your voice",
+        )
+    )
+
+
 def official_error_detail(exc: urllib.error.HTTPError) -> str:
     """Extract the provider's validation hint without echoing secret data."""
     try:
@@ -2392,7 +2413,8 @@ class Client:
                 status = exc.code
                 detail = official_error_detail(exc)
                 exc.close()
-                if status in OFFICIAL_KEY_FAILURE_STATUSES:
+                voice_denied = is_voice_access_denied_detail(detail)
+                if status in OFFICIAL_KEY_FAILURE_STATUSES and not voice_denied:
                     LOG.warning(
                         "official key %s refused the request: status=%s",
                         self.official_key_id(chosen)[:8],
@@ -2404,7 +2426,8 @@ class Client:
                 # pooled account might. Every other 400 is a validation error
                 # and must surface unchanged.
                 if not key_only and (
-                    status in OFFICIAL_KEY_FAILURE_STATUSES
+                    (status in OFFICIAL_KEY_FAILURE_STATUSES and not voice_denied)
+                    or voice_denied
                     or status in OFFICIAL_KEY_SWITCH_STATUSES
                     or (status == 400 and is_voice_not_found_detail(detail))
                 ):
@@ -3090,7 +3113,8 @@ class Client:
                 status = exc.code
                 detail = official_error_detail(exc)
                 exc.close()
-                if status in OFFICIAL_KEY_FAILURE_STATUSES:
+                voice_denied = is_voice_access_denied_detail(detail)
+                if status in OFFICIAL_KEY_FAILURE_STATUSES and not voice_denied:
                     LOG.warning(
                         "official key %s refused the stream: status=%s",
                         self.official_key_id(chosen)[:8],
@@ -3098,7 +3122,8 @@ class Client:
                     )
                     self.block_official_key(chosen)
                 if (
-                    status in OFFICIAL_KEY_FAILURE_STATUSES
+                    (status in OFFICIAL_KEY_FAILURE_STATUSES and not voice_denied)
+                    or voice_denied
                     or status in OFFICIAL_KEY_SWITCH_STATUSES
                     or (status == 400 and is_voice_not_found_detail(detail))
                 ):
@@ -7849,6 +7874,14 @@ class Handler(BaseHTTPRequestHandler):
             ):
                 code = SpeechResultUnknown.code
                 message = str(SpeechResultUnknown())
+            elif is_voice_access_denied_detail(exc.detail):
+                # The account is fine; this one voice is flagged upstream.
+                code = "speech_input_invalid"
+                message = (
+                    "这个音色被官方要求先完成语音验证，现在不能合成。"
+                    "请换一个音色；如果这是你自己克隆的音色，"
+                    "请到 elevenlabs.io 的声音页面完成验证后再试。"
+                )
             elif exc.status in (401, 403):
                 code = "upstream_auth_failed"
                 message = "官方语音服务的上游账号认证失败，不是你的站内令牌有误，请联系站长处理。"
@@ -7993,8 +8026,16 @@ class Handler(BaseHTTPRequestHandler):
         except OfficialAPIError as exc:
             code = "speech_upstream_failed"
             message = str(exc)
-            if exc.status in (401, 403):
+            if is_voice_access_denied_detail(exc.detail):
+                code = "speech_input_invalid"
+                message = (
+                    "这个音色被官方要求先完成语音验证，现在不能合成。"
+                    "请换一个音色；如果这是你自己克隆的音色，"
+                    "请到 elevenlabs.io 的声音页面完成验证后再试。"
+                )
+            elif exc.status in (401, 403):
                 code = "upstream_auth_failed"
+                message = "官方语音服务的上游账号认证失败，不是你的站内令牌有误，请联系站长处理。"
             elif exc.status in (400, 404) and is_voice_not_found_detail(exc.detail):
                 code = "speech_input_invalid"
             self.send_error_json(exc.client_status, message, code)

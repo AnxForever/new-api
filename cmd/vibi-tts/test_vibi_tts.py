@@ -2150,6 +2150,34 @@ class PooledOpener:
         return FakeResponse(answer)
 
 
+class VoiceAccessDeniedOpener:
+    """Every account refuses a flagged voice with a voice-scoped 401."""
+
+    def __init__(self):
+        self.body = json.dumps(
+            {
+                "detail": {
+                    "type": "authorization_error",
+                    "code": "voice_access_denied",
+                    "message": "This voice requires verification. Please verify your voice to continue.",
+                    "status": "detected_captcha_voice",
+                }
+            }
+        ).encode()
+        self.used = []
+
+    def open(self, request, timeout=None):
+        key = next(
+            value
+            for name, value in request.headers.items()
+            if name.lower() == "xi-api-key"
+        )
+        self.used.append(key)
+        raise urllib.error.HTTPError(
+            request.full_url, 401, "denied", {}, io.BytesIO(self.body)
+        )
+
+
 class VoiceNotFoundOpener:
     """Every account answers voice_not_found, as they do for another's clone."""
 
@@ -2209,6 +2237,21 @@ class OfficialKeyPoolTests(unittest.TestCase):
         self.assertEqual(opener.used, ["key-a", "key-b"])
         self.assertEqual(self.client.official_keys_available(), ["key-a", "key-b"])
 
+    def test_a_flagged_voice_does_not_rest_the_pool(self):
+        # ElevenLabs marks some clones "requires verification" with a 401.
+        # The key is healthy and every other voice still works, so the pool
+        # must neither rest an account nor report an account-auth failure.
+        opener = VoiceAccessDeniedOpener()
+        self.client.official_opener = opener
+        with self.assertRaises(mod.OfficialAPIError) as raised:
+            self.client.official_speech("eleven_v3", "flagged-voice", "你好")
+        self.assertEqual(raised.exception.status, 401)
+        self.assertTrue(
+            mod.is_voice_access_denied_detail(raised.exception.detail)
+        )
+        self.assertEqual(opener.used, ["key-a", "key-b"])
+        self.assertEqual(self.client.official_keys_available(), ["key-a", "key-b"])
+
     def test_a_busy_account_hands_the_call_to_the_other_without_resting(self):
         opener = PooledOpener({"key-a": 429, "key-b": b'{"ok": 1}'})
         self.client.official_opener = opener
@@ -2256,6 +2299,18 @@ class OfficialKeyPoolTests(unittest.TestCase):
         for detail in ("", "resource not found", "voice service was not found"):
             with self.subTest(detail=detail):
                 self.assertFalse(mod.is_voice_not_found_detail(detail))
+
+    def test_voice_access_denied_details_are_recognised(self):
+        for detail in (
+            "This voice requires verification. Please verify your voice to continue.",
+            '{"type": "authorization_error", "code": "voice_access_denied"}',
+            "detected_captcha_voice",
+        ):
+            with self.subTest(detail=detail):
+                self.assertTrue(mod.is_voice_access_denied_detail(detail))
+        for detail in ("", "voice_not_found", "invalid_api_key"):
+            with self.subTest(detail=detail):
+                self.assertFalse(mod.is_voice_access_denied_detail(detail))
 
     def test_when_every_account_is_busy_it_waits_and_tries_once_more(self):
         opener = PooledOpener({"key-a": [429, b'{"ok": 2}'], "key-b": 429})
