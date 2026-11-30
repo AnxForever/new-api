@@ -6,7 +6,7 @@
 
 | 项 | 值 |
 |---|---|
-| 实例 | 阿里云轻量应用服务器 `ba2a084e73bb46ec8c57e0b59b6c9a52` |
+| 实例 | 阿里云轻量应用服务器（实例 ID 见本机 `migrate/.env` 的 `SWAS_INSTANCE`，不入库） |
 | 公网 IP | 47.80.16.126（ap-northeast-2 首尔） |
 | 系统 | Ubuntu 22.04.5 LTS / 2C 1.6G / 40G |
 | 版本 | new-api v1.0.0-rc.47（官方最新） |

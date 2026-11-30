@@ -46,11 +46,13 @@ load_env_file(os.path.join(SCRIPT_DIR, ".env"))
 AK = os.environ.get("SWAS_AK", "")
 SK = os.environ.get("SWAS_SK", "")
 REGION = os.environ.get("SWAS_REGION", "ap-northeast-2")
-INSTANCE = os.environ.get("SWAS_INSTANCE", "ba2a084e73bb46ec8c57e0b59b6c9a52")
+INSTANCE = os.environ.get("SWAS_INSTANCE", "")
 
 
 def client():
     # SDK 只在真正执行时导入，--help 不依赖 aliyun SDK。
+    if not INSTANCE:
+        raise SystemExit("缺少 SWAS_INSTANCE：在 migrate/.env 里配置实例 ID")
     from alibabacloud_swas_open20200601.client import Client as SwasClient
     from alibabacloud_tea_openapi import models as open_api_models
 
