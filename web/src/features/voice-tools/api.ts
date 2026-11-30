@@ -161,12 +161,104 @@ export async function createSoundEffect(
   return requireAudioBlob(res.data as Blob)
 }
 
-export async function createMusic(params: {
+export interface MusicCompositionSection {
+  section_name: string
+  positive_local_styles?: string[]
+  negative_local_styles?: string[]
+  duration_ms: number
+  lines?: string[]
+  text?: string
+}
+
+export interface MusicCompositionPlan {
+  positive_global_styles?: string[]
+  negative_global_styles?: string[]
+  sections?: MusicCompositionSection[]
+  chunks?: Array<Record<string, unknown>>
+  [key: string]: unknown
+}
+
+export interface CreateMusicResult {
+  blob: Blob
+  songID?: string
+}
+
+export async function createMusicWithMeta(
+  params: {
+    prompt?: string
+    music_length_ms?: number
+    force_instrumental?: boolean
+    model_id?: string
+    composition_plan?: MusicCompositionPlan
+    seed?: number
+    respect_sections_durations?: boolean
+    store_for_inpainting?: boolean
+    sign_with_c2pa?: boolean
+    output_format?: string
+  },
+  scope: 'admin' | 'user' = 'admin'
+): Promise<CreateMusicResult> {
+  const { output_format, ...body } = params
+  const url =
+    scope === 'user' ? '/api/user/voices/music' : `${BASE}/music`
+  const res = await api.post(url, body, {
+    params: output_format ? { output_format } : undefined,
+    // Upstream allows ten-minute tracks and the gateway client waits up to
+    // twelve minutes, so the studio must not time out earlier than that.
+    timeout: 720_000,
+    responseType: 'blob',
+  })
+  const blob = await requireAudioBlob(res.data as Blob)
+  const rawSongID = res.headers?.['song-id']
+  const songID =
+    typeof rawSongID === 'string' && rawSongID.trim() !== ''
+      ? rawSongID.trim()
+      : undefined
+  return { blob, songID }
+}
+
+export async function createMusic(
+  params: Parameters<typeof createMusicWithMeta>[0],
+  scope: 'admin' | 'user' = 'admin'
+): Promise<Blob> {
+  const { blob } = await createMusicWithMeta(params, scope)
+  return blob
+}
+
+export async function createMusicPlan(params: {
   prompt: string
-  music_length_ms: number
-  force_instrumental?: boolean
+  music_length_ms?: number
+  model_id?: string
+  source_composition_plan?: MusicCompositionPlan
+}): Promise<MusicCompositionPlan> {
+  const res = await api.post('/api/user/voices/music/plan', params, {
+    timeout: 120_000,
+  })
+  requireServerSuccess(res.data)
+  return (res.data?.data ?? {}) as MusicCompositionPlan
+}
+
+export type MusicStemVariation = 'two_stems_v1' | 'six_stems_v1'
+
+export async function separateMusicStems(params: {
+  file: Blob | File
+  filename?: string
+  stem_variation_id?: MusicStemVariation
+  output_format?: string
 }): Promise<Blob> {
-  const res = await api.post(`${BASE}/music`, params, {
+  const form = new FormData()
+  const filename =
+    params.filename ||
+    (params.file instanceof File ? params.file.name : 'track.mp3')
+  form.append('file', params.file, filename)
+  if (params.stem_variation_id) {
+    form.append('stem_variation_id', params.stem_variation_id)
+  }
+  const res = await api.post('/api/user/voices/music/stem-separation', form, {
+    params: params.output_format
+      ? { output_format: params.output_format }
+      : undefined,
+    timeout: 720_000,
     responseType: 'blob',
   })
   return requireAudioBlob(res.data as Blob)

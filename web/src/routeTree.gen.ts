@@ -44,6 +44,7 @@ import { Route as AuthenticatedGalleryIndexRouteImport } from './routes/_authent
 import { Route as AuthenticatedKeysIndexRouteImport } from './routes/_authenticated/keys/index'
 import { Route as AuthenticatedModelsIndexRouteImport } from './routes/_authenticated/models/index'
 import { Route as AuthenticatedModelsSectionRouteImport } from './routes/_authenticated/models/$section'
+import { Route as AuthenticatedMusicStudioIndexRouteImport } from './routes/_authenticated/music-studio/index'
 import { Route as AuthenticatedPlaygroundIndexRouteImport } from './routes/_authenticated/playground/index'
 import { Route as AuthenticatedProfileIndexRouteImport } from './routes/_authenticated/profile/index'
 import { Route as AuthenticatedRequestProcessingIndexRouteImport } from './routes/_authenticated/request-processing/index'
@@ -263,6 +264,12 @@ const AuthenticatedModelsSectionRoute =
   AuthenticatedModelsSectionRouteImport.update({
     id: '/models/$section',
     path: '/models/$section',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedMusicStudioIndexRoute =
+  AuthenticatedMusicStudioIndexRouteImport.update({
+    id: '/music-studio/',
+    path: '/music-studio/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
 const AuthenticatedPlaygroundIndexRoute =
@@ -535,6 +542,7 @@ export interface FileRoutesByFullPath {
   '/gallery/': typeof AuthenticatedGalleryIndexRoute
   '/keys/': typeof AuthenticatedKeysIndexRoute
   '/models/': typeof AuthenticatedModelsIndexRoute
+  '/music-studio/': typeof AuthenticatedMusicStudioIndexRoute
   '/playground/': typeof AuthenticatedPlaygroundIndexRoute
   '/profile/': typeof AuthenticatedProfileIndexRoute
   '/request-processing/': typeof AuthenticatedRequestProcessingIndexRoute
@@ -608,6 +616,7 @@ export interface FileRoutesByTo {
   '/gallery': typeof AuthenticatedGalleryIndexRoute
   '/keys': typeof AuthenticatedKeysIndexRoute
   '/models': typeof AuthenticatedModelsIndexRoute
+  '/music-studio': typeof AuthenticatedMusicStudioIndexRoute
   '/playground': typeof AuthenticatedPlaygroundIndexRoute
   '/profile': typeof AuthenticatedProfileIndexRoute
   '/request-processing': typeof AuthenticatedRequestProcessingIndexRoute
@@ -685,6 +694,7 @@ export interface FileRoutesById {
   '/_authenticated/gallery/': typeof AuthenticatedGalleryIndexRoute
   '/_authenticated/keys/': typeof AuthenticatedKeysIndexRoute
   '/_authenticated/models/': typeof AuthenticatedModelsIndexRoute
+  '/_authenticated/music-studio/': typeof AuthenticatedMusicStudioIndexRoute
   '/_authenticated/playground/': typeof AuthenticatedPlaygroundIndexRoute
   '/_authenticated/profile/': typeof AuthenticatedProfileIndexRoute
   '/_authenticated/request-processing/': typeof AuthenticatedRequestProcessingIndexRoute
@@ -761,6 +771,7 @@ export interface FileRouteTypes {
     | '/gallery/'
     | '/keys/'
     | '/models/'
+    | '/music-studio/'
     | '/playground/'
     | '/profile/'
     | '/request-processing/'
@@ -834,6 +845,7 @@ export interface FileRouteTypes {
     | '/gallery'
     | '/keys'
     | '/models'
+    | '/music-studio'
     | '/playground'
     | '/profile'
     | '/request-processing'
@@ -910,6 +922,7 @@ export interface FileRouteTypes {
     | '/_authenticated/gallery/'
     | '/_authenticated/keys/'
     | '/_authenticated/models/'
+    | '/_authenticated/music-studio/'
     | '/_authenticated/playground/'
     | '/_authenticated/profile/'
     | '/_authenticated/request-processing/'
@@ -1212,6 +1225,13 @@ declare module '@tanstack/react-router' {
       path: '/models/$section'
       fullPath: '/models/$section'
       preLoaderRoute: typeof AuthenticatedModelsSectionRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/music-studio/': {
+      id: '/_authenticated/music-studio/'
+      path: '/music-studio'
+      fullPath: '/music-studio/'
+      preLoaderRoute: typeof AuthenticatedMusicStudioIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/playground/': {
@@ -1596,6 +1616,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedGalleryIndexRoute: typeof AuthenticatedGalleryIndexRoute
   AuthenticatedKeysIndexRoute: typeof AuthenticatedKeysIndexRoute
   AuthenticatedModelsIndexRoute: typeof AuthenticatedModelsIndexRoute
+  AuthenticatedMusicStudioIndexRoute: typeof AuthenticatedMusicStudioIndexRoute
   AuthenticatedPlaygroundIndexRoute: typeof AuthenticatedPlaygroundIndexRoute
   AuthenticatedProfileIndexRoute: typeof AuthenticatedProfileIndexRoute
   AuthenticatedRequestProcessingIndexRoute: typeof AuthenticatedRequestProcessingIndexRoute
@@ -1632,6 +1653,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedGalleryIndexRoute: AuthenticatedGalleryIndexRoute,
   AuthenticatedKeysIndexRoute: AuthenticatedKeysIndexRoute,
   AuthenticatedModelsIndexRoute: AuthenticatedModelsIndexRoute,
+  AuthenticatedMusicStudioIndexRoute: AuthenticatedMusicStudioIndexRoute,
   AuthenticatedPlaygroundIndexRoute: AuthenticatedPlaygroundIndexRoute,
   AuthenticatedProfileIndexRoute: AuthenticatedProfileIndexRoute,
   AuthenticatedRequestProcessingIndexRoute:

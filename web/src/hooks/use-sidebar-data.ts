@@ -32,6 +32,7 @@ import {
   LifeBuoy,
   ListTodo,
   MessageSquare,
+  Music4,
   PlugZap,
   Radio,
   HeartPulse,
@@ -74,6 +75,12 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             title: t('Voice Studio'),
             url: '/voice-studio',
             icon: AudioLines,
+          },
+          {
+            // 音乐工作台：走站内 /api/user/voices/music，按秒计费
+            title: t('Music Studio'),
+            url: '/music-studio',
+            icon: Music4,
           },
           {
             // 用户自带 ElevenLabs Key，本站只转发、不计费
