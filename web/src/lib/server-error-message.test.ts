@@ -20,6 +20,7 @@ import i18next from 'i18next'
 import { describe, expect, test } from 'vitest'
 
 import {
+  decodeBlobErrorData,
   getServerErrorMessage,
   getServerErrorMessageKey,
   translateServerText,
@@ -117,5 +118,70 @@ describe('server error message mapping', () => {
     } finally {
       await i18next.changeLanguage('en')
     }
+  })
+})
+
+describe('blob error decoding', () => {
+  test('decodes a JSON blob body so the server reason is extracted', async () => {
+    const error = {
+      isAxiosError: true,
+      message: 'Request failed with status code 400',
+      response: {
+        status: 400,
+        headers: { 'content-type': 'application/json' },
+        data: new Blob(
+          [
+            JSON.stringify({
+              error: { message: '音乐时长必须在 3 秒到 10 分钟之间' },
+            }),
+          ],
+          { type: 'application/json' }
+        ),
+      },
+    }
+
+    await decodeBlobErrorData(error)
+
+    expect(getServerErrorMessage(error)).toBe(
+      '音乐时长必须在 3 秒到 10 分钟之间'
+    )
+  })
+
+  test('keeps a blob without a JSON content type untouched', async () => {
+    const data = new Blob(['audio-bytes'], { type: 'audio/mpeg' })
+    const error = {
+      isAxiosError: true,
+      response: {
+        status: 502,
+        headers: { 'content-type': 'audio/mpeg' },
+        data,
+      },
+    }
+
+    await decodeBlobErrorData(error)
+
+    expect(error.response.data).toBe(data)
+  })
+
+  test('keeps a JSON blob that does not parse untouched', async () => {
+    const data = new Blob(['not-json{'], { type: 'application/json' })
+    const error = {
+      isAxiosError: true,
+      response: {
+        status: 400,
+        headers: { 'content-type': 'application/json' },
+        data,
+      },
+    }
+
+    await decodeBlobErrorData(error)
+
+    expect(error.response.data).toBe(data)
+  })
+
+  test('passes a non-axios error through', async () => {
+    const error = new Error('boom')
+
+    expect(await decodeBlobErrorData(error)).toBe(error)
   })
 })

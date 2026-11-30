@@ -80,15 +80,17 @@ async function loadLocale(code: LocaleCode): Promise<unknown> {
 const localesBackend = {
   type: 'backend' as const,
   init() {},
-  read(
+  async read(
     language: string,
     _namespace: string,
     callback: (error: Error | null, data?: unknown) => void
   ) {
-    loadLocale(toLocaleCode(language)).then(
-      (data) => callback(null, data),
-      (error: unknown) => callback(error as Error)
-    )
+    try {
+      const data = await loadLocale(toLocaleCode(language))
+      callback(null, data)
+    } catch (error) {
+      callback(error as Error)
+    }
   },
 }
 

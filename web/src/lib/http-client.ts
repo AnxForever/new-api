@@ -27,6 +27,7 @@ import {
 } from '@/lib/auth-session'
 import { handleServerError } from '@/lib/handle-server-error'
 import {
+  decodeBlobErrorData,
   getServerErrorMessage,
   safeServerErrorMessage,
 } from '@/lib/server-error-message'
@@ -92,6 +93,9 @@ api.interceptors.response.use(
     return response
   },
   async (error) => {
+    // Blob requests carry their failures as a JSON blob; decode it before the
+    // message extraction reads the server's own reason.
+    await decodeBlobErrorData(error)
     const config = error?.config as ApiRequestConfig | undefined
     const skipErrorHandler = config?.skipErrorHandler
     const status = error?.response?.status

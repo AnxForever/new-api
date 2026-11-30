@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { isCancelledError } from '@tanstack/react-query'
-import { isCancel } from 'axios'
+import { isAxiosError, isCancel } from 'axios'
 import i18next from 'i18next'
 
 export const safeServerErrorMessage = Symbol('safeServerErrorMessage')
@@ -130,6 +130,36 @@ export function getServerErrorStatus(value: unknown): number | undefined {
     if (typeof status === 'number') return status
   }
   return undefined
+}
+
+const JSON_CONTENT_TYPE = /application\/json/i
+
+/**
+ * Blob requests (audio and file downloads) receive their failures as a JSON
+ * blob, which the synchronous message extraction below cannot read. Decode
+ * such a blob in place before the caller extracts the message. A blob without
+ * a JSON content type, or one that does not parse, is kept as it is.
+ */
+export async function decodeBlobErrorData(error: unknown): Promise<unknown> {
+  if (!isAxiosError(error)) return error
+  const response = error.response
+  if (!response || !(response.data instanceof Blob)) return error
+  const raw = response.headers?.['content-type']
+  let contentType = ''
+  if (Array.isArray(raw)) {
+    contentType = String(raw[0] ?? '')
+  } else if (raw != null) {
+    contentType = String(raw)
+  }
+  if (contentType !== '' && !JSON_CONTENT_TYPE.test(contentType)) {
+    return error
+  }
+  try {
+    response.data = JSON.parse(await response.data.text())
+  } catch {
+    // Keep the blob for callers that handle the body themselves.
+  }
+  return error
 }
 
 export function isServerErrorCancelled(value: unknown): boolean {
