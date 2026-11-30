@@ -232,6 +232,7 @@ function catalogLibraryItem(voice: VoiceOption): VoiceLibraryItem {
     source: 'catalog',
     provider: voice.provider,
     official: voice.official === true,
+    verification_required: voice.verification_required === true,
   }
 }
 
@@ -782,6 +783,16 @@ export function VoiceLibraryDialog({
                   source === 'shared' ? (
                     <span className='shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300'>
                       {t('Official · emotion tags')}
+                    </span>
+                  ) : null}
+                  {item.verification_required ? (
+                    <span
+                      title={t(
+                        'The official provider requires this voice to be verified before it can speak. Only the voice owner can complete it on elevenlabs.io.'
+                      )}
+                      className='shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-400/15 dark:text-amber-300'
+                    >
+                      {t('Needs verification')}
                     </span>
                   ) : null}
                 </p>

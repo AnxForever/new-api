@@ -177,6 +177,29 @@ describe('voice library loading', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
+  test('a voice the upstream wants verified says so instead of looking usable', async () => {
+    render(
+      <LibraryHarness
+        onSelect={vi.fn()}
+        catalogVoices={[
+          {
+            voice_id: 'flagged',
+            name: 'Flagged',
+            labels: {},
+            source: 'cloned',
+            status: 'done',
+            provider: 'elevenlabs',
+            verification_required: true,
+          },
+        ]}
+      />
+    )
+    await screen.findByText('Official 1')
+    fireEvent.click(screen.getByRole('button', { name: 'Site voices' }))
+    expect(await screen.findByText('Flagged')).toBeVisible()
+    expect(screen.getByText('Needs verification')).toBeVisible()
+  })
+
   test('first-visit guidance distinguishes selection, access and compatible models while preserving dismissal', async () => {
     render(<VoiceStudioGuide />)
     expect(

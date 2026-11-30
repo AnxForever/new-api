@@ -178,6 +178,9 @@ export interface VoiceOption {
   /** Serve this voice through the ElevenLabs official API, which honours
    * square-bracket audio tags such as [whispers]. */
   official?: boolean
+  /** The upstream refused this voice until its owner completes voice
+   * verification on elevenlabs.io; synthesis keeps failing until then. */
+  verification_required?: boolean
   /** Public clones are usable by everyone on the site; private ones only by
    * their owner. Only present for cloned voices. */
   visibility?: 'public' | 'private'
@@ -256,6 +259,9 @@ export interface VoiceLibraryItem {
   /** Served by the official speech channel; selecting it routes synthesis to
    * the official group instead of the shared third-party upstream. */
   official?: boolean
+  /** The upstream refused this voice until its owner completes voice
+   * verification on elevenlabs.io; synthesis keeps failing until then. */
+  verification_required?: boolean
 }
 
 export interface VoiceLibraryPage {

@@ -2265,6 +2265,21 @@ class OfficialKeyPoolTests(unittest.TestCase):
         self.assertEqual(raised.exception.status, 401)
         self.assertIn("verification", raised.exception.detail)
 
+    def test_a_refused_voice_is_flagged_until_a_later_success(self):
+        self.client.official_opener = VoiceAccessDeniedOpener()
+        with self.assertRaises(mod.OfficialAPIError):
+            self.client.official_speech("eleven_v3", "flagged-voice", "你好")
+        self.assertIn("flagged-voice", self.client.voice_verification_flags())
+
+        self.client.official_opener = PooledOpener(
+            {
+                "key-a": (b"ID3-audio", "audio/mpeg"),
+                "key-b": (b"ID3-audio", "audio/mpeg"),
+            }
+        )
+        self.client.official_speech("eleven_v3", "flagged-voice", "你好")
+        self.assertNotIn("flagged-voice", self.client.voice_verification_flags())
+
     def test_a_busy_account_hands_the_call_to_the_other_without_resting(self):
         opener = PooledOpener({"key-a": 429, "key-b": b'{"ok": 1}'})
         self.client.official_opener = opener

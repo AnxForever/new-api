@@ -157,3 +157,16 @@ func TestNormalizeCatalogItemsMarksMissingIDs(t *testing.T) {
 	require.Len(t, catalog.Voices, 1)
 	assert.Equal(t, "sarah", catalog.Voices[0].Id)
 }
+
+func TestNormalizeCatalogItemsMarksVoicesNeedingVerification(t *testing.T) {
+	catalog := normalizeCatalogItems(voiceCatalogPayload{
+		Voices: []voiceCatalogItem{
+			{VoiceId: "flagged"},
+			{VoiceId: "healthy"},
+		},
+		VerificationRequired: map[string]int64{"flagged": 1},
+	})
+	require.Len(t, catalog.Voices, 2)
+	assert.True(t, catalog.Voices[0].VerificationRequired)
+	assert.False(t, catalog.Voices[1].VerificationRequired)
+}

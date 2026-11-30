@@ -164,6 +164,10 @@ OFFICIAL_V3_STABILITY_STEPS = (0.0, 0.5, 1.0)
 # account answered again.
 OFFICIAL_VOICE_INDEX_FILE = "official-voices.json"
 OFFICIAL_MIRROR_FILE = "official-mirrors.json"
+# Voices the upstream asked to verify, learned from refused syntheses. Kept
+# apart from the index so a listing refresh cannot erase what only a real
+# speech call can reveal.
+OFFICIAL_VOICE_FLAG_FILE = "official-voice-flags.json"
 OFFICIAL_VOICE_INDEX_MAX_AGE = 7 * 24 * 3600
 # A pronunciation dictionary belongs to one account, and the pool has several.
 # Each dictionary is created on every configured key and the registry maps the
@@ -1605,6 +1609,12 @@ class Client:
         # learned yet": only the upstream can say where an unlisted voice lives.
         self.official_voice_holders_lock = threading.Lock()
         self.official_voice_holders: dict[str, frozenset[str]] = {}
+        # Voices the upstream refused as "requires verification". Only a real
+        # synthesis reveals this (listing and per-voice reads still answer
+        # 200), so the site shows the state it learned from failed attempts
+        # instead of making support guess.
+        self.official_voice_flag_lock = threading.Lock()
+        self.official_voice_flags: dict[str, float] = self._load_voice_flags()
         # A voice the site knows by one id can exist on several accounts under
         # different ids: a copy re-created from its samples is a new voice
         # upstream. The site id stays the key callers use, and this maps it to
@@ -1621,6 +1631,58 @@ class Client:
         # voice fits without asking the account on every page view.
         self.official_slots_lock = threading.Lock()
         self.official_slots_cache: dict[str, tuple[float, int, int]] = {}
+
+    def _voice_flag_path(self) -> Path:
+        return self.cfg.cache_dir / OFFICIAL_VOICE_FLAG_FILE
+
+    def _load_voice_flags(self) -> dict[str, float]:
+        try:
+            raw = json.loads(self._voice_flag_path().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(raw, dict):
+            return {}
+        return {
+            str(voice_id): float(at)
+            for voice_id, at in raw.items()
+            if isinstance(voice_id, str) and isinstance(at, (int, float))
+        }
+
+    def mark_voice_verification(self, voice_id: str) -> None:
+        """Remember that the upstream wants this voice verified.
+
+        The flag is learned from a refused synthesis, so it never costs an
+        extra upstream call; a later success clears it again.
+        """
+        if not voice_id:
+            return
+        with self.official_voice_flag_lock:
+            self.official_voice_flags[voice_id] = time.time()
+            snapshot = dict(self.official_voice_flags)
+        self._store_voice_flags(snapshot)
+
+    def clear_voice_verification(self, voice_id: str) -> None:
+        with self.official_voice_flag_lock:
+            if self.official_voice_flags.pop(voice_id, None) is None:
+                return
+            snapshot = dict(self.official_voice_flags)
+        self._store_voice_flags(snapshot)
+
+    def voice_verification_flags(self) -> dict[str, float]:
+        with self.official_voice_flag_lock:
+            return dict(self.official_voice_flags)
+
+    def _store_voice_flags(self, snapshot: dict[str, float]) -> None:
+        path = self._voice_flag_path()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(
+                json.dumps(snapshot, separators=(",", ":")), encoding="utf-8"
+            )
+            tmp.replace(path)
+        except OSError as exc:
+            LOG.warning("official voice flag write failed: %s", exc)
 
     def official_voice_key(self, voice_id: str) -> str | None:
         with self.official_voice_key_lock:
@@ -2988,8 +3050,7 @@ class Client:
             audio, mime, used_key = self.official_request(
                 build, self.cfg.request_timeout, MAX_AUDIO, key, order=order
             )
-        except OfficialDictionaryUnknown as exc:
-            raise OfficialAPIError(
+        except OfficialDictionaryUnknown as exc:            raise OfficialAPIError(
                 404,
                 generation_request=True,
                 detail=f"发音词典已不存在（{exc}），请在音色工坊里重新保存一次",
@@ -3019,6 +3080,8 @@ class Client:
                 # Every pooled account was refused moments ago, so this 503 is
                 # the pool resting rather than ElevenLabs being down.
                 raise OfficialVoiceAccountResting() from None
+            if is_voice_access_denied_detail(exc.detail):
+                self.mark_voice_verification(voice)
             raise OfficialAPIError(
                 exc.status,
                 generation_request=True,
@@ -3026,6 +3089,7 @@ class Client:
                 detail=exc.detail,
             ) from None
         self.remember_official_voice_key(voice, used_key)
+        self.clear_voice_verification(voice)
         if not mime.startswith("audio/"):
             raise OfficialAPIError(502, generation_request=True, submit_unknown=True)
         if not audio or len(audio) > MAX_AUDIO:
@@ -3255,6 +3319,8 @@ class Client:
                 and not self.official_keys_available()
             ):
                 raise OfficialVoiceAccountResting() from None
+            if is_voice_access_denied_detail(exc.detail):
+                self.mark_voice_verification(voice)
             raise OfficialAPIError(
                 exc.status,
                 generation_request=True,
@@ -3262,6 +3328,7 @@ class Client:
                 detail=exc.detail,
             ) from None
         self.remember_official_voice_key(voice, used_key)
+        self.clear_voice_verification(voice)
         try:
             parsed = json.loads(raw.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
@@ -5740,6 +5807,14 @@ class Server:
         ):
             default_voice_id = ""
         payload = {"voices": presets, "default_voice_id": default_voice_id}
+        # Voices the upstream asked to verify. Carried both per item and as a
+        # map so the gateway can flag the clones it reads from its own database.
+        flags = self.client.voice_verification_flags()
+        if flags:
+            for item in presets:
+                if str(item.get("voice_id") or "") in flags:
+                    item["verification_required"] = True
+            payload["verification_required"] = flags
         if official_error is not None:
             payload["official_error"] = official_error
         if error:
@@ -6494,6 +6569,11 @@ class Server:
                 effects,
                 order=tuple(speech_keys),
             )
+        except OfficialAPIError as exc:
+            self.slots.release()
+            if is_voice_access_denied_detail(exc.detail):
+                self.client.mark_voice_verification(voice)
+            raise
         except Exception:
             self.slots.release()
             raise
@@ -6502,6 +6582,7 @@ class Server:
             response.close()
             self.slots.release()
             raise OfficialAPIError(502)
+        self.client.clear_voice_verification(voice)
 
         settled = False
 

@@ -1,5 +1,7 @@
 {
   "translation": {
+    "Needs verification": "需要语音验证",
+    "The official provider requires this voice to be verified before it can speak. Only the voice owner can complete it on elevenlabs.io.": "官方要求这个音色先完成语音验证才能合成。只有音色所有者能在 elevenlabs.io 上完成验证。",
     "360": "360",
     "1000": "1000",
     "10000": "10000",

@@ -818,9 +818,15 @@ export function PlaygroundVoice({
       })
     }
     for (const item of selectablePresets) {
+      let badge = ''
+      if (item.verification_required) {
+        badge = t('Needs verification')
+      } else if (item.official) {
+        badge = t('Official')
+      }
       items.push({
         value: item.voice_id,
-        label: item.official ? `${item.name} · ${t('Official')}` : item.name,
+        label: badge ? `${item.name} · ${badge}` : item.name,
       })
     }
     for (const item of selectableSharedCloned) {

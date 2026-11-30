@@ -60,12 +60,21 @@ type voiceCatalogItem struct {
 	// The picker applies it when the voice is selected, so the take that was
 	// signed off is what a user hears without moving any slider.
 	DefaultSettings map[string]any `json:"default_settings,omitempty"`
+	// VerificationRequired means the upstream refused this voice until its
+	// owner completes voice verification on elevenlabs.io. Nothing on this
+	// side can clear it, so the picker says so instead of letting the user
+	// retry a voice that will keep failing.
+	VerificationRequired bool `json:"verification_required,omitempty"`
 }
 
 type voiceCatalogPayload struct {
 	Voices         []voiceCatalogItem `json:"voices"`
 	DefaultVoiceId string             `json:"default_voice_id"`
 	ClonedError    string             `json:"cloned_error,omitempty"`
+	// VerificationRequired lists the voice ids the adapter has seen refused
+	// for verification, including clones it does not list (those come from
+	// this database, so the per-item flag cannot reach them).
+	VerificationRequired map[string]int64 `json:"verification_required,omitempty"`
 }
 
 type upstreamVoice struct {
@@ -421,6 +430,9 @@ func GetUserVoices(c *gin.Context) {
 	if group != model.ThirdPartyCloneGroup {
 		catalog = appendOfficialClones(catalog, c.GetInt("id"), c.GetInt("role") >= common.RoleAdminUser)
 	}
+	// Clones come from this database, so the adapter's per-item flag cannot
+	// reach them; the id map it also reports covers them here.
+	catalog = normalizeCatalogItems(catalog)
 
 	common.ApiSuccess(c, catalog)
 }
@@ -609,6 +621,9 @@ func normalizeCatalogItems(catalog voiceCatalogPayload) voiceCatalogPayload {
 	for i := range catalog.Voices {
 		if catalog.Voices[i].Id == "" {
 			catalog.Voices[i].Id = catalog.Voices[i].VoiceId
+		}
+		if _, flagged := catalog.VerificationRequired[catalog.Voices[i].VoiceId]; flagged {
+			catalog.Voices[i].VerificationRequired = true
 		}
 	}
 	return catalog
