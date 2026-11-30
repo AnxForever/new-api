@@ -2153,7 +2153,7 @@ class PooledOpener:
 class VoiceAccessDeniedOpener:
     """Every account refuses a flagged voice with a voice-scoped 401."""
 
-    def __init__(self):
+    def __init__(self, answers=None):
         self.body = json.dumps(
             {
                 "detail": {
@@ -2164,6 +2164,7 @@ class VoiceAccessDeniedOpener:
                 }
             }
         ).encode()
+        self.answers = answers or {}
         self.used = []
 
     def open(self, request, timeout=None):
@@ -2173,8 +2174,9 @@ class VoiceAccessDeniedOpener:
             if name.lower() == "xi-api-key"
         )
         self.used.append(key)
+        status = self.answers.get(key, 401)
         raise urllib.error.HTTPError(
-            request.full_url, 401, "denied", {}, io.BytesIO(self.body)
+            request.full_url, status, "denied", {}, io.BytesIO(self.body)
         )
 
 
@@ -2251,6 +2253,17 @@ class OfficialKeyPoolTests(unittest.TestCase):
         )
         self.assertEqual(opener.used, ["key-a", "key-b"])
         self.assertEqual(self.client.official_keys_available(), ["key-a", "key-b"])
+
+    def test_the_verification_reason_survives_the_later_voice_not_found(self):
+        # The owner account says "requires verification"; the other account
+        # only knows voice_not_found. The user still needs the first answer.
+        opener = VoiceAccessDeniedOpener()
+        opener.answers = {"key-a": 401, "key-b": 404}
+        self.client.official_opener = opener
+        with self.assertRaises(mod.OfficialAPIError) as raised:
+            self.client.official_speech("eleven_v3", "flagged-voice", "你好")
+        self.assertEqual(raised.exception.status, 401)
+        self.assertIn("verification", raised.exception.detail)
 
     def test_a_busy_account_hands_the_call_to_the_other_without_resting(self):
         opener = PooledOpener({"key-a": 429, "key-b": b'{"ok": 1}'})

@@ -2388,6 +2388,10 @@ class Client:
         tried: set[str] = set()
         busy_rounds = 0
         preferred = key
+        # A voice-scoped 401 says this voice needs verification. The other
+        # accounts answer voice_not_found for it, so remembering the real
+        # reason keeps the final answer about the voice instead of a 404.
+        denied_detail = ""
         while True:
             chosen = self.pick_official_key(
                 prefer=key, skip=frozenset(tried), only=key_only, order=order
@@ -2414,6 +2418,8 @@ class Client:
                 detail = official_error_detail(exc)
                 exc.close()
                 voice_denied = is_voice_access_denied_detail(detail)
+                if voice_denied:
+                    denied_detail = detail
                 if status in OFFICIAL_KEY_FAILURE_STATUSES and not voice_denied:
                     LOG.warning(
                         "official key %s refused the request: status=%s",
@@ -2453,6 +2459,11 @@ class Client:
                         tried.clear()
                         key = preferred
                         continue
+                if denied_detail:
+                    # Every account was tried; the reason the owner account
+                    # gave (needs verification) explains this better than the
+                    # voice_not_found the other accounts answered with.
+                    raise OfficialAPIError(401, detail=denied_detail) from None
                 raise OfficialAPIError(status, detail=detail) from None
             except (urllib.error.URLError, socket.timeout, TimeoutError):
                 raise OfficialAPIError() from None
@@ -3093,6 +3104,7 @@ class Client:
         tried: set[str] = set()
         busy_rounds = 0
         preferred = key
+        denied_detail = ""
         while True:
             chosen = self.pick_official_key(
                 prefer=key, skip=frozenset(tried), order=order
@@ -3114,6 +3126,8 @@ class Client:
                 detail = official_error_detail(exc)
                 exc.close()
                 voice_denied = is_voice_access_denied_detail(detail)
+                if voice_denied:
+                    denied_detail = detail
                 if status in OFFICIAL_KEY_FAILURE_STATUSES and not voice_denied:
                     LOG.warning(
                         "official key %s refused the stream: status=%s",
@@ -3148,6 +3162,11 @@ class Client:
                         tried.clear()
                         key = preferred
                         continue
+                if denied_detail:
+                    # Every account was tried; the reason the owner account
+                    # gave (needs verification) explains this better than the
+                    # voice_not_found the other accounts answered with.
+                    raise OfficialAPIError(401, detail=denied_detail) from None
                 raise OfficialAPIError(status, detail=detail) from None
             except (urllib.error.URLError, socket.timeout, TimeoutError):
                 raise OfficialAPIError() from None
