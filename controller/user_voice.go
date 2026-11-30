@@ -552,6 +552,10 @@ func GetAPIVoiceCatalog(c *gin.Context) {
 	if group == model.OfficialCloneGroup {
 		catalog = appendOfficialClones(catalog, c.GetInt("id"), user.Role >= common.RoleAdminUser)
 	}
+	// fetchVoiceCatalog normalises before the clones are merged, so redo it
+	// here: the clones come from this database and only the adapter's id map
+	// can say one of them needs verification upstream.
+	catalog = normalizeCatalogItems(catalog)
 	c.JSON(http.StatusOK, catalog)
 }
 
