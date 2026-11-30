@@ -34,7 +34,7 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
-import { StaticDataTable } from '@/components/data-table'
+import { type StaticDataTableColumn, StaticDataTable } from '@/components/data-table'
 import { sideDrawerContentClassName } from '@/components/drawer-layout'
 import { GroupBadge } from '@/components/group-badge'
 import { PublicLayout } from '@/components/layout'
@@ -1481,6 +1481,53 @@ function ProviderGroupPricingSection(
       props.groupRatio
     )
 
+  const groupExtraColumns: StaticDataTableColumn<string>[] = []
+  if (hasGroupOverrides) {
+    groupExtraColumns.push({
+      id: 'price',
+      header: t('Price'),
+      className: `${thClass} text-right`,
+      cellClassName: 'py-2.5 text-right font-mono',
+      cell: (group: string) => renderMixedGroupPrice(group),
+    })
+  } else if (isTokenBased) {
+    groupExtraColumns.push({
+      id: 'input',
+      header: t('Input'),
+      className: `${thClass} text-right`,
+      cellClassName: 'py-2.5 text-right font-mono',
+      cell: (group: string) => renderGroupPrice(group, 'input'),
+    })
+    if (!isCharacterBased) {
+      groupExtraColumns.push({
+        id: 'output',
+        header: t('Output'),
+        className: `${thClass} text-right`,
+        cellClassName: 'py-2.5 text-right font-mono',
+        cell: (group: string) => renderGroupPrice(group, 'output'),
+      })
+    }
+    if (!isCharacterBased) {
+      for (const ep of extraPriceTypes) {
+        groupExtraColumns.push({
+          id: ep.type,
+          header: ep.label,
+          className: `${thClass} text-right`,
+          cellClassName: 'py-2.5 text-right font-mono',
+          cell: (group: string) => renderGroupPrice(group, ep.type),
+        })
+      }
+    }
+  } else {
+    groupExtraColumns.push({
+      id: 'price',
+      header: t('Price'),
+      className: `${thClass} text-right`,
+      cellClassName: 'py-2.5 text-right font-mono',
+      cell: renderFixedGroupPrice,
+    })
+  }
+
   return (
     <section>
       {!props.hideTitle && <SectionTitle>{t('Pricing by Group')}</SectionTitle>}
@@ -1506,54 +1553,7 @@ function ProviderGroupPricingSection(
             cellClassName: 'text-muted-foreground py-2.5 font-mono',
             cell: (group) => `${props.groupRatio[group] || 1}x`,
           },
-          ...(hasGroupOverrides
-            ? [
-                {
-                  id: 'price',
-                  header: t('Price'),
-                  className: `${thClass} text-right`,
-                  cellClassName: 'py-2.5 text-right font-mono',
-                  cell: (group: string) => renderMixedGroupPrice(group),
-                },
-              ]
-            : isTokenBased
-              ? [
-                  {
-                    id: 'input',
-                    header: t('Input'),
-                    className: `${thClass} text-right`,
-                    cellClassName: 'py-2.5 text-right font-mono',
-                    cell: (group: string) => renderGroupPrice(group, 'input'),
-                  },
-                  ...(!isCharacterBased
-                    ? [
-                        {
-                          id: 'output',
-                          header: t('Output'),
-                          className: `${thClass} text-right`,
-                          cellClassName: 'py-2.5 text-right font-mono',
-                          cell: (group: string) =>
-                            renderGroupPrice(group, 'output'),
-                        },
-                      ]
-                    : []),
-                  ...(isCharacterBased ? [] : extraPriceTypes).map((ep) => ({
-                    id: ep.type,
-                    header: ep.label,
-                    className: `${thClass} text-right`,
-                    cellClassName: 'py-2.5 text-right font-mono',
-                    cell: (group: string) => renderGroupPrice(group, ep.type),
-                  })),
-                ]
-              : [
-                  {
-                    id: 'price',
-                    header: t('Price'),
-                    className: `${thClass} text-right`,
-                    cellClassName: 'py-2.5 text-right font-mono',
-                    cell: renderFixedGroupPrice,
-                  },
-                ]),
+          ...groupExtraColumns,
         ]}
       />
       <div className='-mx-4 sm:mx-0'>

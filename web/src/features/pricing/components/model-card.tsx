@@ -297,7 +297,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
       <CardHeader className='flex flex-row items-start gap-3'>
         <div
           aria-hidden
-          className='bg-muted/50 flex size-10 shrink-0 items-center justify-center rounded-lg'
+          className='berry-icon-stamp bg-muted/50 flex size-10 shrink-0 items-center justify-center rounded-xl'
         >
           {modelIcon || (
             <span className='text-muted-foreground text-sm font-bold'>
@@ -335,7 +335,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         <div
           role='group'
           aria-label={t('Pricing')}
-          className='mt-auto flex min-w-0 flex-col gap-1.5'
+          className='bg-muted/35 border-border/60 mt-auto flex min-w-0 flex-col gap-1.5 rounded-xl border px-3 py-2.5'
         >
           <ModelBillingModeBadge
             model={displayModel}
@@ -357,36 +357,48 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         {(tags.length > 0 || groups.length > 0 || endpoints.length > 0) && (
           <dl className='grid min-w-0 grid-cols-1 gap-x-4 gap-y-1.5 text-xs sm:grid-cols-2'>
             {tags.length > 0 && (
-              <div className='flex min-w-0 items-baseline gap-1.5'>
+              <div
+                role='group'
+                aria-label={t('Tags')}
+                className='flex min-w-0 items-baseline gap-1.5'
+              >
                 <dt className='text-muted-foreground shrink-0'>
                   {t('Tags')}
                 </dt>
-                <dd
-                  className='min-w-0 [overflow-wrap:anywhere]'
-                  title={tags.join(', ')}
-                >
-                  {tags.slice(0, 3).join(' · ')}
-                  {tags.length > 3 && (
-                    <span className='text-muted-foreground'>
+                <dd className='min-w-0 [overflow-wrap:anywhere]'>
+                  <span title={tags.join(', ')}>
+                    {tags.slice(0, 2).join(', ')}
+                  </span>
+                  {tags.length > 2 && (
+                    <span
+                      className='text-muted-foreground shrink-0'
+                      title={tags.slice(2).join(', ')}
+                    >
                       {' '}
-                      +{tags.length - 3}
+                      +{tags.length - 2}
                     </span>
                   )}
                 </dd>
               </div>
             )}
             {groups.length > 0 && (
-              <div className='flex min-w-0 items-baseline gap-1.5'>
+              <div
+                role='group'
+                aria-label={t('Groups')}
+                className='flex min-w-0 items-baseline gap-1.5'
+              >
                 <dt className='text-muted-foreground shrink-0'>
                   {t('Groups')}
                 </dt>
-                <dd
-                  className='min-w-0 [overflow-wrap:anywhere]'
-                  title={groups.join(', ')}
-                >
-                  {groups[0]}
+                <dd className='min-w-0 [overflow-wrap:anywhere]'>
+                  <span title={groups.join(', ')}>
+                    {groups[0]}
+                  </span>
                   {groups.length > 1 && (
-                    <span className='text-muted-foreground'>
+                    <span
+                      className='text-muted-foreground shrink-0'
+                      title={groups.slice(1).join(', ')}
+                    >
                       {' '}
                       +{groups.length - 1}
                     </span>
@@ -395,19 +407,25 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
               </div>
             )}
             {endpoints.length > 0 && (
-              <div className='flex min-w-0 items-baseline gap-1.5'>
+              <div
+                role='group'
+                aria-label={t('Endpoints')}
+                className='flex min-w-0 items-baseline gap-1.5'
+              >
                 <dt className='text-muted-foreground shrink-0'>
                   {t('Endpoints')}
                 </dt>
-                <dd
-                  className='min-w-0 [overflow-wrap:anywhere]'
-                  title={endpoints.join(', ')}
-                >
-                  {endpoints.slice(0, 3).join(' · ')}
-                  {endpoints.length > 3 && (
-                    <span className='text-muted-foreground'>
+                <dd className='min-w-0 [overflow-wrap:anywhere]'>
+                  <span title={endpoints.join(', ')}>
+                    {endpoints.slice(0, 2).join(', ')}
+                  </span>
+                  {endpoints.length > 2 && (
+                    <span
+                      className='text-muted-foreground shrink-0'
+                      title={endpoints.slice(2).join(', ')}
+                    >
                       {' '}
-                      +{endpoints.length - 3}
+                      +{endpoints.length - 2}
                     </span>
                   )}
                 </dd>
