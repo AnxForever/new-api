@@ -237,8 +237,14 @@ TS=$(date +%Y%m%d-%H%M%S)
 
 if [ "$SKIP_WEB" != '1' ]; then
   install -d /opt/new-api-web
-  if [ -n "$(ls -A /opt/new-api-web 2>/dev/null)" ]; then
-    cp -a /opt/new-api-web "/opt/new-api-web.bak-$TS"
+  # 只备份入口页，不做整目录快照：旧分包按 14 天保留在 live 目录里（见下面的
+  # prune），整目录备份只是把上一版再抄一份，回滚价值没有多出一点。
+  # 回滚时把备份里的 index.html 拷回去即可，它引用的分包那时都还在。
+  WEB_BAK=''
+  if [ -f /opt/new-api-web/index.html ]; then
+    WEB_BAK="/opt/new-api-web.bak-$TS"
+    install -d "$WEB_BAK"
+    cp -a /opt/new-api-web/index.html "$WEB_BAK/index.html"
   fi
   # 先解到临时目录并确认 index.html 存在，再替换线上目录；避免解包失败留下半套文件。
   WEBSTAGE=$(mktemp -d /tmp/web-dist.XXXXXX)
@@ -250,7 +256,7 @@ if [ "$SKIP_WEB" != '1' ]; then
   cp -a "$WEBSTAGE"/. /opt/new-api-web/
   rm -rf "$WEBSTAGE"
   chmod -R a+rX /opt/new-api-web
-  echo "web installed: $(du -sh /opt/new-api-web | cut -f1); backup /opt/new-api-web.bak-$TS"
+  echo "web installed: $(du -sh /opt/new-api-web | cut -f1); backup ${WEB_BAK:-none (first install)}"
 fi
 
 install -d -o new-api -g new-api /opt/new-api
