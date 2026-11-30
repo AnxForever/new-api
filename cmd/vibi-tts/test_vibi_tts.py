@@ -2571,18 +2571,19 @@ class OfficialCreditPoolTests(unittest.TestCase):
         )
         self.assertEqual(self.server.official_clone_key(), "key-a")
 
-    def test_a_clone_skips_an_account_whose_slots_are_spent(self):
-        self.server.client.official_voice_slots = lambda key: {
-            "key-a": (28, 30),
-            "key-b": (10, 30),
-        }[key]
+    def test_a_clone_skips_only_a_full_account(self):
         self._balances(
             {
                 "key-a": {"used": 100, "limit": 1000},
                 "key-b": {"used": 900, "limit": 1000},
             }
         )
+        slots = {"key-a": (30, 30), "key-b": (10, 30)}
+        self.server.client.official_voice_slots = lambda key: slots[key]
         self.assertEqual(self.server.official_clone_key(), "key-b")
+        # The library reserve does not hold clones back: one free slot is enough.
+        slots["key-a"] = (29, 30)
+        self.assertEqual(self.server.official_clone_key(), "key-a")
 
 
 class OfficialMirrorTests(unittest.TestCase):
