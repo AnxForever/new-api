@@ -73,8 +73,11 @@ type voiceCatalogPayload struct {
 	ClonedError    string             `json:"cloned_error,omitempty"`
 	// VerificationRequired lists the voice ids the adapter has seen refused
 	// for verification, including clones it does not list (those come from
-	// this database, so the per-item flag cannot reach them).
-	VerificationRequired map[string]int64 `json:"verification_required,omitempty"`
+	// this database, so the per-item flag cannot reach them). The values are
+	// when the refusal was seen, in epoch seconds with a fraction; anything
+	// narrower rejects every flagged payload outright and takes the whole
+	// catalog down with it.
+	VerificationRequired map[string]float64 `json:"verification_required,omitempty"`
 }
 
 type upstreamVoice struct {

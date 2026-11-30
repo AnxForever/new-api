@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"testing"
 
@@ -164,8 +165,23 @@ func TestNormalizeCatalogItemsMarksVoicesNeedingVerification(t *testing.T) {
 			{VoiceId: "flagged"},
 			{VoiceId: "healthy"},
 		},
-		VerificationRequired: map[string]int64{"flagged": 1},
+		VerificationRequired: map[string]float64{"flagged": 1},
 	})
+	require.Len(t, catalog.Voices, 2)
+	assert.True(t, catalog.Voices[0].VerificationRequired)
+	assert.False(t, catalog.Voices[1].VerificationRequired)
+}
+
+// The adapter stamps each refusal with time.time(), so the flag map carries
+// fractional epoch seconds. Decoding it as an integer map failed the whole
+// payload, which surfaced as an empty voice list for every user.
+func TestCatalogPayloadDecodesFractionalVerificationStamps(t *testing.T) {
+	body := `{"voices":[{"voice_id":"flagged"},{"voice_id":"healthy"}],` +
+		`"verification_required":{"flagged":1796009383.0044603}}`
+	var catalog voiceCatalogPayload
+	require.NoError(t, json.Unmarshal([]byte(body), &catalog))
+
+	catalog = normalizeCatalogItems(catalog)
 	require.Len(t, catalog.Voices, 2)
 	assert.True(t, catalog.Voices[0].VerificationRequired)
 	assert.False(t, catalog.Voices[1].VerificationRequired)
