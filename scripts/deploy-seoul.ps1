@@ -244,7 +244,9 @@ if [ "$SKIP_WEB" != '1' ]; then
   WEBSTAGE=$(mktemp -d /tmp/web-dist.XXXXXX)
   tar -xzf "$WEBTMP" -C "$WEBSTAGE"
   test -f "$WEBSTAGE/index.html"
-  rm -rf /opt/new-api-web/*
+  # 不要清空旧文件：浏览器可能还缓存着上一版 index.html，它引用的 hash 分包
+  # 一旦被删就会整页白屏。新文件覆盖同名，旧资源留 14 天再清。
+  find /opt/new-api-web/static -type f -mtime +14 -delete 2>/dev/null || true
   cp -a "$WEBSTAGE"/. /opt/new-api-web/
   rm -rf "$WEBSTAGE"
   chmod -R a+rX /opt/new-api-web
