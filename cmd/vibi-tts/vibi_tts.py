@@ -6459,6 +6459,18 @@ class Server:
             self.slots.release()
             raise OfficialAPIError(502)
 
+        settled = False
+
+        def finish() -> None:
+            nonlocal settled
+            if settled:
+                return
+            settled = True
+            self.slots.release()
+            self.official_budget_add(len(text))
+
+        return response, mime, finish
+
     def synthesize_official_with_timestamps(
         self,
         model_alias: str,
@@ -6559,18 +6571,6 @@ class Server:
             "upstream_voice_id": upstream_voice,
             "dictionary_locators": locators,
         }
-
-        settled = False
-
-        def finish() -> None:
-            nonlocal settled
-            if settled:
-                return
-            settled = True
-            self.slots.release()
-            self.official_budget_add(len(text))
-
-        return response, mime, finish
 
     # Pronunciation dictionaries are kept next to the key pool that holds the
     # upstream objects, so the handlers delegate instead of duplicating rules.
