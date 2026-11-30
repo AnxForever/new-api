@@ -3988,10 +3988,13 @@ class Server:
     ) -> dict:
         """One page of the ElevenLabs community library, sellable voices only.
 
-        Voices whose author charges extra per character are dropped instead of
-        shown and then refused: a picker should only offer what will speak.
-        Every voice listed here is also remembered as speakable, so choosing
-        one does not cost another library lookup at synthesis time.
+        A voice the author charges extra for is listed too, flagged
+        ``commercial`` with the model that covers its rate: the studio switches
+        to that model when one is chosen. Voices costing more than the
+        commercial model pays are dropped instead of shown and then refused.
+        Every voice listed here is remembered with the state that decides how
+        it may be spoken, so choosing one does not cost another library lookup
+        at synthesis time.
         """
         params = {
             "page_size": str(max(1, min(page_size, 100))),
@@ -4025,7 +4028,7 @@ class Server:
         if not isinstance(raw, list):
             raise RuntimeError("unexpected official library payload")
         voices = []
-        speakable: dict[str, dict] = {}
+        speakable: dict[str, tuple[str, dict]] = {}
         for item in raw:
             if not isinstance(item, dict):
                 continue
@@ -4033,33 +4036,41 @@ class Server:
             if not VOICE_ID_RE.fullmatch(voice_id):
                 continue
             rate = _as_float(item.get("rate"), 1.0)
-            if rate > OFFICIAL_SHARED_VOICE_MAX_RATE:
+            if rate > OFFICIAL_COMMERCIAL_MAX_RATE:
                 continue
+            commercial = rate > OFFICIAL_SHARED_VOICE_MAX_RATE
             name = str(item.get("name") or voice_id)
-            voices.append(
+            entry = {
+                "voice_id": voice_id,
+                "name": name,
+                "description": str(item.get("description") or ""),
+                "preview_url": str(item.get("preview_url") or ""),
+                "labels": {
+                    "gender": str(item.get("gender") or ""),
+                    "language": str(item.get("language") or ""),
+                    "accent": str(item.get("accent") or ""),
+                    "age": str(item.get("age") or ""),
+                    "use_case": str(item.get("use_case") or ""),
+                },
+                "source": "library",
+                "provider": "elevenlabs",
+                "official": True,
+            }
+            if commercial:
+                entry["commercial"] = True
+                entry["commercial_rate"] = rate
+                entry["commercial_model"] = OFFICIAL_COMMERCIAL_MODEL
+            voices.append(entry)
+            state = "commercial" if commercial else "library"
+            speakable[voice_id] = (
+                state,
                 {
                     "voice_id": voice_id,
-                    "name": name,
-                    "description": str(item.get("description") or ""),
-                    "preview_url": str(item.get("preview_url") or ""),
-                    "labels": {
-                        "gender": str(item.get("gender") or ""),
-                        "language": str(item.get("language") or ""),
-                        "accent": str(item.get("accent") or ""),
-                        "age": str(item.get("age") or ""),
-                        "use_case": str(item.get("use_case") or ""),
-                    },
-                    "source": "library",
-                    "provider": "elevenlabs",
-                    "official": True,
-                }
+                    "name": name[:64],
+                    "rate": rate,
+                    "fiat_rate": _as_float(item.get("fiat_rate"), 0.0),
+                },
             )
-            speakable[voice_id] = {
-                "voice_id": voice_id,
-                "name": name[:64],
-                "rate": rate,
-                "fiat_rate": _as_float(item.get("fiat_rate"), 0.0),
-            }
         result = {
             "voices": voices,
             "page": page,
@@ -4068,8 +4079,8 @@ class Server:
         }
         with self.official_shared_lock:
             until = now + OFFICIAL_SHARED_VOICE_TTL
-            for voice_id, info in speakable.items():
-                self.official_shared_cache[voice_id] = (until, "library", info)
+            for voice_id, (state, info) in speakable.items():
+                self.official_shared_cache[voice_id] = (until, state, info)
         with self.library_lock:
             if len(self.library_cache) >= LIBRARY_CACHE_MAX:
                 oldest = min(

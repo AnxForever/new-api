@@ -3671,7 +3671,7 @@ class OfficialLibraryTests(unittest.TestCase):
         self.assertEqual(state, "commercial")
         self.assertEqual(len(opener.calls), 1)
 
-    def test_the_shared_library_lists_only_voices_the_flat_price_covers(self):
+    def test_the_shared_library_lists_voices_the_site_can_price(self):
         opener = RuledOpener(
             {
                 ("key-a", "GET", "/v1/shared-voices"): {
@@ -3691,6 +3691,12 @@ class OfficialLibraryTests(unittest.TestCase):
                             "rate": 3.0,
                             "fiat_rate": 0.25,
                         },
+                        {
+                            "public_owner_id": "owner-3",
+                            "voice_id": "sharedgreedy0001",
+                            "name": "Greedy",
+                            "rate": 5.0,
+                        },
                     ],
                     "has_more": True,
                 }
@@ -3700,14 +3706,26 @@ class OfficialLibraryTests(unittest.TestCase):
         server = mod.Server(mod.Config("127.0.0.1:0"))
         server.client = self.client
         result = server.library("shared", search="", page=0, page_size=30)
-        self.assertEqual([item["voice_id"] for item in result["voices"]], ["sharednormal0001"])
-        item = result["voices"][0]
-        self.assertTrue(item["official"])
-        self.assertEqual(item["labels"]["language"], "zh")
+        # A 5x voice costs more than the commercial model pays, so offering it
+        # would only end in a refusal.
+        self.assertEqual(
+            [item["voice_id"] for item in result["voices"]],
+            ["sharednormal0001", "sharedpaid000001"],
+        )
+        normal, paid = result["voices"]
+        self.assertTrue(normal["official"])
+        self.assertEqual(normal["labels"]["language"], "zh")
+        self.assertNotIn("commercial", normal)
+        # The paid voice names the model that covers its rate.
+        self.assertTrue(paid["commercial"])
+        self.assertEqual(paid["commercial_rate"], 3.0)
+        self.assertEqual(paid["commercial_model"], mod.OFFICIAL_COMMERCIAL_MODEL)
         self.assertTrue(result["has_more"])
-        # Picking a listed voice must not cost another lookup when it speaks.
-        state, _ = server.official_shared_voice_state("sharednormal0001")
-        self.assertEqual(state, "library")
+        # Picking a listed voice must not cost another lookup when it speaks,
+        # and the remembered state must keep the flat-price model refusing the
+        # paid one.
+        self.assertEqual(server.official_shared_voice_state("sharednormal0001")[0], "library")
+        self.assertEqual(server.official_shared_voice_state("sharedpaid000001")[0], "commercial")
         self.assertEqual(len(opener.calls), 1)
         # The same page is served from cache.
         server.library("shared", search="", page=0, page_size=30)
