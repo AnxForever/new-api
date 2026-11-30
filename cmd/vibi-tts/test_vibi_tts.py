@@ -1467,7 +1467,46 @@ class OfficialCloneTests(unittest.TestCase):
         self.assertIn("「Amy」", message)
         self.assertIn("商用额外收费", message)
         self.assertIn("3 倍", message)
-        self.assertIn("Stacy", message)
+        # The user can act on this: the site sells the voice under a model
+        # priced at the creator's markup.
+        self.assertIn(mod.OFFICIAL_COMMERCIAL_MODEL, message)
+
+    def test_the_commercial_model_sells_a_commercial_voice(self):
+        shared = {"voice_id": "9BQwvrYHTX4rWMBcoHBH", "name": "Amy", "rate": 3.0}
+        with patch.object(
+            self.app, "official_voice_state", return_value="not_official"
+        ), patch.object(
+            self.app, "official_shared_voice_state", return_value=("commercial", shared)
+        ):
+            with self.assertRaises(mod.OfficialQuotaError):
+                # Past the voice gate: the request moved on to the official
+                # speech call and stopped only at the fixture's empty credits.
+                self.app.synthesize(
+                    mod.OFFICIAL_COMMERCIAL_MODEL,
+                    "9BQwvrYHTX4rWMBcoHBH",
+                    "你好",
+                    route_mode="official",
+                )
+
+    def test_the_commercial_model_refuses_a_voice_above_its_price(self):
+        # Selling a 5x voice on a 3x model loses money on every character.
+        shared = {"voice_id": "9BQwvrYHTX4rWMBcoHBH", "name": "Amy", "rate": 5.0}
+        with patch.object(
+            self.app, "official_voice_state", return_value="not_official"
+        ), patch.object(
+            self.app, "official_shared_voice_state", return_value=("commercial", shared)
+        ):
+            with self.assertRaises(mod.SpeechInputError) as raised:
+                self.app.synthesize(
+                    mod.OFFICIAL_COMMERCIAL_MODEL,
+                    "9BQwvrYHTX4rWMBcoHBH",
+                    "你好",
+                    route_mode="official",
+                )
+        message = str(raised.exception)
+        self.assertIn("「Amy」", message)
+        self.assertIn("5 倍", message)
+        self.assertIn("所以这个音色用不了", message)
 
     def test_a_typed_name_does_not_pay_for_a_library_round_trip(self):
         with patch.object(
@@ -3397,6 +3436,8 @@ class OfficialLibraryTests(unittest.TestCase):
             {
                 ("key-a", "GET", "/v1/user/subscription"): self.subscription(25),
                 ("key-b", "GET", "/v1/user/subscription"): self.subscription(8),
+                ("key-a", "GET", "/v1/shared-voices"): {"voices": []},
+                ("key-b", "GET", "/v1/shared-voices"): {"voices": []},
                 ("key-b", "POST", "/v1/voices/add/owner-1/voice-1"): {"voice_id": "voice-1"},
             }
         )
@@ -3411,6 +3452,8 @@ class OfficialLibraryTests(unittest.TestCase):
             {
                 ("key-a", "GET", "/v1/user/subscription"): self.subscription(6),
                 ("key-b", "GET", "/v1/user/subscription"): self.subscription(7),
+                ("key-a", "GET", "/v1/shared-voices"): {"voices": []},
+                ("key-b", "GET", "/v1/shared-voices"): {"voices": []},
                 ("key-a", "POST", "/v1/voices/add/owner-1/voice-1"): 422,
                 ("key-b", "POST", "/v1/voices/add/owner-1/voice-1"): {"voice_id": "voice-1"},
             }
@@ -3425,6 +3468,8 @@ class OfficialLibraryTests(unittest.TestCase):
             {
                 ("key-a", "GET", "/v1/user/subscription"): self.subscription(6),
                 ("key-b", "GET", "/v1/user/subscription"): self.subscription(7),
+                ("key-a", "GET", "/v1/shared-voices"): {"voices": []},
+                ("key-b", "GET", "/v1/shared-voices"): {"voices": []},
                 ("key-a", "POST", "/v1/voices/add/owner-1/voice-1"): 422,
                 ("key-b", "POST", "/v1/voices/add/owner-1/voice-1"): 422,
             }
@@ -3438,12 +3483,49 @@ class OfficialLibraryTests(unittest.TestCase):
             {
                 ("key-a", "GET", "/v1/user/subscription"): self.subscription(27),
                 ("key-b", "GET", "/v1/user/subscription"): self.subscription(28),
+                ("key-a", "GET", "/v1/shared-voices"): {"voices": []},
+                ("key-b", "GET", "/v1/shared-voices"): {"voices": []},
             }
         )
         with self.assertRaises(mod.OfficialAPIError) as raised:
             self.client.official_voice_from_library("owner-1", "voice-1", "Viraj")
         self.assertEqual(raised.exception.status, 409)
         self.assertIn("音色位", raised.exception.detail)
+
+    def test_add_refuses_a_commercial_library_voice(self):
+        # Added to the account, the voice would speak at the flat price while
+        # its creator still charges the account the extra rate. The 3x model
+        # serves it without a slot, so the pool must point there instead.
+        self.client.official_opener = RuledOpener(
+            {
+                ("key-a", "GET", "/v1/user/subscription"): self.subscription(6),
+                ("key-b", "GET", "/v1/user/subscription"): self.subscription(7),
+                ("key-a", "GET", "/v1/shared-voices"): {
+                    "voices": [
+                        {
+                            "public_owner_id": "owner-1",
+                            "voice_id": "voice-1",
+                            "name": "Amy",
+                            "rate": 3.0,
+                            "fiat_rate": 0.25,
+                        }
+                    ]
+                },
+            }
+        )
+        with self.assertRaises(mod.OfficialAPIError) as raised:
+            self.client.official_voice_from_library("owner-1", "voice-1", "Amy")
+        self.assertEqual(raised.exception.status, 400)
+        self.assertIn("「Amy」", raised.exception.detail)
+        self.assertIn(mod.OFFICIAL_COMMERCIAL_MODEL, raised.exception.detail)
+        # No slot was spent: the add endpoint was never called.
+        self.assertFalse(
+            [
+                call
+                for call in self.client.official_opener.calls
+                if call[1] == "POST" and call[2].startswith("/v1/voices/add")
+            ]
+        )
 
     def test_the_catalogue_merges_every_account(self):
         # A cloned or curated voice lives on one account only; the picker must

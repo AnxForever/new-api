@@ -60,6 +60,9 @@ HEALTH_BUDGET_SECONDS = 15.0
 
 MODEL_ALIASES = {
     "eleven-v4": "eleven_v4",
+    # The same engine at the price a voice-library creator charges for
+    # commercial use. Only this model may speak those voices.
+    "eleven-v4-commercial": "eleven_v4",
     "eleven-v4-turbo": "eleven_v4_turbo",
     "eleven-v3": "eleven_v3",
     "eleven-v3-conversational": "eleven_v3_conversational",
@@ -201,6 +204,12 @@ OFFICIAL_SHARED_VOICE_TIMEOUT = 20
 # character, so anything above the normal rate spends more credits than the
 # price covers and is refused with an explanation instead of sold at a loss.
 OFFICIAL_SHARED_VOICE_MAX_RATE = 1.0001
+# The flat price cannot cover a creator's extra rate, so the gateway sells
+# those voices under a separate model priced at the same markup. The adapter
+# only has to know which model that is and how much it pays for: a voice whose
+# creator charges more than this still cannot be sold at a loss.
+OFFICIAL_COMMERCIAL_MODEL = "eleven-v4-commercial"
+OFFICIAL_COMMERCIAL_MAX_RATE = 3.0001
 # Upstream ids are 20 characters; a shorter string is a name the client typed,
 # and searching the library for it would only add a round trip.
 OFFICIAL_SHARED_VOICE_MIN_ID = 16
@@ -2332,6 +2341,28 @@ class Client:
         """
         if not self.official_keys:
             raise OfficialAPIError(503)
+        # Adding a commercial-library voice would turn it into a normal account
+        # voice, and every model would then speak it at the flat price while
+        # its creator still charges the account the extra rate. The 3x model
+        # serves such a voice straight from the library without spending a
+        # slot, so send the pool owner there instead of hiding the loss.
+        try:
+            shared = self.official_shared_voice(shared_voice_id)
+        except OfficialAPIError:
+            shared = None
+        if shared is not None:
+            rate = _as_float(shared.get("rate"), 1.0)
+            if rate > OFFICIAL_SHARED_VOICE_MAX_RATE:
+                shown = str(shared.get("name") or name or shared_voice_id)[:64]
+                raise OfficialAPIError(
+                    400,
+                    detail=(
+                        f"「{shown}」的创作者按商用价格收费（约普通音色的 {rate:g} 倍），"
+                        "加进账号就只能按普通价格卖出，补不上这笔差价。"
+                        f"用户把模型换成 {OFFICIAL_COMMERCIAL_MODEL} 就能直接用这个音色，"
+                        "不需要加进音色池。"
+                    ),
+                )
         candidates: list[tuple[int, str]] = []
         for key in self.cfg.official_keys:
             slots = self.official_voice_slots(key)
@@ -6177,6 +6208,7 @@ class Server:
     # ---- request path ----------------------------------------------------
     def synthesize(self, model_alias: str, voice: str, text: str, settings: dict | None = None, language: str | None = None, provider_hint: str | None = None, route_mode: str = "auto", dictionary_ids: list[str] | None = None, effects: dict | None = None) -> tuple[bytes, str]:
         model = MODEL_ALIASES[model_alias.lower().strip()]
+        commercial_model = model_alias.lower().strip() == OFFICIAL_COMMERCIAL_MODEL
         settings = settings or {}
         minimax_model_selected = model in MINIMAX_MODEL_IDS
         provider = "elevenlabs"
@@ -6248,12 +6280,33 @@ class Server:
                 elif shared_state == "commercial":
                     name = shared.get("name") or shown
                     rate = shared.get("rate") or 0
-                    raise SpeechInputError(
-                        f"「{name}」是 ElevenLabs 音色库里作者上传的音色，"
-                        f"作者给它标了「商用额外收费」（约普通音色的 {rate:g} 倍），"
-                        "本站统一按普通价格收费，承担不了这笔额外费用，所以这个音色用不了。"
-                        "换一个普通音色就行：Stacy、Sage、Yun、Yu、Jason、Evan 都能直接用。"
-                    )
+                    if commercial_model and rate <= OFFICIAL_COMMERCIAL_MAX_RATE:
+                        official_state = "official"
+                        official_voice = not non_official_provider
+                        LOG.info(
+                            "official commercial library voice accepted on %s: %s (rate %s)",
+                            OFFICIAL_COMMERCIAL_MODEL,
+                            voice,
+                            rate,
+                        )
+                    elif rate <= OFFICIAL_COMMERCIAL_MAX_RATE:
+                        raise SpeechInputError(
+                            f"「{name}」是 ElevenLabs 音色库里作者上传的音色，"
+                            f"作者给它标了「商用额外收费」（约普通音色的 {rate:g} 倍），"
+                            f"普通模型按普通价格收费，承担不了这笔额外费用。"
+                            f"要用它请把模型换成 {OFFICIAL_COMMERCIAL_MODEL}"
+                            f"（按普通价格的 {OFFICIAL_COMMERCIAL_MAX_RATE:g} 倍收费），"
+                            "换模型后就能直接用。"
+                        )
+                    else:
+                        raise SpeechInputError(
+                            f"「{name}」是 ElevenLabs 音色库里作者上传的音色，"
+                            f"作者给它标了「商用额外收费」（约普通音色的 {rate:g} 倍），"
+                            f"比本站商用模型 {OFFICIAL_COMMERCIAL_MODEL} 覆盖的 "
+                            f"{OFFICIAL_COMMERCIAL_MAX_RATE:g} 倍还高，收了也不够付给作者，"
+                            "所以这个音色用不了。换一个普通音色就行："
+                            "Stacy、Sage、Yun、Yu、Jason、Evan 都能直接用。"
+                        )
                 elif shared_state == "missing":
                     raise SpeechInputError(
                         f"「{shown}」这个编号在 ElevenLabs 官方音色库里也找不到："
