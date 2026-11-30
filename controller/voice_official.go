@@ -282,10 +282,19 @@ func CreateOfficialSoundEffect(c *gin.Context) {
 }
 
 type officialMusicRequest struct {
-	Prompt            string `json:"prompt"`
-	MusicLengthMS     int    `json:"music_length_ms"`
-	ForceInstrumental bool   `json:"force_instrumental"`
-	ModelID           string `json:"model_id"`
+	Prompt            string          `json:"prompt"`
+	MusicLengthMS     int             `json:"music_length_ms"`
+	ForceInstrumental bool            `json:"force_instrumental"`
+	ModelID           string          `json:"model_id"`
+	CompositionPlan   json.RawMessage `json:"composition_plan"`
+	Seed              *int            `json:"seed"`
+	FinetuneID        string          `json:"finetune_id"`
+	// The optional upstream switches use pointers so an absent field is left
+	// out of the upstream body, while an explicit false still reaches it.
+	RespectSectionsDurations *bool `json:"respect_sections_durations"`
+	StoreForInpainting       *bool `json:"store_for_inpainting"`
+	SignWithC2PA             *bool `json:"sign_with_c2pa"`
+	WithTimestamps           *bool `json:"with_timestamps"`
 }
 
 // CreateOfficialMusic generates a music track on the official account.

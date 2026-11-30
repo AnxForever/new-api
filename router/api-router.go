@@ -123,6 +123,9 @@ func SetApiRouter(router *gin.Engine) {
 				// User-accessible billed official utilities (rate-limited + pre-consumed).
 				selfRoute.POST("/voices/isolate", middleware.UserCriticalRateLimit("voice-isolate"), controller.CreateUserAudioIsolation)
 				selfRoute.POST("/voices/sound-effects", middleware.UserCriticalRateLimit("voice-sfx"), controller.CreateUserSoundEffect)
+				selfRoute.POST("/voices/music", middleware.UserCriticalRateLimit("voice-music"), controller.CreateUserMusic)
+				selfRoute.POST("/voices/music/plan", middleware.UserCriticalRateLimit("voice-music"), controller.CreateUserMusicPlan)
+				selfRoute.POST("/voices/music/stem-separation", middleware.UserCriticalRateLimit("voice-music"), controller.CreateUserStemSeparation)
 				selfRoute.POST("/voices/clone", middleware.UserCriticalRateLimit("voice-clone"), controller.CloneUserVoice)
 				// One-sentence voice design: previews from a description, then
 				// save the chosen take as an official voice the caller owns.

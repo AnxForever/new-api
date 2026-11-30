@@ -44,8 +44,12 @@ var builtinBillingExpr = map[string]string{
 	// - eleven-music: 67 credits/sec measured on the live account; priced at the
 	//   same credits-to-USD rate as sound generation ($0.000333/credit, ~1.4x
 	//   the raw credit cost), so 3s ≈ $0.07 and the 2-minute cap ≈ $2.64.
+	// - eleven-stem-separation: 2-stem is ~0.5x music cost ($0.011/sec) and
+	//   6-stem is ~1.0x music cost ($0.022/sec), matching ElevenLabs' 2-stem vs
+	//   6-stem credit multiplier.
 	"vibi-dialogue":           `tier("standard", u("credits") * 0.00024)`,
 	"eleven-audio-isolation":  `tier("standard", u("seconds") * 0.002)`,
 	"eleven-sound-generation": `tier("standard", u("seconds") * 0.004)`,
 	"eleven-music":            `tier("standard", u("seconds") * 0.022)`,
+	"eleven-stem-separation":  `u("stem_variation_id") == "six_stems_v1" ? tier("six_stems", u("seconds") * 0.022) : tier("two_stems", u("seconds") * 0.011)`,
 }

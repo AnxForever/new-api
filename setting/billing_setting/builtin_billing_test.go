@@ -263,4 +263,26 @@ func TestVoiceTaskAndUtilityBuiltinBilling(t *testing.T) {
 	}, billingexpr.TokenParams{}, billingexpr.RequestInput{Usage: map[string]any{"seconds": 60.0}})
 	require.NoError(t, err)
 	assert.Equal(t, 660000, musicRes.ActualQuotaAfterGroup)
+
+	stemExpr, ok := billing_setting.GetBillingExpr("eleven-stem-separation")
+	require.True(t, ok)
+	twoStemRes, err := billingexpr.ComputeTieredQuotaWithRequest(&billingexpr.BillingSnapshot{
+		ExprString: stemExpr, ExprHash: billingexpr.ExprHashString(stemExpr),
+		GroupRatio: 1, QuotaPerUnit: 500000, TaskUsageBilling: true,
+	}, billingexpr.TokenParams{}, billingexpr.RequestInput{Usage: map[string]any{
+		"seconds":           60.0,
+		"stem_variation_id": "two_stems_v1",
+	}})
+	require.NoError(t, err)
+	assert.Equal(t, 330000, twoStemRes.ActualQuotaAfterGroup)
+
+	sixStemRes, err := billingexpr.ComputeTieredQuotaWithRequest(&billingexpr.BillingSnapshot{
+		ExprString: stemExpr, ExprHash: billingexpr.ExprHashString(stemExpr),
+		GroupRatio: 1, QuotaPerUnit: 500000, TaskUsageBilling: true,
+	}, billingexpr.TokenParams{}, billingexpr.RequestInput{Usage: map[string]any{
+		"seconds":           60.0,
+		"stem_variation_id": "six_stems_v1",
+	}})
+	require.NoError(t, err)
+	assert.Equal(t, 660000, sixStemRes.ActualQuotaAfterGroup)
 }
