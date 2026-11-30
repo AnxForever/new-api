@@ -378,3 +378,57 @@ func BenchmarkRequestDeepCopy(b *testing.B) {
 		}
 	}
 }
+
+// An aborted stream leaves an assistant record with no content behind, and the
+// client replays it every turn. Some upstreams answer that history with another
+// empty completion, so the record pins the whole session to empty replies.
+func TestDropEmptyAssistantTurns(t *testing.T) {
+	reasoning := "thinking"
+	message := func(role string, content any) dto.Message {
+		return dto.Message{Role: role, Content: content}
+	}
+
+	t.Run("drops empty assistant turns", func(t *testing.T) {
+		got := dropEmptyAssistantTurns([]dto.Message{
+			message("system", "You are an editor."),
+			message("user", "Continue."),
+			message("assistant", ""),
+			message("assistant", "   "),
+			message("assistant", nil),
+			message("user", "Try again."),
+		})
+		require.Len(t, got, 3)
+		assert.Equal(t, "system", got[0].Role)
+		assert.Equal(t, "user", got[1].Role)
+		assert.Equal(t, "Try again.", got[2].Content)
+	})
+
+	t.Run("keeps tool-call, reasoning and media turns", func(t *testing.T) {
+		toolCall := message("assistant", "")
+		toolCall.ToolCalls = json.RawMessage(`[{"id":"call_1","type":"function"}]`)
+		withReasoning := message("assistant", "")
+		withReasoning.ReasoningContent = &reasoning
+		withImage := message("assistant", []dto.MediaContent{{Type: "image_url", ImageUrl: "https://example.test/a.png"}})
+		withText := message("assistant", []dto.MediaContent{{Type: "text", Text: "正文"}})
+		asRawParts := message("assistant", []any{map[string]any{"type": "text", "text": "正文"}})
+
+		got := dropEmptyAssistantTurns([]dto.Message{toolCall, withReasoning, withImage, withText, asRawParts})
+		assert.Len(t, got, 5)
+	})
+
+	t.Run("drops media parts that carry no payload", func(t *testing.T) {
+		got := dropEmptyAssistantTurns([]dto.Message{
+			message("assistant", []dto.MediaContent{{Type: "text", Text: ""}}),
+			message("assistant", []any{map[string]any{"type": "text", "text": "  "}}),
+			message("user", "keep me"),
+		})
+		require.Len(t, got, 1)
+		assert.Equal(t, "user", got[0].Role)
+	})
+
+	t.Run("leaves system and user turns alone", func(t *testing.T) {
+		input := []dto.Message{message("system", ""), message("user", ""), message("user", "hi")}
+		assert.Len(t, dropEmptyAssistantTurns(input), 3)
+	})
+}
+

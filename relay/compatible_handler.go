@@ -23,6 +23,65 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// dropEmptyAssistantTurns removes assistant messages that carry no content,
+// no tool calls and no reasoning from the outbound history. Agent clients
+// (Cline / Roo / OpenClaw) leave such a record behind when a previous stream is
+// aborted, and then replay it on every later turn; some upstreams answer that
+// history with an empty completion, which the client persists and resends, so
+// one aborted stream can pin the whole session to empty replies. A tool-call
+// turn legitimately has empty content, so it is kept.
+func dropEmptyAssistantTurns(messages []dto.Message) []dto.Message {
+	kept := messages[:0]
+	for _, message := range messages {
+		if message.Role == "assistant" &&
+			len(message.ToolCalls) == 0 &&
+			len(message.Annotations) == 0 &&
+			message.ReasoningContent == nil &&
+			message.Reasoning == nil &&
+			isEmptyMessageContent(message.Content) {
+			continue
+		}
+		kept = append(kept, message)
+	}
+	return kept
+}
+
+func isEmptyMessageContent(content any) bool {
+	switch value := content.(type) {
+	case nil:
+		return true
+	case string:
+		return strings.TrimSpace(value) == ""
+	case []dto.MediaContent:
+		for _, part := range value {
+			if part.Type == "text" && strings.TrimSpace(part.Text) != "" {
+				return false
+			}
+			if part.ImageUrl != nil || part.InputAudio != nil || part.File != nil || part.VideoUrl != nil {
+				return false
+			}
+		}
+		return true
+	case []any:
+		for _, item := range value {
+			part, ok := item.(map[string]any)
+			if !ok {
+				return false
+			}
+			if text, ok := part["text"].(string); ok && strings.TrimSpace(text) != "" {
+				return false
+			}
+			for _, mediaKey := range []string{"image_url", "input_audio", "file", "video_url"} {
+				if part[mediaKey] != nil {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	return false
+}
+
 func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types.NewAPIError) {
 	info.InitChannelMeta(c)
 
@@ -35,6 +94,8 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 	if err != nil {
 		return types.NewError(fmt.Errorf("failed to copy request to GeneralOpenAIRequest: %w", err), types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
 	}
+
+	request.Messages = dropEmptyAssistantTurns(request.Messages)
 
 	if request.WebSearchOptions != nil {
 		c.Set("chat_completion_web_search_context_size", request.WebSearchOptions.SearchContextSize)
