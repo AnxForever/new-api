@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Loader2, Pause, Play } from 'lucide-react'
+import { Check, Loader2, Pause, Play, Settings } from 'lucide-react'
 import {
   createContext,
   useContext,
@@ -28,6 +28,12 @@ import {
 } from 'react'
 
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Slider } from '@/components/ui/slider'
 import { cn } from '@/lib/utils'
 
@@ -49,6 +55,7 @@ interface AudioPlayerContextValue {
   isBuffering: boolean
   playbackRate: number
   playItem: (item: AudioPlayerItem) => void
+  stop: () => void
   toggle: (item?: AudioPlayerItem) => void
   play: () => Promise<void>
   pause: () => void
@@ -147,6 +154,12 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
 
   const pause = () => audioRef.current?.pause()
 
+  const stop = () => {
+    setActiveItem(null)
+    setIsPlaying(false)
+    setIsBuffering(false)
+  }
+
   const playItem = (item: AudioPlayerItem) => {
     const audio = audioRef.current
     if (!audio) return
@@ -193,6 +206,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
         isBuffering,
         playbackRate,
         playItem,
+        stop,
         toggle,
         play,
         pause,
@@ -250,17 +264,27 @@ export function AudioPlayerButton({
   )
 }
 
-export function AudioPlayerProgress({ className }: { className?: string }) {
-  const { currentTime, duration, seek } = useAudioPlayer()
+export function AudioPlayerProgress({
+  className,
+  item,
+}: {
+  className?: string
+  item?: AudioPlayerItem
+}) {
+  const { currentTime, duration, isItemActive, seek } = useAudioPlayer()
+  const active = item ? isItemActive(item.id) : true
+  const effectiveDuration = active ? duration : 0
+  const effectiveTime = active ? Math.min(currentTime, duration || 0) : 0
   return (
     <Slider
       className={cn('w-full', className)}
-      value={[Math.min(currentTime, duration || 0)]}
+      value={[effectiveTime]}
       min={0}
-      max={duration > 0 ? duration : 1}
+      max={effectiveDuration > 0 ? effectiveDuration : 1}
       step={0.1}
-      disabled={duration <= 0}
+      disabled={effectiveDuration <= 0}
       onValueChange={(value) => {
+        if (!active) return
         const next = Array.isArray(value) ? value[0] : value
         if (typeof next === 'number') seek(next)
       }}
@@ -268,24 +292,96 @@ export function AudioPlayerProgress({ className }: { className?: string }) {
   )
 }
 
-export function AudioPlayerTime({ className }: { className?: string }) {
-  const { currentTime } = useAudioPlayer()
+export function AudioPlayerTime({
+  className,
+  item,
+}: {
+  className?: string
+  item?: AudioPlayerItem
+}) {
+  const { currentTime, isItemActive } = useAudioPlayer()
+  const active = item ? isItemActive(item.id) : true
   return (
     <span
       className={cn('text-muted-foreground text-xs tabular-nums', className)}
     >
-      {formatAudioTime(currentTime)}
+      {formatAudioTime(active ? currentTime : 0)}
     </span>
   )
 }
 
-export function AudioPlayerDuration({ className }: { className?: string }) {
-  const { duration } = useAudioPlayer()
+export function AudioPlayerDuration({
+  className,
+  item,
+}: {
+  className?: string
+  item?: AudioPlayerItem
+}) {
+  const { duration, isItemActive } = useAudioPlayer()
+  const active = item ? isItemActive(item.id) : true
   return (
     <span
       className={cn('text-muted-foreground text-xs tabular-nums', className)}
     >
-      {duration > 0 ? formatAudioTime(duration) : '--:--'}
+      {active && duration > 0 ? formatAudioTime(duration) : '--:--'}
     </span>
+  )
+}
+
+const PLAYBACK_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const
+
+export function AudioPlayerSpeed({
+  speeds = PLAYBACK_SPEEDS,
+  className,
+  label = 'Playback speed',
+  normalLabel = 'Normal',
+  variant = 'ghost',
+  size = 'icon-sm',
+  ...props
+}: ComponentProps<typeof Button> & {
+  speeds?: readonly number[]
+  label?: string
+  normalLabel?: string
+}) {
+  const { playbackRate, setPlaybackRate } = useAudioPlayer()
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            type='button'
+            variant={variant}
+            size={size}
+            className={cn('text-muted-foreground hover:text-foreground shrink-0', className)}
+            aria-label={label}
+            {...props}
+          />
+        }
+      >
+        {playbackRate === 1 ? (
+          <Settings className='size-4' aria-hidden='true' />
+        ) : (
+          <span className='font-mono text-[11px] font-medium tabular-nums'>
+            {playbackRate}x
+          </span>
+        )}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align='end' className='min-w-[120px]'>
+        {speeds.map((speed) => (
+          <DropdownMenuItem
+            key={speed}
+            onClick={() => setPlaybackRate(speed)}
+            className='flex items-center justify-between'
+          >
+            <span className={speed === 1 ? '' : 'font-mono tabular-nums'}>
+              {speed === 1 ? normalLabel : `${speed}x`}
+            </span>
+            {playbackRate === speed ? (
+              <Check className='size-3.5' aria-hidden='true' />
+            ) : null}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }

@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { Loader2 } from 'lucide-react'
+import { Loader2, Mic } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -247,25 +247,28 @@ export function VoiceStudio() {
     <div className='berry-voice-studio flex min-h-0 flex-1 flex-col'>
       {/* On a phone a scrolling strip hides the last tabs; wrap into a grid so
           every task is visible without knowing to swipe. */}
-      <div className='shrink-0 border-b px-3 py-2'>
-        <div className='grid grid-cols-3 gap-1 sm:flex sm:flex-wrap'>
-          {visibleModes.map((item) => (
-            <Button
-              key={item.value}
-              size='sm'
-              className='px-2'
-              variant={mode === item.value ? 'default' : 'ghost'}
-              onClick={() => setMode(item.value)}
-            >
-              {t(item.label)}
-            </Button>
-          ))}
+      <div className='bg-card/60 shrink-0 border-b px-3 py-2.5 backdrop-blur-sm'>
+        <div className='flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center'>
+          <div className='bg-muted/60 grid grid-cols-3 gap-1 rounded-2xl border p-1 sm:inline-flex sm:flex-wrap sm:rounded-full'>
+            {visibleModes.map((item) => (
+              <Button
+                key={item.value}
+                size='sm'
+                className='rounded-full px-3'
+                variant={mode === item.value ? 'default' : 'ghost'}
+                onClick={() => setMode(item.value)}
+              >
+                {t(item.label)}
+              </Button>
+            ))}
+          </div>
           <Button
             size='sm'
             variant='outline'
-            className='px-2 sm:ml-auto'
+            className='gap-1.5 rounded-full px-3.5 sm:ml-auto'
             onClick={() => void navigate({ to: '/voice-studio/clone' })}
           >
+            <Mic className='size-3.5' aria-hidden='true' />
             {t('Clone a voice')}
           </Button>
         </div>

@@ -23,6 +23,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -138,6 +139,7 @@ function HistoryPanel() {
     text: string
   } | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<VoiceTask | null>(null)
 
   const query = useQuery({
     queryKey: ['voice-tools-history', kind, page],
@@ -166,11 +168,11 @@ function HistoryPanel() {
   }
 
   const handleDelete = async (task: VoiceTask) => {
-    if (!window.confirm(t('Delete this task and its files?'))) return
     setBusy(taskKey(task))
     try {
       await deleteVoiceTask(kind, taskKey(task))
       toast.success(t('Task deleted'))
+      setDeleteTarget(null)
       reload()
     } catch (error) {
       toast.error((error as Error).message)
@@ -338,7 +340,8 @@ function HistoryPanel() {
                             disabled={busy === id}
                             size='sm'
                             variant='ghost'
-                            onClick={() => void handleDelete(task)}
+                            aria-label={t('Delete')}
+                            onClick={() => setDeleteTarget(task)}
                           >
                             <Trash2 className='size-4' />
                           </Button>
@@ -396,6 +399,19 @@ function HistoryPanel() {
           </Button>
         </div>
       </CardContent>
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null)
+        }}
+        title={t('Delete this task and its files?')}
+        desc={deleteTarget ? taskLabel(deleteTarget) : ''}
+        destructive
+        isLoading={Boolean(deleteTarget && busy === taskKey(deleteTarget))}
+        handleConfirm={() => {
+          if (deleteTarget) void handleDelete(deleteTarget)
+        }}
+      />
     </Card>
   )
 }

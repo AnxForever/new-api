@@ -338,15 +338,52 @@ export function CloneVoicePage() {
         </Button>
       </div>
 
-      <header className='space-y-1'>
-        <h1 className='text-2xl font-semibold tracking-tight'>
-          {t('Clone a voice')}
-        </h1>
-        <p className='text-muted-foreground max-w-2xl text-sm'>
-          {t(
-            'Upload or record clean speech. This page follows the official ElevenLabs clone settings: no automatic purification, and the recording is cloned as-is.'
-          )}
-        </p>
+      <header className='space-y-3'>
+        <div className='space-y-1'>
+          <h1 className='text-2xl font-semibold tracking-tight'>
+            {t('Clone a voice')}
+          </h1>
+          <p className='text-muted-foreground max-w-2xl text-sm leading-relaxed'>
+            {t(
+              'Upload or record clean speech. This page follows the official ElevenLabs clone settings: no automatic purification, and the recording is cloned as-is.'
+            )}
+          </p>
+        </div>
+        <ol
+          aria-label={t('Clone a voice')}
+          className='flex flex-wrap items-center gap-2 text-xs'
+        >
+          {[
+            { num: '1', label: t('Audio sample'), done: Boolean(file) },
+            { num: '2', label: t('Voice name'), done: Boolean(name.trim()) },
+            {
+              num: '3',
+              label: t('Create the clone'),
+              done: Boolean(file && name.trim() && !blocked),
+            },
+          ].map((step) => (
+            <li
+              key={step.num}
+              className={
+                step.done
+                  ? 'border-primary/40 bg-primary/10 text-primary inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-medium'
+                  : 'border-border bg-muted/40 text-muted-foreground inline-flex items-center gap-1.5 rounded-full border px-3 py-1'
+              }
+            >
+              <span
+                aria-hidden='true'
+                className={
+                  step.done
+                    ? 'bg-primary text-primary-foreground inline-flex size-4 items-center justify-center rounded-full text-[10px] font-semibold'
+                    : 'bg-muted-foreground/20 text-muted-foreground inline-flex size-4 items-center justify-center rounded-full text-[10px] font-semibold'
+                }
+              >
+                {step.num}
+              </span>
+              {step.label}
+            </li>
+          ))}
+        </ol>
       </header>
 
       <CloneSamplePanel

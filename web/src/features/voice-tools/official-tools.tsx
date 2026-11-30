@@ -21,6 +21,14 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import {
+  AudioPlayerButton,
+  AudioPlayerDuration,
+  AudioPlayerProgress,
+  AudioPlayerProvider,
+  AudioPlayerSpeed,
+  AudioPlayerTime,
+} from '@/components/ui/audio-player'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -29,9 +37,11 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import { ShimmeringText } from '@/components/ui/shimmering-text'
 import { Slider } from '@/components/ui/slider'
 import { Textarea } from '@/components/ui/textarea'
 
@@ -63,18 +73,35 @@ function downloadAudio(audio: GeneratedAudio, filename: string) {
 
 function AudioResult(props: { audio: GeneratedAudio; filename: string }) {
   const { t } = useTranslation()
+  const item = { id: props.audio.url, src: props.audio.url }
   return (
-    <div className='space-y-2 rounded-lg border p-3'>
-      <audio className='w-full' controls src={props.audio.url} />
-      <Button
-        size='sm'
-        variant='outline'
-        onClick={() => downloadAudio(props.audio, props.filename)}
-      >
-        <Download className='size-4' />
-        {t('Download')}
-      </Button>
-    </div>
+    <AudioPlayerProvider>
+      <div className='bg-muted/40 flex flex-wrap items-center gap-2.5 rounded-2xl border px-3.5 py-2.5'>
+        <AudioPlayerButton
+          className='size-9 shrink-0 rounded-full'
+          item={item}
+          pauseLabel={t('Pause')}
+          playLabel={t('Play')}
+        />
+        <div className='flex min-w-44 flex-1 items-center gap-2'>
+          <AudioPlayerTime item={item} />
+          <AudioPlayerProgress item={item} />
+          <AudioPlayerDuration item={item} />
+        </div>
+        <AudioPlayerSpeed
+          label={t('Playback speed')}
+          normalLabel={t('Normal')}
+        />
+        <Button
+          size='sm'
+          variant='outline'
+          onClick={() => downloadAudio(props.audio, props.filename)}
+        >
+          <Download className='size-4' aria-hidden='true' />
+          {t('Download')}
+        </Button>
+      </div>
+    </AudioPlayerProvider>
   )
 }
 
@@ -176,11 +203,14 @@ export function OfficialSoundEffectPanel(props?: {
               }}
             />
           </div>
-          <label className='flex items-center gap-2 pb-1 text-sm'>
-            <input
+          <label
+            className='flex cursor-pointer items-center gap-2 pb-1.5 text-sm select-none'
+            htmlFor='sfx-seamless-loop'
+          >
+            <Checkbox
+              id='sfx-seamless-loop'
               checked={loop}
-              type='checkbox'
-              onChange={(event) => setLoop(event.target.checked)}
+              onCheckedChange={(checked) => setLoop(checked === true)}
             />
             {t('Seamless loop')}
           </label>
@@ -271,11 +301,14 @@ export function OfficialMusicPanel() {
               </NativeSelectOption>
             </NativeSelect>
           </div>
-          <label className='flex items-center gap-2 pb-1 text-sm'>
-            <input
+          <label
+            className='flex cursor-pointer items-center gap-2 pb-1.5 text-sm select-none'
+            htmlFor='music-instrumental-only'
+          >
+            <Checkbox
+              id='music-instrumental-only'
               checked={instrumental}
-              type='checkbox'
-              onChange={(event) => setInstrumental(event.target.checked)}
+              onCheckedChange={(checked) => setInstrumental(checked === true)}
             />
             {t('Instrumental only')}
           </label>
@@ -348,11 +381,37 @@ export function OfficialAudioIsolationPanel(props?: {
           />
         </div>
         {sourceUrl ? (
-          <audio className='w-full' controls src={sourceUrl} />
+          <AudioPlayerProvider>
+            <div className='bg-muted/30 flex items-center gap-2.5 rounded-2xl border px-3.5 py-2.5'>
+              <AudioPlayerButton
+                className='size-9 shrink-0 rounded-full'
+                item={{ id: sourceUrl, src: sourceUrl }}
+                pauseLabel={t('Pause')}
+                playLabel={t('Play')}
+              />
+              <div className='flex min-w-0 flex-1 items-center gap-2'>
+                <AudioPlayerTime item={{ id: sourceUrl, src: sourceUrl }} />
+                <AudioPlayerProgress item={{ id: sourceUrl, src: sourceUrl }} />
+                <AudioPlayerDuration item={{ id: sourceUrl, src: sourceUrl }} />
+              </div>
+              <AudioPlayerSpeed
+                label={t('Playback speed')}
+                normalLabel={t('Normal')}
+              />
+            </div>
+          </AudioPlayerProvider>
         ) : null}
         <Button disabled={!file || busy} onClick={() => void submit()}>
           {busy ? <Loader2 className='size-4 animate-spin' /> : null}
-          {busy ? t('Cleaning, please wait…') : t('Remove background noise')}
+          {busy ? (
+            <ShimmeringText
+              duration={2}
+              startOnView={false}
+              text={t('Cleaning, please wait…')}
+            />
+          ) : (
+            t('Remove background noise')
+          )}
         </Button>
         {audio ? <AudioResult audio={audio} filename='isolated.mp3' /> : null}
       </CardContent>

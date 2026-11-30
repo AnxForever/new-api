@@ -29,6 +29,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
+import { Progress } from '@/components/ui/progress'
 
 import { getOfficialCloneOverview, getVoiceLibraryPool } from './api'
 import type { OfficialCloneOverview, VoiceLibraryQuota } from './types'
@@ -129,47 +130,68 @@ export function OfficialClonesPanel() {
                   const slotsTight =
                     slotsLeft !== null && slotsLeft <= item.reserve
                   const editsTight = editsLeft !== null && editsLeft <= 3
+                  const slotsPercent =
+                    item.used != null && item.limit
+                      ? Math.min(100, Math.round((item.used / item.limit) * 100))
+                      : 0
+                  const editsPercent =
+                    item.edits_used != null && item.edits_limit
+                      ? Math.min(
+                          100,
+                          Math.round((item.edits_used / item.edits_limit) * 100)
+                        )
+                      : 0
                   return (
                     <div
                       key={item.key ?? index}
-                      className='flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border p-2'
+                      className='bg-muted/25 space-y-2.5 rounded-xl border p-3'
                     >
-                      <span className='font-medium'>
-                        {t('account {{n}}', { n: index + 1 })}
-                      </span>
-                      <span>
-                        {t('Voice slots: {{used}}/{{limit}}', {
-                          used: item.used ?? '?',
-                          limit: item.limit ?? '?',
-                        })}
-                        <span className='text-muted-foreground'>
-                          {' '}
-                          ·{' '}
-                          {t('{{reserve}} kept for user clones', {
-                            reserve: item.reserve,
-                          })}
+                      <div className='flex flex-wrap items-center justify-between gap-2'>
+                        <span className='font-medium'>
+                          {t('account {{n}}', { n: index + 1 })}
                         </span>
-                      </span>
-                      <span>
-                        {t('Monthly creates/edits: {{used}}/{{limit}}', {
-                          used: item.edits_used ?? '?',
-                          limit: item.edits_limit ?? '?',
-                        })}
-                        {item.edits_reset_unix ? (
-                          <span className='text-muted-foreground'>
-                            {' '}
-                            ·{' '}
-                            {t('resets {{date}}', {
-                              date: formatUnix(item.edits_reset_unix),
-                            })}
-                          </span>
+                        {slotsTight || editsTight ? (
+                          <Badge variant='destructive'>
+                            {t('Close to the limit')}
+                          </Badge>
                         ) : null}
-                      </span>
-                      {slotsTight || editsTight ? (
-                        <Badge variant='destructive'>
-                          {t('Close to the limit')}
-                        </Badge>
-                      ) : null}
+                      </div>
+                      <div className='grid gap-3 sm:grid-cols-2'>
+                        <div className='space-y-1.5'>
+                          <div className='flex flex-wrap items-baseline justify-between gap-1 text-xs'>
+                            <span className='font-medium tabular-nums'>
+                              {t('Voice slots: {{used}}/{{limit}}', {
+                                used: item.used ?? '?',
+                                limit: item.limit ?? '?',
+                              })}
+                            </span>
+                            <span className='text-muted-foreground'>
+                              {t('{{reserve}} kept for user clones', {
+                                reserve: item.reserve,
+                              })}
+                            </span>
+                          </div>
+                          <Progress value={slotsPercent} className='h-1.5' />
+                        </div>
+                        <div className='space-y-1.5'>
+                          <div className='flex flex-wrap items-baseline justify-between gap-1 text-xs'>
+                            <span className='font-medium tabular-nums'>
+                              {t('Monthly creates/edits: {{used}}/{{limit}}', {
+                                used: item.edits_used ?? '?',
+                                limit: item.edits_limit ?? '?',
+                              })}
+                            </span>
+                            {item.edits_reset_unix ? (
+                              <span className='text-muted-foreground'>
+                                {t('resets {{date}}', {
+                                  date: formatUnix(item.edits_reset_unix),
+                                })}
+                              </span>
+                            ) : null}
+                          </div>
+                          <Progress value={editsPercent} className='h-1.5' />
+                        </div>
+                      </div>
                     </div>
                   )
                 })

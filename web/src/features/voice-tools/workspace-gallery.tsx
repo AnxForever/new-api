@@ -24,6 +24,15 @@ import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { CopyButton } from '@/components/copy-button'
+import {
+  AudioPlayerButton,
+  AudioPlayerDuration,
+  AudioPlayerProgress,
+  AudioPlayerProvider,
+  AudioPlayerSpeed,
+  AudioPlayerTime,
+  useAudioPlayer,
+} from '@/components/ui/audio-player'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -212,6 +221,58 @@ function JobDetail({ id }: { id: string }) {
           ) : null}
         </div>
       ) : null}
+    </div>
+  )
+}
+
+function GalleryPlaybackBar(props: {
+  playback: {
+    key: string
+    title: string
+    url: string
+    download?: { url: string; name: string }
+  }
+}) {
+  const { t } = useTranslation()
+  const { playItem } = useAudioPlayer()
+  const item = { id: props.playback.key, src: props.playback.url }
+
+  useEffect(() => {
+    playItem({ id: props.playback.key, src: props.playback.url })
+  }, [playItem, props.playback.key, props.playback.url])
+
+  return (
+    <div className='bg-muted/40 space-y-2 rounded-2xl border p-3'>
+      <div className='flex items-center justify-between gap-2'>
+        <p className='truncate text-sm font-medium'>{props.playback.title}</p>
+        {props.playback.download ? (
+          <a
+            className='text-primary inline-flex shrink-0 items-center gap-1 text-xs underline'
+            download={props.playback.download.name}
+            href={props.playback.download.url}
+          >
+            <Download className='size-3.5' aria-hidden='true' />
+            {t('Download')}
+          </a>
+        ) : null}
+      </div>
+      <div className='flex items-center gap-2.5'>
+        <AudioPlayerButton
+          className='size-9 shrink-0 rounded-full'
+          item={item}
+          pauseLabel={t('Pause')}
+          playLabel={t('Play')}
+        />
+        <div className='flex min-w-0 flex-1 items-center gap-2'>
+          <AudioPlayerTime item={item} />
+          <AudioPlayerProgress item={item} />
+          <AudioPlayerDuration item={item} />
+        </div>
+        <AudioPlayerSpeed
+          label={t('Playback speed')}
+          normalLabel={t('Normal')}
+        />
+      </div>
     </div>
   )
 }
@@ -444,26 +505,9 @@ export function WorkspaceGallery() {
         </CardHeader>
         <CardContent className='space-y-3'>
           {playback ? (
-            <div className='space-y-1 rounded-md border p-2'>
-              <p className='truncate text-sm font-medium'>{playback.title}</p>
-              <audio
-                key={playback.key + playback.url}
-                autoPlay
-                controls
-                className='h-9 w-full'
-                src={playback.url}
-              />
-              {playback.download ? (
-                <a
-                  className='text-primary inline-flex items-center gap-1 text-xs underline'
-                  download={playback.download.name}
-                  href={playback.download.url}
-                >
-                  <Download className='size-3.5' />
-                  {t('Download')}
-                </a>
-              ) : null}
-            </div>
+            <AudioPlayerProvider>
+              <GalleryPlaybackBar playback={playback} />
+            </AudioPlayerProvider>
           ) : null}
 
           {loading ? (

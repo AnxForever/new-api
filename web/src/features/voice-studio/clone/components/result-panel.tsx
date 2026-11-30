@@ -26,6 +26,7 @@ import {
   AudioPlayerDuration,
   AudioPlayerProgress,
   AudioPlayerProvider,
+  AudioPlayerSpeed,
   AudioPlayerTime,
 } from '@/components/ui/audio-player'
 import { Button } from '@/components/ui/button'
@@ -36,6 +37,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
+import { ShimmeringText } from '@/components/ui/shimmering-text'
 
 interface CloneResultPanelProps {
   name: string
@@ -55,14 +57,19 @@ export function CloneResultPanel(props: CloneResultPanelProps) {
     previewBody = (
       <p className='text-muted-foreground flex items-center gap-2 text-sm'>
         <Loader2 className='size-4 animate-spin' aria-hidden='true' />
-        {t('Generating the preview…')}
+        <ShimmeringText
+          duration={2}
+          startOnView={false}
+          text={t('Generating the preview…')}
+        />
       </p>
     )
   } else if (props.previewUrl) {
     previewBody = (
       <AudioPlayerProvider>
-        <div className='flex items-center gap-3'>
+        <div className='bg-muted/40 flex items-center gap-2.5 rounded-2xl border px-3.5 py-2.5'>
           <AudioPlayerButton
+            className='size-9 shrink-0 rounded-full'
             item={{ id: 'clone-preview', src: props.previewUrl }}
             playLabel={t('Play preview')}
             pauseLabel={t('Pause')}
@@ -73,6 +80,10 @@ export function CloneResultPanel(props: CloneResultPanelProps) {
             <span className='text-muted-foreground text-xs'>/</span>
             <AudioPlayerDuration />
           </div>
+          <AudioPlayerSpeed
+            label={t('Playback speed')}
+            normalLabel={t('Normal')}
+          />
         </div>
       </AudioPlayerProvider>
     )
