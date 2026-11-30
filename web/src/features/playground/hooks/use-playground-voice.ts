@@ -185,6 +185,16 @@ function parseLibraryVoice(raw: unknown): VoiceLibraryItem | undefined {
     provider: typeof item.provider === 'string' ? item.provider : undefined,
     official: isOfficialVoice(item),
     preview_proxied: item.preview_proxied === true,
+    // The commercial markers decide which model may speak the saved voice.
+    commercial: item.commercial === true,
+    commercial_rate:
+      typeof item.commercial_rate === 'number'
+        ? item.commercial_rate
+        : undefined,
+    commercial_model:
+      typeof item.commercial_model === 'string'
+        ? item.commercial_model
+        : undefined,
   }
 }
 
@@ -403,7 +413,7 @@ export function usePlaygroundVoice({
             // Re-picking a library voice from the picker must keep the price
             // aligned the same way the library dialog does.
             if (prev.libraryVoice?.voice_id === value) {
-              const required = requiredVoiceModel(prev.libraryVoice, models)
+              const required = requiredVoiceModel(prev.libraryVoice)
               if (required) {
                 next.model = required
                 next.provider = getVoiceProviderForModel(required)
@@ -433,7 +443,7 @@ export function usePlaygroundVoice({
       const voiceProvider =
         getVoiceProviderForVoice(voice) ??
         getVoiceProviderForModel(config.model)
-      const required = requiredVoiceModel(voice, models)
+      const required = requiredVoiceModel(voice)
       const leavingCommercial =
         !required && isCommercialVoiceModel(config.model)
           ? preferredVoiceModel(models, 'elevenlabs')
@@ -519,6 +529,21 @@ export function usePlaygroundVoice({
         : list
     )
     setConfigState((prev) => {
+      // A commercial library voice saved under a flat-price model (an older
+      // selection, or a picker whose cached model list lagged) would be
+      // refused; correct it as soon as the saved configuration loads.
+      const required = prev.libraryVoice
+        ? requiredVoiceModel(prev.libraryVoice)
+        : undefined
+      if (required && prev.model !== required) {
+        const corrected = {
+          ...prev,
+          model: required,
+          provider: getVoiceProviderForModel(required),
+        }
+        saveVoiceConfig(corrected)
+        return corrected
+      }
       // Keep a saved model even if it is no longer in this group's live
       // list. The UI can explain that it is unavailable without silently
       // switching the user's selection.

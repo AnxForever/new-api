@@ -8167,7 +8167,7 @@
     "This will update the weight to {{value}} for all {{count}} channel(s) with tag \"{{tag}}\". Continue?": "这会将标签 \"{{tag}}\" 下所有 {{count}} 个渠道的权重更新为 {{value}}。继续吗？",
     "This year": "本年",
     "Thought for {{duration}} seconds": "思考了 {{duration}} 秒",
-    "Thousands of voices shared on ElevenLabs. They play on the official engine at the same price as other official voices; voices whose author charges extra are hidden.": "ElevenLabs 上大家分享的上千个音色，走官方引擎，价格和其他官方音色一样；作者额外收费的音色已经自动隐藏。",
+    "Thousands of voices shared on ElevenLabs. They play on the official engine at the same price as other official voices; voices whose author charges extra show their markup and switch the model automatically.": "ElevenLabs 上大家分享的上千个音色，走官方引擎，价格和其他官方音色一样；作者额外收费的音色会标出倍率，选中后自动切换模型。",
     "Three calls made by the same user, whose user group is vip:": "同一个用户（用户分组为 vip）发起的三次调用：",
     "Three calls made by the same vip user. Assume the base price of one call is 10.": "同一个 vip 用户发起三次调用，假设模型单次调用基础价格为 10：",
     "Three groups; the override matrix has exactly one cell filled in (highlighted).": "三个分组；覆盖矩阵只填了一个格子（高亮显示）。",

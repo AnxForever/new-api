@@ -24,43 +24,36 @@ import {
   requiredVoiceModel,
 } from '../voice-model-options'
 
-const models = [
-  { value: 'eleven-v3' },
-  { value: 'eleven-v4' },
-  { value: COMMERCIAL_VOICE_MODEL },
-]
-
 describe('requiredVoiceModel', () => {
   test('returns the commercial model a commercial voice names', () => {
     expect(
-      requiredVoiceModel(
-        { commercial: true, commercial_model: COMMERCIAL_VOICE_MODEL },
-        models
-      )
+      requiredVoiceModel({
+        commercial: true,
+        commercial_model: COMMERCIAL_VOICE_MODEL,
+      })
     ).toBe(COMMERCIAL_VOICE_MODEL)
   })
 
-  test('returns undefined when the channel does not offer that model', () => {
+  test('trusts the voice even when the cached model list lags behind', () => {
+    // Routing is decided by the channel's abilities; the voice names the
+    // model that was built for its rate.
     expect(
-      requiredVoiceModel(
-        { commercial: true, commercial_model: COMMERCIAL_VOICE_MODEL },
-        [{ value: 'eleven-v4' }]
-      )
-    ).toBeUndefined()
+      requiredVoiceModel({
+        commercial: true,
+        commercial_model: ' eleven-v4-commercial ',
+      })
+    ).toBe(COMMERCIAL_VOICE_MODEL)
   })
 
   test('does not switch for a voice without a commercial fee', () => {
-    expect(requiredVoiceModel({}, models)).toBeUndefined()
+    expect(requiredVoiceModel({})).toBeUndefined()
     expect(
-      requiredVoiceModel(
-        { commercial: false, commercial_model: 'ignored' },
-        models
-      )
+      requiredVoiceModel({ commercial: false, commercial_model: 'ignored' })
     ).toBeUndefined()
   })
 
   test('ignores a commercial flag that names no model', () => {
-    expect(requiredVoiceModel({ commercial: true }, models)).toBeUndefined()
+    expect(requiredVoiceModel({ commercial: true })).toBeUndefined()
   })
 })
 

@@ -78,16 +78,15 @@ export function isCommercialVoiceModel(model: string): boolean {
 /** The model a library voice requires. Commercial voices name their own model
  * (the flat-price ones refuse them); every other voice can use any model, and
  * the caller must then leave the commercial model if it was selected.
- * Returns undefined when no switch is needed or the channel no longer lists
- * the required model. */
-export function requiredVoiceModel(
-  voice: { commercial?: boolean; commercial_model?: string },
-  models: readonly { value: string }[]
-): string | undefined {
+ * The voice is authoritative even when the picker's cached model list lags:
+ * routing is decided by the channel's abilities, not by that list. */
+export function requiredVoiceModel(voice: {
+  commercial?: boolean
+  commercial_model?: string
+}): string | undefined {
   if (voice.commercial !== true) return undefined
   const model = voice.commercial_model?.trim()
-  if (!model) return undefined
-  return models.some((item) => item.value === model) ? model : undefined
+  return model || undefined
 }
 
 /** Default to the official group: it is where keys are created without a

@@ -8167,7 +8167,7 @@
     "This will update the weight to {{value}} for all {{count}} channel(s) with tag \"{{tag}}\". Continue?": "Вес всех каналов ({{count}}) с тегом \"{{tag}}\" будет изменен на {{value}}. Продолжить?",
     "This year": "Этот год",
     "Thought for {{duration}} seconds": "Размышлял {{duration}} сек.",
-    "Thousands of voices shared on ElevenLabs. They play on the official engine at the same price as other official voices; voices whose author charges extra are hidden.": "Thousands of voices shared on ElevenLabs. They play on the official engine at the same price as other official voices; voices whose author charges extra are hidden.",
+    "Thousands of voices shared on ElevenLabs. They play on the official engine at the same price as other official voices; voices whose author charges extra show their markup and switch the model automatically.": "Тысячи голосов, которыми делятся на ElevenLabs. Они работают на официальном движке по той же цене, что и другие официальные голоса; у голосов с доплатой автора показана наценка, и при выборе модель переключается автоматически.",
     "Three calls made by the same user, whose user group is vip:": "Три вызова одного пользователя с группой vip:",
     "Three calls made by the same vip user. Assume the base price of one call is 10.": "Три вызова одного пользователя vip. Пусть базовая цена одного вызова равна 10.",
     "Three groups; the override matrix has exactly one cell filled in (highlighted).": "Три группы; в матрице переопределений заполнена ровно одна ячейка (выделена).",

@@ -8167,7 +8167,7 @@
     "This will update the weight to {{value}} for all {{count}} channel(s) with tag \"{{tag}}\". Continue?": "Thao tác này sẽ cập nhật trọng số thành {{value}} cho tất cả {{count}} kênh có thẻ \"{{tag}}\". Tiếp tục?",
     "This year": "Năm nay",
     "Thought for {{duration}} seconds": "Đã suy nghĩ trong {{duration}} giây",
-    "Thousands of voices shared on ElevenLabs. They play on the official engine at the same price as other official voices; voices whose author charges extra are hidden.": "Thousands of voices shared on ElevenLabs. They play on the official engine at the same price as other official voices; voices whose author charges extra are hidden.",
+    "Thousands of voices shared on ElevenLabs. They play on the official engine at the same price as other official voices; voices whose author charges extra show their markup and switch the model automatically.": "Hàng nghìn giọng được chia sẻ trên ElevenLabs. Chúng chạy trên engine chính thức với cùng giá như các giọng chính thức khác; giọng có tác giả thu thêm sẽ hiện mức giá và tự chuyển model khi chọn.",
     "Three calls made by the same user, whose user group is vip:": "Ba cuộc gọi của cùng một người dùng, có nhóm người dùng là vip:",
     "Three calls made by the same vip user. Assume the base price of one call is 10.": "Ba cuộc gọi của cùng một người dùng vip. Giả sử giá cơ bản một cuộc gọi là 10.",
     "Three groups; the override matrix has exactly one cell filled in (highlighted).": "Ba nhóm; ma trận ghi đè chỉ có đúng một ô được điền (được tô sáng).",

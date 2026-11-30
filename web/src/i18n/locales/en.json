@@ -8167,7 +8167,7 @@
     "This will update the weight to {{value}} for all {{count}} channel(s) with tag \"{{tag}}\". Continue?": "This will update the weight to {{value}} for all {{count}} channel(s) with tag \"{{tag}}\". Continue?",
     "This year": "This year",
     "Thought for {{duration}} seconds": "Thought for {{duration}} seconds",
-    "Thousands of voices shared on ElevenLabs. They play on the official engine at the same price as other official voices; voices whose author charges extra are hidden.": "Thousands of voices shared on ElevenLabs. They play on the official engine at the same price as other official voices; voices whose author charges extra are hidden.",
+    "Thousands of voices shared on ElevenLabs. They play on the official engine at the same price as other official voices; voices whose author charges extra show their markup and switch the model automatically.": "Thousands of voices shared on ElevenLabs. They play on the official engine at the same price as other official voices; voices whose author charges extra show their markup and switch the model automatically.",
     "Three calls made by the same user, whose user group is vip:": "Three calls made by the same user, whose user group is vip:",
     "Three calls made by the same vip user. Assume the base price of one call is 10.": "Three calls made by the same vip user. Assume the base price of one call is 10.",
     "Three groups; the override matrix has exactly one cell filled in (highlighted).": "Three groups; the override matrix has exactly one cell filled in (highlighted).",

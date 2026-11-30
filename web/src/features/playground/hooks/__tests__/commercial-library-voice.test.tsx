@@ -105,16 +105,34 @@ describe('commercial library voices', () => {
     expect(result.current.config.voiceId).toBe('normal-voice')
   })
 
-  test('a channel without the commercial model keeps the current flat-price model', async () => {
+  test('switches even when the picker list has not caught up yet', async () => {
     const { result } = renderStudio([flatModel])
     await waitFor(() => expect(result.current.models).toHaveLength(1))
     await waitFor(() => expect(result.current.config.model).toBe('eleven-v4'))
 
     act(() => result.current.selectLibraryVoice(commercialVoice))
 
-    // Better to let synthesis refuse with the model name than to select a
-    // model the channel does not list.
-    expect(result.current.config.model).toBe('eleven-v4')
+    // The voice names the model that prices its rate; the channel routes by
+    // ability, so a stale picker list must not keep the flat price.
+    expect(result.current.config.model).toBe('eleven-v4-commercial')
     expect(result.current.config.voiceId).toBe('paid-voice')
+  })
+
+  test('a saved commercial voice under a flat-price model is corrected on load', async () => {
+    window.localStorage.setItem(
+      'playground_voice',
+      JSON.stringify({
+        model: 'eleven-v4',
+        voiceId: 'paid-voice',
+        voiceProvider: 'elevenlabs',
+        libraryVoice: commercialVoice,
+      })
+    )
+    const { result } = renderStudio([flatModel])
+
+    await waitFor(() =>
+      expect(result.current.config.model).toBe('eleven-v4-commercial')
+    )
+    expect(result.current.config.libraryVoice?.commercial).toBe(true)
   })
 })

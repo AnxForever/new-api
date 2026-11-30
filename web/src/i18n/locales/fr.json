@@ -8167,7 +8167,7 @@
     "This will update the weight to {{value}} for all {{count}} channel(s) with tag \"{{tag}}\". Continue?": "Le poids de tous les {{count}} canaux avec le tag \"{{tag}}\" sera mis à jour à {{value}}. Continuer ?",
     "This year": "Cette année",
     "Thought for {{duration}} seconds": "Réflexion pendant {{duration}} secondes",
-    "Thousands of voices shared on ElevenLabs. They play on the official engine at the same price as other official voices; voices whose author charges extra are hidden.": "Thousands of voices shared on ElevenLabs. They play on the official engine at the same price as other official voices; voices whose author charges extra are hidden.",
+    "Thousands of voices shared on ElevenLabs. They play on the official engine at the same price as other official voices; voices whose author charges extra show their markup and switch the model automatically.": "Des milliers de voix partagées sur ElevenLabs. Elles fonctionnent sur le moteur officiel au même prix que les autres voix officielles ; les voix dont l'auteur facture un supplément affichent leur majoration et changent de modèle automatiquement.",
     "Three calls made by the same user, whose user group is vip:": "Trois appels du même utilisateur, dont le groupe est vip :",
     "Three calls made by the same vip user. Assume the base price of one call is 10.": "Trois appels du même utilisateur vip. Supposons que le prix de base d’un appel est 10.",
     "Three groups; the override matrix has exactly one cell filled in (highlighted).": "Trois groupes ; la matrice de remplacement n’a qu’une seule cellule remplie (surlignée).",

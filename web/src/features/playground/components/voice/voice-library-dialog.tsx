@@ -677,7 +677,7 @@ export function VoiceLibraryDialog({
         <div className='space-y-2 rounded-lg bg-emerald-50 px-3 py-2 text-xs leading-relaxed text-emerald-800 dark:bg-emerald-300/10 dark:text-emerald-200'>
           <p>
             {t(
-              'Thousands of voices shared on ElevenLabs. They play on the official engine at the same price as other official voices; voices whose author charges extra are hidden.'
+              'Thousands of voices shared on ElevenLabs. They play on the official engine at the same price as other official voices; voices whose author charges extra show their markup and switch the model automatically.'
             )}
           </p>
           <div className='flex flex-wrap items-center gap-2'>

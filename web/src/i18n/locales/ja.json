@@ -8167,7 +8167,7 @@
     "This will update the weight to {{value}} for all {{count}} channel(s) with tag \"{{tag}}\". Continue?": "タグ \"{{tag}}\" の {{count}} 件すべてのチャネルの重みを {{value}} に更新します。続行しますか？",
     "This year": "今年",
     "Thought for {{duration}} seconds": "{{duration}} 秒間思考しました",
-    "Thousands of voices shared on ElevenLabs. They play on the official engine at the same price as other official voices; voices whose author charges extra are hidden.": "Thousands of voices shared on ElevenLabs. They play on the official engine at the same price as other official voices; voices whose author charges extra are hidden.",
+    "Thousands of voices shared on ElevenLabs. They play on the official engine at the same price as other official voices; voices whose author charges extra show their markup and switch the model automatically.": "ElevenLabs で共有されている数千の音声です。公式エンジンで他の公式音声と同じ料金で再生されます。作者が追加料金を設定している音声は倍率が表示され、選択するとモデルが自動で切り替わります。",
     "Three calls made by the same user, whose user group is vip:": "同じユーザー（ユーザーグループは vip）による3回の呼び出し：",
     "Three calls made by the same vip user. Assume the base price of one call is 10.": "同じ vip ユーザーによる3回の呼び出し。1回の基本価格を 10 とします：",
     "Three groups; the override matrix has exactly one cell filled in (highlighted).": "3つのグループ。上書きマトリクスには1つのセルだけ値が入っています（ハイライト表示）。",
