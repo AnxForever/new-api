@@ -22,6 +22,7 @@ import { Plus, WalletCards } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { Skeleton } from '@/components/ui/skeleton'
 import { getSelf } from '@/lib/api'
 import { formatQuota } from '@/lib/format'
@@ -31,7 +32,7 @@ const CREATOR_BALANCE_QUERY_KEY = ['creator-studio', 'balance'] as const
 
 // The balance shared with the relay site, refreshed whenever the tab regains
 // focus so a top-up made there shows up here.
-export function CreatorBalanceChip() {
+export function CreatorBalanceChip(props: { inMenu?: boolean }) {
   const { t } = useTranslation()
   const balance = useQuery({
     queryKey: CREATOR_BALANCE_QUERY_KEY,
@@ -45,19 +46,42 @@ export function CreatorBalanceChip() {
     meta: { errorToast: false },
   })
 
+  const amount = balance.data === undefined ? null : formatQuota(balance.data)
+  const topUpLabel = t('Top-up')
+  const balanceLabel =
+    amount === null
+      ? topUpLabel
+      : `${t('Current Balance')} ${amount}, ${topUpLabel}`
+
+  if (props.inMenu) {
+    return (
+      <DropdownMenuItem
+        aria-label={balanceLabel}
+        render={<Link to='/wallet' />}
+      >
+        <WalletCards aria-hidden='true' />
+        {topUpLabel}
+        {amount !== null && (
+          <span className='text-muted-foreground ms-auto tabular-nums'>
+            {amount}
+          </span>
+        )}
+      </DropdownMenuItem>
+    )
+  }
+
   if (balance.isPending) {
     return <Skeleton className='h-8 w-20 rounded-lg' />
   }
-  if (balance.isError) return null
+  if (balance.isError || amount === null) return null
 
-  const amount = formatQuota(balance.data)
   return (
     <Button
       size='sm'
       variant='outline'
       className='h-9 gap-1.5 rounded-lg px-2.5 font-mono text-xs tabular-nums md:h-8'
-      aria-label={`${t('Current Balance')} ${amount}, ${t('Top-up')}`}
-      title={t('Top-up')}
+      aria-label={balanceLabel}
+      title={topUpLabel}
       render={<Link to='/wallet' />}
     >
       <WalletCards
@@ -67,7 +91,7 @@ export function CreatorBalanceChip() {
       <span>{amount}</span>
       <span className='bg-foreground text-background -me-1 hidden items-center gap-0.5 rounded-md px-1.5 py-0.5 font-sans text-[11px] font-medium sm:inline-flex'>
         <Plus aria-hidden='true' className='size-3' />
-        {t('Top-up')}
+        {topUpLabel}
       </span>
     </Button>
   )

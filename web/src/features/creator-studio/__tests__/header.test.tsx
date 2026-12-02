@@ -137,7 +137,10 @@ test('opens generated assets as an in-app works route', async () => {
 
 test('moves secondary actions into an accessible compact menu', async () => {
   const user = userEvent.setup()
-  const router = await renderHeader({ docs_link: 'https://11lab.cn/docs/' })
+  const router = await renderHeader(
+    { docs_link: 'https://11lab.cn/docs/' },
+    500000
+  )
 
   await user.click(screen.getByRole('button', { name: 'More tools' }))
   const menu = within(await screen.findByRole('menu'))
@@ -146,6 +149,11 @@ test('moves secondary actions into an accessible compact menu', async () => {
     'href',
     'https://11lab.cn/docs/'
   )
+  const wallet = menu.getByRole('menuitem', {
+    name: /Current Balance .*Top-up/,
+  })
+  expect(wallet).toHaveAttribute('href', '/wallet')
+  expect(wallet).toHaveTextContent('1')
   expect(menu.getByRole('menuitem', { name: 'Change language' })).toBeVisible()
   await user.click(menu.getByRole('menuitem', { name: 'Files' }))
 

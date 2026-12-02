@@ -46,13 +46,14 @@ export function CreatorHeader(props: { title: string }) {
   const notifications = useNotifications()
   const isToolEnabled = useCreatorDestinationEnabled()
   const docs = topNavLinks.find((link) => link.title === t('Docs'))
+  const walletEnabled = isToolEnabled(wallet)
   const filesLink = isToolEnabled(works) ? (
     <Link to='/voice-studio' search={{ tool: 'works' }} />
   ) : null
 
   return (
-    <Header className='bg-background h-12 border-b md:h-[50px]'>
-      <span className='min-w-0 flex-1 truncate text-sm font-medium xl:max-w-[30%]'>
+    <Header className='bg-background h-12 border-b md:h-[50px] max-sm:[&>div]:gap-1'>
+      <span className='min-w-0 flex-1 truncate text-xs font-medium sm:text-sm xl:max-w-[30%]'>
         {props.title}
       </span>
       <Search
@@ -74,7 +75,11 @@ export function CreatorHeader(props: { title: string }) {
             {docs.title}
           </Button>
         )}
-        {isToolEnabled(wallet) && <CreatorBalanceChip />}
+        {walletEnabled && (
+          <div className='hidden sm:block'>
+            <CreatorBalanceChip />
+          </div>
+        )}
         <AssistantHeaderSlot />
         {filesLink && (
           <Button
@@ -125,6 +130,7 @@ export function CreatorHeader(props: { title: string }) {
                 {t('Files')}
               </DropdownMenuItem>
             )}
+            {walletEnabled && <CreatorBalanceChip inMenu />}
             <LanguageSwitcher presentation='submenu' />
           </DropdownMenuContent>
         </DropdownMenu>
