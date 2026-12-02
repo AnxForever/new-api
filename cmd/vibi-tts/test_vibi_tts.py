@@ -3,7 +3,9 @@
 import hashlib
 import json
 import io
+import math
 import os
+import sys
 import tempfile
 import threading
 import unittest
@@ -1600,7 +1602,19 @@ class OfficialCloneTests(unittest.TestCase):
         status, payload = self.call(
             "POST", "/v1/official-clones/ivcclone0001/restore", {"name": "改个名"}
         )
-        self.assertEqual((status, payload), (200, {"voice_id": "ivcclone0002"}))
+        self.assertEqual(
+            (status, payload),
+            (
+                200,
+                {
+                    "voice_id": "ivcclone0002",
+                    "voiceprint": {
+                        "status": "unchecked",
+                        "reason": "voiceprint is not configured",
+                    },
+                },
+            ),
+        )
         resent = self.upstream.adds[1]
         self.assertEqual(resent["name"][2].decode(), "改个名")
         self.assertEqual([part[2] for part in resent["files"]], [b"ID3-synthetic-sample"])
@@ -2810,6 +2824,10 @@ class OfficialMirrorTests(unittest.TestCase):
                 "mirrored": True,
                 "mirror_voice_id": "copy-b1",
                 "key_id": self.key_id("key-b")[:8],
+                "voiceprint": {
+                    "status": "unchecked",
+                    "reason": "voiceprint is not configured",
+                },
             },
         )
         self.assertEqual(added["key"], "key-b")
@@ -3153,6 +3171,152 @@ class OfficialMirrorTests(unittest.TestCase):
         self.assertEqual(
             (name, [audio for _, _, audio in samples]), ("我的声音", [b"ID3-original"])
         )
+
+
+def voiceprint_takes(*angles):
+    """Takes whose embeddings sit at the given angles on the unit circle."""
+    return [
+        {
+            "file": f"{line}-{index}.mp3",
+            "line": line,
+            "embedding": [math.cos(angle), math.sin(angle)],
+            "audio": b"ID3-" + line.encode(),
+        }
+        for line, _ in mod.VOICEPRINT_LINES
+        for index, angle in enumerate(angles, 1)
+    ]
+
+
+class VoiceprintTests(unittest.TestCase):
+    def setUp(self):
+        for name in ("ELEVENLABS_API_KEY", "ELEVENLABS_API_KEY_FILE", "ELEVENLABS_API_KEYS_FILE"):
+            os.environ.pop(name, None)
+        os.environ["ELEVENLABS_API_KEYS"] = "key-a,key-b"
+        os.environ["ELEVENLABS_CREDIT_RESERVE"] = "0"
+        os.environ["VIBI_CACHE_DIR"] = tempfile.mkdtemp()
+        self.clone_dir = tempfile.mkdtemp()
+        os.environ["OFFICIAL_CLONE_DIR"] = self.clone_dir
+        self.server = mod.Server(mod.Config("127.0.0.1:0"))
+        self.server.cfg.voiceprint_cmd = ("voiceprint",)
+        self.client = self.server.client
+        self.index = {"site-1": {"voice_id": "site-1", "name": "Site", "category": "cloned"}}
+        self.server.official_voice_map = lambda: (self.index, None)
+        self.server.official_account = lambda key=None: {"used": 100, "limit": 1000}
+        self.client.official_voice_slots = lambda key: (10, 30)
+        self.client.official_subscription = lambda key=None, key_only=False: {
+            "voice_slots_used": 10,
+            "voice_limit": 30,
+            "voice_add_edit_counter": 2,
+            "max_voice_add_edits": 95,
+        }
+        self.client.remember_official_voice_holder("site-1", "key-a")
+        self.bundle = os.path.join(self.clone_dir, "site-1")
+        os.makedirs(os.path.join(self.bundle, "samples"))
+        with open(os.path.join(self.bundle, "samples", "01.bin"), "wb") as stream:
+            stream.write(b"ID3-original")
+        with open(os.path.join(self.bundle, "meta.json"), "w", encoding="utf-8") as stream:
+            json.dump({"name": "我的声音", "samples": [{"file": "01.bin"}]}, stream)
+
+    def tearDown(self):
+        for name in ("ELEVENLABS_API_KEYS", "ELEVENLABS_CREDIT_RESERVE", "VIBI_CACHE_DIR", "OFFICIAL_CLONE_DIR"):
+            os.environ.pop(name, None)
+
+    def record_baseline(self):
+        self.server.voiceprint_measure = Mock(return_value=voiceprint_takes(0.0, 0.1))
+        return self.server.official_fingerprint("site-1")
+
+    def test_a_fingerprint_keeps_the_takes_and_their_embeddings(self):
+        result = self.record_baseline()
+        self.assertEqual(result["fingerprinted"], True)
+        self.assertAlmostEqual(result["consistency"], math.cos(0.1), places=4)
+        self.server.voiceprint_measure.assert_called_once_with("site-1", "key-a")
+        folder = os.path.join(self.bundle, mod.VOICEPRINT_DIR)
+        with open(os.path.join(folder, "print.json"), encoding="utf-8") as stream:
+            saved = json.load(stream)
+        self.assertEqual(saved["texts"], dict(mod.VOICEPRINT_LINES))
+        self.assertEqual(len(saved["takes"]), 2 * len(mod.VOICEPRINT_LINES))
+        self.assertNotIn("audio", saved["takes"][0])
+        with open(os.path.join(folder, "daily-1.mp3"), "rb") as stream:
+            self.assertEqual(stream.read(), b"ID3-daily")
+        # A recorded voiceprint is the bar; recording again needs force.
+        self.assertEqual(
+            self.server.official_fingerprint("site-1"),
+            {"voice_id": "site-1", "fingerprinted": False},
+        )
+
+    def test_a_rebuild_as_close_as_two_takes_of_the_original_passes(self):
+        self.record_baseline()
+        baseline = self.server.official_voiceprint(mod.Path(self.bundle))
+        self.assertTrue(
+            self.server.voiceprint_compare(baseline, voiceprint_takes(0.05, 0.15))["passed"]
+        )
+        drifted = self.server.voiceprint_compare(baseline, voiceprint_takes(0.4, 0.5))
+        self.assertFalse(drifted["passed"])
+        self.assertLess(drifted["score"], drifted["bar"])
+
+    def test_a_drifted_mirror_is_rebuilt_and_the_closest_attempt_kept(self):
+        self.record_baseline()
+        ids = iter(["copy-1", "copy-2", "copy-3"])
+        self.client.official_voice_add = Mock(side_effect=lambda name, samples, key=None: next(ids))
+        attempts = {"copy-1": (0.5, 0.6), "copy-2": (0.3, 0.4), "copy-3": (0.6, 0.7)}
+        self.server.voiceprint_measure = lambda voice_id, key: voiceprint_takes(*attempts[voice_id])
+        deleted = []
+        self.client.official_voice_delete = lambda voice_id: deleted.append(voice_id) or {}
+        result = self.server.official_mirror_create("site-1")
+        self.assertEqual(result["mirror_voice_id"], "copy-2")
+        self.assertEqual(result["voiceprint"]["status"], "review")
+        self.assertEqual(result["voiceprint"]["attempt"], 2)
+        self.assertEqual(sorted(deleted), ["copy-1", "copy-3"])
+        self.assertEqual(self.client.official_voice_for("key-b", "site-1"), "copy-2")
+        with open(os.path.join(self.bundle, "voiceprint-checks.json"), encoding="utf-8") as stream:
+            checks = json.load(stream)
+        self.assertEqual([(c["kind"], c["voice_id"]) for c in checks], [("mirror", "copy-2")])
+
+    def test_a_passing_rebuild_stops_retrying(self):
+        self.record_baseline()
+        self.client.official_voice_add = Mock(return_value="copy-1")
+        self.server.voiceprint_measure = lambda voice_id, key: voiceprint_takes(0.05, 0.15)
+        result = self.server.official_mirror_create("site-1")
+        self.assertEqual(result["voiceprint"]["status"], "passed")
+        self.assertEqual(self.client.official_voice_add.call_count, 1)
+
+    def test_a_voice_without_a_voiceprint_is_left_unchecked(self):
+        self.client.official_voice_add = Mock(return_value="copy-1")
+        self.server.voiceprint_measure = Mock(side_effect=AssertionError("nothing to compare to"))
+        result = self.server.official_mirror_create("site-1")
+        self.assertEqual(
+            result["voiceprint"], {"status": "unchecked", "reason": "no voiceprint recorded"}
+        )
+
+    def test_fingerprint_all_skips_voices_that_are_not_on_any_account(self):
+        stowed = os.path.join(self.clone_dir, "stowed-1")
+        os.makedirs(os.path.join(stowed, "samples"))
+        with open(os.path.join(stowed, "samples", "01.bin"), "wb") as stream:
+            stream.write(b"ID3-stowed")
+        with open(os.path.join(stowed, "meta.json"), "w", encoding="utf-8") as stream:
+            json.dump({"name": "收起的", "samples": [{"file": "01.bin"}]}, stream)
+        self.server.voiceprint_measure = Mock(return_value=voiceprint_takes(0.0, 0.1))
+        self.assertEqual(
+            self.server.official_fingerprint_all(),
+            {"fingerprinted": 1, "failed": 0, "waiting": 0, "voices": []},
+        )
+        self.assertEqual(
+            self.server.official_fingerprint_all(),
+            {"fingerprinted": 0, "failed": 0, "waiting": 0, "voices": []},
+        )
+        self.assertFalse(os.path.exists(os.path.join(stowed, mod.VOICEPRINT_DIR)))
+
+    def test_embeddings_come_from_the_configured_command(self):
+        self.server.cfg.voiceprint_cmd = (
+            sys.executable,
+            "-c",
+            "import json, sys; print(json.dumps({'embeddings': "
+            "[[float(len(open(p, 'rb').read()))] for p in sys.argv[1:]]}))",
+        )
+        self.assertEqual(self.server.voiceprint_embed([b"abc", b"abcdef"]), [[3.0], [6.0]])
+        self.server.cfg.voiceprint_cmd = (sys.executable, "-c", "import sys; sys.exit(3)")
+        with self.assertRaises(RuntimeError):
+            self.server.voiceprint_embed([b"abc"])
 
 
 class SecretListTests(unittest.TestCase):
