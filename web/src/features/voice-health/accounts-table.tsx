@@ -19,7 +19,13 @@ For commercial licensing, please contact support@quantumnous.com
 import { useTranslation } from 'react-i18next'
 
 import { StatusBadge, type StatusVariant } from '@/components/status-badge'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card'
 import { Progress } from '@/components/ui/progress'
 import {
   Table,
@@ -29,6 +35,10 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import type {
+  OfficialCloneOverview,
+  VoiceLibraryQuotaAccount,
+} from '@/features/voice-tools/types'
 import { toIntlLocale } from '@/i18n/languages'
 import {
   formatNumber,
@@ -58,7 +68,11 @@ function accountStatus(
   return { variant: 'neutral', label: t('Unknown') }
 }
 
-function AccountRow(props: { account: VoiceAccountCredit; reserve: number }) {
+function AccountRow(props: {
+  account: VoiceAccountCredit
+  reserve: number
+  capacity?: VoiceLibraryQuotaAccount
+}) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const percent = remainingPercent(props.account)
@@ -70,6 +84,11 @@ function AccountRow(props: { account: VoiceAccountCredit; reserve: number }) {
       ? null
       : props.account.remaining - props.reserve
   const status = accountStatus(props.account, t)
+  const capacity = props.capacity
+  const formatCapacity = (value: number | null | undefined) =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+      ? formatNumber(value, locale)
+      : t('Unknown')
 
   return (
     <TableRow>
@@ -106,6 +125,26 @@ function AccountRow(props: { account: VoiceAccountCredit; reserve: number }) {
       >
         {effective == null ? '-' : formatNumber(effective, locale)}
       </TableCell>
+      <TableCell className='tabular-nums'>
+        {capacity && !props.account.resting ? (
+          <>
+            <div>
+              {t('Voice slots: {{used}}/{{limit}}', {
+                used: formatCapacity(capacity.used),
+                limit: formatCapacity(capacity.limit),
+              })}
+            </div>
+            <div className='text-muted-foreground text-xs'>
+              {t('Monthly creates/edits: {{used}}/{{limit}}', {
+                used: formatCapacity(capacity.edits_used),
+                limit: formatCapacity(capacity.edits_limit),
+              })}
+            </div>
+          </>
+        ) : (
+          <span className='text-muted-foreground'>{t('Unknown')}</span>
+        )}
+      </TableCell>
       <TableCell>
         <StatusBadge variant={status.variant} copyable={false}>
           {status.label}
@@ -121,13 +160,37 @@ function AccountRow(props: { account: VoiceAccountCredit; reserve: number }) {
 export function VoiceAccountsTable(props: {
   accounts: VoiceAccountCredit[]
   reserve: number
+  capacity?: VoiceLibraryQuotaAccount[]
+  cloneTotals?: OfficialCloneOverview['totals']
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const totals = props.cloneTotals
 
   return (
     <Card>
       <CardHeader>
         <CardTitle>{t('Official keys')}</CardTitle>
+        <CardDescription className='flex flex-wrap gap-x-4 gap-y-1'>
+          <span>
+            {t('All clones')}:{' '}
+            <strong>
+              {totals ? formatNumber(totals.all, locale) : t('Unknown')}
+            </strong>
+          </span>
+          {totals && (
+            <>
+              <span>
+                {t('Usable now')}:{' '}
+                <strong>{formatNumber(totals.active, locale)}</strong>
+              </span>
+              <span>
+                {t('Put away')}:{' '}
+                <strong>{formatNumber(totals.stowed, locale)}</strong>
+              </span>
+            </>
+          )}
+        </CardDescription>
       </CardHeader>
       <CardContent>
         <Table>
@@ -137,6 +200,7 @@ export function VoiceAccountsTable(props: {
               <TableHead>{t('Used / Limit')}</TableHead>
               <TableHead>{t('Remaining percentage')}</TableHead>
               <TableHead>{t('Effective available')}</TableHead>
+              <TableHead>{t('Account capacity')}</TableHead>
               <TableHead>{t('Status')}</TableHead>
               <TableHead>{t('Resets')}</TableHead>
             </TableRow>
@@ -147,6 +211,9 @@ export function VoiceAccountsTable(props: {
                 key={account.key_id || index}
                 account={account}
                 reserve={props.reserve}
+                capacity={props.capacity?.find(
+                  (item) => account.key_id && item.key === account.key_id
+                )}
               />
             ))}
           </TableBody>

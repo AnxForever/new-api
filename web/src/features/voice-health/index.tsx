@@ -25,6 +25,10 @@ import { useTranslation } from 'react-i18next'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
+import {
+  getOfficialCloneOverview,
+  getVoiceLibraryPool,
+} from '@/features/voice-tools/api'
 
 import { VoiceAccountsTable } from './accounts-table'
 import { getVoiceAccountHealth } from './api'
@@ -37,6 +41,24 @@ export function VoiceHealth() {
     queryKey: ['voice-account-health'],
     queryFn: getVoiceAccountHealth,
     refetchInterval: 60_000,
+  })
+  const { data: voiceCapacity } = useQuery({
+    queryKey: ['voice-account-health', 'capacity'],
+    queryFn: async () => (await getVoiceLibraryPool()).quota,
+    enabled: Boolean(data?.accounts.length),
+    staleTime: 5 * 60_000,
+    refetchInterval: 5 * 60_000,
+    retry: false,
+    meta: { errorToast: false },
+  })
+  const { data: clones } = useQuery({
+    queryKey: ['voice-account-health', 'clones'],
+    queryFn: getOfficialCloneOverview,
+    enabled: Boolean(data?.accounts.length),
+    staleTime: 60_000,
+    refetchInterval: 60_000,
+    retry: false,
+    meta: { errorToast: false },
   })
 
   let content: ReactNode = null
@@ -53,7 +75,12 @@ export function VoiceHealth() {
     content = (
       <>
         <VoiceHealthSummary report={data} />
-        <VoiceAccountsTable accounts={data.accounts} reserve={data.reserve} />
+        <VoiceAccountsTable
+          accounts={data.accounts}
+          reserve={data.reserve}
+          capacity={voiceCapacity?.accounts}
+          cloneTotals={clones?.totals}
+        />
         <VoiceMirrorsPanel />
       </>
     )
@@ -81,9 +108,6 @@ export function VoiceHealth() {
       </div>
       {content}
       <p className='text-muted-foreground text-sm'>
-        {t(
-          'Clone slots and monthly create/edit allowances live in the shared account operations page.'
-        )}{' '}
         <Link
           className='text-foreground underline underline-offset-4'
           to='/voice-tools'
