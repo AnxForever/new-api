@@ -582,25 +582,21 @@ func HardDeleteUserById(id int) (int64, error) {
 	return user.HardDelete()
 }
 
-// inviteUserWithTx reserves one rewarded referral before either account receives
-// its bonus. A false result means the inviter has exhausted the reward cap.
-func inviteUserWithTx(tx *gorm.DB, inviterId, inviterQuota, inviteeQuota int) (bool, error) {
+// inviteUserWithTx applies the inviter's share in the registration transaction.
+func inviteUserWithTx(tx *gorm.DB, inviterId, inviterQuota, inviteeQuota int) error {
 	if inviterQuota == 0 && inviteeQuota == 0 {
 		var inviter User
-		if err := lockForUpdate(tx).Select("aff_count").First(&inviter, inviterId).Error; err != nil {
-			return false, err
-		}
-		return inviter.AffCount < common.MaxInviteCountPerUser, nil
+		return lockForUpdate(tx).Select("id").First(&inviter, inviterId).Error
 	}
 
-	query := tx.Model(&User{}).Where("id = ? AND aff_count < ?", inviterId, common.MaxInviteCountPerUser)
-	updates := map[string]interface{}{"aff_count": gorm.Expr("aff_count + ?", 1)}
+	query := tx.Model(&User{}).Where("id = ?", inviterId)
+	updates := map[string]any{"aff_count": gorm.Expr("aff_count + ?", 1)}
 	maxCurrentQuota := common.MaxWalletQuota - 1
 	if inviterQuota > 0 {
 		var err error
 		maxCurrentQuota, err = topUpQuotaMaxCurrent(inviterQuota)
 		if err != nil {
-			return false, err
+			return err
 		}
 		query = query.Where("aff_quota <= ? AND aff_history <= ?", maxCurrentQuota, maxCurrentQuota)
 		updates["aff_quota"] = gorm.Expr("aff_quota + ?", inviterQuota)
@@ -608,25 +604,22 @@ func inviteUserWithTx(tx *gorm.DB, inviterId, inviterQuota, inviteeQuota int) (b
 	}
 	result := query.Updates(updates)
 	if result.Error != nil {
-		return false, result.Error
+		return result.Error
 	}
 	if result.RowsAffected == 1 {
-		return true, nil
+		return nil
 	}
 
-	// A current locking read distinguishes a genuinely exhausted cap from a
-	// missing inviter or wallet overflow, including MySQL REPEATABLE READ.
+	// A current locking read distinguishes a missing inviter from wallet
+	// overflow, including under MySQL REPEATABLE READ.
 	var inviter User
-	if err := lockForUpdate(tx).Select("aff_count", "aff_quota", "aff_history").First(&inviter, inviterId).Error; err != nil {
-		return false, err
-	}
-	if inviter.AffCount >= common.MaxInviteCountPerUser {
-		return false, nil
+	if err := lockForUpdate(tx).Select("aff_quota", "aff_history").First(&inviter, inviterId).Error; err != nil {
+		return err
 	}
 	if inviterQuota > 0 && (inviter.AffQuota > maxCurrentQuota || inviter.AffHistoryQuota > maxCurrentQuota) {
-		return false, ErrTopUpQuotaLimitExceeded
+		return ErrTopUpQuotaLimitExceeded
 	}
-	return false, ErrDatabase
+	return ErrDatabase
 }
 
 func (user *User) TransferAffQuotaToQuota(quota int) error {
@@ -808,21 +801,16 @@ func (user *User) InsertWithTx(tx *gorm.DB, inviterId int) error {
 			if inviteeQuota < 0 || inviteeQuota >= common.MaxWalletQuota || inviterQuota < 0 || inviterQuota >= common.MaxWalletQuota {
 				return errors.New("邀请奖励额度超出有效范围")
 			}
-			rewarded, err := inviteUserWithTx(tx, inviterId, inviterQuota, inviteeQuota)
-			if err != nil {
+			if inviteeQuota > common.MaxWalletQuota-user.Quota {
+				return ErrTopUpQuotaLimitExceeded
+			}
+			if err := inviteUserWithTx(tx, inviterId, inviterQuota, inviteeQuota); err != nil {
 				return err
 			}
-			if rewarded {
-				if inviteeQuota > common.MaxWalletQuota-user.Quota {
-					return ErrTopUpQuotaLimitExceeded
-				}
-				user.Quota += inviteeQuota
-				rewards.inviteeQuota = inviteeQuota
-				rewards.inviterQuota = inviterQuota
-				rewards.inviterID = inviterId
-			} else {
-				user.InviterId = 0
-			}
+			user.Quota += inviteeQuota
+			rewards.inviteeQuota = inviteeQuota
+			rewards.inviterQuota = inviterQuota
+			rewards.inviterID = inviterId
 		}
 		user.AffCode = common.GetRandomString(4)
 

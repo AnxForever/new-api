@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"sync"
 	"testing"
@@ -10,8 +11,11 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
@@ -19,6 +23,12 @@ func useRegistrationRewardDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db := useRegistrationDB(t)
 	require.NoError(t, db.Where("1 = 1").Delete(&Log{}).Error)
+	configureRegistrationRewards(t)
+	return db
+}
+
+func configureRegistrationRewards(t *testing.T) {
+	t.Helper()
 	oldNew, oldInvitee, oldInviter := common.QuotaForNewUser, common.QuotaForInvitee, common.QuotaForInviter
 	payment := operation_setting.GetPaymentSetting()
 	oldPayment := *payment
@@ -31,7 +41,6 @@ func useRegistrationRewardDB(t *testing.T) *gorm.DB {
 		common.QuotaForNewUser, common.QuotaForInvitee, common.QuotaForInviter = oldNew, oldInvitee, oldInviter
 		*payment = oldPayment
 	})
-	return db
 }
 
 func seedRewardInviter(t *testing.T, db *gorm.DB) *User {
@@ -277,7 +286,7 @@ func TestRegistrationRewardsWithoutReferralGiveNoBonus(t *testing.T) {
 	assert.Zero(t, stored.InviterId)
 }
 
-func TestReferralRewardStopsAtInviteLimit(t *testing.T) {
+func TestReferralRewardsContinuePastTenInvites(t *testing.T) {
 	for _, rewards := range []struct {
 		name    string
 		invitee int
@@ -294,8 +303,8 @@ func TestReferralRewardStopsAtInviteLimit(t *testing.T) {
 				common.QuotaForNewUser = 1000
 				common.QuotaForInvitee, common.QuotaForInviter = rewards.invitee, rewards.inviter
 
-				for i := range common.MaxInviteCountPerUser + 1 {
-					user := &User{Username: fmt.Sprintf("invite-cap-%d", i)}
+				for i := range 11 {
+					user := &User{Username: fmt.Sprintf("continued-invite-%d", i)}
 					switch path {
 					case "password":
 						require.NoError(t, user.Insert(inviter.Id))
@@ -306,28 +315,19 @@ func TestReferralRewardStopsAtInviteLimit(t *testing.T) {
 						user.FinalizeOAuthUserCreation(inviter.Id)
 					}
 					stored := readRewardUser(t, db, user.Id)
-					if i < common.MaxInviteCountPerUser {
-						assert.Equal(t, 1000+rewards.invitee, stored.Quota)
-						assert.Equal(t, inviter.Id, stored.InviterId)
-					} else {
-						assert.Equal(t, 1000, stored.Quota)
-						assert.Zero(t, stored.InviterId)
-						var logs []Log
-						require.NoError(t, db.Where("user_id = ?", user.Id).Find(&logs).Error)
-						require.Len(t, logs, 1)
-						assert.Equal(t, "New user sign-up bonus "+logger.FormatQuota(1000), logs[0].Content)
-					}
+					assert.Equal(t, 1000+rewards.invitee, stored.Quota)
+					assert.Equal(t, inviter.Id, stored.InviterId)
 					assert.Equal(t, stored.Quota, user.Quota)
 					assert.Equal(t, stored.InviterId, user.InviterId)
 				}
 				owner := readRewardUser(t, db, inviter.Id)
-				assert.Equal(t, common.MaxInviteCountPerUser, owner.AffCount)
-				assert.Equal(t, common.MaxInviteCountPerUser*rewards.inviter, owner.AffQuota)
-				assert.Equal(t, common.MaxInviteCountPerUser*rewards.inviter, owner.AffHistoryQuota)
+				assert.Equal(t, 11, owner.AffCount)
+				assert.Equal(t, 11*rewards.inviter, owner.AffQuota)
+				assert.Equal(t, 11*rewards.inviter, owner.AffHistoryQuota)
 				var logCount int64
 				require.NoError(t, db.Model(&Log{}).Where("user_id = ?", inviter.Id).Count(&logCount).Error)
 				if rewards.inviter > 0 {
-					assert.EqualValues(t, common.MaxInviteCountPerUser, logCount)
+					assert.EqualValues(t, 11, logCount)
 				} else {
 					assert.Zero(t, logCount)
 				}
@@ -336,14 +336,85 @@ func TestReferralRewardStopsAtInviteLimit(t *testing.T) {
 	}
 }
 
-func TestRegistrationRewardsConcurrentLastSlot(t *testing.T) {
+func TestReferralRewardsDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			var driver gorm.Dialector
+			switch dialect {
+			case "sqlite":
+				driver = sqlite.Open(":memory:")
+			case "mysql":
+				dsn := os.Getenv("TEST_MYSQL_DSN")
+				if dsn == "" {
+					t.Skip("TEST_MYSQL_DSN is not configured")
+				}
+				driver = mysql.Open(dsn)
+			case "postgres":
+				dsn := os.Getenv("TEST_POSTGRES_DSN")
+				if dsn == "" {
+					t.Skip("TEST_POSTGRES_DSN is not configured")
+				}
+				driver = postgres.Open(dsn)
+			}
+			db, err := gorm.Open(driver, &gorm.Config{})
+			require.NoError(t, err)
+			sqlDB, err := db.DB()
+			require.NoError(t, err)
+			sqlDB.SetMaxOpenConns(1)
+			previousDB, previousLogDB, previousType := DB, LOG_DB, common.MainDatabaseType()
+			DB, LOG_DB = db, db
+			common.SetMainDatabaseType(common.DatabaseType(dialect))
+			initCol()
+			t.Cleanup(func() {
+				DB, LOG_DB = previousDB, previousLogDB
+				common.SetMainDatabaseType(previousType)
+				initCol()
+				assert.NoError(t, sqlDB.Close())
+			})
+			configureRegistrationRewards(t)
+			require.NoError(t, db.AutoMigrate(&User{}, &Log{}))
+			var version string
+			versionQuery := "SELECT version()"
+			if dialect == "sqlite" {
+				versionQuery = "SELECT sqlite_version()"
+			}
+			require.NoError(t, db.Raw(versionQuery).Scan(&version).Error)
+			t.Logf("database version: %s", version)
+
+			inviter := &User{
+				Username: "referral-matrix-owner", AffCode: common.GetRandomString(20),
+				AffCount: 10, AffQuota: 50000, AffHistoryQuota: 500000,
+			}
+			require.NoError(t, db.Create(inviter).Error)
+			t.Cleanup(func() {
+				assert.NoError(t, db.Where("user_id = ? OR user_id IN (?)", inviter.Id,
+					db.Model(&User{}).Select("id").Where("inviter_id = ?", inviter.Id)).Delete(&Log{}).Error)
+				assert.NoError(t, db.Unscoped().Where("id = ? OR inviter_id = ?", inviter.Id, inviter.Id).Delete(&User{}).Error)
+			})
+			invitee := &User{Username: "referral-matrix-invitee"}
+			require.NoError(t, invitee.Insert(inviter.Id))
+			stored := readRewardUser(t, db, invitee.Id)
+			assert.Equal(t, inviter.Id, stored.InviterId)
+			assert.Equal(t, 10000, stored.Quota)
+			owner := readRewardUser(t, db, inviter.Id)
+			assert.Equal(t, 11, owner.AffCount)
+			assert.Equal(t, 100000, owner.AffQuota)
+			assert.Equal(t, 550000, owner.AffHistoryQuota)
+			var records int64
+			require.NoError(t, db.Model(&Log{}).Where("user_id = ? AND type = ?", inviter.Id, LogTypeSystem).Count(&records).Error)
+			assert.EqualValues(t, 1, records)
+		})
+	}
+}
+
+func TestRegistrationRewardsCreditAllConcurrentInvitesPastTen(t *testing.T) {
 	for _, inviterQuota := range []int{0, 50000} {
 		t.Run(strconv.Itoa(inviterQuota), func(t *testing.T) {
 			db := useRegistrationRewardDB(t)
 			inviter := seedRewardInviter(t, db)
 			common.QuotaForNewUser = 1000
 			common.QuotaForInviter = inviterQuota
-			require.NoError(t, db.Model(inviter).Update("aff_count", common.MaxInviteCountPerUser-1).Error)
+			require.NoError(t, db.Model(inviter).Update("aff_count", 10).Error)
 			const attempts = 4
 			start := make(chan struct{})
 			results := make(chan error, attempts)
@@ -353,7 +424,7 @@ func TestRegistrationRewardsConcurrentLastSlot(t *testing.T) {
 				go func() {
 					defer wg.Done()
 					<-start
-					user := &User{Username: fmt.Sprintf("last-slot-%d", i)}
+					user := &User{Username: fmt.Sprintf("concurrent-invite-%d", i)}
 					results <- db.Transaction(func(tx *gorm.DB) error {
 						return user.InsertWithTx(tx, inviter.Id)
 					})
@@ -368,30 +439,23 @@ func TestRegistrationRewardsConcurrentLastSlot(t *testing.T) {
 			var users []User
 			require.NoError(t, db.Where("id <> ?", inviter.Id).Find(&users).Error)
 			require.Len(t, users, attempts)
-			rewarded := 0
 			for _, user := range users {
-				if user.InviterId == inviter.Id {
-					rewarded++
-					assert.Equal(t, 11000, user.Quota)
-				} else {
-					assert.Zero(t, user.InviterId)
-					assert.Equal(t, 1000, user.Quota)
-				}
+				assert.Equal(t, inviter.Id, user.InviterId)
+				assert.Equal(t, 11000, user.Quota)
 			}
-			assert.Equal(t, 1, rewarded)
 			owner := readRewardUser(t, db, inviter.Id)
-			assert.Equal(t, common.MaxInviteCountPerUser, owner.AffCount)
-			assert.Equal(t, inviterQuota, owner.AffQuota)
-			assert.Equal(t, inviterQuota, owner.AffHistoryQuota)
+			assert.Equal(t, 10+attempts, owner.AffCount)
+			assert.Equal(t, attempts*inviterQuota, owner.AffQuota)
+			assert.Equal(t, attempts*inviterQuota, owner.AffHistoryQuota)
 		})
 	}
 }
 
-func TestRegistrationRewardsZeroRewardsDoNotConsumeSlots(t *testing.T) {
+func TestRegistrationRewardsZeroRewardsPreserveReferralWithoutCredit(t *testing.T) {
 	db := useRegistrationRewardDB(t)
 	inviter := seedRewardInviter(t, db)
 	common.QuotaForInvitee, common.QuotaForInviter = 0, 0
-	for i := range common.MaxInviteCountPerUser + 1 {
+	for i := range 11 {
 		user := &User{Username: fmt.Sprintf("zero-reward-%d", i)}
 		require.NoError(t, user.Insert(inviter.Id))
 		assert.Equal(t, inviter.Id, readRewardUser(t, db, user.Id).InviterId)
@@ -447,7 +511,7 @@ func TestRegistrationRewardsRollbackAndReuseDoNotLogStaleAwards(t *testing.T) {
 	assert.Zero(t, logCount)
 
 	user.Id = 0
-	require.NoError(t, db.Model(inviter).Update("aff_count", common.MaxInviteCountPerUser).Error)
+	common.QuotaForInvitee, common.QuotaForInviter = 0, 0
 	require.NoError(t, user.Insert(inviter.Id))
 	assert.Equal(t, 1000, readRewardUser(t, db, user.Id).Quota)
 	var logs []Log
@@ -488,12 +552,12 @@ func TestRegistrationRewardsRollBackAtOAuthBindingFailure(t *testing.T) {
 	assert.Zero(t, count)
 }
 
-func TestRegistrationRewardsPropagateCapLookupFailure(t *testing.T) {
+func TestRegistrationRewardsPropagateInviterLookupFailure(t *testing.T) {
 	db := useRegistrationRewardDB(t)
 	inviter := seedRewardInviter(t, db)
-	require.NoError(t, db.Model(inviter).Update("aff_count", common.MaxInviteCountPerUser).Error)
-	lookupFailure := errors.New("referral cap lookup failed")
-	const callback = "test:fail_referral_cap_lookup"
+	common.QuotaForInvitee, common.QuotaForInviter = 0, 0
+	lookupFailure := errors.New("inviter lookup failed")
+	const callback = "test:fail_inviter_lookup"
 	require.NoError(t, db.Callback().Query().Before("gorm:query").Register(callback, func(tx *gorm.DB) {
 		if tx.Statement.Table == "users" {
 			tx.AddError(lookupFailure)
@@ -507,7 +571,7 @@ func TestRegistrationRewardsPropagateCapLookupFailure(t *testing.T) {
 	require.NoError(t, db.Model(&User{}).Where("username = ?", user.Username).Count(&count).Error)
 	assert.Zero(t, count)
 	owner := readRewardUser(t, db, inviter.Id)
-	assert.Equal(t, common.MaxInviteCountPerUser, owner.AffCount)
+	assert.Zero(t, owner.AffCount)
 	assert.Zero(t, owner.AffQuota)
 	assert.Zero(t, owner.AffHistoryQuota)
 }

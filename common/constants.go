@@ -122,9 +122,6 @@ var QuotaForNewUser = 602250
 var QuotaForInviter = 301125
 var QuotaForInvitee = 301125
 
-// MaxInviteCountPerUser limits lifetime rewarded referrals, not account creation.
-const MaxInviteCountPerUser = 10
-
 var ChannelDisableThreshold = 5.0
 var AutomaticDisableChannelEnabled = false
 var AutomaticEnableChannelEnabled = false
