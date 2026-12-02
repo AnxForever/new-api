@@ -891,6 +891,32 @@ PROXY_ROUTES = {
 }
 
 
+GENVOICE_VOICE_PREFIX = "gvo_"
+GENVOICE_TASK_PREFIX = "gvt_"
+SUPPLIER_ID_RE = re.compile(r"[A-Za-z0-9_-]{8,60}")
+
+
+def supplier_id(value, prefix):
+    if not isinstance(value, str) or not value.startswith(prefix):
+        return None
+    raw = value[len(prefix):]
+    if not SUPPLIER_ID_RE.fullmatch(raw):
+        raise ValueError("invalid supplier resource ID")
+    return raw
+
+
+def tag_supplier_response(status, payload, prefix, fields):
+    if not prefix or not 200 <= status < 300 or not payload:
+        return status, payload
+    result = json.loads(payload)
+    if not isinstance(result, dict):
+        raise ValueError("invalid supplier response")
+    for field in fields:
+        if isinstance(result.get(field), str) and SUPPLIER_ID_RE.fullmatch(result[field]):
+            result[field] = prefix + result[field]
+    return status, json.dumps(result).encode()
+
+
 VOICE_BLOB_SEP = "~s~"
 VOICE_BLOB_ERROR = (
     "音色后面带的设置读不出来（可能复制得不完整）。"
@@ -1515,6 +1541,8 @@ class Config:
         self.primary = Upstream(
             env("VIBI_BASE_URL", "https://api.vibi.pro"), env("VIBI_API_KEY")
         )
+        self.genvoice = Upstream("https://api.genvoice.pro", secret_env("GENVOICE_API_KEY"))
+        self.genvoice_cache_id = hashlib.sha256(self.genvoice.api_key.encode()).hexdigest()
         self.fallback = Upstream(
             env("VIBI_FALLBACK_BASE_URL"), env("VIBI_FALLBACK_API_KEY")
         )
@@ -3591,7 +3619,9 @@ class Client:
         if body is not None and content_type:
             req.add_header("Content-Type", content_type)
         try:
-            with self.opener.open(req, timeout=timeout or self.cfg.request_timeout) as resp:
+            # Supplier credentials must never follow an upstream redirect.
+            opener = self.official_opener if urllib.parse.urlsplit(url).hostname == "api.genvoice.pro" else self.opener
+            with opener.open(req, timeout=timeout or self.cfg.request_timeout) as resp:
                 payload = resp.read(MAX_UPSTREAM_JSON + 1)
                 if len(payload) > MAX_UPSTREAM_JSON:
                     raise RuntimeError("upstream JSON response exceeds the adapter limit")
@@ -4492,49 +4522,44 @@ class Server:
 
     # ---- cloned voices ---------------------------------------------------
     def cloned_voices(self, force: bool = False) -> tuple[list[dict], str]:
-        """Return the account's cloned MiniMax voices, cached briefly.
-
-        The list changes while a clone is processing, so it is cached for a
-        short window rather than indefinitely.
-        """
+        """Combine both accounts, retaining the last good list independently."""
         with self.voice_lock:
             if not force and time.time() - self.voice_at < 15:
                 return self.voice_cache, self.voice_error
-
-        target = self.cfg.primary
-        error = ""
-        voices: list[dict] = []
-        try:
-            status, payload = self.client.request(
-                "GET",
-                f"{target.base_url}/v1/minimax/voices/",
-                target.api_key,
-                timeout=VOICE_LIST_TIMEOUT,
-            )
-            if status != 200:
-                raise RuntimeError(f"status {status}")
-            data = json.loads(payload or b"{}")
-            raw = data.get("voices") if isinstance(data, dict) else None
-            if not isinstance(raw, list):
-                raise RuntimeError("unexpected voice list payload")
-            for item in raw:
-                if isinstance(item, dict) and item.get("id"):
+            previous = getattr(self, "supplier_voice_cache", {}).copy()
+        targets = [(self.cfg.primary, "")]
+        if self.cfg.genvoice.configured:
+            targets.append((self.cfg.genvoice, GENVOICE_VOICE_PREFIX))
+        errors = []
+        for target, prefix in targets:
+            try:
+                status, payload = self.client.request(
+                    "GET", f"{target.base_url}/v1/minimax/voices/", target.api_key,
+                    timeout=VOICE_LIST_TIMEOUT,
+                )
+                if status != 200:
+                    raise RuntimeError(f"status {status}")
+                result = json.loads(payload or b"{}")
+                raw = result.get("voices") if isinstance(result, dict) else None
+                if not isinstance(raw, list):
+                    raise ValueError("unexpected cloned voice list")
+                voices = []
+                for item in raw:
+                    if not isinstance(item, dict) or not item.get("id"):
+                        continue
+                    if prefix:
+                        _, tagged = tag_supplier_response(200, json.dumps(item).encode(), prefix, ("id",))
+                        item = json.loads(tagged)
+                        if not supplier_id(item["id"], prefix):
+                            continue
                     voices.append(item)
-        except (RuntimeError, ValueError) as exc:
-            error = str(exc)
-            LOG.warning("cloned voice list unavailable: %s", error)
-
+                previous[prefix] = voices
+            except (RuntimeError, ValueError) as exc:
+                errors.append(f"{target.base_url}: {exc}")
         with self.voice_lock:
-            # A successful refresh always wins, including an empty list: the
-            # last cloned voice being deleted has to disappear from the
-            # catalog. Only a failed refresh keeps the previous good list, so
-            # a transient upstream hiccup does not hide existing voices.
-            if not error:
-                self.voice_cache = voices
-                self.voice_error = ""
-            else:
-                error = error or self.voice_error
-                self.voice_error = error
+            self.supplier_voice_cache = previous
+            self.voice_cache = [voice for _, prefix in targets for voice in previous.get(prefix, [])]
+            self.voice_error = "; ".join(errors)
             self.voice_at = time.time()
             return self.voice_cache, self.voice_error
 
@@ -7325,7 +7350,7 @@ class Server:
         if cached_result is not None:
             return self._official_library_result(source, cached_result, search)
 
-        target = self.cfg.primary
+        target = self.cfg.primary if source == "capcut" else self.new_supplier()
         try:
             status, payload = self.client.request(
                 "GET",
@@ -7406,32 +7431,105 @@ class Server:
             self.library_cache[cache_key] = (now + LIBRARY_CACHE_TTL, result)
         return self._official_library_result(source, result, search)
 
+    def new_supplier(self) -> Upstream:
+        return self.cfg.genvoice if self.cfg.genvoice.configured else self.cfg.primary
+
+    def supplier_voice(self, provider: str, voice: str) -> tuple[Upstream, str]:
+        raw = supplier_id(voice, GENVOICE_VOICE_PREFIX)
+        if provider == "capcut" and raw is None:
+            return self.cfg.primary, voice
+        if raw is not None:
+            if not self.cfg.genvoice.configured or provider not in ("", "minimax"):
+                raise ValueError("This cloned voice requires GenVoice MiniMax")
+            return self.cfg.genvoice, raw
+        if provider in ("", "minimax") and CLONE_ID_RE.fullmatch(voice):
+            return self.cfg.primary, voice
+        return self.new_supplier(), voice
+
     def proxy_voice(self, method: str, path: str, body: bytes | None = None,
                     content_type: str | None = None) -> tuple[int, bytes]:
-        target = self.cfg.primary
-        upstream = "/v1/minimax/voices/" + path.strip("/")
-        return self.client.raw(
-            method,
-            f"{target.base_url}{upstream}",
-            target.api_key,
-            body,
-            content_type,
-            60,
-        )
+        name, _, tail = path.strip("/").partition("/")
+        if name == "clone" and method == "POST":
+            target, raw = self.new_supplier(), name
+        elif name == "processing" and method == "GET" and self.cfg.genvoice.configured:
+            voices, error = self.cloned_voices(force=True)
+            if error and not voices:
+                return 502, json.dumps({"error": {"message": "Unable to read cloned voices"}}).encode()
+            return 200, json.dumps({"voices": [v for v in voices if v.get("status") == "processing"]}).encode()
+        else:
+            raw = supplier_id(name, GENVOICE_VOICE_PREFIX) or name
+            target = self.cfg.genvoice if raw != name else self.cfg.primary
+            if not target.configured:
+                raise ValueError("cloned voice supplier is unavailable")
+        upstream = "/v1/minimax/voices/" + urllib.parse.quote(raw, safe="") + ("/" + tail if tail else "")
+        status, payload = self.client.raw(method, target.base_url + upstream, target.api_key,
+                                          body, content_type, 60)
+        return tag_supplier_response(status, payload, GENVOICE_VOICE_PREFIX if target is self.cfg.genvoice else "", ("id",))
 
     # ---- async task proxies ---------------------------------------------
-    def proxy_json(self, method: str, path: str, body: dict | None = None) -> tuple[int, bytes]:
+    def async_supplier(self, method: str, path: str, body: dict | None = None):
+        parsed = urllib.parse.urlsplit(path)
+        endpoint = parsed.path
         target = self.cfg.primary
+        for route in TASK_ROUTES.values():
+            prefix = route["list"] + "/"
+            if not endpoint.startswith(prefix):
+                continue
+            tail = endpoint[len(prefix):]
+            job, sep, rest = tail.partition("/")
+            raw = supplier_id(urllib.parse.unquote(job), GENVOICE_TASK_PREFIX)
+            if raw is not None:
+                if not self.cfg.genvoice.configured:
+                    raise ValueError("task supplier is unavailable")
+                endpoint = prefix + urllib.parse.quote(raw, safe="") + (sep + rest if sep else "")
+                return self.cfg.genvoice, urllib.parse.urlunsplit(parsed._replace(path=endpoint)), body
+            return target, path, body
+        if endpoint in ("/v1/models", "/v1/languages"):
+            provider = urllib.parse.parse_qs(parsed.query).get("provider", [""])[0]
+            if provider != "capcut":
+                target = self.new_supplier()
+        elif method == "POST" and endpoint in ("/v1/speech-to-text", "/v1/voice-changer"):
+            target = self.new_supplier()
+        elif method == "POST" and endpoint.startswith("/v1/text-to-speech/"):
+            voice = urllib.parse.unquote(endpoint.rsplit("/", 1)[-1])
+            target, raw = self.supplier_voice(str((body or {}).get("provider") or ""), voice)
+            endpoint = "/v1/text-to-speech/" + urllib.parse.quote(raw, safe="")
+        elif method == "POST" and endpoint == "/v1/dialogue":
+            target = self.new_supplier()
+            speakers = (body or {}).get("speakers")
+            if isinstance(speakers, dict):
+                normalized = {}
+                old_private = False
+                new_private = False
+                for name, speaker in speakers.items():
+                    if not isinstance(speaker, dict):
+                        normalized[name] = speaker
+                        continue
+                    voice = speaker.get("voice_id")
+                    if not isinstance(voice, str):
+                        normalized[name] = speaker
+                        continue
+                    preferred, voice_id = self.supplier_voice(str(speaker.get("provider") or ""), voice)
+                    old_private |= preferred is self.cfg.primary and (speaker.get("provider") == "capcut" or bool(CLONE_ID_RE.fullmatch(voice)))
+                    new_private |= voice_id != voice
+                    normalized[name] = {**speaker, "voice_id": voice_id}
+                if old_private and new_private:
+                    raise SpeechInputError("同一篇对白暂时无法混用两个供应商账号下的私有克隆音色")
+                if old_private:
+                    target = self.cfg.primary
+                body = {**body, "speakers": normalized}
+        return target, urllib.parse.urlunsplit(parsed._replace(path=endpoint)), body
+
+    def proxy_json(self, method: str, path: str, body: dict | None = None) -> tuple[int, bytes]:
+        try:
+            target, path, body = self.async_supplier(method, path, body)
+        except SpeechInputError as exc:
+            return 400, json.dumps({"error": {"message": str(exc)}}, ensure_ascii=False).encode()
         url = f"{target.base_url}{path}"
-        # The egress proxy and Cloudflare occasionally answer a read with a
-        # transport error or a bare 5xx. Retrying reads is safe and keeps the
-        # admin history usable; writes are never repeated.
         attempts = 3 if method == "GET" else 1
         for attempt in range(attempts):
             try:
-                status, payload = self.client.request(
-                    method, url, target.api_key, body, 60
-                )
+                status, payload = self.client.request(method, url, target.api_key, body, 60)
             except urllib.error.URLError:
                 if attempt + 1 >= attempts:
                     raise
@@ -7440,20 +7538,16 @@ class Server:
             if method == "GET" and status in (502, 503, 504) and attempt + 1 < attempts:
                 time.sleep(0.5 * (attempt + 1))
                 continue
-            return status, payload
+            prefix = GENVOICE_TASK_PREFIX if target is self.cfg.genvoice and method != "DELETE" and urllib.parse.urlsplit(path).path not in ("/v1/models", "/v1/languages") else ""
+            return tag_supplier_response(status, payload, prefix, ("id", "task_id"))
         raise RuntimeError("upstream did not answer")
 
     def proxy_raw(self, method: str, path: str, body: bytes | None,
                   content_type: str | None) -> tuple[int, bytes]:
-        target = self.cfg.primary
-        return self.client.raw(
-            method,
-            f"{target.base_url}{path}",
-            target.api_key,
-            body,
-            content_type,
-            120,
-        )
+        target, path, _ = self.async_supplier(method, path)
+        status, payload = self.client.raw(method, f"{target.base_url}{path}", target.api_key,
+                                          body, content_type, 120)
+        return tag_supplier_response(status, payload, GENVOICE_TASK_PREFIX if target is self.cfg.genvoice else "", ("id", "task_id"))
 
     def task_detail(self, kind: str, task_id: str) -> dict:
         route = TASK_ROUTES[kind]
@@ -7467,9 +7561,10 @@ class Server:
             raise RuntimeError("unexpected task payload")
         return task
 
-    def trusted_result_url(self, url: str) -> bool:
+    def trusted_result_url(self, url: str, task_id: str = "") -> bool:
         parsed = urllib.parse.urlsplit(url or "")
-        base = urllib.parse.urlsplit(self.cfg.primary.base_url)
+        target = self.cfg.genvoice if supplier_id(task_id, GENVOICE_TASK_PREFIX) else self.cfg.primary
+        base = urllib.parse.urlsplit(target.base_url)
         return (
             parsed.scheme in ("http", "https")
             and bool(parsed.hostname)
@@ -7486,7 +7581,7 @@ class Server:
         url = str(result.get(field) or "")
         if not url:
             raise LookupError("task has no file yet")
-        if not self.trusted_result_url(url):
+        if not self.trusted_result_url(url, task_id):
             raise RuntimeError("result file is not served by the upstream host")
         return self.client.fetch_file(url)
 
@@ -7561,6 +7656,8 @@ class Server:
         text: str,
         settings: dict | None = None,
         language: str | None = None,
+        *,
+        upstream: Upstream | None = None,
     ) -> tuple[bytes, str]:
         """Keep paid submission separate from recoverable task/result reads.
 
@@ -7570,7 +7667,7 @@ class Server:
         """
         deadline = time.monotonic() + self.cfg.poll_timeout
         last_error: Exception | None = None
-        for target in self.targets():
+        for target in ([upstream] if upstream is not None else self.targets()):
             for attempt in range(self.cfg.task_retries + 1):
                 if time.monotonic() >= deadline:
                     if last_error is not None:
@@ -7587,7 +7684,8 @@ class Server:
                     audio = self.recover_speech_result(
                         self.client.audio, audio_url, deadline=deadline,
                     )
-                    return audio, f"upstream provider={provider} credits={credits}"
+                    source = "genvoice " if target is self.cfg.genvoice else ""
+                    return audio, f"{source}upstream provider={provider} credits={credits}"
                 except SubmitNotSent as exc:
                     last_error = exc
                 except SubmitRejected as exc:
@@ -7823,6 +7921,7 @@ class Server:
             or provider_hint == "minimax"
             or clone
             or CLONE_ID_RE.match(voice)
+            or voice.startswith(GENVOICE_VOICE_PREFIX)
             or SYSTEM_VOICE_RE.match(voice)
         ):
             if provider_hint == "elevenlabs" and minimax_model_selected:
@@ -7932,11 +8031,11 @@ class Server:
                 key: value for key, value in settings.items() if key != "clone_strength"
             }
         lang = lang or self.cfg.language
-        key = hashlib.sha256(
-            "\x00".join(
-                [provider, model_id, voice, lang, text, json.dumps(settings, sort_keys=True, separators=(",", ":"))]
-            ).encode()
-        ).hexdigest()
+        target, supplier_voice = self.supplier_voice(provider, voice)
+        parts = [provider, model_id, voice, lang, text, json.dumps(settings, sort_keys=True, separators=(",", ":"))]
+        if target is self.cfg.genvoice:
+            parts.extend(("genvoice", self.cfg.genvoice_cache_id))
+        key = hashlib.sha256("\x00".join(parts).encode()).hexdigest()
 
         cached = self.cache_get(key)
         if cached:
@@ -7948,9 +8047,10 @@ class Server:
             cached = self.cache_get(key)  # another request may have filled it
             if cached:
                 return cached, "cache"
-            data, source = self.generate(
-                provider, model_id, voice, text, settings, lang
-            )
+            if target is self.cfg.genvoice:
+                data, source = self.generate(provider, model_id, supplier_voice, text, settings, lang, upstream=target)
+            else:
+                data, source = self.generate(provider, model_id, supplier_voice, text, settings, lang)
             self.cache_put(key, data)
             return data, source
         finally:
@@ -8214,19 +8314,27 @@ class Handler(BaseHTTPRequestHandler):
     def app(self) -> Server:
         return self.server.app  # type: ignore[attr-defined]
 
-    @property
-    def dubbing_jobs(self):
-        from vibi_jobs import DubbingJobManager
+    def dubbing_jobs(self, target=None, job_id: str = ""):
+        from vibi_jobs import DubbingJobManager, JOB_ID_RE
 
+        root = self.app.cfg.cache_dir.parent / "voice-jobs"
+        genvoice_dir = root / "genvoice"
+        use_genvoice = target is self.app.cfg.genvoice or bool(
+            JOB_ID_RE.fullmatch(job_id) and (genvoice_dir / (job_id + ".json")).is_file()
+        )
+        if use_genvoice and not self.app.cfg.genvoice.configured:
+            raise ValueError("Dubbing supplier is unavailable")
+        attr = "genvoice_dubbing_jobs" if use_genvoice else "voice_jobs"
         with self.server.voice_jobs_lock:
-            if self.server.voice_jobs is None:
-                self.server.voice_jobs = DubbingJobManager(
-                    self.app.cfg.primary,
-                    self.app.client,
-                    self.app.cfg.cache_dir.parent / "voice-jobs",
+            manager = getattr(self.server, attr, None)
+            if manager is None:
+                manager = DubbingJobManager(
+                    self.app.cfg.genvoice if use_genvoice else self.app.cfg.primary,
+                    self.app.client, genvoice_dir if use_genvoice else root,
                     ffprobe=env("FFPROBE_BINARY", "ffprobe"),
                 )
-            return self.server.voice_jobs
+                setattr(self.server, attr, manager)
+            return manager
 
     def handle_owned_dubbing(self, route: str) -> bool:
         """Internal-only transfer jobs; the gateway owns public authorization."""
@@ -8268,25 +8376,26 @@ class Handler(BaseHTTPRequestHandler):
                 if upload is None:
                     raise DubbingJobError(400, "invalid_file", "A source file is required")
                 data, filename, mime_type = upload
-                result = self.dubbing_jobs.submit(
+                target, voice_id = self.app.supplier_voice(fields.get("provider", "minimax"), fields.get("voice_id", ""))
+                result = self.dubbing_jobs(target).submit(
                     io.BytesIO(data), file_size=len(data), filename=filename,
                     content_type=mime_type,
                     source_language=fields.get("source_language", ""),
                     target_language=fields.get("target_language", ""),
                     provider=fields.get("provider", "minimax"),
-                    voice_id=fields.get("voice_id", ""),
+                    voice_id=voice_id,
                 )
                 self.send_json(202, result)
             elif self.command in ("GET", "HEAD") and len(parts) == 1:
-                self.send_json(200, self.dubbing_jobs.get(parts[0]))
+                self.send_json(200, self.dubbing_jobs(job_id=parts[0]).get(parts[0]))
             elif self.command in ("GET", "HEAD") and len(parts) == 2 and parts[1] in ("audio", "srt"):
-                mime_type, data = self.dubbing_jobs.file(parts[0], parts[1])
+                mime_type, data = self.dubbing_jobs(job_id=parts[0]).file(parts[0], parts[1])
                 self.send_bytes(200, mime_type, data)
             elif self.command == "DELETE" and len(parts) == 1:
-                self.dubbing_jobs.delete(parts[0])
+                self.dubbing_jobs(job_id=parts[0]).delete(parts[0])
                 self.send_json(200, {"deleted": True})
             elif self.command == "POST" and len(parts) == 2 and parts[1] == "retry":
-                self.send_json(202, self.dubbing_jobs.retry(parts[0]))
+                self.send_json(202, self.dubbing_jobs(job_id=parts[0]).retry(parts[0]))
             else:
                 self.send_error_json(404, "Dubbing job route not found")
         except DubbingJobError as exc:
@@ -9209,6 +9318,7 @@ class Handler(BaseHTTPRequestHandler):
                 "ok": True,
                 "upstream": self.app.cfg.primary.base_url,
                 "fallback": self.app.cfg.fallback.configured,
+                "new_voice_jobs_upstream": self.app.new_supplier().base_url,
             }
             if "deep=vibi" in self.path:
                 ok, detail = self.app.health()

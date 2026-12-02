@@ -13,7 +13,7 @@ from email import policy
 from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
-from unittest.mock import Mock, PropertyMock, patch
+from unittest.mock import Mock, patch
 import urllib.error
 from urllib.request import Request, urlopen
 
@@ -777,7 +777,7 @@ class SpeechHttpContractTests(unittest.TestCase):
             chunks.append((f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n').encode())
         chunks.append((f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="clip.wav"\r\nContent-Type: audio/wav\r\n\r\n').encode() + b"synthetic-file" + (f'\r\n--{boundary}--\r\n').encode())
         request = Request(adapter_url + "/v1/voice-jobs/dubbing", data=b"".join(chunks), headers={"Content-Type": "multipart/form-data; boundary=" + boundary})
-        with patch.object(mod.Handler, "dubbing_jobs", new_callable=PropertyMock, return_value=manager):
+        with patch.object(mod.Handler, "dubbing_jobs", return_value=manager):
             with urlopen(request, timeout=3) as response:
                 self.assertEqual(response.status, 202)
                 self.assertEqual(json.load(response)["id"], "a" * 32)
