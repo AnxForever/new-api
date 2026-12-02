@@ -18,17 +18,17 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { Link } from '@tanstack/react-router'
 import { ArrowRight, FolderOpen, SearchIcon } from 'lucide-react'
-import { useState } from 'react'
+import { Suspense, lazy, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { LanguageSwitcher } from '@/components/language-switcher'
 import { AppHeader, Main } from '@/components/layout'
+import { LoadingState } from '@/components/loading-state'
 import { ThemeSwitch } from '@/components/theme-switch'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { WorkspaceGallery } from '@/features/voice-tools/workspace-gallery'
 import { getCookie } from '@/lib/cookies'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -49,6 +49,12 @@ import { CreatorSpeechDraftForm } from './speech-draft-form'
 import { CreatorToolLink } from './tool-link'
 import { useCreatorDestinationEnabled } from './use-creator-navigation'
 import { CreatorOrb, CreatorSpectrum, CreatorToolShortcut } from './visuals'
+
+const WorkspaceGallery = lazy(() =>
+  import('@/features/voice-tools/workspace-gallery').then((module) => ({
+    default: module.WorkspaceGallery,
+  }))
+)
 
 const homeShortcuts = [
   speech,
@@ -180,7 +186,9 @@ function CreatorHomeWorkspace() {
               </TabsTrigger>
             </TabsList>
             <TabsContent value='recent'>
-              <WorkspaceGallery presentation='list' />
+              <Suspense fallback={<LoadingState inline />}>
+                <WorkspaceGallery presentation='list' />
+              </Suspense>
             </TabsContent>
             <TabsContent value='tools' className='py-3'>
               <div className='relative'>

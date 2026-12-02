@@ -69,6 +69,17 @@ declare module '@tanstack/react-router' {
   }
 }
 
+if (isCreatorStudio && import.meta.env.PROD) {
+  // Start downloading the visible route while translations and the startup
+  // checks are pending. The router still runs every guard before rendering it.
+  const [routes] = router.getMatchedRoutes(router.latestLocation.pathname)
+  for (const route of routes) {
+    void router.loadRouteChunk(route)?.catch(() => {
+      // Let the router handle a failed chunk when it loads the route normally.
+    })
+  }
+}
+
 // Render the app
 const rootElement = document.querySelector<HTMLElement>('#root')
 if (!rootElement) {
