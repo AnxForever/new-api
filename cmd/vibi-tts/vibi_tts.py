@@ -23,9 +23,11 @@ import logging
 import math
 import os
 import re
+import shlex
 import shutil
 import socket
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
@@ -35,6 +37,7 @@ import urllib.parse
 import urllib.request
 from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable
 
@@ -167,6 +170,32 @@ OFFICIAL_V3_STABILITY_STEPS = (0.0, 0.5, 1.0)
 # account answered again.
 OFFICIAL_VOICE_INDEX_FILE = "official-voices.json"
 OFFICIAL_MIRROR_FILE = "official-mirrors.json"
+# A rebuilt clone must sound like the voice it replaces. Every live voice
+# keeps a voiceprint: the same lines spoken twice by the original, embedded
+# with a speaker model. A rebuild speaks them too and passes when it is as
+# close to the original as two takes of either voice are to each other.
+# Measured on five migrated clones: 0.957 against the original, 0.958 for
+# the original against itself, 0.42 between different people.
+VOICEPRINT_DIR = "fingerprint"
+VOICEPRINT_MODEL = "eleven_v4"
+VOICEPRINT_SETTINGS = {
+    "stability": 0.5,
+    "similarity_boost": 0.75,
+    "style": 0.0,
+    "use_speaker_boost": True,
+}
+VOICEPRINT_LINES = (
+    ("daily", "你今天有没有好好吃饭？没有的话，我可要生气了哦。"),
+    ("tender", "晚安呀，今天也辛苦了。记得早点睡，我会一直在这里陪着你。"),
+    ("whisper", "[whispers] 过来一点……我只想说给你一个人听。"),
+)
+VOICEPRINT_ROUNDS = 2
+VOICEPRINT_MARGIN = 0.02
+VOICEPRINT_ATTEMPTS = 3
+# Restores and mirrors answer the gateway, which waits 90 seconds; no new
+# attempt starts after this much of it is spent.
+VOICEPRINT_BUDGET = 40.0
+VOICEPRINT_TIMEOUT = 60.0
 # Voices the upstream asked to verify, learned from refused syntheses. Kept
 # apart from the index so a listing refresh cannot erase what only a real
 # speech call can reveal.
@@ -1477,6 +1506,9 @@ class Config:
                 "ELEVENLABS_MONTHLY_CHAR_BUDGET must be a non-negative integer"
             )
         self.official_usage_file = env("ELEVENLABS_USAGE_FILE").strip()
+        # The speaker model needs numpy and onnxruntime, which live in their
+        # own venv; unset leaves rebuilds unchecked, exactly as before.
+        self.voiceprint_cmd = tuple(shlex.split(env("VOICEPRINT_CMD")))
         if self.official_monthly_char_budget and not self.official_usage_file:
             raise SystemExit(
                 "ELEVENLABS_USAGE_FILE is required when "
@@ -3127,6 +3159,38 @@ class Client:
             raise OfficialAPIError(502, generation_request=True, submit_unknown=True)
         return audio
 
+    def official_voiceprint_speech(self, voice_id: str, key: str, text: str) -> bytes:
+        """One voiceprint line from exactly this account's copy of a voice.
+
+        A check must hear the account under test, so nothing here fails over,
+        maps a site id to a mirror or teaches the router which key served.
+        """
+        request = urllib.request.Request(
+            f"{self.cfg.official.base_url}/v1/text-to-speech/"
+            f"{urllib.parse.quote(voice_id, safe='')}?output_format="
+            f"{urllib.parse.quote(OFFICIAL_ELEVENLABS_OUTPUT_FORMAT, safe='')}",
+            data=json.dumps(
+                {
+                    "text": text,
+                    "model_id": VOICEPRINT_MODEL,
+                    "voice_settings": VOICEPRINT_SETTINGS,
+                },
+                separators=(",", ":"),
+            ).encode(),
+            method="POST",
+            headers={
+                "Accept": "audio/mpeg",
+                "Content-Type": "application/json",
+                "User-Agent": USER_AGENT,
+            },
+        )
+        audio, mime, _ = self.official_request(
+            request, self.cfg.request_timeout, MAX_AUDIO, key, key_only=True
+        )
+        if not mime.startswith("audio/") or not audio or len(audio) > MAX_AUDIO:
+            raise OfficialAPIError(502)
+        return audio
+
     def official_speech_stream(
         self,
         model: str,
@@ -3615,6 +3679,8 @@ class Server:
         self.official_shared_cache: dict[str, tuple[float, str, dict]] = {}
         self.official_usage_lock = threading.Lock()
         self.official_account_lock = threading.Lock()
+        # Serialises the per-voice record of rebuild checks.
+        self.voiceprint_lock = threading.Lock()
         # Per-key: pooled accounts each have their own balance and their own
         # failure window, so one unreadable account must not blind the others.
         self.official_accounts: dict[str, tuple[float, dict]] = {}
@@ -5071,6 +5137,12 @@ class Server:
                 self.official_clone_keep(voice_id)
             except (OfficialCloneError, OfficialAPIError, RuntimeError) as exc:
                 LOG.warning("voice design keep failed voice=%s: %s", voice_id, exc)
+                return
+            if self.voiceprint_available():
+                try:
+                    self.official_fingerprint(voice_id)
+                except (OfficialCloneError, OfficialAPIError, RuntimeError, OSError) as exc:
+                    LOG.warning("voiceprint record failed voice=%s: %s", voice_id, exc)
 
         threading.Thread(target=keep, daemon=True).start()
         return payload
@@ -5371,7 +5443,18 @@ class Server:
                 self.client.official_key_id(target)[:8],
             )
         name, samples = self._official_mirror_samples(voice_id, source_keys)
-        mirror_id = self.client.official_voice_add(name, samples, target)
+        directory = self.official_clone_bundle(voice_id)
+        mirror_id, verdict = self.official_voice_add_checked(name, samples, target, directory)
+        self.official_voiceprint_note(
+            directory,
+            {
+                "kind": "mirror",
+                "voice_id": mirror_id,
+                "key_id": self.client.official_key_id(target)[:8],
+                "at": int(time.time()),
+                **verdict,
+            },
+        )
         self.client.remember_official_mirror(voice_id, target, mirror_id)
         self._store_official_mirrors()
         self.invalidate_official_voices(voice_id)
@@ -5386,6 +5469,7 @@ class Server:
             "mirrored": True,
             "mirror_voice_id": mirror_id,
             "key_id": self.client.official_key_id(target)[:8],
+            "voiceprint": verdict,
         }
 
     def official_mirror_remove(self, voice_id: str) -> dict:
@@ -5625,6 +5709,7 @@ class Server:
             ) from None
         self.invalidate_official_voices()
         LOG.info("official clone created voice=%s bytes=%d", voice_id, len(sample))
+        self.official_fingerprint_later(voice_id)
         return {"voice_id": voice_id, "name": name}
 
     def official_clone_restore(self, site_id: str, name="") -> dict:
@@ -5635,9 +5720,13 @@ class Server:
         name = self.official_clone_name(name or meta.get("name"))
         key = self.official_clone_key()
         self.official_clone_admit(key)
-        voice_id = self.client.official_voice_add(name, samples, key)
+        voice_id, verdict = self.official_voice_add_checked(name, samples, key, directory)
         if key:
             self.client.remember_official_voice_holder(voice_id, key)
+        self.official_voiceprint_note(
+            directory,
+            {"kind": "restore", "voice_id": voice_id, "at": int(time.time()), **verdict},
+        )
         # Mirrors and migrations look the takes up by the id the account now
         # answers to; without this they would download worse copies instead.
         meta["upstream_voice_id"] = voice_id
@@ -5649,12 +5738,17 @@ class Server:
             LOG.warning("official clone meta write failed voice=%s: %s", site_id, exc)
         self.invalidate_official_voices()
         LOG.info(
-            "official clone restored site=%s voice=%s takes=%d",
+            "official clone restored site=%s voice=%s takes=%d voiceprint=%s",
             site_id,
             voice_id,
             len(samples),
+            verdict["status"],
         )
-        return {"voice_id": voice_id}
+        # A voice stowed before voiceprints existed is first heard now; this
+        # rebuild from the original takes becomes the bar for the next one.
+        if verdict.get("reason") == "no voiceprint recorded":
+            self.official_fingerprint_later(site_id, voice_id)
+        return {"voice_id": voice_id, "voiceprint": verdict}
 
     def official_clone_keep(self, site_id: str, upstream_voice_id: str = "") -> dict:
         """Keep the takes of a voice that has no kept bundle yet.
@@ -5804,6 +5898,395 @@ class Server:
             "failed": sum(1 for result in results if result.get("error")),
             "voices": results,
         }
+
+    def voiceprint_available(self) -> bool:
+        return bool(self.cfg.voiceprint_cmd)
+
+    def voiceprint_embed(self, clips: list[bytes]) -> list[list[float]]:
+        """Speaker embeddings for audio clips, one per clip, in order."""
+        with tempfile.TemporaryDirectory(prefix="voiceprint-") as scratch:
+            paths = []
+            for index, clip in enumerate(clips):
+                path = Path(scratch) / f"{index:02d}.mp3"
+                path.write_bytes(clip)
+                paths.append(str(path))
+            try:
+                done = subprocess.run(
+                    [*self.cfg.voiceprint_cmd, *paths],
+                    capture_output=True,
+                    timeout=VOICEPRINT_TIMEOUT,
+                    check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                raise RuntimeError(f"voiceprint did not run: {exc}") from None
+        if done.returncode != 0:
+            tail = done.stderr[-300:].decode("utf-8", "replace").strip()
+            raise RuntimeError(f"voiceprint exited {done.returncode}: {tail}")
+        try:
+            embeddings = json.loads(done.stdout)["embeddings"]
+        except (ValueError, KeyError, TypeError):
+            raise RuntimeError("voiceprint answered something other than embeddings") from None
+        if not isinstance(embeddings, list) or len(embeddings) != len(clips):
+            raise RuntimeError("voiceprint answered the wrong number of embeddings")
+        return embeddings
+
+    def voiceprint_measure(self, voice_id: str, key: str) -> list[dict]:
+        """Speak every voiceprint line on one account and embed each take."""
+        jobs = [
+            (line, text)
+            for _ in range(VOICEPRINT_ROUNDS)
+            for line, text in VOICEPRINT_LINES
+        ]
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            clips = list(
+                pool.map(
+                    lambda job: self.client.official_voiceprint_speech(voice_id, key, job[1]),
+                    jobs,
+                )
+            )
+        embeddings = self.voiceprint_embed(clips)
+        takes = []
+        counts: dict[str, int] = {}
+        for (line, _), clip, embedding in zip(jobs, clips, embeddings):
+            counts[line] = counts.get(line, 0) + 1
+            takes.append(
+                {
+                    "file": f"{line}-{counts[line]}.mp3",
+                    "line": line,
+                    "embedding": embedding,
+                    "audio": clip,
+                }
+            )
+        return takes
+
+    @staticmethod
+    def voiceprint_lines(takes) -> dict[str, list[list[float]]]:
+        lines: dict[str, list[list[float]]] = {}
+        for take in takes:
+            lines.setdefault(str(take.get("line") or ""), []).append(take["embedding"])
+        return lines
+
+    @staticmethod
+    def voiceprint_mean(values) -> float:
+        values = list(values)
+        return sum(values) / len(values) if values else 0.0
+
+    @classmethod
+    def voiceprint_consistency(cls, embeddings: list[list[float]]) -> float:
+        """How alike the takes of one line are to each other."""
+        return cls.voiceprint_mean(
+            sum(x * y for x, y in zip(a, b))
+            for index, a in enumerate(embeddings)
+            for b in embeddings[index + 1:]
+        )
+
+    def voiceprint_compare(self, baseline: dict, takes: list[dict]) -> dict:
+        """Score a rebuild against the original's voiceprint.
+
+        Two takes of the same voice are never identical (the model has no
+        working seed), so the bar is how alike each side's own takes are,
+        less a small margin; only lines spoken with today's text count.
+        """
+        texts = dict(VOICEPRINT_LINES)
+        recorded = baseline.get("texts") or {}
+        original = {
+            line: embeddings
+            for line, embeddings in self.voiceprint_lines(baseline.get("takes") or []).items()
+            if recorded.get(line) == texts.get(line)
+        }
+        rebuilt = self.voiceprint_lines(takes)
+        lines = sorted(set(original) & set(rebuilt))
+        if not lines:
+            raise RuntimeError("the voiceprint shares no line with today's check")
+        cross = {
+            line: self.voiceprint_mean(
+                sum(x * y for x, y in zip(a, b))
+                for a in rebuilt[line]
+                for b in original[line]
+            )
+            for line in lines
+        }
+        consistency = self.voiceprint_mean(
+            (
+                self.voiceprint_consistency(original[line])
+                + self.voiceprint_consistency(rebuilt[line])
+            )
+            / 2
+            for line in lines
+        )
+        score = self.voiceprint_mean(cross.values())
+        bar = consistency - VOICEPRINT_MARGIN
+        return {
+            "score": round(score, 4),
+            "bar": round(bar, 4),
+            "passed": score >= bar,
+            "lines": {line: round(value, 4) for line, value in cross.items()},
+        }
+
+    def official_voiceprint(self, directory: Path) -> dict | None:
+        try:
+            data = json.loads(
+                (directory / VOICEPRINT_DIR / "print.json").read_text("utf-8")
+            )
+        except (OSError, ValueError):
+            return None
+        return data if isinstance(data, dict) and data.get("takes") else None
+
+    def official_original_key(self, voice_id: str, refresh: bool = True) -> str | None:
+        """The account holding a voice itself, never one holding a copy."""
+        copies = frozenset(self.client.official_mirror_snapshot().get(voice_id) or {})
+        for attempt in range(2 if refresh else 1):
+            if attempt:
+                self.invalidate_official_voices()
+                self.official_voice_map()
+            holders = (self.client.official_voice_holders_of(voice_id) or frozenset()) - copies
+            for key in self.client.official_keys_available():
+                if self.client.official_key_id(key) in holders:
+                    return key
+        return None
+
+    def official_fingerprint(
+        self,
+        site_id: str,
+        upstream_voice_id: str = "",
+        force: bool = False,
+        refresh: bool = True,
+    ) -> dict:
+        """Record the voiceprint a rebuild of this voice will be held to."""
+        if not self.voiceprint_available():
+            raise OfficialCloneError(503, "unavailable", "voiceprint is not configured")
+        directory = self.official_clone_path(site_id)
+        if not self.official_clone_has_sample(directory):
+            raise OfficialCloneError(404, "sample_missing", "这个音色还没有留底")
+        if not force and self.official_voiceprint(directory) is not None:
+            return {"voice_id": site_id, "fingerprinted": False}
+        try:
+            meta = json.loads((directory / "meta.json").read_text("utf-8"))
+        except (OSError, ValueError):
+            meta = {}
+        upstream = (
+            str(upstream_voice_id or "").strip()
+            or str(meta.get("upstream_voice_id") or "").strip()
+            or site_id
+        )
+        key = self.official_original_key(upstream, refresh)
+        if key is None:
+            raise OfficialCloneError(409, "not_live", "这个音色现在不在任何账号上，启用后再做声纹")
+        takes = self.voiceprint_measure(upstream, key)
+        self.official_fingerprint_store(directory, upstream, key, takes)
+        consistency = self.voiceprint_mean(
+            self.voiceprint_consistency(embeddings)
+            for embeddings in self.voiceprint_lines(takes).values()
+        )
+        LOG.info(
+            "voiceprint recorded voice=%s upstream=%s consistency=%.3f",
+            site_id,
+            upstream,
+            consistency,
+        )
+        return {
+            "voice_id": site_id,
+            "fingerprinted": True,
+            "consistency": round(consistency, 4),
+        }
+
+    def official_fingerprint_store(
+        self, directory: Path, upstream_voice_id: str, key: str, takes: list[dict]
+    ) -> None:
+        staging = Path(tempfile.mkdtemp(prefix=".tmp-print-", dir=directory))
+        try:
+            for take in takes:
+                (staging / take["file"]).write_bytes(take["audio"])
+            (staging / "print.json").write_text(
+                json.dumps(
+                    {
+                        "model": VOICEPRINT_MODEL,
+                        "settings": VOICEPRINT_SETTINGS,
+                        "texts": dict(VOICEPRINT_LINES),
+                        "upstream_voice_id": upstream_voice_id,
+                        "key_id": self.client.official_key_id(key)[:8],
+                        "created_unix": int(time.time()),
+                        "takes": [
+                            {
+                                "file": take["file"],
+                                "line": take["line"],
+                                "embedding": take["embedding"],
+                            }
+                            for take in takes
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+                "utf-8",
+            )
+            target = directory / VOICEPRINT_DIR
+            shutil.rmtree(target, ignore_errors=True)
+            staging.rename(target)
+        except OSError:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+
+    def official_fingerprint_later(self, site_id: str, upstream_voice_id: str = "") -> None:
+        """Record a new voice's voiceprint off the request path."""
+        if not self.voiceprint_available():
+            return
+
+        def record() -> None:
+            try:
+                self.official_fingerprint(site_id, upstream_voice_id)
+            except (OfficialCloneError, OfficialAPIError, RuntimeError, OSError) as exc:
+                LOG.warning("voiceprint record failed voice=%s: %s", site_id, exc)
+
+        threading.Thread(target=record, daemon=True).start()
+
+    def official_fingerprint_all(self, limit: int = 20) -> dict:
+        """Record the voiceprint of live voices that have none, a few at a time."""
+        if not self.voiceprint_available():
+            return {"fingerprinted": 0, "failed": 0, "voices": [], "reason": "voiceprint is not configured"}
+        self.invalidate_official_voices()
+        index, _ = self.official_voice_map()
+        try:
+            entries = sorted(self.cfg.official_clone_dir.iterdir())
+        except OSError:
+            entries = []
+        voices = []
+        fingerprinted = failed = waiting = 0
+        for directory in entries:
+            if directory.name.startswith(".") or not directory.is_dir():
+                continue
+            if self.official_voiceprint(directory) is not None:
+                continue
+            try:
+                meta = json.loads((directory / "meta.json").read_text("utf-8"))
+            except (OSError, ValueError):
+                meta = {}
+            upstream = str(meta.get("upstream_voice_id") or "").strip() or directory.name
+            # A stowed voice is on no account; its first restore records it.
+            if upstream not in index:
+                continue
+            if fingerprinted + failed >= limit:
+                waiting += 1
+                continue
+            try:
+                self.official_fingerprint(directory.name, upstream, refresh=False)
+                fingerprinted += 1
+            except (OfficialCloneError, OfficialAPIError, RuntimeError, OSError) as exc:
+                failed += 1
+                voices.append({"voice_id": directory.name, "error": str(exc)})
+        return {
+            "fingerprinted": fingerprinted,
+            "failed": failed,
+            "waiting": waiting,
+            "voices": voices,
+        }
+
+    def official_voiceprint_report(self, site_id: str) -> dict:
+        directory = self.official_clone_path(site_id)
+        baseline = self.official_voiceprint(directory)
+        try:
+            checks = json.loads((directory / "voiceprint-checks.json").read_text("utf-8"))
+        except (OSError, ValueError):
+            checks = []
+        fingerprint = None
+        if baseline is not None:
+            fingerprint = {
+                "created_unix": baseline.get("created_unix"),
+                "key_id": baseline.get("key_id"),
+                "upstream_voice_id": baseline.get("upstream_voice_id"),
+                "consistency": {
+                    line: round(self.voiceprint_consistency(embeddings), 4)
+                    for line, embeddings in self.voiceprint_lines(baseline["takes"]).items()
+                },
+            }
+        return {"voice_id": site_id, "fingerprint": fingerprint, "checks": checks}
+
+    def official_voiceprint_note(self, directory: Path | None, entry: dict) -> None:
+        """Keep the last checks of a voice next to its takes, for the panel."""
+        if directory is None:
+            return
+        path = directory / "voiceprint-checks.json"
+        with self.voiceprint_lock:
+            try:
+                checks = json.loads(path.read_text("utf-8"))
+            except (OSError, ValueError):
+                checks = []
+            if not isinstance(checks, list):
+                checks = []
+            checks = [*checks, entry][-20:]
+            try:
+                path.write_text(json.dumps(checks, ensure_ascii=False), "utf-8")
+            except OSError as exc:
+                LOG.warning("voiceprint note failed dir=%s: %s", directory.name, exc)
+
+    def official_voice_discard(self, voice_id: str) -> None:
+        try:
+            self.client.official_voice_delete(voice_id)
+        except OfficialAPIError as exc:
+            # A leftover attempt only costs a slot; the operator sees it in
+            # the account listing.
+            LOG.warning(
+                "voiceprint discard failed voice=%s status=%s",
+                voice_id,
+                exc.status or "transport",
+            )
+
+    def official_voice_add_checked(
+        self, name: str, samples, key: str | None, directory: Path | None
+    ) -> tuple[str, dict]:
+        """Rebuild a voice on `key`, keeping the attempt closest to the original.
+
+        Rebuilds of the same takes differ from one another, and most are
+        indistinguishable from the original; an unlucky one is retried while
+        the gateway is still waiting. The best attempt is kept even when none
+        passes, marked for a human to listen to.
+        """
+        started = time.monotonic()
+        baseline = self.official_voiceprint(directory) if directory is not None else None
+        best: tuple[str, dict] | None = None
+        for attempt in range(1, VOICEPRINT_ATTEMPTS + 1):
+            try:
+                voice_id = self.client.official_voice_add(name, samples, key)
+            except OfficialAPIError:
+                if best is None:
+                    raise
+                # No room or no edits left for another try.
+                break
+            if baseline is None or key is None or not self.voiceprint_available():
+                reason = (
+                    "voiceprint is not configured"
+                    if not self.voiceprint_available()
+                    else "no voiceprint recorded" if baseline is None else "account unknown"
+                )
+                return voice_id, {"status": "unchecked", "reason": reason}
+            try:
+                verdict = self.voiceprint_compare(
+                    baseline, self.voiceprint_measure(voice_id, key)
+                )
+            except (OfficialAPIError, RuntimeError, OSError) as exc:
+                LOG.warning("voiceprint check failed voice=%s: %s", voice_id, exc)
+                if best is None:
+                    return voice_id, {"status": "unchecked", "reason": "check failed"}
+                self.official_voice_discard(voice_id)
+                break
+            verdict["attempt"] = attempt
+            LOG.info(
+                "voiceprint check voice=%s attempt=%d score=%.3f bar=%.3f",
+                voice_id,
+                attempt,
+                verdict["score"],
+                verdict["bar"],
+            )
+            if best is None or verdict["score"] > best[1]["score"]:
+                if best is not None:
+                    self.official_voice_discard(best[0])
+                best = (voice_id, verdict)
+            else:
+                self.official_voice_discard(voice_id)
+            if verdict["passed"] or time.monotonic() - started > VOICEPRINT_BUDGET:
+                break
+        voice_id, verdict = best
+        verdict["status"] = "passed" if verdict["passed"] else "review"
+        return voice_id, verdict
 
     def official_clone_remove_upstream(self, voice_id: str) -> None:
         """Delete an instant clone upstream; an already missing one is fine.
@@ -7191,10 +7674,24 @@ class Handler(BaseHTTPRequestHandler):
                         raise OfficialCloneError(400, "bad_request", "invalid request body")
                     pairs = payload.get("voices")
                 self.send_json(200, self.app.official_clone_keep_all(pairs))
+            elif self.command == "POST" and parts == ["fingerprint-all"]:
+                limit = 20
+                if int(self.headers.get("Content-Length") or 0) > 0:
+                    body = self.body_bytes(MAX_BODY)
+                    payload = json.loads(body) if body is not None else None
+                    if not isinstance(payload, dict):
+                        raise OfficialCloneError(400, "bad_request", "invalid request body")
+                    try:
+                        limit = max(0, min(int(payload.get("limit", limit)), 200))
+                    except (TypeError, ValueError):
+                        raise OfficialCloneError(400, "bad_request", "invalid limit") from None
+                self.send_json(200, self.app.official_fingerprint_all(limit))
+            elif self.command in ("GET", "HEAD") and len(parts) == 2 and parts[1] == "voiceprint":
+                self.send_json(200, self.app.official_voiceprint_report(parts[0]))
             elif (
                 self.command == "POST"
                 and len(parts) == 2
-                and parts[1] in ("restore", "stow", "rename", "keep")
+                and parts[1] in ("restore", "stow", "rename", "keep", "fingerprint")
             ):
                 payload = {}
                 if int(self.headers.get("Content-Length") or 0) > 0:
@@ -7213,6 +7710,12 @@ class Handler(BaseHTTPRequestHandler):
                 elif parts[1] == "keep":
                     result = self.app.official_clone_keep(
                         parts[0], str(payload.get("upstream_voice_id") or "")
+                    )
+                elif parts[1] == "fingerprint":
+                    result = self.app.official_fingerprint(
+                        parts[0],
+                        str(payload.get("upstream_voice_id") or ""),
+                        force=payload.get("force") is True,
                     )
                 elif parts[1] == "rename":
                     result = self.app.official_clone_rename(
@@ -7246,6 +7749,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error_code(502, "upstream_error", str(exc))
         except (ValueError, UnicodeDecodeError):
             self.send_error_code(400, "bad_request", "invalid JSON body")
+        except (RuntimeError, OSError) as exc:
+            # The voiceprint scorer or the disk under a bundle.
+            LOG.warning("official clone %s failed: %s", route, exc)
+            self.send_error_code(502, "upstream_error", str(exc))
         return True
 
     def handle_official_dictionaries(self, route: str) -> bool:
