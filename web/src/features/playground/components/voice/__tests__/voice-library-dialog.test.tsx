@@ -18,7 +18,13 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
@@ -389,5 +395,174 @@ describe('voice library loading', () => {
     expect(
       getLibrary.mock.calls.some((call) => call[0].source === 'minimax')
     ).toBe(true)
+  })
+
+  test('a commercial library voice shows its extra price and keeps its model on use', async () => {
+    const onSelect = vi.fn()
+    const commercial: VoiceLibraryItem = {
+      voice_id: 'paid-voice',
+      name: 'Paid',
+      preview_url: 'https://audio.example.test/paid.mp3',
+      source: 'library',
+      provider: 'elevenlabs',
+      official: true,
+      commercial: true,
+      commercial_rate: 3,
+      commercial_model: 'eleven-v4-commercial',
+    }
+    getLibrary.mockImplementation(async (params) => {
+      let voices: VoiceLibraryItem[] = [alpha, beta]
+      if (params.source === 'shared') voices = [commercial]
+      if (params.source === 'default') voices = officialVoices
+      return {
+        voices,
+        page: params.page ?? 0,
+        has_more: false,
+        source: params.source,
+      }
+    })
+    render(<LibraryHarness onSelect={onSelect} />)
+    await screen.findByText('Official 1')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'ElevenLabs community library' })
+    )
+
+    expect(await screen.findByText('Paid')).toBeVisible()
+    // The price is visible before choosing, not only on the bill.
+    expect(screen.getByText('3× price')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Use' }))
+
+    expect(onSelect).toHaveBeenCalledWith(
+      expect.objectContaining({
+        voice_id: 'paid-voice',
+        commercial: true,
+        commercial_rate: 3,
+        commercial_model: 'eleven-v4-commercial',
+        official: true,
+      })
+    )
+  })
+})
+
+function GalleryHarness() {
+  return (
+    <QueryClientProvider client={client}>
+      <VoiceLibraryDialog
+        presentation='workspace'
+        model='eleven-v4-turbo'
+        group='default'
+        onSelect={vi.fn()}
+      />
+    </QueryClientProvider>
+  )
+}
+
+async function openCommunityLibrary() {
+  render(<GalleryHarness />)
+  await screen.findByText('Official 1')
+  fireEvent.click(
+    screen.getByRole('button', { name: 'ElevenLabs community library' })
+  )
+  await screen.findByText('Alpha')
+}
+
+describe('voice gallery category chips', () => {
+  test('the Female chip asks the community library for female voices and shows as pressed', async () => {
+    await openCommunityLibrary()
+    const genderChips = screen.getByRole('group', { name: 'Gender' })
+
+    fireEvent.click(within(genderChips).getByRole('button', { name: 'Female' }))
+
+    await waitFor(() =>
+      expect(getLibrary.mock.calls.at(-1)?.[0]).toMatchObject({
+        source: 'shared',
+        gender: 'female',
+      })
+    )
+    expect(
+      within(genderChips).getByRole('button', { name: 'Female' })
+    ).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    )
+  })
+
+  test('a style chip searches the community library by its keyword and toggles off on a second click', async () => {
+    await openCommunityLibrary()
+    const gentle = within(
+      screen.getByRole('group', { name: 'Voice style' })
+    ).getByRole('button', { name: 'Gentle' })
+
+    fireEvent.click(gentle)
+    await waitFor(() =>
+      expect(getLibrary.mock.calls.at(-1)?.[0]).toMatchObject({
+        source: 'shared',
+        search: 'soft',
+      })
+    )
+
+    fireEvent.click(gentle)
+    expect(gentle).toHaveAttribute('aria-pressed', 'false')
+    expect(await screen.findByText('Alpha')).toBeVisible()
+  })
+
+  test('a style chip narrows a browser-held tab by its curated Chinese names', async () => {
+    getLibrary.mockImplementation(async (params) => ({
+      voices: [
+        { voice_id: 'tingting', name: '婷婷 · 温柔甜美', official: true },
+        { voice_id: 'jason', name: 'Jason · 低沉磁性', official: true },
+      ],
+      page: params.page ?? 0,
+      has_more: false,
+      source: params.source,
+    }))
+    render(<GalleryHarness />)
+    await screen.findByRole('group', { name: 'Jason · 低沉磁性' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Gentle' }))
+
+    expect(
+      screen.getByRole('group', { name: '婷婷 · 温柔甜美' })
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('group', { name: 'Jason · 低沉磁性' })
+    ).not.toBeInTheDocument()
+    // The official tab is filtered in the browser, never by a server search.
+    expect(getLibrary.mock.calls.every((call) => !call[0].search)).toBe(true)
+  })
+
+  test('Clear all filters on an empty result releases every chip', async () => {
+    getLibrary.mockImplementation(async (params) => {
+      let voices: VoiceLibraryItem[] = [alpha, beta]
+      if (params.source === 'default') voices = officialVoices
+      if (params.search) voices = []
+      return {
+        voices,
+        page: params.page ?? 0,
+        has_more: false,
+        source: params.source,
+      }
+    })
+    await openCommunityLibrary()
+    fireEvent.click(screen.getByRole('button', { name: 'Female' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Bedtime stories' }))
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Clear all filters' })
+    )
+
+    expect(screen.getByRole('button', { name: 'Female' })).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    )
+    expect(
+      screen.getByRole('button', { name: 'Bedtime stories' })
+    ).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    expect(await screen.findByText('Alpha')).toBeVisible()
   })
 })

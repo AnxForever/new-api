@@ -16,25 +16,53 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { createFileRoute, redirect } from '@tanstack/react-router'
+import { createFileRoute, redirect, useLocation } from '@tanstack/react-router'
+import { z } from 'zod'
 
 import { Main } from '@/components/layout'
 import { VoiceStudio } from '@/features/voice-studio'
+import { isCreatorStudio } from '@/lib/creator-studio'
 import { isSidebarModuleEnabled } from '@/lib/nav-modules'
 
 export const Route = createFileRoute('/_authenticated/voice-studio/')({
+  validateSearch: z.object({
+    tool: z
+      .enum([
+        'single',
+        'works',
+        'tts',
+        'dialogue',
+        'sfx',
+        'isolation',
+        'stt',
+        'changer',
+        'dubbing',
+      ])
+      .optional()
+      .catch(undefined),
+  }),
   beforeLoad: () => {
     if (!isSidebarModuleEnabled('chat', 'voice')) {
-      throw redirect({ to: '/dashboard' })
+      throw redirect({ to: isCreatorStudio ? '/' : '/dashboard' })
     }
   },
   component: VoiceStudioPage,
 })
 
 function VoiceStudioPage() {
+  const { tool } = Route.useSearch()
+  const creatorState = useLocation({
+    select: ({ state }) => (isCreatorStudio ? state : undefined),
+  })
+
   return (
     <Main className='p-0'>
-      <VoiceStudio />
+      <VoiceStudio
+        tool={tool}
+        requestedVoiceId={creatorState?.creatorVoiceId}
+        requestedVoiceSelection={creatorState?.creatorVoiceSelection}
+        initialDraft={creatorState?.creatorSpeechDraft}
+      />
     </Main>
   )
 }

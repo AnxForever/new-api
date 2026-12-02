@@ -23,7 +23,9 @@ import { SkipToMain } from '@/components/skip-to-main'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { LayoutProvider } from '@/context/layout-provider'
 import { SearchProvider } from '@/context/search-provider'
+import { CreatorShell } from '@/features/creator-studio/shell'
 import { getCookie } from '@/lib/cookies'
+import { isCreatorStudio } from '@/lib/creator-studio'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -40,6 +42,14 @@ export function AuthenticatedLayout(props: AuthenticatedLayoutProps) {
   // Unmount pages on sign-out, otherwise their queries refetch and toast "Session expired!" / "invalid access token"
   if (!signedIn) return null
 
+  if (isCreatorStudio) {
+    return (
+      <LayoutProvider>
+        <CreatorShell>{props.children ?? <AnimatedOutlet />}</CreatorShell>
+      </LayoutProvider>
+    )
+  }
+
   return (
     <LayoutProvider>
       <SearchProvider>
@@ -50,10 +60,8 @@ export function AuthenticatedLayout(props: AuthenticatedLayoutProps) {
             <AppSidebar />
             <SidebarInset
               className={cn(
-                '@container/content',
-                'h-[calc(100svh-var(--app-header-height,0px))]',
-                'min-h-0 overflow-hidden',
-                'peer-data-[variant=inset]:h-[calc(100svh-var(--app-header-height,0px)-(var(--spacing)*4))]'
+                '@container/content min-h-0 min-w-0 overflow-hidden',
+                'h-[calc(100svh-var(--app-header-height,0px))] peer-data-[variant=inset]:h-[calc(100svh-var(--app-header-height,0px)-(var(--spacing)*4))]'
               )}
             >
               {props.children ?? <AnimatedOutlet />}

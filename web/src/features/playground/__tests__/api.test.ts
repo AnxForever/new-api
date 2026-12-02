@@ -32,6 +32,7 @@ import zh from '@/i18n/locales/zh.json'
 
 import {
   describeSpeechError,
+  explainSpeechError,
   synthesizeSpeech,
   synthesizeSpeechStream,
 } from '../api'
@@ -257,5 +258,26 @@ describe('describeSpeechError', () => {
     const text = await describeSpeechError(error)
     expect(text).toMatch(han)
     expect(text).not.toContain(english)
+  })
+})
+
+describe('explainSpeechError', () => {
+  test('asks for a top-up when the relay balance ran out', async () => {
+    const message = '余额不够这次调用：现在剩 ¥0.01，这次大约需要 ¥0.30'
+    const body = new Blob([
+      JSON.stringify({ error: { message, code: 'insufficient_user_quota' } }),
+    ])
+    expect(
+      await explainSpeechError({ response: { status: 403, data: body } })
+    ).toEqual({ message, needsTopUp: true })
+  })
+
+  test('does not mistake a permission error for an empty wallet', async () => {
+    const body =
+      '{"error":{"message":"该分组无权访问","code":"model_not_found"}}'
+    const result = await explainSpeechError({
+      response: { status: 403, data: body },
+    })
+    expect(result.needsTopUp).toBe(false)
   })
 })

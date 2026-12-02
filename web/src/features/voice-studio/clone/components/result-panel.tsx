@@ -21,6 +21,7 @@ import { CheckCircle2, Loader2 } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { CreatorAudioPlayer } from '@/components/elevenlabs/creator-audio-player'
 import {
   AudioPlayerButton,
   AudioPlayerDuration,
@@ -38,6 +39,8 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import { ShimmeringText } from '@/components/ui/shimmering-text'
+import { isCreatorStudio } from '@/lib/creator-studio'
+import { cn } from '@/lib/utils'
 
 interface CloneResultPanelProps {
   name: string
@@ -64,6 +67,8 @@ export function CloneResultPanel(props: CloneResultPanelProps) {
         />
       </p>
     )
+  } else if (props.previewUrl && isCreatorStudio) {
+    previewBody = <CreatorAudioPlayer src={props.previewUrl} />
   } else if (props.previewUrl) {
     previewBody = (
       <AudioPlayerProvider>
@@ -87,26 +92,35 @@ export function CloneResultPanel(props: CloneResultPanelProps) {
         </div>
       </AudioPlayerProvider>
     )
+  } else if (isCreatorStudio && !props.previewError) {
+    previewBody = (
+      <Button
+        type='button'
+        variant='outline'
+        size='sm'
+        onClick={props.onRetryPreview}
+      >
+        {t('Generate preview')}
+      </Button>
+    )
   }
 
   return (
-    <Card>
+    <Card size={isCreatorStudio ? 'sm' : 'default'}>
       <CardHeader>
         <CardTitle className='flex items-center gap-2'>
           <CheckCircle2 className='text-primary size-5' aria-hidden='true' />
-          {t('Clone created')}
+          {t('Voice saved to the official account')}
         </CardTitle>
-        <CardDescription>
-          {t(
-            '{{name}} is ready. Listen to it, then open the studio to use it.',
-            {
-              name: props.name,
-            }
-          )}
-        </CardDescription>
+        <CardDescription>{props.name}</CardDescription>
       </CardHeader>
-      <CardContent className='space-y-4'>
-        <div className='space-y-2 rounded-xl border p-4'>
+      <CardContent className={isCreatorStudio ? 'space-y-3' : 'space-y-4'}>
+        <div
+          className={cn(
+            'space-y-2 rounded-xl border',
+            isCreatorStudio ? 'p-3' : 'p-4'
+          )}
+        >
           <p className='text-sm font-medium'>{t('Preview the new voice')}</p>
           {previewBody}
           {props.previewError ? (
@@ -131,13 +145,24 @@ export function CloneResultPanel(props: CloneResultPanelProps) {
         <div className='flex flex-wrap gap-2'>
           <Button
             type='button'
-            onClick={() => void navigate({ to: '/voice-studio' })}
+            onClick={() => {
+              if (isCreatorStudio) {
+                void navigate({
+                  to: '/voice-studio',
+                  search: { tool: 'single' },
+                  state: { creatorVoiceId: props.voiceId },
+                })
+                return
+              }
+              void navigate({ to: '/voice-studio' })
+            }}
           >
             {t('Use in the studio')}
           </Button>
           <Button
             type='button'
             variant='outline'
+            disabled={isCreatorStudio && props.previewLoading}
             onClick={props.onCreateAnother}
           >
             {t('Create another')}

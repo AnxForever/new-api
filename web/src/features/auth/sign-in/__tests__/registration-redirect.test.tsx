@@ -37,6 +37,15 @@ import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { SignIn } from '..'
 
+const flag = vi.hoisted(() => ({ creatorStudio: false }))
+
+vi.mock('@/lib/creator-studio', () => ({
+  creatorStudioName: 'Anx Studio',
+  get isCreatorStudio() {
+    return flag.creatorStudio
+  },
+}))
+
 const bundle: AuthBundle = {
   access_token: 'local-test-access',
   token_type: 'Bearer',
@@ -56,6 +65,7 @@ const bundle: AuthBundle = {
 const originalAdapter = api.defaults.adapter
 let client: QueryClient
 beforeEach(() => {
+  flag.creatorStudio = false
   useAuthStore.getState().auth.reset('complete')
   useSystemConfigStore.setState(useSystemConfigStore.getInitialState(), true)
   window.localStorage.clear()
@@ -171,3 +181,43 @@ it.each([
     await waitFor(() => expect(router.state.location.href).toBe(expected))
   }
 )
+
+it('keeps the account hint, registration and password recovery in the studio layout', async () => {
+  flag.creatorStudio = true
+  await renderRegistration('/voice-studio')
+  const user = userEvent.setup()
+
+  expect(
+    await screen.findByRole('heading', { name: 'Welcome back' })
+  ).toBeVisible()
+  expect(
+    screen.getAllByText('Use your existing 11lab.cn account to sign in.')
+  ).toHaveLength(1)
+  expect(screen.getByRole('tab', { name: 'Sign in' })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
+  expect(
+    screen.getByRole('link', { name: 'Forgot password?' })
+  ).toHaveAttribute('href', '/forgot-password')
+
+  await user.click(screen.getByRole('tab', { name: 'Sign up' }))
+  expect(
+    await screen.findByRole('heading', { name: 'Create an account' })
+  ).toBeVisible()
+  expect(
+    screen.getByLabelText('Confirm password', { exact: true })
+  ).toBeVisible()
+  expect(screen.queryByRole('meter')).not.toBeInTheDocument()
+  await user.type(
+    screen.getByLabelText('Password', { exact: true }),
+    'Example passphrase'
+  )
+  expect(screen.getByRole('meter', { name: 'Password strength' })).toBeVisible()
+  expect(
+    screen.queryByText('Use your existing 11lab.cn account to sign in.')
+  ).not.toBeInTheDocument()
+
+  await user.click(screen.getByRole('tab', { name: 'Sign in' }))
+  expect(await screen.findByLabelText(/Username or Email/i)).toBeVisible()
+})

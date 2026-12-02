@@ -55,6 +55,7 @@ import {
   saveAffiliateCode,
 } from '@/features/auth/lib/storage'
 import { useStatus } from '@/hooks/use-status'
+import { isCreatorStudio } from '@/lib/creator-studio'
 import { handleServerError } from '@/lib/handle-server-error'
 import { AuthOperationError } from '@/lib/secure-verification'
 import { createServerError } from '@/lib/server-error-message'
@@ -292,7 +293,13 @@ export function SignUpForm({
           render={({ field }) => (
             <FormItem>
               <FormLabel>{t('Password')}</FormLabel>
-              <FormControl describedBy='sign-up-password-strength'>
+              <FormControl
+                describedBy={
+                  isCreatorStudio && !passwordValue
+                    ? undefined
+                    : 'sign-up-password-strength'
+                }
+              >
                 <PasswordInput
                   placeholder={t('Enter password (8–128 characters)')}
                   autoComplete='new-password'
@@ -302,6 +309,7 @@ export function SignUpForm({
               <PasswordStrength
                 id='sign-up-password-strength'
                 value={passwordValue}
+                quietWhenEmpty={isCreatorStudio}
               />
               <FormMessage />
             </FormItem>

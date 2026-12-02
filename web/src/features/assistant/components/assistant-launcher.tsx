@@ -19,14 +19,19 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQuery } from '@tanstack/react-query'
 import { MessageCircle } from 'lucide-react'
 import {
+  createContext,
   lazy,
   Suspense,
   useCallback,
+  useContext,
   useEffect,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  type RefObject,
 } from 'react'
+import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 
 import { LoadingState } from '@/components/loading-state'
@@ -36,7 +41,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 const AssistantPanel = lazy(() => import('./assistant-panel'))
 
-/** The launcher is draggable so it never covers the page content it sits on. */
+/** Remember where the user placed the floating launcher. */
 const LAUNCHER_STORAGE_KEY = 'floating-window:assistant-launcher'
 const LAUNCHER_SIZE = 48
 const LAUNCHER_MARGIN = 8
@@ -153,13 +158,13 @@ function panelPosition(launcher: LauncherPosition): LauncherPosition {
   return { x, y }
 }
 
-export function AssistantLauncher() {
-  const { t } = useTranslation()
-  const { data: status } = useQuery(statusQueryOptions)
-  const userId = useAuthStore((state) => state.auth.user?.id)
-  const sessionId = useAuthStore((state) => state.auth.session?.sid)
-  const [open, setOpen] = useState(false)
-  const launcher = useRef<HTMLButtonElement>(null)
+function FloatingAssistantTrigger(props: {
+  launcherRef: RefObject<HTMLButtonElement | null>
+  open: boolean
+  label: string
+  onToggle: (anchor: LauncherPosition) => void
+}) {
+  const launcher = props.launcherRef
   const [position, setPosition] = useState<LauncherPosition>(() =>
     clampLauncher(readLauncherPosition() ?? defaultLauncherPosition())
   )
@@ -181,11 +186,6 @@ export function AssistantLauncher() {
    */
   const [passThrough, setPassThrough] = useState(false)
   const [typing, setTyping] = useState(false)
-
-  const close = useCallback(() => {
-    setOpen(false)
-    launcher.current?.focus()
-  }, [])
 
   const persist = useCallback((next: LauncherPosition) => {
     try {
@@ -313,42 +313,116 @@ export function AssistantLauncher() {
     persist(settled)
   }
 
+  return (
+    <Button
+      ref={launcher}
+      type='button'
+      size='icon'
+      className={[
+        // `transition-none` keeps the button in sync with the cursor.
+        'fixed top-0 left-0 z-40 size-12 cursor-grab touch-none rounded-full shadow-lg transition-none will-change-transform active:cursor-grabbing print:hidden',
+        typing ? 'invisible' : '',
+        !typing && passThrough ? 'pointer-events-none opacity-40' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      style={{ transform: translate(position) }}
+      aria-label={props.label}
+      aria-expanded={props.open}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerEnd}
+      onPointerCancel={handlePointerEnd}
+      onClick={() => {
+        if (suppressClickRef.current) {
+          suppressClickRef.current = false
+          return
+        }
+        props.onToggle(panelPosition(position))
+      }}
+    >
+      <MessageCircle className='size-5' aria-hidden='true' />
+    </Button>
+  )
+}
+
+const AssistantHeaderTarget = createContext<
+  ((target: HTMLDivElement | null) => void) | null
+>(null)
+
+export function AssistantHeaderSlot() {
+  const setTarget = useContext(AssistantHeaderTarget)
+  const signedIn = useAuthStore((state) => Boolean(state.auth.user))
+  return setTarget && signedIn ? (
+    <div ref={setTarget} className='shrink-0 empty:hidden' />
+  ) : null
+}
+
+export function AssistantLauncherProvider(props: { children: ReactNode }) {
+  const [headerTarget, setHeaderTarget] = useState<HTMLDivElement | null>(null)
+  return (
+    <AssistantHeaderTarget value={setHeaderTarget}>
+      {props.children}
+      <AssistantLauncher headerTarget={headerTarget} />
+    </AssistantHeaderTarget>
+  )
+}
+
+function AssistantLauncher(props: { headerTarget: HTMLDivElement | null }) {
+  const { t } = useTranslation()
+  const { data: status } = useQuery(statusQueryOptions)
+  const userId = useAuthStore((state) => state.auth.user?.id)
+  const sessionId = useAuthStore((state) => state.auth.session?.sid)
+  const launcher = useRef<HTMLButtonElement>(null)
+  const [anchor, setAnchor] = useState<LauncherPosition | null>(null)
+
+  const close = useCallback(() => {
+    setAnchor(null)
+    launcher.current?.focus()
+  }, [])
+
   if (status?.assistant_enabled !== true) return null
+
+  const toggle = (position: LauncherPosition) => {
+    if (anchor) close()
+    else setAnchor(position)
+  }
+  const label = t('AI Assistant')
 
   return (
     <>
-      <Button
-        ref={launcher}
-        size='icon'
-        className={[
-          // `transition-none` cancels the Button base `transition-all`, which
-          // would otherwise ease every position change and leave the icon
-          // trailing the cursor. `will-change` keeps it on its own layer.
-          'fixed top-0 left-0 z-40 size-12 cursor-grab touch-none rounded-full shadow-lg transition-none will-change-transform active:cursor-grabbing print:hidden',
-          typing ? 'invisible' : '',
-          !typing && passThrough ? 'pointer-events-none opacity-40' : '',
-        ]
-          .filter(Boolean)
-          .join(' ')}
-        style={{ transform: translate(position) }}
-        aria-label={t('AI Assistant')}
-        aria-expanded={open}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerEnd}
-        onPointerCancel={handlePointerEnd}
-        onClick={() => {
-          if (suppressClickRef.current) {
-            suppressClickRef.current = false
-            return
-          }
-          if (open) close()
-          else setOpen(true)
-        }}
-      >
-        <MessageCircle className='size-5' aria-hidden='true' />
-      </Button>
-      {open && (
+      {props.headerTarget && userId != null ? (
+        createPortal(
+          <Button
+            ref={launcher}
+            type='button'
+            size='icon-sm'
+            variant='ghost'
+            className='print:hidden'
+            aria-label={label}
+            aria-expanded={Boolean(anchor)}
+            title={label}
+            onClick={(event) => {
+              const rect = event.currentTarget.getBoundingClientRect()
+              toggle({
+                x: rect.right - PANEL_WIDTH,
+                y: rect.bottom + PANEL_GAP,
+              })
+            }}
+          >
+            <MessageCircle aria-hidden='true' />
+          </Button>,
+          props.headerTarget
+        )
+      ) : (
+        <FloatingAssistantTrigger
+          launcherRef={launcher}
+          open={Boolean(anchor)}
+          label={label}
+          onToggle={toggle}
+        />
+      )}
+      {anchor && (
         <Suspense
           fallback={
             <div
@@ -363,7 +437,7 @@ export function AssistantLauncher() {
             key={`${userId ?? 'guest'}:${sessionId ?? ''}`}
             onClose={close}
             writeEnabled={status.assistant_write_enabled === true}
-            defaultPosition={panelPosition(position)}
+            defaultPosition={anchor}
           />
         </Suspense>
       )}

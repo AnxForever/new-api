@@ -21,13 +21,19 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { api } from '@/lib/api'
 import type { BillingUsageSchema, PricingModel } from '@/features/pricing/types'
+import { api } from '@/lib/api'
 
 import { MusicStudio } from '..'
 import { musicPricePerSecond } from '../hooks/use-music-price-per-second'
 
 vi.mock('@/lib/api', () => ({ api: { post: vi.fn(), get: vi.fn() } }))
+const studioBuild = vi.hoisted(() => ({ enabled: false }))
+vi.mock('@/lib/creator-studio', () => ({
+  get isCreatorStudio() {
+    return studioBuild.enabled
+  },
+}))
 
 const MUSIC_PRICING_MODEL: PricingModel = {
   id: 1,
@@ -59,6 +65,7 @@ beforeAll(() => {
 })
 
 beforeEach(() => {
+  studioBuild.enabled = false
   vi.mocked(api.post).mockReset()
   vi.mocked(api.get).mockReset()
 })
@@ -85,7 +92,9 @@ describe('musicPricePerSecond', () => {
       musicPricePerSecond([{ ...MUSIC_PRICING_MODEL, billing_expr: undefined }])
     ).toBeNull()
     expect(
-      musicPricePerSecond([{ ...MUSIC_PRICING_MODEL, billing_expr: 'garbage ((' }])
+      musicPricePerSecond([
+        { ...MUSIC_PRICING_MODEL, billing_expr: 'garbage ((' },
+      ])
     ).toBeNull()
   })
 })
@@ -289,7 +298,9 @@ describe('MusicStudio generation flow', () => {
 
     // Open advanced options, choose Opus and seed 42, then generate.
     await user.click(screen.getByRole('button', { name: 'Advanced options' }))
-    await user.click(screen.getByRole('button', { name: 'Opus 128 kbps' }))
+    const opusOption = screen.getByRole('button', { name: 'Opus 128 kbps' })
+    await user.click(opusOption)
+    expect(opusOption).toHaveAttribute('aria-pressed', 'true')
     await user.type(screen.getByPlaceholderText('Optional integer'), '42')
 
     await user.click(screen.getByRole('button', { name: 'Generate music' }))
@@ -311,6 +322,170 @@ describe('MusicStudio generation flow', () => {
         })
       )
     )
+  })
+
+  it('edits a plan in the creator workspace and keeps generation available', async () => {
+    studioBuild.enabled = true
+    const user = userEvent.setup()
+    vi.mocked(api.get).mockResolvedValue({
+      data: { success: true, data: [] },
+    })
+    vi.mocked(api.post)
+      .mockResolvedValueOnce({
+        data: {
+          success: true,
+          data: { sections: [{ section_name: 'Intro', duration_ms: 15000 }] },
+        },
+      })
+      .mockResolvedValueOnce({
+        data: new Blob(['audio'], { type: 'audio/mpeg' }),
+      })
+
+    renderStudio()
+
+    const prompt = screen.getByRole('textbox', { name: 'Prompt' })
+    expect(screen.getByRole('button', { name: 'Length 30s' })).toBeEnabled()
+    await user.type(prompt, 'short cinematic intro')
+    await user.click(screen.getByRole('button', { name: 'Plan' }))
+
+    const editor = await screen.findByRole('region', {
+      name: 'Composition plan',
+    })
+    expect(prompt).toHaveAttribute(
+      'placeholder',
+      'Describe how to refine the plan, or generate from the plan above...'
+    )
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Generate music' })).toBeEnabled()
+
+    await user.click(
+      within(editor).getByRole('button', { name: 'Add section' })
+    )
+    await user.click(
+      within(editor).getByRole('switch', { name: 'Strict section timing' })
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Generate music' }))
+    expect(api.post).toHaveBeenLastCalledWith(
+      '/api/user/voices/music',
+      expect.objectContaining({
+        respect_sections_durations: false,
+        composition_plan: expect.objectContaining({
+          sections: [
+            { section_name: 'Intro', duration_ms: 15000 },
+            expect.objectContaining({
+              section_name: 'Section 2',
+              duration_ms: 15000,
+            }),
+          ],
+        }),
+      }),
+      expect.objectContaining({ responseType: 'blob' })
+    )
+
+    await screen.findByRole('button', { name: 'Download' })
+    await user.click(screen.getByRole('button', { name: 'Clear plan' }))
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Plan' })).toHaveFocus()
+    )
+  })
+
+  it('opens creator history and exports stems for the selected take', async () => {
+    studioBuild.enabled = true
+    const user = userEvent.setup()
+    const audio = new Blob(['audio'], { type: 'audio/mpeg' })
+    vi.mocked(api.get).mockResolvedValue({ data: { success: true, data: [] } })
+    vi.mocked(api.post)
+      .mockResolvedValueOnce({ data: audio })
+      .mockResolvedValueOnce({
+        data: new Blob(['PK'], { type: 'application/zip' }),
+      })
+    const response = new Response()
+    vi.spyOn(response, 'blob').mockResolvedValue(audio)
+    const fetchAudio = vi.spyOn(globalThis, 'fetch').mockResolvedValue(response)
+    const downloaded = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => {})
+
+    renderStudio()
+
+    await user.type(
+      screen.getByPlaceholderText('Describe the music you want to create...'),
+      'short cinematic intro'
+    )
+    await user.click(screen.getByRole('button', { name: 'Generate music' }))
+    await screen.findByRole('button', { name: 'Download' })
+
+    await user.click(screen.getByRole('tab', { name: 'History' }))
+    const history = screen.getByRole('tabpanel', { name: 'History' })
+    await user.click(
+      within(history).getByRole('button', { name: /short cinematic intro/ })
+    )
+    expect(screen.getByRole('tab', { name: 'Generate' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Download' }))
+    await user.click(
+      screen.getByRole('menuitem', { name: '2 stems (Vocals + Instrumental)' })
+    )
+    await waitFor(() => expect(downloaded).toHaveBeenCalledOnce())
+    expect(fetchAudio).toHaveBeenCalledWith('blob:mock-url')
+    expect(api.post).toHaveBeenLastCalledWith(
+      '/api/user/voices/music/stem-separation',
+      expect.any(FormData),
+      expect.objectContaining({ responseType: 'blob' })
+    )
+    const request = vi.mocked(api.post).mock.lastCall?.[1] as FormData
+    expect(request.get('stem_variation_id')).toBe('two_stems_v1')
+  })
+
+  it('keeps the playing take in the creator transport while browsing with autoplay off', async () => {
+    studioBuild.enabled = true
+    const user = userEvent.setup()
+    vi.spyOn(
+      window.HTMLMediaElement.prototype,
+      'paused',
+      'get'
+    ).mockReturnValue(false)
+    vi.mocked(api.get).mockResolvedValue({ data: { success: true, data: [] } })
+    vi.mocked(api.post).mockResolvedValue({
+      data: new Blob(['audio'], { type: 'audio/mpeg' }),
+    })
+
+    renderStudio()
+    const transport = within(screen.getByRole('contentinfo'))
+    for (const prompt of ['first take', 'second take']) {
+      await user.type(
+        screen.getByPlaceholderText('Describe the music you want to create...'),
+        prompt
+      )
+      await user.click(screen.getByRole('button', { name: 'Generate music' }))
+      expect(await transport.findByText(prompt)).toBeVisible()
+    }
+
+    await user.click(screen.getByRole('tab', { name: 'History' }))
+    const history = within(screen.getByRole('tabpanel', { name: 'History' }))
+    await user.click(history.getByRole('switch', { name: 'Autoplay' }))
+    await user.click(
+      history.getByRole('button', { name: 'Play', description: 'first take' })
+    )
+    expect(await transport.findByText('first take')).toBeVisible()
+    expect(screen.getByRole('tab', { name: 'History' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    await user.click(
+      history.getByRole('button', { name: 'Play', description: 'second take' })
+    )
+    expect(await transport.findByText('second take')).toBeVisible()
+    await user.click(history.getByRole('button', { name: /first take/ }))
+
+    expect(transport.getByText('second take')).toBeVisible()
+    expect(transport.getByRole('button', { name: 'Pause' })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Play' }))
+    expect(await transport.findByText('first take')).toBeVisible()
   })
 
   it('stops playback and revokes the blob URL when removing the active take', async () => {
@@ -338,7 +513,9 @@ describe('MusicStudio generation flow', () => {
     pauseMock.mockClear()
     revokeMock.mockClear()
 
-    await user.click(within(library).getByRole('button', { name: 'Remove from list' }))
+    await user.click(
+      within(library).getByRole('button', { name: 'Remove from list' })
+    )
 
     expect(pauseMock).toHaveBeenCalled()
     expect(revokeMock).toHaveBeenCalledWith('blob:mock-url')

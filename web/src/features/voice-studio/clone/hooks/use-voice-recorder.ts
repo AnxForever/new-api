@@ -58,10 +58,13 @@ export function useVoiceRecorder(options: {
   const chunksRef = useRef<Blob[]>([])
   const timerRef = useRef<number | undefined>(undefined)
   const streamRef = useRef<MediaStream | null>(null)
+  const mountedRef = useRef(true)
+  const shouldSaveRef = useRef(true)
   const onCompleteRef = useRef(options.onComplete)
   onCompleteRef.current = options.onComplete
 
-  const stop = () => {
+  const stopRecording = (save: boolean) => {
+    shouldSaveRef.current = save
     const recorder = recorderRef.current
     if (recorder && recorder.state !== 'inactive') recorder.stop()
     recorderRef.current = null
@@ -71,7 +74,9 @@ export function useVoiceRecorder(options: {
     }
   }
 
-  const start = async () => {
+  const stop = () => stopRecording(true)
+
+  const start = async (deviceId?: string) => {
     if (state === 'recording' || state === 'requesting') return
     setError('')
     if (
@@ -91,11 +96,16 @@ export function useVoiceRecorder(options: {
     try {
       const mic = await navigator.mediaDevices.getUserMedia({
         audio: {
+          ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
           echoCancellation: false,
           noiseSuppression: false,
           autoGainControl: false,
         },
       })
+      if (!mountedRef.current) {
+        mic.getTracks().forEach((track) => track.stop())
+        return
+      }
       streamRef.current = mic
       setStream(mic)
       const mimeType = pickMimeType()
@@ -113,10 +123,11 @@ export function useVoiceRecorder(options: {
         })
         mic.getTracks().forEach((track) => track.stop())
         streamRef.current = null
+        if (!mountedRef.current) return
         setStream(null)
         setState('idle')
         setSeconds(0)
-        if (blob.size > 0) {
+        if (shouldSaveRef.current && blob.size > 0) {
           onCompleteRef.current(
             new File([blob], `recording.${extensionFor(blob.type)}`, {
               type: blob.type,
@@ -125,6 +136,15 @@ export function useVoiceRecorder(options: {
         }
       }
       recorder.addEventListener('error', () => {
+        mic.getTracks().forEach((track) => track.stop())
+        streamRef.current = null
+        recorderRef.current = null
+        if (timerRef.current !== undefined) {
+          window.clearInterval(timerRef.current)
+          timerRef.current = undefined
+        }
+        if (!mountedRef.current) return
+        setStream(null)
         setState('error')
         setError(i18next.t('Recording failed. Try again.'))
       })
@@ -143,6 +163,7 @@ export function useVoiceRecorder(options: {
         })
       }, 1000)
     } catch (error) {
+      if (!mountedRef.current) return
       setState('error')
       setError(
         error instanceof DOMException && error.name === 'NotAllowedError'
@@ -155,12 +176,14 @@ export function useVoiceRecorder(options: {
   }
 
   useEffect(() => {
+    mountedRef.current = true
     return () => {
-      stop()
+      mountedRef.current = false
+      stopRecording(false)
       streamRef.current?.getTracks().forEach((track) => track.stop())
       streamRef.current = null
     }
-    // `stop` only touches refs and the recorder instance.
+    // `stopRecording` only touches refs and the recorder instance.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 

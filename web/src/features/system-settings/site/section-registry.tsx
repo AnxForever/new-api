@@ -27,14 +27,14 @@ import { HeaderNavigationSection } from '../maintenance/header-navigation-sectio
 import { NoticeSection } from '../maintenance/notice-section'
 import { SidebarModulesSection } from '../maintenance/sidebar-modules-section'
 import type { SiteSettings } from '../types'
-import { createSectionRegistry } from '../utils/section-registry'
+import { attachSectionBuilders } from '../utils/section-registry'
 import { AssistantSettingsSection } from './assistant-settings-section'
+import { SITE_SECTION_NAV, type SiteSectionId } from './section-nav'
 
-const SITE_SECTIONS = [
+const siteRegistry = attachSectionBuilders<SiteSectionId, SiteSettings>(
+  SITE_SECTION_NAV,
   {
-    id: 'system-info',
-    titleKey: 'System Information',
-    build: (settings: SiteSettings) => (
+    'system-info': (settings: SiteSettings) => (
       <SystemInfoSection
         defaultValues={{
           SystemName: settings.SystemName,
@@ -54,25 +54,13 @@ const SITE_SECTIONS = [
         }}
       />
     ),
-  },
-  {
-    id: 'assistant',
-    titleKey: 'AI Assistant',
-    build: (settings: SiteSettings) => (
+    assistant: (settings: SiteSettings) => (
       <AssistantSettingsSection defaultValues={settings} />
     ),
-  },
-  {
-    id: 'notice',
-    titleKey: 'System Notice',
-    build: (settings: SiteSettings) => (
+    notice: (settings: SiteSettings) => (
       <NoticeSection defaultValue={settings.Notice ?? ''} />
     ),
-  },
-  {
-    id: 'header-navigation',
-    titleKey: 'Header navigation',
-    build: (settings: SiteSettings) => {
+    'header-navigation': (settings: SiteSettings) => {
       const headerNavConfig = parseHeaderNavModules(settings.HeaderNavModules)
       const headerNavSerialized = serializeHeaderNavModules(headerNavConfig)
       return (
@@ -82,11 +70,7 @@ const SITE_SECTIONS = [
         />
       )
     },
-  },
-  {
-    id: 'sidebar-modules',
-    titleKey: 'Sidebar modules',
-    build: (settings: SiteSettings) => {
+    'sidebar-modules': (settings: SiteSettings) => {
       const sidebarConfig = parseSidebarModulesAdmin(
         settings.SidebarModulesAdmin
       )
@@ -98,20 +82,8 @@ const SITE_SECTIONS = [
         />
       )
     },
-  },
-] as const
+  }
+)
 
-export type SiteSectionId = (typeof SITE_SECTIONS)[number]['id']
-
-const siteRegistry = createSectionRegistry<SiteSectionId, SiteSettings>({
-  sections: SITE_SECTIONS,
-  defaultSection: 'system-info',
-  basePath: '/system-settings/site',
-  urlStyle: 'path',
-})
-
-export const SITE_SECTION_IDS = siteRegistry.sectionIds
-export const SITE_DEFAULT_SECTION = siteRegistry.defaultSection
-export const getSiteSectionNavItems = siteRegistry.getSectionNavItems
 export const getSiteSectionContent = siteRegistry.getSectionContent
 export const getSiteSectionMeta = siteRegistry.getSectionMeta

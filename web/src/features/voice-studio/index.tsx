@@ -18,60 +18,124 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { Loader2, Mic } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { ChevronDown, Loader2, Mic } from 'lucide-react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
+import { LoadingState } from '@/components/loading-state'
 import { Button } from '@/components/ui/button'
-import { getUserGroups } from '@/features/playground/api'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible'
+import { getUserGroups, getUserVoices } from '@/features/playground/api'
 import { PlaygroundVoice } from '@/features/playground/components/voice/playground-voice'
 import { usePlaygroundVoice } from '@/features/playground/hooks/use-playground-voice'
 import { useSpeechGroups } from '@/features/playground/hooks/use-speech-groups'
 import {
+  getVoiceProviderForModel,
+  getVoiceProviderForVoice,
   OFFICIAL_VOICE_GROUP,
   preferredSpeechGroup,
+  requiredVoiceModel,
 } from '@/features/playground/lib/voice/voice-model-options'
-import type { GroupOption, ModelOption } from '@/features/playground/types'
-import {
-  OfficialAudioIsolationPanel,
-  OfficialSoundEffectPanel,
-} from '@/features/voice-tools/official-tools'
+import type {
+  GroupOption,
+  ModelOption,
+  VoiceLibraryItem,
+} from '@/features/playground/types'
 import { useUserVoiceContext } from '@/features/voice-tools/use-user-voice-context'
-import {
-  ActionUnavailable,
-  DialogueForm,
-  LongTtsForm,
-  MediaTaskForm,
-  TranscriptionForm,
-} from '@/features/voice-tools/user-voice-jobs'
-import { WorkspaceGallery } from '@/features/voice-tools/workspace-gallery'
+import { ActionUnavailable } from '@/features/voice-tools/user-voice-jobs'
+import { isCreatorStudio } from '@/lib/creator-studio'
+import { cn } from '@/lib/utils'
 
-import { VoiceCharacterPanel } from './components/voice-character-panel'
-import { VoiceProfilePanel } from './components/voice-profile-panel'
 import { VoiceStudioGuide } from './guide'
+
+const VoiceProfilePanel = lazy(() =>
+  import('./components/voice-profile-panel').then((module) => ({
+    default: module.VoiceProfilePanel,
+  }))
+)
+const VoiceCharacterPanel = lazy(() =>
+  import('./components/voice-character-panel').then((module) => ({
+    default: module.VoiceCharacterPanel,
+  }))
+)
+const WorkspaceGallery = lazy(() =>
+  import('@/features/voice-tools/workspace-gallery').then((module) => ({
+    default: module.WorkspaceGallery,
+  }))
+)
+const OfficialSoundEffectPanel = lazy(() =>
+  import('@/features/voice-tools/official-tools').then((module) => ({
+    default: module.OfficialSoundEffectPanel,
+  }))
+)
+const OfficialAudioIsolationPanel = lazy(() =>
+  import('@/features/voice-tools/official-tools').then((module) => ({
+    default: module.OfficialAudioIsolationPanel,
+  }))
+)
+const LongTtsForm = lazy(() =>
+  import('@/features/voice-tools/user-voice-jobs').then((module) => ({
+    default: module.LongTtsForm,
+  }))
+)
+const DialogueForm = lazy(() =>
+  import('@/features/voice-tools/user-voice-jobs').then((module) => ({
+    default: module.DialogueForm,
+  }))
+)
+const MediaTaskForm = lazy(() =>
+  import('@/features/voice-tools/user-voice-jobs').then((module) => ({
+    default: module.MediaTaskForm,
+  }))
+)
+const TranscriptionForm = lazy(() =>
+  import('@/features/voice-tools/user-voice-jobs').then((module) => ({
+    default: module.TranscriptionForm,
+  }))
+)
 
 const STUDIO_CACHE_KEY = 'newapi:voice-studio:groups:v1'
 
-type StudioMode =
-  | 'single'
-  | 'works'
-  | 'tts'
-  | 'dialogue'
-  | 'sfx'
-  | 'stt'
-  | 'changer'
-  | 'dubbing'
+const TOOL_LABELS = {
+  single: 'Single line',
+  works: 'My works',
+  tts: 'Long speech',
+  dialogue: 'Dialogue',
+  sfx: 'Sound effects',
+  isolation: 'Audio isolation',
+  stt: 'Speech to text',
+  changer: 'Voice changer',
+  dubbing: 'AI dubbing',
+}
 
-const MODES: Array<{ value: StudioMode; label: string }> = [
-  { value: 'single', label: 'Single line' },
-  { value: 'works', label: 'My works' },
-  { value: 'tts', label: 'Long speech' },
-  { value: 'dialogue', label: 'Dialogue' },
-  { value: 'sfx', label: 'Sound effects' },
-  { value: 'stt', label: 'Speech to text' },
-  { value: 'changer', label: 'Voice changer' },
-  { value: 'dubbing', label: 'AI dubbing' },
-]
+type StudioMode = keyof typeof TOOL_LABELS
+
+export interface CreatorVoiceSelection {
+  group: string
+  model: string
+  voice: VoiceLibraryItem
+  owned?: boolean
+}
+
+interface VoiceStudioProps {
+  tool?: StudioMode
+  requestedVoiceId?: string
+  requestedVoiceSelection?: CreatorVoiceSelection
+  initialDraft?: string
+}
 
 interface StudioCache {
   groups: GroupOption[]
@@ -124,7 +188,7 @@ function writeStudioCache(cache: StudioCache): void {
  * the voice configured here is exactly the one the playground reads replies
  * with; the playground itself stays chat-only.
  */
-export function VoiceStudio() {
+export function VoiceStudio(props: VoiceStudioProps) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const cached = useMemo(readStudioCache, [])
@@ -148,12 +212,14 @@ export function VoiceStudio() {
   )
   const modelsByGroup = hasProbe ? probedModels : (cached?.modelsByGroup ?? {})
   const [group, setGroup] = useState(() => cached?.group ?? '')
+  const [openedVoiceTools, setOpenedVoiceTools] = useState<Set<string>>(
+    () => new Set()
+  )
 
   // Open on the first group that actually serves speech models. The
   // groups[0] fallback must wait for the probe: committing it while the probe
   // is still running pins the studio to a chat group (e.g. "Claude") that the
   // effect then never replaces once the speech group arrives.
-  const isResolvingGroup = speechGroups.length === 0
   const defaultGroup =
     preferredSpeechGroup(speechGroups) ??
     (isLoading || isProbingSpeechGroups ? '' : (groups[0]?.value ?? ''))
@@ -172,7 +238,10 @@ export function VoiceStudio() {
   }, [group, speechGroups])
 
   const activeGroup = group || defaultGroup
-  const [mode, setMode] = useState<StudioMode>('single')
+  const mode =
+    props.tool === 'isolation' && !isCreatorStudio
+      ? 'single'
+      : (props.tool ?? 'single')
   const {
     group: userGroup,
     capabilities,
@@ -187,21 +256,183 @@ export function VoiceStudio() {
   const hasOfficialAccess =
     activeGroup === OFFICIAL_VOICE_GROUP ||
     speechGroups.some((item) => item.value === OFFICIAL_VOICE_GROUP)
-  const visibleModes = MODES.filter((item) => {
-    if (item.value === 'single' || item.value === 'works') return true
-    if (item.value === 'sfx') return hasOfficialAccess
-    const reason = actionReason(item.value)
-    return !reason || reason === 'group_unavailable'
-  })
-  useEffect(() => {
-    if (!visibleModes.some((item) => item.value === mode)) setMode('single')
-  }, [mode, visibleModes])
+  const visibleModes = (Object.keys(TOOL_LABELS) as StudioMode[]).filter(
+    (item) => {
+      if (item === mode || item === 'single' || item === 'works') return true
+      if (item === 'sfx') return hasOfficialAccess
+      if (item === 'isolation') return isCreatorStudio && hasOfficialAccess
+      const reason = actionReason(item)
+      return !reason || reason === 'group_unavailable'
+    }
+  )
   const models = capabilities.data?.models ?? []
   const voice = usePlaygroundVoice({
     group: activeGroup,
     messages: [],
     modelsByGroup,
   })
+  const { config, isCatalogLoading, selectLibraryVoice, updateConfig } = voice
+
+  const requestedVoiceSelection = props.requestedVoiceSelection
+  const ownedVoiceId = requestedVoiceSelection?.owned
+    ? requestedVoiceSelection.voice.voice_id
+    : props.requestedVoiceId
+  const ownedVoiceGroup = requestedVoiceSelection?.group ?? OFFICIAL_VOICE_GROUP
+  const ownedVoiceModel = requestedVoiceSelection
+    ? (requiredVoiceModel(requestedVoiceSelection.voice) ??
+      requestedVoiceSelection.model)
+    : config.model
+  // The editor can still hold the previous group's catalog during a switch.
+  const {
+    data: ownedVoiceCatalog,
+    isFetching: isCheckingOwnedVoice,
+    isFetchedAfterMount: hasCheckedOwnedVoice,
+    isError: ownedVoiceCheckFailed,
+  } = useQuery({
+    queryKey: [
+      'voice-studio-owned-voice',
+      ownedVoiceGroup,
+      ownedVoiceModel,
+      ownedVoiceId,
+    ],
+    queryFn: () => getUserVoices(ownedVoiceModel, ownedVoiceGroup),
+    enabled: Boolean(
+      ownedVoiceId &&
+      ownedVoiceModel &&
+      (!requestedVoiceSelection || requestedVoiceSelection.owned) &&
+      mode === 'single' &&
+      !isLoading &&
+      !isProbingSpeechGroups &&
+      activeGroup === ownedVoiceGroup &&
+      config.model === ownedVoiceModel
+    ),
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: false,
+    meta: { errorToast: false },
+  })
+  const applyOwnedVoice = useCallback(
+    (voiceId: string): boolean => {
+      if (isCatalogLoading || isCheckingOwnedVoice || !hasCheckedOwnedVoice) {
+        return false
+      }
+      const ownedVoice = ownedVoiceCatalog?.voices.find(
+        (item) => item.voice_id === voiceId && item.owned_by_me
+      )
+      let reason: string | undefined
+      if (ownedVoice?.verification_required) reason = t('Needs verification')
+      else if (ownedVoice?.status === 'stowed') reason = t('Stowed')
+      else if (ownedVoice?.status === 'failed') reason = t('Failed')
+      else if (ownedVoice?.status === 'processing') reason = t('Processing')
+
+      if (ownedVoiceCheckFailed || !ownedVoice || reason) {
+        toast.error(t('The selected voice is not ready or available'), {
+          description: reason,
+        })
+      } else {
+        updateConfig('voiceId', ownedVoice.voice_id)
+      }
+      return true
+    },
+    [
+      hasCheckedOwnedVoice,
+      isCatalogLoading,
+      isCheckingOwnedVoice,
+      ownedVoiceCatalog,
+      ownedVoiceCheckFailed,
+      t,
+      updateConfig,
+    ]
+  )
+  const appliedSelection = useRef<CreatorVoiceSelection | undefined>(undefined)
+  useEffect(() => {
+    if (
+      !requestedVoiceSelection ||
+      mode !== 'single' ||
+      isLoading ||
+      isProbingSpeechGroups ||
+      appliedSelection.current === requestedVoiceSelection
+    ) {
+      return
+    }
+
+    const {
+      group: requestedGroup,
+      model,
+      owned,
+      voice: requestedVoice,
+    } = requestedVoiceSelection
+    const requestedModel = requiredVoiceModel(requestedVoice) ?? model
+    const provider = getVoiceProviderForModel(requestedModel)
+    if (
+      !requestedVoice.voice_id ||
+      (!owned && requestedVoice.verification_required) ||
+      !provider ||
+      getVoiceProviderForVoice(requestedVoice, provider) !== provider ||
+      !probedGroups.some((item) => item.value === requestedGroup) ||
+      !probedModels[requestedGroup]?.some(
+        (item) => item.value === requestedModel
+      )
+    ) {
+      return
+    }
+
+    if (activeGroup !== requestedGroup) {
+      setGroup(requestedGroup)
+      return
+    }
+    if (config.model !== requestedModel) {
+      updateConfig('model', requestedModel)
+      return
+    }
+    if (owned) {
+      if (applyOwnedVoice(requestedVoice.voice_id)) {
+        appliedSelection.current = requestedVoiceSelection
+      }
+      return
+    }
+    appliedSelection.current = requestedVoiceSelection
+    selectLibraryVoice(requestedVoice)
+  }, [
+    activeGroup,
+    applyOwnedVoice,
+    config.model,
+    isLoading,
+    isProbingSpeechGroups,
+    mode,
+    probedGroups,
+    probedModels,
+    requestedVoiceSelection,
+    selectLibraryVoice,
+    updateConfig,
+  ])
+
+  const selectedRequestedVoice = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    const voiceId = props.requestedVoiceId
+    if (
+      !voiceId ||
+      requestedVoiceSelection ||
+      mode !== 'single' ||
+      selectedRequestedVoice.current === voiceId
+    ) {
+      return
+    }
+    if (!speechGroups.some((item) => item.value === OFFICIAL_VOICE_GROUP)) {
+      return
+    }
+    if (activeGroup !== OFFICIAL_VOICE_GROUP) {
+      setGroup(OFFICIAL_VOICE_GROUP)
+      return
+    }
+    if (applyOwnedVoice(voiceId)) selectedRequestedVoice.current = voiceId
+  }, [
+    activeGroup,
+    applyOwnedVoice,
+    mode,
+    props.requestedVoiceId,
+    requestedVoiceSelection,
+    speechGroups,
+  ])
 
   useEffect(() => {
     if (!activeGroup || !hasProbe) return
@@ -212,53 +443,131 @@ export function VoiceStudio() {
     })
   }, [activeGroup, hasProbe, probedGroups, probedModels])
 
+  const profilePanel = (
+    <VoiceProfilePanel
+      group={activeGroup}
+      config={voice.config}
+      voiceName={voice.currentVoice?.name}
+    />
+  )
+  const characterPanel = (
+    <VoiceCharacterPanel group={activeGroup} config={voice.config} />
+  )
+  const savedVoiceTools = isCreatorStudio ? (
+    <div className='grid gap-2'>
+      {[
+        { id: 'profiles', title: t('Voice profiles'), panel: profilePanel },
+        {
+          id: 'characters',
+          title: t('Character voices'),
+          panel: characterPanel,
+        },
+      ].map(({ id, title, panel }) => (
+        <Collapsible
+          key={id}
+          className='min-w-0'
+          onOpenChange={(open) => {
+            if (!open) return
+            setOpenedVoiceTools((current) => {
+              if (current.has(id)) return current
+              const next = new Set(current)
+              next.add(id)
+              return next
+            })
+          }}
+        >
+          <CollapsibleTrigger className='group/voice-tool hover:bg-muted/50 flex min-h-10 w-full items-center justify-between gap-2 rounded-lg border px-3 text-left text-sm font-medium transition-colors'>
+            {title}
+            <ChevronDown
+              className='size-4 shrink-0 transition-transform group-data-[panel-open]/voice-tool:rotate-180 motion-reduce:transition-none'
+              aria-hidden='true'
+            />
+          </CollapsibleTrigger>
+          <CollapsibleContent keepMounted className='pt-2'>
+            {openedVoiceTools.has(id) ? (
+              <Suspense
+                fallback={<LoadingState className='min-h-24' size='sm' />}
+              >
+                {panel}
+              </Suspense>
+            ) : null}
+          </CollapsibleContent>
+        </Collapsible>
+      ))}
+    </div>
+  ) : null
+
   const singlePanel = activeGroup ? (
-    // One scroll owner for the whole page. The voice panel used to scroll on
-    // its own, which worked while it was the only thing below the toolbar;
-    // the saved-voice cards added after it would otherwise be pushed past the
-    // clipped edge on a phone, with no way to reach them.
-    <div className='min-h-0 flex-1 overflow-y-auto'>
-      <VoiceStudioGuide />
+    <div
+      className={cn(
+        'min-h-0 flex-1',
+        isCreatorStudio ? 'flex flex-col' : 'overflow-y-auto'
+      )}
+    >
+      {!isCreatorStudio && <VoiceStudioGuide />}
       <PlaygroundVoice
         voice={voice}
         groups={speechGroups}
         group={activeGroup}
         onGroupChange={setGroup}
+        savedVoiceTools={savedVoiceTools}
+        initialDraft={props.initialDraft}
       />
-      <div className='mx-auto w-full max-w-7xl space-y-4 px-3 pt-4 pb-6 sm:px-4 md:px-8'>
-        <VoiceProfilePanel
-          group={activeGroup}
-          config={voice.config}
-          voiceName={voice.currentVoice?.name}
-        />
-        <VoiceCharacterPanel group={activeGroup} config={voice.config} />
-      </div>
+      {!isCreatorStudio && (
+        <div className='mx-auto w-full max-w-7xl space-y-4 px-3 pt-4 pb-6 sm:px-4 md:px-8'>
+          {profilePanel}
+          {characterPanel}
+        </div>
+      )}
     </div>
   ) : (
     <div className='text-muted-foreground flex flex-1 items-center justify-center gap-2 py-20 text-sm'>
-      {isLoading || isProbingSpeechGroups || isResolvingGroup ? (
-        <Loader2 className='size-4 animate-spin' />
-      ) : null}
-      {t('Loading...')}
+      {isLoading || isProbingSpeechGroups ? (
+        <>
+          <Loader2 className='size-4 animate-spin' aria-hidden='true' />
+          {t('Loading...')}
+        </>
+      ) : (
+        t('No speech model is available in this group yet.')
+      )}
     </div>
   )
 
   return (
-    <div className='berry-voice-studio flex min-h-0 flex-1 flex-col'>
+    <div
+      className={cn(
+        'flex min-h-0 flex-1 flex-col',
+        !isCreatorStudio && 'berry-voice-studio'
+      )}
+    >
       {/* On a phone a scrolling strip hides the last tabs; wrap into a grid so
           every task is visible without knowing to swipe. */}
-      <div className='bg-card/60 shrink-0 border-b px-3 py-2.5 backdrop-blur-sm'>
+      <div
+        className={cn(
+          'bg-card/60 shrink-0 border-b px-3 py-2.5 backdrop-blur-sm',
+          isCreatorStudio && 'hidden'
+        )}
+      >
         <div className='flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center'>
-          <div className='bg-muted/60 grid grid-cols-3 gap-1 rounded-2xl border p-1 sm:inline-flex sm:flex-wrap sm:rounded-full'>
+          <div
+            className={cn(
+              'grid grid-cols-3 gap-1 sm:inline-flex sm:flex-wrap',
+              !isCreatorStudio &&
+                'bg-muted/60 rounded-2xl border p-1 sm:rounded-full'
+            )}
+          >
             {visibleModes.map((item) => (
               <Button
-                key={item.value}
+                key={item}
                 size='sm'
-                className='rounded-full px-3'
-                variant={mode === item.value ? 'default' : 'ghost'}
-                onClick={() => setMode(item.value)}
+                className={cn('px-3', !isCreatorStudio && 'rounded-full')}
+                variant={mode === item ? 'default' : 'ghost'}
+                aria-pressed={mode === item}
+                onClick={() =>
+                  void navigate({ to: '/voice-studio', search: { tool: item } })
+                }
               >
-                {t(item.label)}
+                {t(TOOL_LABELS[item])}
               </Button>
             ))}
           </div>
@@ -277,98 +586,133 @@ export function VoiceStudio() {
         singlePanel
       ) : (
         <div className='min-h-0 flex-1 overflow-y-auto p-4'>
-          <div className='mx-auto w-full max-w-4xl space-y-4'>
-            {mode === 'works' ? <WorkspaceGallery /> : null}
-            {mode === 'tts' ? (
-              <ActionUnavailable
-                action='tts'
-                ready={actionReady('tts')}
-                reason={actionReason('tts')}
-                checking={capabilities.isLoading}
-                error={capabilities.error as Error | null}
-                onRetry={() => void capabilities.refetch()}
-              >
-                <LongTtsForm
-                  group={formGroup}
-                  billingModel={actionModel('tts') ?? ''}
-                  models={models}
+          <Suspense
+            fallback={
+              <LoadingState className='min-h-40' message={t('Loading...')} />
+            }
+          >
+            <div
+              className={cn(
+                'mx-auto w-full space-y-4',
+                isCreatorStudio && mode === 'works' ? 'max-w-6xl' : 'max-w-4xl'
+              )}
+            >
+              {isCreatorStudio && (
+                <h1 className='text-2xl font-semibold tracking-tight'>
+                  {t(mode === 'works' ? 'Assets' : TOOL_LABELS[mode])}
+                </h1>
+              )}
+              {mode === 'works' ? (
+                <WorkspaceGallery
+                  presentation={isCreatorStudio ? 'list' : 'card'}
                 />
-              </ActionUnavailable>
-            ) : null}
-            {mode === 'dialogue' ? (
-              <ActionUnavailable
-                action='dialogue'
-                ready={actionReady('dialogue')}
-                reason={actionReason('dialogue')}
-                checking={capabilities.isLoading}
-                error={capabilities.error as Error | null}
-                onRetry={() => void capabilities.refetch()}
-              >
-                <DialogueForm
-                  group={formGroup}
-                  billingModel={actionModel('dialogue') ?? ''}
-                  models={models}
-                />
-              </ActionUnavailable>
-            ) : null}
-            {mode === 'sfx' ? (
-              <div className='space-y-4'>
-                <OfficialSoundEffectPanel scope='user' />
+              ) : null}
+              {mode === 'tts' ? (
+                <ActionUnavailable
+                  action='tts'
+                  ready={actionReady('tts')}
+                  reason={actionReason('tts')}
+                  checking={capabilities.isLoading}
+                  error={capabilities.error as Error | null}
+                  onRetry={() => void capabilities.refetch()}
+                >
+                  <LongTtsForm
+                    group={formGroup}
+                    billingModel={actionModel('tts') ?? ''}
+                    models={models}
+                  />
+                </ActionUnavailable>
+              ) : null}
+              {mode === 'dialogue' ? (
+                <ActionUnavailable
+                  action='dialogue'
+                  ready={actionReady('dialogue')}
+                  reason={actionReason('dialogue')}
+                  checking={capabilities.isLoading}
+                  error={capabilities.error as Error | null}
+                  onRetry={() => void capabilities.refetch()}
+                >
+                  <DialogueForm
+                    group={formGroup}
+                    billingModel={actionModel('dialogue') ?? ''}
+                    models={models}
+                  />
+                </ActionUnavailable>
+              ) : null}
+              {mode === 'sfx' && hasOfficialAccess ? (
+                <>
+                  <OfficialSoundEffectPanel scope='user' />
+                  {!isCreatorStudio && (
+                    <OfficialAudioIsolationPanel scope='user' />
+                  )}
+                </>
+              ) : null}
+              {mode === 'isolation' && hasOfficialAccess && (
                 <OfficialAudioIsolationPanel scope='user' />
-              </div>
-            ) : null}
-            {mode === 'stt' ? (
-              <ActionUnavailable
-                action='stt'
-                ready={actionReady('stt')}
-                reason={actionReason('stt')}
-                checking={capabilities.isLoading}
-                error={capabilities.error as Error | null}
-                onRetry={() => void capabilities.refetch()}
-              >
-                <TranscriptionForm
-                  billingModel={actionModel('stt') ?? ''}
-                  limits={capabilities.data?.limits}
-                />
-              </ActionUnavailable>
-            ) : null}
-            {mode === 'changer' ? (
-              <ActionUnavailable
-                action='changer'
-                ready={actionReady('changer')}
-                reason={actionReason('changer')}
-                checking={capabilities.isLoading}
-                error={capabilities.error as Error | null}
-                onRetry={() => void capabilities.refetch()}
-              >
-                <MediaTaskForm
-                  kind='changer'
-                  group={formGroup}
-                  billingModel={actionModel('changer') ?? ''}
-                  models={models}
-                  limits={capabilities.data?.limits}
-                />
-              </ActionUnavailable>
-            ) : null}
-            {mode === 'dubbing' ? (
-              <ActionUnavailable
-                action='dubbing'
-                ready={actionReady('dubbing')}
-                reason={actionReason('dubbing')}
-                checking={capabilities.isLoading}
-                error={capabilities.error as Error | null}
-                onRetry={() => void capabilities.refetch()}
-              >
-                <MediaTaskForm
-                  kind='dubbing'
-                  group={formGroup}
-                  billingModel={actionModel('dubbing') ?? ''}
-                  models={models}
-                  limits={capabilities.data?.limits}
-                />
-              </ActionUnavailable>
-            ) : null}
-          </div>
+              )}
+              {(mode === 'sfx' || mode === 'isolation') &&
+              !hasOfficialAccess ? (
+                <p className='text-muted-foreground text-sm' role='status'>
+                  {t(
+                    isLoading || isProbingSpeechGroups
+                      ? 'Loading...'
+                      : 'None of your groups include this feature. Contact the site owner in the QQ group to have it opened for your account.'
+                  )}
+                </p>
+              ) : null}
+              {mode === 'stt' ? (
+                <ActionUnavailable
+                  action='stt'
+                  ready={actionReady('stt')}
+                  reason={actionReason('stt')}
+                  checking={capabilities.isLoading}
+                  error={capabilities.error as Error | null}
+                  onRetry={() => void capabilities.refetch()}
+                >
+                  <TranscriptionForm
+                    billingModel={actionModel('stt') ?? ''}
+                    limits={capabilities.data?.limits}
+                  />
+                </ActionUnavailable>
+              ) : null}
+              {mode === 'changer' ? (
+                <ActionUnavailable
+                  action='changer'
+                  ready={actionReady('changer')}
+                  reason={actionReason('changer')}
+                  checking={capabilities.isLoading}
+                  error={capabilities.error as Error | null}
+                  onRetry={() => void capabilities.refetch()}
+                >
+                  <MediaTaskForm
+                    kind='changer'
+                    group={formGroup}
+                    billingModel={actionModel('changer') ?? ''}
+                    models={models}
+                    limits={capabilities.data?.limits}
+                  />
+                </ActionUnavailable>
+              ) : null}
+              {mode === 'dubbing' ? (
+                <ActionUnavailable
+                  action='dubbing'
+                  ready={actionReady('dubbing')}
+                  reason={actionReason('dubbing')}
+                  checking={capabilities.isLoading}
+                  error={capabilities.error as Error | null}
+                  onRetry={() => void capabilities.refetch()}
+                >
+                  <MediaTaskForm
+                    kind='dubbing'
+                    group={formGroup}
+                    billingModel={actionModel('dubbing') ?? ''}
+                    models={models}
+                    limits={capabilities.data?.limits}
+                  />
+                </ActionUnavailable>
+              ) : null}
+            </div>
+          </Suspense>
         </div>
       )}
     </div>

@@ -29,10 +29,8 @@ export const loginFormSchema = z.object({
   password: z.string().min(1, 'Please enter your password'),
 })
 
-export const registerFormSchema = z
+export const resetPasswordFormSchema = z
   .object({
-    username: z.string().min(1, 'Please enter your username'),
-    email: z.string().optional(),
     password: accountPasswordSchema,
     confirmPassword: z.string().min(1, 'Please confirm your password'),
   })
@@ -40,6 +38,11 @@ export const registerFormSchema = z
     message: "Passwords don't match.",
     path: ['confirmPassword'],
   })
+
+export const registerFormSchema = resetPasswordFormSchema.safeExtend({
+  username: z.string().min(1, 'Please enter your username'),
+  email: z.string().optional(),
+})
 
 export const forgotPasswordFormSchema = z.object({
   email: z.string().email({

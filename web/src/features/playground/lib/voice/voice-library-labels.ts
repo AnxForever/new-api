@@ -259,3 +259,44 @@ export function shortVoiceName(name: string): string {
   const head = match[1].trim()
   return head.length >= 2 ? head : name
 }
+
+// Voice-card labels are display metadata only: they never reach the TTS
+// request. They are set after cloning, the way the provider's own console
+// works.
+export const VOICE_LABEL_LANGUAGES = [
+  'Chinese',
+  'English',
+  'Japanese',
+  'Korean',
+  'Vietnamese',
+  'Spanish',
+  'French',
+  'German',
+  'Portuguese',
+  'Russian',
+]
+export const VOICE_LABEL_ACCENTS = [
+  'mandarin',
+  'cantonese',
+  'standard',
+  'beijing',
+  'taiwanese',
+  'sichuan',
+  'northeastern',
+  'american',
+  'british',
+  'australian',
+  'canadian',
+  'indian',
+  'irish',
+  'scottish',
+  'new_zealand',
+  'south_african',
+  'transatlantic',
+  'european',
+  'italian',
+  'german',
+  'french',
+  'spanish',
+  'russian',
+]

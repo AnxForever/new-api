@@ -25,6 +25,9 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import {
@@ -35,7 +38,7 @@ import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
-export function LanguageSwitcher() {
+export function LanguageSwitcher(props: { presentation?: 'submenu' }) {
   const { i18n, t } = useTranslation()
   const user = useAuthStore((s) => s.auth.user)
   const currentLanguage = normalizeInterfaceLanguage(i18n.language)
@@ -53,31 +56,41 @@ export function LanguageSwitcher() {
     [i18n, user]
   )
 
+  const items = INTERFACE_LANGUAGE_OPTIONS.map((lang) => (
+    <DropdownMenuItem
+      key={lang.code}
+      onClick={() => handleChangeLanguage(lang.code)}
+    >
+      {lang.label}
+      <Check
+        aria-hidden='true'
+        size={14}
+        className={cn('ms-auto', currentLanguage !== lang.code && 'hidden')}
+      />
+    </DropdownMenuItem>
+  ))
+
+  if (props.presentation === 'submenu') {
+    return (
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger>
+          <Languages aria-hidden='true' />
+          {t('Change language')}
+        </DropdownMenuSubTrigger>
+        <DropdownMenuSubContent side='left'>{items}</DropdownMenuSubContent>
+      </DropdownMenuSub>
+    )
+  }
+
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger
         render={<Button variant='ghost' size='icon' className='h-9 w-9' />}
       >
-        <Languages className='size-[1.2rem]' />
+        <Languages aria-hidden='true' className='size-[1.2rem]' />
         <span className='sr-only'>{t('Change language')}</span>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align='end'>
-        {INTERFACE_LANGUAGE_OPTIONS.map((lang) => (
-          <DropdownMenuItem
-            key={lang.code}
-            onClick={() => handleChangeLanguage(lang.code)}
-          >
-            {lang.label}
-            <Check
-              size={14}
-              className={cn(
-                'ms-auto',
-                currentLanguage !== lang.code && 'hidden'
-              )}
-            />
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
+      <DropdownMenuContent align='end'>{items}</DropdownMenuContent>
     </DropdownMenu>
   )
 }

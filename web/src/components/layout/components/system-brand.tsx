@@ -26,6 +26,7 @@ import {
 } from '@/components/ui/sidebar'
 import { useStatus } from '@/hooks/use-status'
 import { useSystemConfig } from '@/hooks/use-system-config'
+import { creatorStudioName, isCreatorStudio } from '@/lib/creator-studio'
 import { cn } from '@/lib/utils'
 
 type SystemBrandProps = {
@@ -51,7 +52,9 @@ export function SystemBrand(props: SystemBrandProps) {
   const { logo } = useSystemConfig()
 
   const variant = props.variant ?? 'sidebar'
-  const name = status?.system_name || props.defaultName || 'New API'
+  const systemName = status?.system_name || props.defaultName || 'New API'
+  const name = isCreatorStudio ? creatorStudioName : systemName
+  const logoUrl = isCreatorStudio ? '/anx-logo.png' : logo
   const version =
     status?.version || props.defaultVersion || t('Unknown version')
 
@@ -67,7 +70,7 @@ export function SystemBrand(props: SystemBrandProps) {
       >
         <div className='flex size-5 shrink-0 items-center justify-center overflow-hidden rounded-md'>
           <img
-            src={logo}
+            src={logoUrl}
             alt={t('Logo')}
             className='size-full rounded-md object-cover'
           />
@@ -87,7 +90,7 @@ export function SystemBrand(props: SystemBrandProps) {
         >
           <div className='flex aspect-square size-8 items-center justify-center overflow-hidden rounded-lg'>
             <img
-              src={logo}
+              src={logoUrl}
               alt={t('Logo')}
               className='size-full rounded-lg object-cover'
             />

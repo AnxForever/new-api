@@ -41,7 +41,8 @@ export function clearPasswordEncryptionCache(): void {
 }
 
 export async function encryptPassword(
-  password: string
+  password: string,
+  failureMessage = t('Login failed')
 ): Promise<EncryptedPassword> {
   try {
     const key = await getPasswordEncryptionKey()
@@ -52,7 +53,7 @@ export async function encryptPassword(
     }
   } catch (error: unknown) {
     clearPasswordEncryptionCache()
-    throw new Error(t('Login failed'), { cause: error })
+    throw new Error(failureMessage, { cause: error })
   }
 }
 

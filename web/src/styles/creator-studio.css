@@ -1,0 +1,142 @@
+@font-face {
+  font-family: Inter;
+  src: url('../assets/fonts/inter-latin.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+body[data-creator-studio] [data-creator-workbench] {
+  font-family: Inter, system-ui, sans-serif;
+  font-feature-settings: 'cv11', 'ss01';
+}
+
+/* Neutral ElevenLabs app palette: white canvas, ink text, hairline borders. */
+body[data-creator-studio] {
+  --background: #ffffff;
+  --foreground: #0f0f10;
+  --card: #ffffff;
+  --card-foreground: #0f0f10;
+  --popover: #ffffff;
+  --popover-foreground: #0f0f10;
+  --primary: #0f0f10;
+  --primary-foreground: #ffffff;
+  --secondary: #f4f4f5;
+  --secondary-foreground: #0f0f10;
+  --muted: #f5f5f5;
+  --muted-foreground: #6b6b70;
+  --accent: #f2f2f3;
+  --accent-foreground: #0f0f10;
+  --border: #ececec;
+  --input: #e4e4e6;
+  --ring: #a1a1a6;
+  --sidebar: #fafafa;
+  --sidebar-foreground: #2b2b2e;
+  --sidebar-primary: #0f0f10;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #efefef;
+  --sidebar-accent-foreground: #0f0f10;
+  --sidebar-border: #efefef;
+  --sidebar-ring: #a1a1a6;
+  --radius: 0.625rem;
+}
+
+.dark body[data-creator-studio] {
+  --background: #121212;
+  --foreground: #f4f4f5;
+  --card: #191919;
+  --card-foreground: #f4f4f5;
+  --popover: #1b1b1b;
+  --popover-foreground: #f4f4f5;
+  --primary: #f4f4f5;
+  --primary-foreground: #121212;
+  --secondary: #222222;
+  --secondary-foreground: #f4f4f5;
+  --muted: #1f1f1f;
+  --muted-foreground: #a0a0a6;
+  --accent: #242424;
+  --accent-foreground: #f4f4f5;
+  --border: #2a2a2a;
+  --input: #303030;
+  --ring: #6b6b70;
+  --sidebar: #161616;
+  --sidebar-foreground: #e8e8ea;
+  --sidebar-primary: #f4f4f5;
+  --sidebar-primary-foreground: #121212;
+  --sidebar-accent: #242424;
+  --sidebar-accent-foreground: #f4f4f5;
+  --sidebar-border: #222222;
+  --sidebar-ring: #6b6b70;
+}
+
+/* Floating prompt pill. */
+body[data-creator-studio] .anx-composer {
+  background: var(--card);
+  border: 1px solid var(--border);
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 4%),
+    0 6px 20px -8px rgb(0 0 0 / 10%);
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+body[data-creator-studio] .anx-composer:focus-within {
+  border-color: var(--input);
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 5%),
+    0 10px 28px -10px rgb(0 0 0 / 16%);
+}
+
+.dark body[data-creator-studio] .anx-composer {
+  box-shadow: 0 8px 24px -12px rgb(0 0 0 / 60%);
+}
+
+/* Small outlined icon square used by tool shortcuts. */
+body[data-creator-studio] .anx-icon-tile {
+  display: grid;
+  place-items: center;
+  background: var(--card);
+  border: 1px solid var(--border);
+  color: var(--muted-foreground);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 4%);
+  transition:
+    border-color 160ms ease,
+    color 160ms ease,
+    box-shadow 160ms ease,
+    transform 160ms ease;
+}
+
+body[data-creator-studio] :is(a, button):hover .anx-icon-tile,
+body[data-creator-studio] :is(a, button):focus-visible .anx-icon-tile {
+  border-color: var(--input);
+  color: var(--foreground);
+  box-shadow: 0 4px 12px -6px rgb(0 0 0 / 18%);
+  transform: translateY(-1px);
+}
+
+@keyframes anx-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+body[data-creator-studio] .anx-rise {
+  animation: anx-rise 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body[data-creator-studio] .anx-rise {
+    animation: none;
+  }
+
+  body[data-creator-studio] :is(a, button):hover .anx-icon-tile,
+  body[data-creator-studio] :is(a, button):focus-visible .anx-icon-tile {
+    transform: none;
+  }
+}

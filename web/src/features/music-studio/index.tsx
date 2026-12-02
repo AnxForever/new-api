@@ -17,14 +17,32 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { ListMusic, Music4 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { AudioPlayerProvider, useAudioPlayer } from '@/components/ui/audio-player'
+import {
+  AudioPlayerProvider as CreatorAudioPlayerProvider,
+  useAudioPlayer as useCreatorAudioPlayer,
+} from '@/components/elevenlabs/audio-player'
+import {
+  AudioPlayerProvider,
+  type AudioPlayerItem,
+  useAudioPlayer,
+} from '@/components/ui/audio-player'
 import { Button } from '@/components/ui/button'
-import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet'
-import { createMusicWithMeta } from '@/features/voice-tools/api'
+import {
+  Sheet,
+  SheetContent,
+  SheetTitle,
+  SheetTrigger,
+} from '@/components/ui/sheet'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import {
+  createMusicWithMeta,
+  type MusicCompositionPlan,
+} from '@/features/voice-tools/api'
+import { isCreatorStudio } from '@/lib/creator-studio'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 import { getServerErrorMessage } from '@/lib/server-error-message'
 
@@ -32,7 +50,11 @@ import {
   CompositionLibrary,
   CompositionLibraryBody,
 } from './components/composition-library'
-import { CompositionPlayer } from './components/composition-player'
+import { CompositionPlanEditor } from './components/composition-plan-editor'
+import {
+  CompositionPlayer,
+  CreatorCompositionTransport,
+} from './components/composition-player'
 import { MusicPromptBar } from './components/music-prompt-bar'
 import { StemSeparationDialog } from './components/stem-separation-dialog'
 import { useMusicPricePerSecond } from './hooks/use-music-price-per-second'
@@ -44,19 +66,37 @@ function createCompositionId(): string {
     : `music-${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
-function MusicStudioPage() {
+interface MusicStudioPageProps {
+  activeItemId?: string | number
+  isPlaying: boolean
+  playbackFailed?: boolean
+  playItem: (item: AudioPlayerItem) => void
+  stop: () => void
+}
+
+function MusicStudioPage({
+  activeItemId,
+  isPlaying,
+  playbackFailed,
+  playItem,
+  stop,
+}: MusicStudioPageProps) {
   const { t } = useTranslation()
+  const [view, setView] = useState<'create' | 'history'>('create')
   const [compositions, setCompositions] = useState<MusicComposition[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [autoplay, setAutoplay] = useState(true)
   const [busy, setBusy] = useState(false)
+  const [planning, setPlanning] = useState(false)
+  const [plan, setPlan] = useState<MusicCompositionPlan | null>(null)
+  const [respectSectionsDurations, setRespectSectionsDurations] = useState(true)
+  const planButtonRef = useRef<HTMLButtonElement>(null)
   const [mobileLibraryOpen, setMobileLibraryOpen] = useState(false)
   const [draft, setDraft] = useState<{
     input: MusicPromptInput
     version: number
   } | null>(null)
   const pricePerSecond = useMusicPricePerSecond()
-  const { activeItem, playItem, stop } = useAudioPlayer()
   // Every take's blob URL is tracked here so leaving the page reclaims them.
   const audioUrlsRef = useRef<string[]>([])
   const mountedRef = useRef(true)
@@ -72,12 +112,18 @@ function MusicStudioPage() {
     }
   }, [])
 
-  const selected =
-    compositions.find((item) => item.id === selectedId) ?? null
+  const selected = compositions.find((item) => item.id === selectedId) ?? null
+  const active = compositions.find((item) => item.id === activeItemId)
+
+  const updatePlan = useCallback((next: MusicCompositionPlan | null) => {
+    setPlan(next)
+    if (isCreatorStudio && next) setView('create')
+  }, [])
 
   const selectComposition = (id: string) => {
     setSelectedId(id)
     setMobileLibraryOpen(false)
+    if (isCreatorStudio) setView('create')
     const item = compositions.find((candidate) => candidate.id === id)
     if (autoplay && item?.status === 'complete' && item.url) {
       playItem({ id: item.id, src: item.url })
@@ -108,6 +154,7 @@ function MusicStudioPage() {
     setCompositions((prev) => [pending, ...prev])
     setSelectedId(id)
     setBusy(true)
+    if (isCreatorStudio) setView('create')
     try {
       const requestBody = input.compositionPlan
         ? {
@@ -169,7 +216,7 @@ function MusicStudioPage() {
   const removeComposition = (id: string) => {
     const item = compositions.find((candidate) => candidate.id === id)
     if (item?.status === 'loading') return
-    if (activeItem?.id === id) {
+    if (activeItemId === id) {
       stop()
     }
     if (item?.url) {
@@ -186,6 +233,140 @@ function MusicStudioPage() {
       })
       return next
     })
+  }
+
+  const playerProps = {
+    busy,
+    composition: selected,
+    onRetry: (input: MusicPromptInput) => void generate(input),
+    onReusePrompt: reusePrompt,
+    playing: isPlaying && activeItemId === selectedId,
+    pricePerSecond,
+  }
+  const libraryProps = {
+    autoplay,
+    compositions,
+    onAutoplayChange: setAutoplay,
+    onRemove: removeComposition,
+    onSelect: selectComposition,
+    playingId: isPlaying ? activeItemId : undefined,
+    selectedId,
+  }
+  const composer = (
+    <>
+      <MusicPromptBar
+        busy={busy}
+        draft={draft?.input}
+        draftVersion={draft?.version}
+        onPlanChange={updatePlan}
+        onPlanningChange={setPlanning}
+        onRespectSectionsDurationsChange={setRespectSectionsDurations}
+        onSubmit={(input) => void generate(input)}
+        plan={plan}
+        planButtonRef={planButtonRef}
+        planning={planning}
+        pricePerSecond={pricePerSecond}
+        respectSectionsDurations={respectSectionsDurations}
+      />
+      <p className='text-muted-foreground mt-2 text-center text-xs'>
+        {pricePerSecond != null
+          ? t(
+              'Each take is billed for its committed length ({{price}} per second).',
+              {
+                price: formatBillingCurrencyFromUSD(pricePerSecond),
+              }
+            )
+          : t('Each take is billed for its committed length.')}
+      </p>
+    </>
+  )
+
+  if (isCreatorStudio) {
+    const selectedTake = selected?.status === 'complete' ? selected : undefined
+    const transport = (isPlaying ? active : undefined) ?? selectedTake ?? active
+    return (
+      <div className='flex h-full min-h-0 flex-col'>
+        <Tabs
+          className='min-h-0 flex-1 gap-0'
+          onValueChange={(next) => {
+            if (next === 'create' || next === 'history') setView(next)
+          }}
+          value={view}
+        >
+          <header className='shrink-0 px-4 pt-3 sm:px-6 lg:pt-[clamp(2.5rem,9svh,5.5rem)]'>
+            <div className='mx-auto w-full max-w-6xl border-b'>
+              <div className='flex items-center justify-between gap-2 pb-2'>
+                <h1 className='text-lg font-medium tracking-tight sm:text-2xl'>
+                  {t('Music')}
+                </h1>
+                <StemSeparationDialog />
+              </div>
+              <TabsList className='gap-1 px-0' variant='line'>
+                <TabsTrigger className='px-2.5' value='create'>
+                  {t('Generate')}
+                </TabsTrigger>
+                <TabsTrigger className='px-2.5' value='history'>
+                  {t('History')}
+                </TabsTrigger>
+              </TabsList>
+            </div>
+          </header>
+          <TabsContent
+            value='create'
+            className='flex min-h-0 flex-col overflow-y-auto overscroll-contain px-4 py-4 sm:px-6'
+          >
+            <div
+              className={
+                plan
+                  ? 'mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-4'
+                  : 'm-auto flex w-full max-w-3xl shrink-0 justify-center'
+              }
+            >
+              {(!plan || selected) && (
+                <CompositionPlayer
+                  {...playerProps}
+                  showPlayButton={transport?.id !== selectedId}
+                />
+              )}
+              {plan && (
+                <CompositionPlanEditor
+                  disabled={busy || planning}
+                  onChange={setPlan}
+                  onClear={() => {
+                    setPlan(null)
+                    planButtonRef.current?.focus()
+                  }}
+                  onRespectSectionsDurationsChange={setRespectSectionsDurations}
+                  plan={plan}
+                  respectSectionsDurations={respectSectionsDurations}
+                  workspace
+                />
+              )}
+            </div>
+          </TabsContent>
+          <TabsContent
+            value='history'
+            className='flex min-h-0 flex-col px-4 sm:px-6'
+          >
+            <div className='mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col'>
+              <CompositionLibraryBody {...libraryProps} hideHeading />
+            </div>
+          </TabsContent>
+        </Tabs>
+        <footer className='bg-background shrink-0 px-4 pt-2 pb-3 sm:px-6'>
+          <div className='mx-auto flex w-full max-w-3xl flex-col'>
+            {transport?.url && (
+              <CreatorCompositionTransport
+                active={transport.id === activeItemId}
+                composition={transport}
+                playbackFailed={transport.id === activeItemId && playbackFailed}
+              />
+            )}
+            {composer}
+          </div>
+        </footer>
+      </div>
+    )
   }
 
   return (
@@ -210,7 +391,10 @@ function MusicStudioPage() {
             </div>
             <div className='flex shrink-0 items-center gap-2'>
               <StemSeparationDialog />
-              <Sheet open={mobileLibraryOpen} onOpenChange={setMobileLibraryOpen}>
+              <Sheet
+                open={mobileLibraryOpen}
+                onOpenChange={setMobileLibraryOpen}
+              >
                 <SheetTrigger
                   render={
                     <Button
@@ -229,17 +413,12 @@ function MusicStudioPage() {
                     </span>
                   ) : null}
                 </SheetTrigger>
-                <SheetContent
-                  className='gap-0 p-0 pt-10'
-                  side='right'
-                >
+                <SheetContent className='gap-0 p-0 pt-10' side='right'>
+                  <SheetTitle className='sr-only'>
+                    {t('Compositions')}
+                  </SheetTitle>
                   <CompositionLibraryBody
-                    autoplay={autoplay}
-                    compositions={compositions}
-                    onAutoplayChange={setAutoplay}
-                    onRemove={removeComposition}
-                    onSelect={selectComposition}
-                    selectedId={selectedId}
+                    {...libraryProps}
                     switchId='music-studio-autoplay-mobile'
                   />
                 </SheetContent>
@@ -251,50 +430,54 @@ function MusicStudioPage() {
               aria-hidden='true'
               className='berry-paper-dots fade-y pointer-events-none absolute inset-0 -z-10 opacity-70'
             />
-            <CompositionPlayer
-              busy={busy}
-              composition={selected}
-              onRetry={(input) => void generate(input)}
-              onReusePrompt={reusePrompt}
-              pricePerSecond={pricePerSecond}
-            />
+            <CompositionPlayer {...playerProps} />
           </div>
         </section>
-        <CompositionLibrary
-          autoplay={autoplay}
-          compositions={compositions}
-          onAutoplayChange={setAutoplay}
-          onRemove={removeComposition}
-          onSelect={selectComposition}
-          selectedId={selectedId}
-        />
+        <CompositionLibrary {...libraryProps} />
       </div>
       <footer className='bg-background/80 border-t px-4 pt-3 pb-4 backdrop-blur-sm'>
-        <div className='mx-auto w-full max-w-3xl'>
-          <MusicPromptBar
-            busy={busy}
-            draft={draft?.input}
-            draftVersion={draft?.version}
-            onSubmit={(input) => void generate(input)}
-            pricePerSecond={pricePerSecond}
-          />
-          <p className='text-muted-foreground mt-2 text-center text-xs'>
-            {pricePerSecond != null
-              ? t('Each take is billed for its committed length ({{price}} per second).', {
-                  price: formatBillingCurrencyFromUSD(pricePerSecond),
-                })
-              : t('Each take is billed for its committed length.')}
-          </p>
-        </div>
+        <div className='mx-auto w-full max-w-3xl'>{composer}</div>
       </footer>
     </div>
   )
 }
 
+function GatewayMusicStudioPage() {
+  const player = useAudioPlayer()
+  return (
+    <MusicStudioPage
+      activeItemId={player.activeItem?.id}
+      isPlaying={player.isPlaying}
+      playItem={player.playItem}
+      stop={player.stop}
+    />
+  )
+}
+
+function CreatorMusicStudioPage() {
+  const player = useCreatorAudioPlayer()
+  return (
+    <MusicStudioPage
+      activeItemId={player.activeItem?.id}
+      isPlaying={player.isPlaying}
+      playbackFailed={Boolean(player.error || player.playbackFailed)}
+      playItem={(item) => void player.play(item)}
+      stop={() => void player.setActiveItem(null)}
+    />
+  )
+}
+
 export function MusicStudio() {
+  if (isCreatorStudio) {
+    return (
+      <CreatorAudioPlayerProvider>
+        <CreatorMusicStudioPage />
+      </CreatorAudioPlayerProvider>
+    )
+  }
   return (
     <AudioPlayerProvider>
-      <MusicStudioPage />
+      <GatewayMusicStudioPage />
     </AudioPlayerProvider>
   )
 }

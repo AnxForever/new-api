@@ -34,13 +34,12 @@ import {
 } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import {
-  describeSpeechError,
-  synthesizeSpeech,
-} from '@/features/playground/api'
+import { synthesizeSpeech } from '@/features/playground/api'
 import { VoiceLibraryDialog } from '@/features/playground/components/voice/voice-library-dialog'
+import { toastSpeechError } from '@/features/playground/lib/speech-error-toast'
 import type { VoiceLibraryItem } from '@/features/playground/types'
 import { toIntlLocale } from '@/i18n/languages'
+import { isCreatorStudio } from '@/lib/creator-studio'
 
 import {
   createUserVoiceJob,
@@ -51,6 +50,7 @@ import {
   retryUserVoiceJob,
   type UserVoiceCapabilities,
 } from './api'
+import { TranscriptionPreview } from './transcription-preview'
 import type { UserVoiceArtifact, UserVoiceJob, UserVoiceJobKind } from './types'
 import { useUserVoiceContext } from './use-user-voice-context'
 
@@ -433,8 +433,9 @@ function useOwnedTaskSubmission() {
     kind: JobAction,
     payload: FormData | Record<string, unknown>
   ) => {
-    await createUserVoiceJob(kind, payload)
+    const job = await createUserVoiceJob(kind, payload)
     await queryClient.invalidateQueries({ queryKey: ['my-vibi-voice-tasks'] })
+    return job
   }
 }
 
@@ -710,7 +711,7 @@ export function LongTtsForm(props: {
       )
       setText('')
     } catch (error) {
-      toast.error(await describeSpeechError(error))
+      await toastSpeechError(error)
     } finally {
       setBusy(false)
     }
@@ -800,6 +801,7 @@ export function TranscriptionForm(props: {
   const { t } = useTranslation()
   const submit = useOwnedTaskSubmission()
   const [file, setFile] = useState<File>()
+  const [submitted, setSubmitted] = useState<{ file: File; id: string }>()
   const [language, setLanguage] = useState('zh')
   const [granularity, setGranularity] = useState('word')
   const [diarize, setDiarize] = useState(false)
@@ -810,6 +812,7 @@ export function TranscriptionForm(props: {
   const [transcriptEdit, setTranscriptEdit] = useState('')
   const [busy, setBusy] = useState(false)
   const limit = props.limits?.upload_bytes ?? 64 * 1024 * 1024
+  const previewFile = file ?? submitted?.file
 
   const start = async () => {
     if (!file || !language.trim() || file.size > limit) {
@@ -828,7 +831,9 @@ export function TranscriptionForm(props: {
       .filter(Boolean)
       .map((code) => code.trim().toLowerCase())
     if (secondaryCodes.some((code) => !/^[a-z]{2,3}$/.test(code))) {
-      toast.error(t('Secondary language codes must be ISO-639-1 or ISO-639-3 codes.'))
+      toast.error(
+        t('Secondary language codes must be ISO-639-1 or ISO-639-3 codes.')
+      )
       return
     }
     const form = new FormData()
@@ -855,13 +860,17 @@ export function TranscriptionForm(props: {
     }
     setBusy(true)
     try {
-      await submit('stt', form)
+      const job = await submit('stt', form)
+      const id = taskId(job)
+      setSubmitted(
+        isCreatorStudio && additional && id ? { file, id } : undefined
+      )
       toast.success(
         t('Transcription queued. Its transcript will appear in My tasks.')
       )
-      setFile(undefined)
+      setFile((current) => (current === file ? undefined : current))
     } catch (error) {
-      toast.error(await describeSpeechError(error))
+      await toastSpeechError(error)
     } finally {
       setBusy(false)
     }
@@ -882,8 +891,18 @@ export function TranscriptionForm(props: {
           accept='audio/*,video/*'
           file={file ?? null}
           label='Select audio or video'
-          onChange={(next) => setFile(next ?? undefined)}
+          onChange={(next) => {
+            setFile(next ?? undefined)
+            setSubmitted(undefined)
+          }}
         />
+        {isCreatorStudio && previewFile ? (
+          <TranscriptionPreview
+            file={previewFile}
+            taskId={file ? undefined : submitted?.id}
+            resolveArtifactUrl={sameOriginArtifactUrl}
+          />
+        ) : null}
         <p className='text-muted-foreground text-xs'>
           {t('Maximum file size on this service: {{size}} MB.', {
             size: Math.floor(limit / (1024 * 1024)),
@@ -1100,7 +1119,7 @@ export function MediaTaskForm(props: {
       )
       setFile(undefined)
     } catch (error) {
-      toast.error(await describeSpeechError(error))
+      await toastSpeechError(error)
     } finally {
       setBusy(false)
     }
@@ -1422,7 +1441,7 @@ export function DialogueForm(props: {
         url,
       }))
     } catch (error) {
-      toast.error(await describeSpeechError(error))
+      await toastSpeechError(error)
     } finally {
       setPreviewing(null)
     }
@@ -1485,7 +1504,7 @@ export function DialogueForm(props: {
       toast.success(t('Dialogue queued. You can follow it under My tasks.'))
       setScript('')
     } catch (error) {
-      toast.error(await describeSpeechError(error))
+      await toastSpeechError(error)
     } finally {
       setBusy(false)
     }
@@ -1797,7 +1816,7 @@ export function OwnedTaskList(props: {
       setSelected(undefined)
       await invalidate()
     } catch (error) {
-      toast.error(await describeSpeechError(error))
+      await toastSpeechError(error)
     } finally {
       setBusy(false)
     }

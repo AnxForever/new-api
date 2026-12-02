@@ -26,18 +26,9 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { useNotifications } from '@/hooks/use-notifications'
 import { formatDateTimeObject } from '@/lib/time'
 
-/**
- * Opens the newest unread announcement as a dialog when the console loads.
- *
- * The bell only holds announcements until someone thinks to open it, so a bug
- * fix or a price change can go unnoticed for weeks. Showing the newest one
- * once — and marking it read on close — keeps that from happening without
- * stacking the older unread entries into a chain of popups; they stay in the
- * bell and on the dashboard.
- */
-export function AnnouncementPopup() {
+export function AnnouncementPopup(props: { announcementId?: string }) {
   const { t } = useTranslation()
-  const notifications = useNotifications()
+  const notifications = useNotifications(props.announcementId)
   const [announcement, setAnnouncement] = useState<Record<
     string,
     unknown

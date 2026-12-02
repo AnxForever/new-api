@@ -33,10 +33,19 @@ import { isolateAudio } from '@/features/voice-tools/api'
 import { CloneVoicePage } from '../index'
 import { computePeaks, readAudioDuration } from '../lib/audio'
 
+const creator = vi.hoisted(() => ({ enabled: false }))
+const navigate = vi.hoisted(() => vi.fn())
+
 vi.mock('@tanstack/react-router', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@tanstack/react-router')>()
-  return { ...actual, useNavigate: () => vi.fn() }
+  return { ...actual, useNavigate: () => navigate }
 })
+
+vi.mock('@/lib/creator-studio', () => ({
+  get isCreatorStudio() {
+    return creator.enabled
+  },
+}))
 
 vi.mock('@/features/playground/api', async (importOriginal) => {
   const actual =
@@ -78,6 +87,8 @@ const quota = {
 }
 
 beforeEach(() => {
+  creator.enabled = false
+  navigate.mockClear()
   URL.createObjectURL = vi.fn(() => 'blob:sample')
   URL.revokeObjectURL = vi.fn()
   class ResizeObserverMock {
@@ -124,6 +135,185 @@ function sampleFile(name = 'sample.mp3') {
 }
 
 describe('clone voice page', () => {
+  test('keeps recording guidance beside the upload step in Anx Studio', () => {
+    creator.enabled = true
+    const client = renderPage()
+
+    const upload = screen.getByRole('region', { name: 'Audio sample' })
+    const guidance = screen.getByRole('complementary', {
+      name: 'Clone a voice',
+    })
+
+    expect(guidance).toBeVisible()
+    expect(guidance).toHaveTextContent(
+      'One speaker, no background music, no reverb.'
+    )
+    expect(upload).toContainElement(
+      screen.getByRole('button', { name: 'Next' })
+    )
+    expect(
+      upload.compareDocumentPosition(guidance) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+
+    client.clear()
+  })
+
+  test('shows the remaining official voices and links to noise removal in Anx Studio', async () => {
+    creator.enabled = true
+    const user = userEvent.setup()
+    const client = renderPage()
+
+    expect(await screen.findByText('Official voices left: 2')).toBeVisible()
+    await user.click(
+      screen.getByRole('button', { name: 'Remove background noise first' })
+    )
+    expect(navigate).toHaveBeenCalledWith({
+      to: '/voice-studio',
+      search: { tool: 'isolation' },
+    })
+
+    client.clear()
+  })
+
+  test('requires permission confirmation before saving a private clone in Anx Studio', async () => {
+    creator.enabled = true
+    const user = userEvent.setup()
+    const client = renderPage()
+
+    const steps = screen.getByRole('list', { name: 'Clone a voice' })
+    expect(steps.querySelector('[aria-current=step]')).toHaveTextContent(
+      'Audio sample'
+    )
+    expect(screen.queryByLabelText('Voice name')).not.toBeInTheDocument()
+    const next = screen.getByRole('button', { name: 'Next' })
+    expect(
+      screen.getByRole('region', { name: 'Audio sample' })
+    ).toContainElement(next)
+    expect(next).toBeDisabled()
+    await user.upload(
+      screen.getByLabelText('Audio sample', { selector: 'input' }),
+      sampleFile()
+    )
+    await screen.findByText('0:30')
+    await user.click(next)
+    expect(
+      screen.getByRole('heading', { name: 'Voice settings' })
+    ).toHaveFocus()
+    await user.type(screen.getByLabelText('Voice name'), 'Private voice')
+    await screen.findByText(/This month’s official clone budget/)
+    expect(steps.querySelector('[aria-current=step]')).toHaveTextContent(
+      'Voice settings'
+    )
+
+    await user.click(
+      screen.getByRole('checkbox', {
+        name: 'I confirm that I have permission to clone this voice.',
+      })
+    )
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    expect(screen.getByText('sample.mp3 · 1 KB')).toBeVisible()
+    await user.upload(
+      screen.getByLabelText('Replace sample'),
+      sampleFile('replacement.mp3')
+    )
+    await screen.findByText('replacement.mp3 · 1 KB')
+    await user.click(screen.getByRole('button', { name: 'Next' }))
+    expect(screen.getByLabelText('Voice name')).toHaveValue('Private voice')
+
+    const save = screen.getByRole('button', { name: 'Save this voice' })
+    expect(
+      screen.getByRole('region', { name: 'Voice settings' })
+    ).toContainElement(save)
+    expect(save).toBeDisabled()
+    const consent = screen.getByRole('checkbox', {
+      name: 'I confirm that I have permission to clone this voice.',
+    })
+    expect(consent).not.toBeChecked()
+    screen.getByRole('combobox', { name: 'Who can use it?' }).focus()
+    await user.tab()
+    expect(consent).toHaveFocus()
+    await user.keyboard(' ')
+    expect(consent).toBeChecked()
+    expect(save).toBeEnabled()
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Back' })).toHaveFocus()
+    await user.tab()
+    expect(save).toHaveFocus()
+    await user.keyboard('{Enter}')
+    await screen.findByText('Voice saved to the official account')
+    expect(steps.querySelector('[aria-current=step]')).toHaveTextContent('Done')
+    await user.click(screen.getByRole('button', { name: 'Create voice' }))
+    expect(navigate).toHaveBeenCalledWith({ to: '/voice-studio/create' })
+
+    const form = vi.mocked(cloneOfficialVoice).mock.calls[0][2]
+    expect(form.get('file')).toMatchObject({ name: 'replacement.mp3' })
+    expect(form.get('visibility')).toBe('private')
+    expect(form.get('consent')).toBeNull()
+
+    client.clear()
+  })
+
+  test('generates a clone preview only after the user requests one in Anx Studio', async () => {
+    creator.enabled = true
+    const user = userEvent.setup()
+    const client = renderPage()
+
+    await user.upload(
+      screen.getByLabelText('Audio sample', { selector: 'input' }),
+      sampleFile()
+    )
+    await screen.findByText('0:30')
+    await user.click(screen.getByRole('button', { name: 'Next' }))
+    await user.type(screen.getByLabelText('Voice name'), 'Preview when needed')
+    await user.click(screen.getByRole('checkbox'))
+    const save = screen.getByRole('button', { name: 'Save this voice' })
+    await waitFor(() => expect(save).toBeEnabled())
+    await user.click(save)
+
+    expect(
+      await screen.findByText('Voice saved to the official account')
+    ).toBeVisible()
+    const preview = screen.getByRole('button', {
+      name: 'Generate preview',
+    })
+    expect(synthesizeSpeech).not.toHaveBeenCalled()
+    await user.click(preview)
+    await waitFor(() => expect(synthesizeSpeech).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(synthesizeSpeech).mock.calls[0][2]).toBe('voice-123')
+
+    client.clear()
+  })
+
+  test('hands the new voice to the creator TTS editor without adding its ID to the URL', async () => {
+    creator.enabled = true
+    const user = userEvent.setup()
+    const client = renderPage()
+
+    await user.upload(
+      screen.getByLabelText('Audio sample', { selector: 'input' }),
+      sampleFile()
+    )
+    await screen.findByText('0:30')
+    await user.click(screen.getByRole('button', { name: 'Next' }))
+    await user.type(screen.getByLabelText('Voice name'), 'Studio voice')
+    await user.click(screen.getByRole('checkbox'))
+    const save = screen.getByRole('button', { name: 'Save this voice' })
+    await waitFor(() => expect(save).toBeEnabled())
+    await user.click(save)
+    await user.click(
+      await screen.findByRole('button', { name: 'Use in the studio' })
+    )
+
+    expect(navigate).toHaveBeenCalledWith({
+      to: '/voice-studio',
+      search: { tool: 'single' },
+      state: { creatorVoiceId: 'voice-123' },
+    })
+
+    client.clear()
+  })
+
   test('submits the official clone form without audio purification', async () => {
     const user = userEvent.setup()
     const client = renderPage()
@@ -181,7 +371,7 @@ describe('clone voice page', () => {
     )
     await user.click(screen.getByRole('button', { name: 'Create the clone' }))
 
-    await screen.findByText('Clone created')
+    await screen.findByText('Voice saved to the official account')
     await screen.findByRole('button', { name: 'Use in the studio' })
     expect(synthesizeSpeech).toHaveBeenCalledTimes(1)
     expect(vi.mocked(synthesizeSpeech).mock.calls[0][2]).toBe('voice-123')
@@ -220,10 +410,27 @@ describe('clone voice page', () => {
     client.clear()
   })
 
-  test('records a sample in the browser and uses it for the clone', async () => {
+  test('records a sample from the selected browser microphone only after the user starts it', async () => {
+    creator.enabled = true
     const stopTrack = vi.fn()
     const getUserMedia = vi.fn().mockResolvedValue({
       getTracks: () => [{ stop: stopTrack }],
+    })
+    const defaultDevice = {
+      kind: 'audioinput',
+      deviceId: 'default',
+      label: 'Built-in mic',
+    }
+    const enumerateDevices = vi
+      .fn()
+      .mockResolvedValue([
+        defaultDevice,
+        { kind: 'audioinput', deviceId: 'studio-usb', label: 'Studio USB' },
+        { kind: 'videoinput', deviceId: 'camera', label: 'Camera' },
+      ])
+    const mediaDevices = Object.assign(new EventTarget(), {
+      getUserMedia,
+      enumerateDevices,
     })
     const originalMediaDevices = Object.getOwnPropertyDescriptor(
       navigator,
@@ -231,7 +438,7 @@ describe('clone voice page', () => {
     )
     Object.defineProperty(navigator, 'mediaDevices', {
       configurable: true,
-      value: { getUserMedia },
+      value: mediaDevices,
     })
 
     class FakeMediaRecorder {
@@ -263,14 +470,45 @@ describe('clone voice page', () => {
     const client = renderPage()
 
     await user.click(
-      screen.getByRole('button', { name: 'Record in the browser' })
+      screen.getByRole('button', { name: 'Audio input · Default' })
     )
-    await user.click(
-      await screen.findByRole('button', { name: 'Stop recording' })
-    )
+    const studioMic = await screen.findByRole('menuitemradio', {
+      name: 'Studio USB',
+    })
+    expect(
+      screen.queryByRole('menuitemradio', { name: 'Camera' })
+    ).not.toBeInTheDocument()
+    await user.click(studioMic)
+    expect(
+      screen.getByRole('button', { name: 'Audio input · Studio USB' })
+    ).toBeVisible()
+    expect(getUserMedia).not.toHaveBeenCalled()
+
+    const record = screen.getByRole('button', { name: 'Record in the browser' })
+    record.focus()
+    await user.keyboard('{Enter}')
+    const next = screen.getByRole('button', { name: 'Next' })
+    expect(next).toBeDisabled()
+    const stop = await screen.findByRole('button', { name: 'Stop recording' })
+    expect(stop).toHaveFocus()
+    await user.keyboard(' ')
 
     await screen.findByText('0:30')
+    enumerateDevices.mockResolvedValue([defaultDevice])
+    mediaDevices.dispatchEvent(new Event('devicechange'))
+    await screen.findByRole('button', { name: 'Audio input · Default' })
+    expect(next).toBeEnabled()
+    await user.click(next)
+    expect(screen.getByRole('group', { name: 'Audio sample' })).toBeVisible()
     expect(getUserMedia).toHaveBeenCalledTimes(1)
+    expect(getUserMedia).toHaveBeenCalledWith({
+      audio: {
+        deviceId: { exact: 'studio-usb' },
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+      },
+    })
     expect(stopTrack).toHaveBeenCalledTimes(1)
     expect(readAudioDuration).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'audio/webm' })

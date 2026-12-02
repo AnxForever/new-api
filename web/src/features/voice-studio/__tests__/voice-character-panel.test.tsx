@@ -72,10 +72,15 @@ function makeCharacter(
   }
 }
 
-function renderPanel(characters: VoiceCharacter[]) {
-  vi.spyOn(api, 'get').mockResolvedValue({
-    data: { success: true, data: characters },
-  } as never)
+function renderPanel(characters: VoiceCharacter[], request?: Promise<unknown>) {
+  const get = vi.spyOn(api, 'get')
+  if (request) {
+    get.mockReturnValue(request as never)
+  } else {
+    get.mockResolvedValue({
+      data: { success: true, data: characters },
+    } as never)
+  }
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
@@ -107,6 +112,29 @@ function renderPanel(characters: VoiceCharacter[]) {
     </QueryClientProvider>
   )
 }
+
+it('shows a loading state instead of an empty state while characters load', () => {
+  renderPanel([], new Promise(() => undefined))
+
+  expect(screen.getByRole('status')).toHaveTextContent('加载中...')
+  expect(
+    screen.queryByText(
+      '还没有角色。先在上面调好音色，再用你在聊天客户端里用的名字保存。'
+    )
+  ).not.toBeInTheDocument()
+})
+
+it('shows a retryable error state when characters cannot be loaded', async () => {
+  renderPanel([], Promise.reject(new Error('offline')))
+
+  expect(await screen.findByRole('alert')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument()
+  expect(
+    screen.queryByText(
+      '还没有角色。先在上面调好音色，再用你在聊天客户端里用的名字保存。'
+    )
+  ).not.toBeInTheDocument()
+})
 
 it('lists saved characters with their bound voice', async () => {
   renderPanel([makeCharacter()])

@@ -17,13 +17,22 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Download, Loader2, Play, RotateCcw, Trash2 } from 'lucide-react'
+import {
+  Download,
+  Loader2,
+  Play,
+  RotateCcw,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { CopyButton } from '@/components/copy-button'
+import { Alert, AlertTitle } from '@/components/ui/alert'
 import {
   AudioPlayerButton,
   AudioPlayerDuration,
@@ -35,12 +44,13 @@ import {
 } from '@/components/ui/audio-player'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from '@/components/ui/input-group'
 import {
   Select,
   SelectContent,
@@ -54,6 +64,7 @@ import {
   listVoiceGenerations,
 } from '@/features/playground/api'
 import type { VoiceGenerationRecord } from '@/features/playground/types'
+import { cn } from '@/lib/utils'
 
 import {
   deleteUserVoiceJob,
@@ -189,7 +200,9 @@ function JobDetail({ id }: { id: string }) {
         <div className='space-y-1'>
           <p className='text-sm font-medium'>{t('Files')}</p>
           {artifacts.isLoading ? (
-            <p className='text-muted-foreground text-xs'>{t('Loading files…')}</p>
+            <p className='text-muted-foreground text-xs'>
+              {t('Loading files…')}
+            </p>
           ) : null}
           {(artifacts.data ?? []).map((artifact) => {
             const url = sameOriginArtifactUrl(artifact.content_url)
@@ -208,9 +221,14 @@ function JobDetail({ id }: { id: string }) {
                 key={artifact.key}
               >
                 <Download className='size-3.5' />
-                {t(artifact.type === 'audio' ? 'Download audio' : 'Download {{type}}', {
-                  type: artifact.type,
-                })}
+                {t(
+                  artifact.type === 'audio'
+                    ? 'Download audio'
+                    : 'Download {{type}}',
+                  {
+                    type: artifact.type,
+                  }
+                )}
               </a>
             )
           })}
@@ -282,10 +300,17 @@ function GalleryPlaybackBar(props: {
  * long-form jobs, in one list. Generations are fetched on demand; job audio is
  * read from the task artifacts so nothing is duplicated.
  */
-export function WorkspaceGallery() {
+export function WorkspaceGallery(
+  props: {
+    presentation?: 'card' | 'list'
+  } = {}
+) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
+  const inline = props.presentation === 'list'
   const [filter, setFilter] = useState<WorkKind | 'all'>('all')
+  const [search, setSearch] = useState('')
+  const searchInput = useRef<HTMLInputElement>(null)
   const [visible, setVisible] = useState(INITIAL_VISIBLE)
   const [expanded, setExpanded] = useState<string | null>(null)
   const [loadingKey, setLoadingKey] = useState<string | null>(null)
@@ -358,12 +383,25 @@ export function WorkspaceGallery() {
     return list
   }, [generations.data, jobs.data, t])
 
-  const filtered = useMemo(
-    () => (filter === 'all' ? items : items.filter((i) => i.kind === filter)),
-    [filter, items]
-  )
+  const filtered = useMemo(() => {
+    const query = inline ? search.trim().toLowerCase() : ''
+    return items.filter((item) => {
+      if (filter !== 'all' && item.kind !== filter) return false
+      return (
+        !query || `${item.title} ${item.meta}`.toLowerCase().includes(query)
+      )
+    })
+  }, [filter, inline, items, search])
   const shown = filtered.slice(0, visible)
   const loading = generations.isLoading || jobs.isLoading
+  const hasSearchOrFilter = (inline && search.trim() !== '') || filter !== 'all'
+  const readFailed = generations.isError || jobs.isError
+  const retryingRead =
+    (generations.isError && generations.isFetching) ||
+    (jobs.isError && jobs.isFetching)
+  const noWorksLabel = inline
+    ? t('No Data')
+    : t('No works here yet. Generate one from the tabs above.')
 
   const playGeneration = async (
     item: WorkItem,
@@ -396,8 +434,7 @@ export function WorkspaceGallery() {
       const artifacts = await listUserVoiceJobArtifacts(item.id)
       const audio = artifacts.find(
         (artifact) =>
-          artifact.type === 'audio' ||
-          artifact.mime_type?.startsWith('audio/')
+          artifact.type === 'audio' || artifact.mime_type?.startsWith('audio/')
       )
       if (!audio) {
         toast.info(t('This task has no audio to play.'))
@@ -469,16 +506,62 @@ export function WorkspaceGallery() {
 
   return (
     <div className='space-y-4'>
-      <Card>
-        <CardHeader className='flex flex-row flex-wrap items-center justify-between gap-2'>
-          <div>
-            <CardTitle>{t('My works')}</CardTitle>
-            <p className='text-muted-foreground text-sm'>
-              {t(
-                'Every clip and task you made, newest first. Play it again or download it without hunting through tabs.'
-              )}
-            </p>
-          </div>
+      <Card
+        className={cn(
+          '@container/gallery min-w-0',
+          inline && 'gap-3 rounded-none py-0 ring-0'
+        )}
+      >
+        <CardHeader
+          className={
+            inline
+              ? 'grid grid-cols-[minmax(0,1fr)_minmax(0,8rem)] items-center gap-2 px-0 @md/gallery:grid-cols-[minmax(0,1fr)_12rem]'
+              : 'flex flex-row flex-wrap items-center justify-between gap-2'
+          }
+        >
+          {inline ? (
+            <InputGroup className='h-10 @md/gallery:h-8'>
+              <InputGroupAddon>
+                <Search aria-hidden='true' />
+              </InputGroupAddon>
+              <InputGroupInput
+                ref={searchInput}
+                type='search'
+                aria-label={t('Search')}
+                placeholder={t('Search')}
+                className='min-w-0 [&::-webkit-search-cancel-button]:hidden'
+                value={search}
+                onChange={(event) => {
+                  setSearch(event.target.value)
+                  setVisible(INITIAL_VISIBLE)
+                }}
+              />
+              {search ? (
+                <InputGroupAddon align='inline-end'>
+                  <InputGroupButton
+                    size='icon-xs'
+                    aria-label={t('Clear search')}
+                    onClick={() => {
+                      setSearch('')
+                      setVisible(INITIAL_VISIBLE)
+                      searchInput.current?.focus()
+                    }}
+                  >
+                    <X aria-hidden='true' />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              ) : null}
+            </InputGroup>
+          ) : (
+            <div>
+              <CardTitle>{t('My works')}</CardTitle>
+              <p className='text-muted-foreground text-sm'>
+                {t(
+                  'Every clip and task you made, newest first. Play it again or download it without hunting through tabs.'
+                )}
+              </p>
+            </div>
+          )}
           <Select
             items={FILTERS.map((option) => ({
               value: option.value,
@@ -491,8 +574,15 @@ export function WorkspaceGallery() {
               setVisible(INITIAL_VISIBLE)
             }}
           >
-            <SelectTrigger className='w-48' aria-label={t('Filter works')}>
-              <SelectValue />
+            <SelectTrigger
+              className={
+                inline
+                  ? 'w-full min-w-0 data-[size=default]:h-10 @md/gallery:data-[size=default]:h-8'
+                  : 'w-48'
+              }
+              aria-label={t('Filter works')}
+            >
+              <SelectValue className='min-w-0' />
             </SelectTrigger>
             <SelectContent>
               {FILTERS.map((option) => (
@@ -503,7 +593,7 @@ export function WorkspaceGallery() {
             </SelectContent>
           </Select>
         </CardHeader>
-        <CardContent className='space-y-3'>
+        <CardContent className={cn('space-y-3', inline && 'px-0')}>
           {playback ? (
             <AudioPlayerProvider>
               <GalleryPlaybackBar playback={playback} />
@@ -511,19 +601,46 @@ export function WorkspaceGallery() {
           ) : null}
 
           {loading ? (
-            <p className='text-muted-foreground flex items-center gap-2 py-6 text-sm'>
-              <Loader2 className='size-4 animate-spin' />
+            <p
+              className='text-muted-foreground flex items-center gap-2 py-6 text-sm'
+              role='status'
+            >
+              <Loader2 className='size-4 animate-spin' aria-hidden='true' />
               {t('Loading…')}
             </p>
           ) : null}
-          {!loading && filtered.length === 0 ? (
-            <p className='text-muted-foreground py-6 text-sm'>
-              {t('No works here yet. Generate one from the tabs above.')}
+          {readFailed ? (
+            <Alert
+              variant='destructive'
+              className='flex flex-wrap items-center justify-between gap-2'
+            >
+              <AlertTitle>{t('Oops! Something went wrong')}</AlertTitle>
+              <Button
+                size='sm'
+                variant='outline'
+                disabled={retryingRead}
+                onClick={() => {
+                  if (generations.isError) void generations.refetch()
+                  if (jobs.isError) void jobs.refetch()
+                }}
+              >
+                {t('Retry')}
+              </Button>
+            </Alert>
+          ) : null}
+          {!loading && !readFailed && filtered.length === 0 ? (
+            <p className='text-muted-foreground py-6 text-sm' role='status'>
+              {hasSearchOrFilter ? t('No results found.') : noWorksLabel}
             </p>
           ) : null}
 
           {shown.length > 0 ? (
-            <div className='divide-y rounded-md border'>
+            <div
+              className={cn(
+                'divide-y',
+                inline ? 'border-y' : 'rounded-md border'
+              )}
+            >
               {shown.map((item) => {
                 const busy = loadingKey === item.key || busyKey === item.key
                 const playable =
@@ -536,9 +653,9 @@ export function WorkspaceGallery() {
                   item.status === 'completed' || item.status === 'failed'
                 return (
                   <div key={item.key}>
-                    <div className='flex flex-wrap items-center gap-2 px-3 py-2'>
+                    <div className='flex min-w-0 flex-col gap-2 px-3 py-2 @lg/gallery:flex-row @lg/gallery:items-center'>
                       <div className='min-w-0 flex-1'>
-                        <p className='truncate text-sm font-medium'>
+                        <p className='line-clamp-2 text-sm font-medium wrap-break-word @lg/gallery:line-clamp-1'>
                           {item.title}
                         </p>
                         <p className='text-muted-foreground truncate text-xs'>
@@ -549,64 +666,74 @@ export function WorkspaceGallery() {
                             : ''}
                         </p>
                       </div>
-                      {item.status ? (
-                        <Badge variant={statusVariant(item.status)}>
-                          {t(item.status)}
-                        </Badge>
-                      ) : null}
-                      <Button
-                        size='sm'
-                        variant='outline'
-                        disabled={!playable || busy}
-                        onClick={() =>
-                          item.source === 'generation'
-                            ? void playGeneration(item, record)
-                            : void playJob(item)
-                        }
-                      >
-                        {busy ? (
-                          <Loader2 className='size-4 animate-spin' />
-                        ) : (
-                          <Play className='size-4' />
-                        )}
-                        {t('Play')}
-                      </Button>
-                      {item.source === 'job' ? (
-                        <>
-                          <Button
-                            size='sm'
-                            variant='outline'
-                            onClick={() =>
-                              setExpanded((current) =>
-                                current === item.key ? null : item.key
-                              )
-                            }
-                          >
-                            {expanded === item.key
-                              ? t('Hide details')
-                              : t('Details')}
-                          </Button>
-                          {terminal ? (
+                      <div className='flex min-w-0 flex-wrap items-center gap-1.5 @lg/gallery:justify-end'>
+                        {item.status ? (
+                          <Badge variant={statusVariant(item.status)}>
+                            {t(item.status)}
+                          </Badge>
+                        ) : null}
+                        <Button
+                          size='sm'
+                          variant='outline'
+                          disabled={!playable || busy}
+                          onClick={() =>
+                            item.source === 'generation'
+                              ? void playGeneration(item, record)
+                              : void playJob(item)
+                          }
+                        >
+                          {busy ? (
+                            <Loader2
+                              className='size-4 animate-spin'
+                              aria-hidden='true'
+                            />
+                          ) : (
+                            <Play className='size-4' aria-hidden='true' />
+                          )}
+                          {t('Play')}
+                        </Button>
+                        {item.source === 'job' ? (
+                          <>
                             <Button
                               size='sm'
                               variant='outline'
-                              disabled={busy}
-                              onClick={() => setPendingRetry(item)}
+                              aria-expanded={expanded === item.key}
+                              onClick={() =>
+                                setExpanded((current) =>
+                                  current === item.key ? null : item.key
+                                )
+                              }
                             >
-                              <RotateCcw className='size-4' />
-                              {t('Retry')}
+                              {expanded === item.key
+                                ? t('Hide details')
+                                : t('Details')}
                             </Button>
-                          ) : null}
-                        </>
-                      ) : null}
-                      <Button
-                        size='sm'
-                        variant='ghost'
-                        disabled={item.source === 'job' && !terminal}
-                        onClick={() => setPendingDelete(item)}
-                      >
-                        <Trash2 className='size-4' />
-                      </Button>
+                            {terminal ? (
+                              <Button
+                                size='sm'
+                                variant='outline'
+                                disabled={busy}
+                                onClick={() => setPendingRetry(item)}
+                              >
+                                <RotateCcw
+                                  className='size-4'
+                                  aria-hidden='true'
+                                />
+                                {t('Retry')}
+                              </Button>
+                            ) : null}
+                          </>
+                        ) : null}
+                        <Button
+                          size='icon-sm'
+                          variant='ghost'
+                          aria-label={t('Delete')}
+                          disabled={item.source === 'job' && !terminal}
+                          onClick={() => setPendingDelete(item)}
+                        >
+                          <Trash2 className='size-4' aria-hidden='true' />
+                        </Button>
+                      </div>
                     </div>
                     {expanded === item.key && item.source === 'job' ? (
                       <JobDetail id={item.id} />

@@ -18,8 +18,26 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { createFileRoute } from '@tanstack/react-router'
 
+import { AnnouncementPopup } from '@/components/announcement-popup'
+import { CreatorHome } from '@/features/creator-studio/home'
 import { Home } from '@/features/home'
+import { isCreatorStudio } from '@/lib/creator-studio'
+
+const homeAnnouncementId = import.meta.env.VITE_HOME_ANNOUNCEMENT_ID?.trim()
 
 export const Route = createFileRoute('/')({
-  component: Home,
+  component: HomeRoute,
 })
+
+function HomeRoute() {
+  if (isCreatorStudio) return <CreatorHome />
+
+  return (
+    <>
+      <Home />
+      {homeAnnouncementId ? (
+        <AnnouncementPopup announcementId={homeAnnouncementId} />
+      ) : null}
+    </>
+  )
+}

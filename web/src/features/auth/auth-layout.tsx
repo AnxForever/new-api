@@ -14,6 +14,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Skeleton } from '@/components/ui/skeleton'
 import { useSystemConfig } from '@/hooks/use-system-config'
+import { creatorStudioName, isCreatorStudio } from '@/lib/creator-studio'
 
 import { OceanBackdrop } from './ocean-backdrop'
 
@@ -21,6 +22,7 @@ import './ocean-auth.css'
 
 type AuthLayoutProps = {
   children: React.ReactNode
+  creatorArtwork?: boolean
 }
 
 const perks = [
@@ -41,9 +43,69 @@ const perks = [
   },
 ]
 
-export function AuthLayout({ children }: AuthLayoutProps) {
+export function AuthLayout({
+  children,
+  creatorArtwork = false,
+}: AuthLayoutProps) {
   const { t } = useTranslation()
   const { systemName, logo, loading } = useSystemConfig()
+
+  if (isCreatorStudio) {
+    if (creatorArtwork) {
+      return (
+        <main className='bg-background text-foreground grid min-h-svh lg:grid-cols-[minmax(0,1fr)_minmax(0,1.06fr)]'>
+          <div className='flex min-w-0 flex-col px-6 sm:px-10 lg:px-12 xl:px-16'>
+            <Link
+              to='/'
+              aria-label={t('Back to home')}
+              className='my-6 inline-flex w-fit items-center gap-2.5 rounded-lg font-semibold tracking-tight sm:my-8'
+            >
+              <img src='/anx-logo.png' alt='' className='size-8 rounded-full' />
+              {creatorStudioName}
+            </Link>
+            <div className='flex flex-1 items-center justify-center pt-4 pb-12 sm:pt-8 sm:pb-14'>
+              <div className='w-full max-w-[25rem] [&_button[type=submit]]:min-h-11 [&_input:not([type=checkbox])]:min-h-10'>
+                {children}
+              </div>
+            </div>
+          </div>
+          <figure
+            aria-hidden='true'
+            className='relative sticky top-4 m-4 ms-0 hidden h-[calc(100svh-2rem)] overflow-hidden rounded-2xl bg-neutral-950 lg:block'
+          >
+            <picture>
+              <source
+                media='(min-width: 1024px)'
+                srcSet='/creator-auth-art.webp'
+              />
+              <img
+                src='data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+                alt=''
+                className='absolute inset-0 size-full object-cover [object-position:53%_50%]'
+                decoding='async'
+                fetchPriority='high'
+              />
+            </picture>
+          </figure>
+        </main>
+      )
+    }
+
+    return (
+      <main className='bg-background text-foreground flex min-h-svh items-center justify-center px-5 py-8'>
+        <div className='w-full max-w-sm'>
+          <Link
+            to='/'
+            className='mb-8 inline-flex items-center gap-2.5 font-semibold'
+          >
+            <img src='/anx-logo.png' alt='' className='size-8 rounded-full' />
+            {creatorStudioName}
+          </Link>
+          {children}
+        </div>
+      </main>
+    )
+  }
 
   return (
     <div className='anx-auth text-foreground relative min-h-screen overflow-hidden bg-[hsl(var(--ocean-mist))]'>
@@ -118,7 +180,7 @@ export function AuthLayout({ children }: AuthLayoutProps) {
               </div>
 
               <div className='mt-12 flex items-center justify-between font-mono text-[10px] tracking-[0.2em] text-[hsl(var(--ocean-ink-soft))] uppercase'>
-                <span>anxforever.shop</span>
+                <span>{window.location.hostname}</span>
                 <span>{new Date().getFullYear()}</span>
               </div>
             </div>

@@ -27,6 +27,8 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Label } from '@/components/ui/label'
 
 import type { CloneQuotaLeft } from './details-panel'
 
@@ -36,11 +38,106 @@ interface CloneSubmitPanelProps {
   blocked: string
   submitting: boolean
   canSubmit: boolean
+  rightsConfirmed?: boolean
+  onRightsConfirmedChange: (confirmed: boolean) => void
+  onBack?: () => void
   onSubmit: () => void
 }
 
 export function CloneSubmitPanel(props: CloneSubmitPanelProps) {
   const { t } = useTranslation()
+
+  const wizard = Boolean(props.onBack)
+  const content = (
+    <>
+      {props.rightsConfirmed !== undefined && (
+        <div className='flex items-start gap-2.5'>
+          <Checkbox
+            id='clone-confirm-rights'
+            aria-labelledby='clone-confirm-rights-label'
+            className='mt-0.5'
+            checked={props.rightsConfirmed}
+            onCheckedChange={props.onRightsConfirmedChange}
+            disabled={props.submitting}
+          />
+          <Label
+            id='clone-confirm-rights-label'
+            htmlFor='clone-confirm-rights'
+            className='leading-normal'
+          >
+            {t('I confirm that I have permission to clone this voice.')}
+          </Label>
+        </div>
+      )}
+
+      {props.quota ? (
+        <p className='text-muted-foreground text-xs'>
+          {props.isAdmin
+            ? t(
+                'This month’s official clone budget has {{edits}} left. Admins are exempt from the per-user voice limit.',
+                { edits: props.quota.edits }
+              )
+            : t(
+                'This month’s official clone budget has {{edits}} left; you can create {{clones}} more official voices.',
+                { edits: props.quota.edits, clones: props.quota.clones }
+              )}
+        </p>
+      ) : null}
+
+      {props.blocked ? (
+        <p className='text-xs text-amber-600 dark:text-amber-400'>
+          {props.blocked}
+        </p>
+      ) : null}
+    </>
+  )
+
+  const saveLabel = wizard ? t('Save this voice') : t('Create the clone')
+  const save = (
+    <Button
+      type='button'
+      size={wizard ? 'lg' : 'default'}
+      className={
+        wizard
+          ? 'min-h-11 flex-1 @2xl/clone:min-h-9 @2xl/clone:flex-none'
+          : 'w-full'
+      }
+      onClick={props.onSubmit}
+      disabled={!props.canSubmit || props.submitting}
+    >
+      {props.submitting ? (
+        <>
+          <Loader2 className='size-4 animate-spin' aria-hidden='true' />
+          {t('Creating the clone…')}
+        </>
+      ) : (
+        saveLabel
+      )}
+    </Button>
+  )
+
+  if (wizard) {
+    return (
+      <Card size='sm' className='gap-0 py-0'>
+        <CardContent className='space-y-4 px-5 py-5'>
+          {content}
+          <div className='flex flex-wrap justify-end gap-2 border-t pt-4'>
+            <Button
+              type='button'
+              size='lg'
+              variant='outline'
+              className='min-h-11'
+              onClick={props.onBack}
+              disabled={props.submitting}
+            >
+              {t('Back')}
+            </Button>
+            {save}
+          </div>
+        </CardContent>
+      </Card>
+    )
+  }
 
   return (
     <Card>
@@ -53,41 +150,8 @@ export function CloneSubmitPanel(props: CloneSubmitPanelProps) {
         </CardDescription>
       </CardHeader>
       <CardContent className='space-y-3'>
-        {props.quota ? (
-          <p className='text-muted-foreground text-xs'>
-            {props.isAdmin
-              ? t(
-                  'This month’s official clone budget has {{edits}} left. Admins are exempt from the per-user voice limit.',
-                  { edits: props.quota.edits }
-                )
-              : t(
-                  'This month’s official clone budget has {{edits}} left; you can create {{clones}} more official voices.',
-                  { edits: props.quota.edits, clones: props.quota.clones }
-                )}
-          </p>
-        ) : null}
-
-        {props.blocked ? (
-          <p className='text-xs text-amber-600 dark:text-amber-400'>
-            {props.blocked}
-          </p>
-        ) : null}
-
-        <Button
-          type='button'
-          className='w-full'
-          onClick={props.onSubmit}
-          disabled={!props.canSubmit || props.submitting}
-        >
-          {props.submitting ? (
-            <>
-              <Loader2 className='size-4 animate-spin' aria-hidden='true' />
-              {t('Creating the clone…')}
-            </>
-          ) : (
-            t('Create the clone')
-          )}
-        </Button>
+        {content}
+        {save}
       </CardContent>
     </Card>
   )

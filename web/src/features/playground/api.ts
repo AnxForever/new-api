@@ -811,12 +811,29 @@ function speechErrorFallback(status: number | undefined, code: string): string {
   )
 }
 
+function errorCodeFromBody(body: unknown): string {
+  let parsed = body
+  if (typeof parsed === 'string') {
+    try {
+      parsed = JSON.parse(parsed)
+    } catch {
+      return ''
+    }
+  }
+  const error = (parsed as { error?: { code?: unknown } } | null)?.error
+  return typeof error?.code === 'string' ? error.code : ''
+}
+
 /**
  * Upstream errors arrive as a JSON error blob because the request asks for
  * binary audio. Pull a readable message out of it; anything that is not
  * already Chinese is replaced with a plain-language explanation.
+ * `needsTopUp` marks a relay balance that ran out, so callers can offer the
+ * wallet right away.
  */
-export async function describeSpeechError(error: unknown): Promise<string> {
+export async function explainSpeechError(
+  error: unknown
+): Promise<{ message: string; needsTopUp: boolean }> {
   const err = error as {
     code?: string
     message?: string
@@ -831,9 +848,19 @@ export async function describeSpeechError(error: unknown): Promise<string> {
       data = ''
     }
   }
+  const needsTopUp =
+    response?.status === 402 ||
+    errorCodeFromBody(data) === 'insufficient_user_quota'
   const message = messageFromBody(data) || (response ? '' : err?.message || '')
-  if (message && HAN.test(message)) return message
-  return speechErrorFallback(response?.status, err?.code || '')
+  if (message && HAN.test(message)) return { message, needsTopUp }
+  return {
+    message: speechErrorFallback(response?.status, err?.code || ''),
+    needsTopUp,
+  }
+}
+
+export async function describeSpeechError(error: unknown): Promise<string> {
+  return (await explainSpeechError(error)).message
 }
 
 /**

@@ -21,6 +21,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import {
+  SpeechInput,
+  SpeechInputCancelButton,
+  SpeechInputPreview,
+  SpeechInputRecordButton,
+} from '@/components/elevenlabs/speech-input'
 import { Button } from '@/components/ui/button'
 import {
   Select,
@@ -30,6 +36,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { api } from '@/lib/api'
+import { isCreatorStudio } from '@/lib/creator-studio'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
 const REALTIME_MODELS = [
@@ -160,41 +167,44 @@ export function RealtimeTranscribePanel(props: {
     }
   }, [teardownAudio])
 
-  const handleEvent = useCallback((raw: string) => {
-    let event: RealtimeEvent
-    try {
-      event = JSON.parse(raw) as RealtimeEvent
-    } catch {
-      return
-    }
-    switch (event.message_type) {
-      case 'session_started':
-        setStatus('listening')
+  const handleEvent = useCallback(
+    (raw: string) => {
+      let event: RealtimeEvent
+      try {
+        event = JSON.parse(raw) as RealtimeEvent
+      } catch {
         return
-      case 'partial_transcript':
-        setPartial(event.text ?? '')
-        return
-      case 'committed_transcript':
-        setCommitted((current) => {
-          const next = event.text ?? ''
-          if (!next) return current
-          return current ? `${current} ${next}` : next
-        })
-        setPartial('')
-        return
-      case 'warning':
-        if (event.text) toast.warning(event.text)
-        return
-      default:
-        if (event.message_type?.endsWith('_error') || event.error) {
-          const detail =
-            typeof event.error === 'string'
-              ? event.error
-              : (event.error?.message ?? event.message_type ?? '')
-          setError(detail || t('The transcription session failed.'))
-        }
-    }
-  }, [t])
+      }
+      switch (event.message_type) {
+        case 'session_started':
+          setStatus('listening')
+          return
+        case 'partial_transcript':
+          setPartial(event.text ?? '')
+          return
+        case 'committed_transcript':
+          setCommitted((current) => {
+            const next = event.text ?? ''
+            if (!next) return current
+            return current ? `${current} ${next}` : next
+          })
+          setPartial('')
+          return
+        case 'warning':
+          if (event.text) toast.warning(event.text)
+          return
+        default:
+          if (event.message_type?.endsWith('_error') || event.error) {
+            const detail =
+              typeof event.error === 'string'
+                ? event.error
+                : (event.error?.message ?? event.message_type ?? '')
+            setError(detail || t('The transcription session failed.'))
+          }
+      }
+    },
+    [t]
+  )
 
   const feedAudio = useCallback((chunk: Float32Array) => {
     const socket = socketRef.current
@@ -316,7 +326,9 @@ export function RealtimeTranscribePanel(props: {
       if (typeof message.data === 'string') handleEvent(message.data)
     })
     socket.addEventListener('error', () => {
-      setError(t('The transcription connection failed. Check the key and retry.'))
+      setError(
+        t('The transcription connection failed. Check the key and retry.')
+      )
     })
     socket.addEventListener('close', () => {
       if (socketRef.current === socket) socketRef.current = null
@@ -324,7 +336,17 @@ export function RealtimeTranscribePanel(props: {
       setStatus('idle')
       setPartial('')
     })
-  }, [feedAudio, handleEvent, language, model, props.apiKey, shared, status, t, teardownAudio])
+  }, [
+    feedAudio,
+    handleEvent,
+    language,
+    model,
+    props.apiKey,
+    shared,
+    status,
+    t,
+    teardownAudio,
+  ])
 
   const download = useCallback(() => {
     const link = document.createElement('a')
@@ -360,17 +382,38 @@ export function RealtimeTranscribePanel(props: {
   return (
     <div className='space-y-3 rounded-lg border p-3'>
       <div className='flex flex-wrap items-center gap-2'>
-        <Button
-          variant={listening ? 'destructive' : 'default'}
-          disabled={(!shared && !props.apiKey) || status === 'connecting'}
-          onClick={() => {
-            if (listening) stopListening()
-            else void startListening()
-          }}
-        >
-          {buttonIcon}
-          {buttonLabel}
-        </Button>
+        {isCreatorStudio ? (
+          <SpeechInput
+            controller={{
+              isConnected: status === 'listening',
+              isConnecting: status === 'connecting',
+              transcript: [committed, partial].filter(Boolean).join(' '),
+              start: startListening,
+              stop: stopListening,
+              cancel: () => {
+                stopListening()
+                setCommitted('')
+                setPartial('')
+              },
+            }}
+          >
+            <SpeechInputRecordButton disabled={!shared && !props.apiKey} />
+            <SpeechInputPreview />
+            <SpeechInputCancelButton />
+          </SpeechInput>
+        ) : (
+          <Button
+            variant={listening ? 'destructive' : 'default'}
+            disabled={(!shared && !props.apiKey) || status === 'connecting'}
+            onClick={() => {
+              if (listening) stopListening()
+              else void startListening()
+            }}
+          >
+            {buttonIcon}
+            {buttonLabel}
+          </Button>
+        )}
         <Select
           value={model}
           onValueChange={(value) => {

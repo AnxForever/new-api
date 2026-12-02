@@ -23,6 +23,9 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { EmptyState } from '@/components/empty-state'
+import { ErrorState } from '@/components/error-state'
+import { LoadingState } from '@/components/loading-state'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -200,13 +203,28 @@ export function VoiceProfilePanel(props: VoiceProfilePanelProps) {
           </Button>
         </div>
 
-        {rows.length === 0 ? (
-          <p className='text-muted-foreground text-sm'>
-            {t(
+        {profiles.isPending && (
+          <LoadingState
+            inline
+            className='justify-center py-6'
+            message={t('Loading...')}
+          />
+        )}
+        {!profiles.isPending && profiles.isError && (
+          <ErrorState
+            className='min-h-40'
+            onRetry={() => void profiles.refetch()}
+          />
+        )}
+        {!profiles.isPending && !profiles.isError && rows.length === 0 && (
+          <EmptyState
+            className='min-h-40'
+            description={t(
               'No saved profiles yet. Configure the voice above, then save it as a profile.'
             )}
-          </p>
-        ) : (
+          />
+        )}
+        {!profiles.isPending && !profiles.isError && rows.length > 0 && (
           <ul className='space-y-2'>
             {rows.map((profile) => (
               <li
