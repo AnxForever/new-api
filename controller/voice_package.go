@@ -35,6 +35,14 @@ var (
 	voicePackageLastClaim atomic.Int64
 )
 
+// isVoicePackagePlan reports whether a plan is the voice package. It is sold
+// only through the studio, where buying it also opens a team and its clone
+// slots, so the ordinary subscription store neither lists nor sells it.
+func isVoicePackagePlan(planId int) bool {
+	packagePlanId := operation_setting.GetVoicePackageSetting().PlanId
+	return packagePlanId > 0 && planId == packagePlanId
+}
+
 type voiceTeamView struct {
 	Id           int                         `json:"id"`
 	Size         int                         `json:"size"`

@@ -41,6 +41,9 @@ func GetSubscriptionPlans(c *gin.Context) {
 	}
 	result := make([]SubscriptionPlanDTO, 0, len(plans))
 	for _, p := range plans {
+		if isVoicePackagePlan(p.Id) {
+			continue
+		}
 		p.NormalizeDefaults()
 		result = append(result, SubscriptionPlanDTO{
 			Plan: p,
@@ -105,6 +108,10 @@ func SubscriptionRequestBalancePay(c *gin.Context) {
 	var req SubscriptionBalancePayRequest
 	if err := c.ShouldBindJSON(&req); err != nil || req.PlanId <= 0 {
 		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	if isVoicePackagePlan(req.PlanId) {
+		common.ApiErrorT(c, "Subscription plan is not enabled")
 		return
 	}
 

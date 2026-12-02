@@ -37,7 +37,7 @@ func SubscriptionRequestEpay(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	if !plan.Enabled {
+	if !plan.Enabled || isVoicePackagePlan(plan.Id) {
 		common.ApiErrorT(c, "Subscription plan is not enabled")
 		return
 	}

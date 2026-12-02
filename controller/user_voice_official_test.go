@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/textproto"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -572,6 +574,46 @@ func TestAdminOfficialCloneOverviewShowsHoldersAndNearStow(t *testing.T) {
 	require.Len(t, response.Data.NearStow, 1)
 	assert.Equal(t, "near", response.Data.NearStow[0].VoiceId)
 	assert.Equal(t, now-6*testDay-3600+model.OfficialCloneIdleForStow, response.Data.NearStow[0].StowAt)
+}
+
+func TestVoicePackagePlanStaysOutOfTheSubscriptionStore(t *testing.T) {
+	confirmPaymentComplianceForTest(t)
+	db := setupIsolatedVoiceDatabase(t)
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.SubscriptionPlan{}, &model.UserSubscription{}))
+	user := &model.User{Username: "buyer", Password: "password123", Quota: 100_000_000, Status: common.UserStatusEnabled}
+	require.NoError(t, db.Create(user).Error)
+	store := &model.SubscriptionPlan{Title: "Monthly", PriceAmount: 10, DurationUnit: "month", DurationValue: 1, Enabled: true, TotalAmount: 1000}
+	voicePackage := &model.SubscriptionPlan{Title: "Voice package", PriceAmount: 69, DurationUnit: "month", DurationValue: 1, Enabled: true, TotalAmount: 9_000_000}
+	require.NoError(t, db.Create(store).Error)
+	require.NoError(t, db.Create(voicePackage).Error)
+	setting := operation_setting.GetVoicePackageSetting()
+	previousPlanId := setting.PlanId
+	setting.PlanId = voicePackage.Id
+	t.Cleanup(func() { setting.PlanId = previousPlanId })
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/subscription/plans", nil)
+	GetSubscriptionPlans(c)
+	var listing struct {
+		Data []SubscriptionPlanDTO `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &listing))
+	require.Len(t, listing.Data, 1)
+	assert.Equal(t, store.Id, listing.Data[0].Plan.Id)
+
+	recorder = httptest.NewRecorder()
+	c, _ = gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/subscription/balance/pay", strings.NewReader(`{"plan_id":`+strconv.Itoa(voicePackage.Id)+`}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set("id", user.Id)
+	SubscriptionRequestBalancePay(c)
+	var payment map[string]any
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &payment))
+	assert.Equal(t, false, payment["success"])
+	var subscriptions int64
+	require.NoError(t, db.Model(&model.UserSubscription{}).Where("user_id = ?", user.Id).Count(&subscriptions).Error)
+	assert.Zero(t, subscriptions)
 }
 
 func TestNormalizeDesignDescriptionPadsShortChinesePrompts(t *testing.T) {
