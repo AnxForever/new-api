@@ -28,11 +28,19 @@ export const Route = createFileRoute('/_authenticated')({
     // present. That skip is an optimization for public pages and must not
     // decide a protected route, so resolve against the server before
     // redirecting. An in-memory session returns without a request.
-    await resolveAuthentication()
+    const outcome = await resolveAuthentication()
 
     const { auth } = useAuthStore.getState()
 
     if (!auth.user || !auth.accessToken) {
+      if (outcome.kind === 'transient_error' && outcome.status === 429) {
+        throw Object.assign(
+          new Error('Authentication refresh is rate limited'),
+          {
+            status: outcome.status,
+          }
+        )
+      }
       throw redirect({
         to: '/sign-in',
         search: { redirect: location.href },

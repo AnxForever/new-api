@@ -26,6 +26,7 @@ import {
   RouterProvider,
 } from '@tanstack/react-router'
 import { act, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { GeneralError } from '../general-error'
@@ -145,6 +146,40 @@ test.each([undefined, 429, 500])(
     expect(reload).not.toHaveBeenCalled()
   }
 )
+
+test('retry runs the rate-limited route guard again at the current address', async () => {
+  let rateLimited = true
+  const root = createRootRoute({
+    component: Outlet,
+    errorComponent: GeneralError,
+  })
+  const workbench = createRoute({
+    getParentRoute: () => root,
+    path: '/workbench',
+    beforeLoad: () => {
+      if (rateLimited) {
+        throw Object.assign(new Error('Rate limited'), { status: 429 })
+      }
+    },
+    component: () => <p>Workbench ready</p>,
+  })
+  const router = createRouter({
+    routeTree: root.addChildren([workbench]),
+    history: createMemoryHistory({ initialEntries: ['/workbench'] }),
+  })
+  const user = userEvent.setup()
+  render(<RouterProvider router={router} />)
+  const retry = await screen.findByRole('button', { name: 'Retry' })
+  expect(screen.getByRole('heading', { name: '429' })).toBeVisible()
+  expect(screen.queryByText('Workbench ready')).not.toBeInTheDocument()
+
+  rateLimited = false
+  await user.click(retry)
+
+  expect(await screen.findByText('Workbench ready')).toBeVisible()
+  expect(router.state.location.pathname).toBe('/workbench')
+  expect(reload).not.toHaveBeenCalled()
+})
 
 test('a chunk failure with blocked session storage shows the error without risking a reload loop', async () => {
   vi.stubGlobal('sessionStorage', {

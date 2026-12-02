@@ -32,6 +32,8 @@ type GeneralErrorProps = React.HTMLAttributes<HTMLDivElement> & {
 
 function getHttpStatus(error: unknown): number | undefined {
   if (typeof error !== 'object' || error === null) return undefined
+  const directStatus = (error as Record<string, unknown>).status
+  if (typeof directStatus === 'number') return directStatus
   const response = (error as Record<string, unknown>).response
   if (typeof response !== 'object' || response === null) return undefined
   const status = (response as Record<string, unknown>).status
@@ -45,7 +47,7 @@ export function GeneralError({
 }: GeneralErrorProps) {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const { history } = useRouter()
+  const router = useRouter()
   useEffect(() => {
     if (
       !(error instanceof Error) ||
@@ -94,7 +96,12 @@ export function GeneralError({
         )}
         {!minimal && (
           <div className='mt-6 flex flex-wrap justify-center gap-4'>
-            <Button variant='outline' onClick={() => history.go(-1)}>
+            {isRateLimited && (
+              <Button onClick={() => void router.invalidate()}>
+                {t('Retry')}
+              </Button>
+            )}
+            <Button variant='outline' onClick={() => router.history.go(-1)}>
               {t('Go Back')}
             </Button>
             <Button

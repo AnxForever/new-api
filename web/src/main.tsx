@@ -75,13 +75,14 @@ if (isCreatorStudio && import.meta.env.PROD) {
   if (pathname === '/' || /^\/voice-studio\/?$/.test(pathname)) {
     preloadInitialStudioChecks()
   }
-  // Start downloading the visible route while translations and the startup
-  // checks are pending. The router still runs every guard before rendering it.
-  const [routes] = router.getMatchedRoutes(pathname)
-  for (const route of routes) {
-    void router.loadRouteChunk(route)?.catch(() => {
-      // Let the router handle a failed chunk when it loads the route normally.
-    })
+  if (pathname === '/') {
+    // Start downloading the home route while translations and checks load.
+    const [routes] = router.getMatchedRoutes(pathname)
+    for (const route of routes) {
+      void router.loadRouteChunk(route)?.catch(() => {
+        // The router handles a failed chunk if it needs to render the route.
+      })
+    }
   }
 }
 
