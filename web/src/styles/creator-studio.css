@@ -30,6 +30,7 @@ body[data-creator-studio] {
   --border: #ececec;
   --input: #e4e4e6;
   --ring: #a1a1a6;
+  --creator-control-focus: #52525b;
   --sidebar: #fafafa;
   --sidebar-foreground: #2b2b2e;
   --sidebar-primary: #0f0f10;
@@ -59,6 +60,7 @@ body[data-creator-studio] {
   --border: #2a2a2a;
   --input: #303030;
   --ring: #6b6b70;
+  --creator-control-focus: #b4b4bf;
   --sidebar: #161616;
   --sidebar-foreground: #e8e8ea;
   --sidebar-primary: #f4f4f5;
@@ -67,6 +69,133 @@ body[data-creator-studio] {
   --sidebar-accent-foreground: #f4f4f5;
   --sidebar-border: #222222;
   --sidebar-ring: #6b6b70;
+}
+
+/* Keep portal-mounted controls in the same theme as the page that opened them. */
+body[data-creator-studio]
+  :where(
+    button,
+    [role='button'],
+    [role='tab'],
+    [role='combobox'],
+    [data-slot='sidebar-menu-button'],
+    a[data-slot='button']
+  ):not(:where(.touch-none, .touch-pan-x, .touch-pan-y)) {
+  touch-action: manipulation;
+}
+
+body[data-creator-studio] :where([data-slot='button'].transition-all) {
+  transition-property:
+    color, background-color, border-color, box-shadow, opacity, translate;
+}
+
+body[data-creator-studio]
+  :where(
+    button,
+    a[href],
+    input:not([type='hidden']),
+    textarea,
+    select,
+    [role='tab'],
+    [role='combobox']
+  ):focus-visible {
+  outline: 2px solid var(--creator-control-focus);
+  outline-offset: 2px;
+}
+
+body[data-creator-studio]
+  :where([data-slot='input-group-control']):focus-visible {
+  outline-offset: -2px;
+}
+
+body[data-creator-studio]
+  :where(
+    [data-slot='input'],
+    [data-slot='textarea'],
+    [data-slot='select-trigger']
+  ):where([aria-invalid='true']):focus-visible {
+  outline-color: var(--destructive);
+}
+
+body[data-creator-studio]
+  :where(
+    [data-slot='select-content'],
+    [data-slot='dropdown-menu-content'],
+    [data-slot='dropdown-menu-sub-content']
+  ) {
+  max-inline-size: min(var(--available-width, 100vw), calc(100vw - 1rem));
+  overscroll-behavior-y: contain;
+}
+
+body[data-creator-studio] :where([data-slot='select-item-text']) {
+  min-inline-size: 0;
+  flex-shrink: 1;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@media (width < 640px) {
+  body[data-creator-studio]
+    :where(
+      [data-slot='input']:not([type='file']),
+      [data-slot='input-group'],
+      [data-slot='select-trigger']
+    ) {
+    min-block-size: 44px;
+  }
+
+  body[data-creator-studio]
+    :where(
+      [data-slot='input'],
+      [data-slot='input-group-control'],
+      [data-slot='textarea']
+    ) {
+    font-size: 1rem;
+  }
+
+  body[data-creator-studio]
+    :where(
+      main,
+      [data-slot='dialog-content'],
+      [data-slot='alert-dialog-content'],
+      [data-slot='sheet-content']
+    )
+    :where(
+      [data-slot='button'][data-size='default'],
+      [data-slot='button'][data-size='lg'],
+      button[type='submit'],
+      [data-slot='sheet-trigger']
+    ) {
+    min-block-size: 44px;
+  }
+
+  body[data-creator-studio]
+    :where(
+      [data-slot='tabs'][data-orientation='horizontal'] [data-slot='tabs-list']
+    ) {
+    min-block-size: 46px;
+  }
+
+  body[data-creator-studio] :where([data-slot='tabs-trigger']) {
+    min-block-size: 40px;
+  }
+
+  body[data-creator-studio] .anx-composer :where(button[type='submit']) {
+    min-inline-size: 44px;
+  }
+
+  body[data-creator-studio]
+    :where(
+      [data-slot='select-item'],
+      [data-slot='combobox-item'],
+      [data-slot='dropdown-menu-item'],
+      [data-slot='dropdown-menu-sub-trigger'],
+      [data-slot='dropdown-menu-checkbox-item'],
+      [data-slot='dropdown-menu-radio-item'],
+      [data-slot='command-item']
+    ) {
+    min-block-size: 40px;
+  }
 }
 
 /* Floating prompt pill. */
@@ -131,6 +260,10 @@ body[data-creator-studio] .anx-rise {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  body[data-creator-studio] :where([data-slot='button'].transition-all) {
+    transition-duration: 0s;
+  }
+
   body[data-creator-studio] .anx-rise {
     animation: none;
   }

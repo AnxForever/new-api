@@ -1305,14 +1305,16 @@ export function PlaygroundVoice({
             {t('Add emotion (click to insert):')}
           </span>
           {EMOTION_TAGS.map((tag) => (
-            <button
+            <Button
               key={tag}
               type='button'
-              className='hover:bg-muted rounded-full border px-2.5 py-0.5 transition-colors'
+              size='sm'
+              variant='outline'
+              className='rounded-full'
               onClick={() => insertEmotionTag(tag)}
             >
               [{tag}]
-            </button>
+            </Button>
           ))}
         </div>
       ) : null}
@@ -2404,16 +2406,17 @@ export function PlaygroundVoice({
       ) : null}
 
       {cloned.length === 0 ? (
-        <button
+        <Button
           type='button'
+          variant='outline'
           onClick={openCloneDialog}
-          className='text-muted-foreground hover:border-foreground/30 hover:text-foreground w-full rounded-xl border border-dashed p-6 text-center text-sm transition-colors'
+          className='text-muted-foreground hover:border-foreground/30 h-auto w-full flex-col gap-2 rounded-xl border-dashed p-6 text-center whitespace-normal'
         >
-          <Mic className='mx-auto mb-2 size-5' />
+          <Mic aria-hidden='true' className='size-5' />
           {t(
             'No custom voice yet. Upload a recording, or describe the voice you want.'
           )}
-        </button>
+        </Button>
       ) : (
         <div className='space-y-3'>
           {cloned.length > SHARED_VOICE_PREVIEW ? (
@@ -2988,8 +2991,9 @@ export function PlaygroundVoice({
           </div>
           {generationWarnings}
           <div className='mt-3 rounded-xl border'>
-            <button
-              className='flex min-h-10 w-full items-center gap-2 px-3 py-2 text-left text-sm font-medium sm:min-h-0'
+            <Button
+              variant='ghost'
+              className='h-auto min-h-10 w-full justify-start gap-2 px-3 py-2 text-start sm:min-h-0'
               type='button'
               aria-expanded={settingsOpen}
               onClick={() => setSettingsOpen((open) => !open)}
@@ -3002,7 +3006,7 @@ export function PlaygroundVoice({
                   settingsOpen && 'rotate-180'
                 )}
               />
-            </button>
+            </Button>
             {settingsOpen ? tuningFields : null}
           </div>
           {selectedVoiceDetails}

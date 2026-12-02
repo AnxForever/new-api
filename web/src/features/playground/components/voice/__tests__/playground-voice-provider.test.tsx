@@ -132,6 +132,28 @@ describe('Playground voice provider selection', () => {
     vi.spyOn(apiModule, 'listVoiceGenerations').mockResolvedValue([])
   })
 
+  test('the voice tuning button toggles its section with the keyboard', async () => {
+    const user = userEvent.setup()
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <VoiceProviderHarness />
+      </QueryClientProvider>
+    )
+
+    const tuning = await screen.findByRole('button', { name: 'Voice tuning' })
+    expect(tuning).toHaveAttribute('aria-expanded', 'false')
+    tuning.focus()
+    await user.keyboard('{Enter}')
+    expect(tuning).toHaveAttribute('aria-expanded', 'true')
+    await user.keyboard(' ')
+    expect(tuning).toHaveAttribute('aria-expanded', 'false')
+    expect(tuning).toHaveFocus()
+    queryClient.clear()
+  })
+
   test('keeps the draft and selected voice when changing models and blocks mismatched voices', async () => {
     const user = userEvent.setup()
     const queryClient = new QueryClient({

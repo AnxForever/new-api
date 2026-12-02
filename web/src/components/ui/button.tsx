@@ -77,6 +77,7 @@ function Button({
   return (
     <ButtonPrimitive
       data-slot='button'
+      data-size={size}
       className={cn(buttonVariants({ variant, size, className }))}
       nativeButton={nativeButton ?? isNativeButtonRender(render)}
       render={render}
