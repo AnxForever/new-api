@@ -73,15 +73,23 @@ export default defineConfig(({ envMode }) => {
         },
         'vendor-ui-primitives': {
           test: /node_modules[\\/](@base-ui|@radix-ui)[\\/]/,
-          name: 'vendor-ui-primitives',
-          chunks: 'initial',
+          // Keep components used only by lazy routes out of the entry bundle,
+          // but group them so opening a route doesn't fan out into tiny files.
+          name: (_module, chunks) =>
+            chunks.some((chunk) => chunk.canBeInitial())
+              ? 'vendor-ui-primitives'
+              : 'vendor-ui-primitives-async',
+          chunks: 'all',
           priority: 0,
           enforce: true,
         },
         'vendor-tanstack': {
           test: /node_modules[\\/]@tanstack[\\/]/,
-          name: 'vendor-tanstack',
-          chunks: 'initial',
+          name: (_module, chunks) =>
+            chunks.some((chunk) => chunk.canBeInitial())
+              ? 'vendor-tanstack'
+              : 'vendor-tanstack-async',
+          chunks: 'all',
           priority: 0,
           enforce: true,
         },
