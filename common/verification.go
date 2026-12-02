@@ -1,6 +1,8 @@
 package common
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
 	"strings"
 	"sync"
 	"time"
@@ -9,13 +11,14 @@ import (
 )
 
 type verificationValue struct {
-	code string
-	time time.Time
+	digest [sha256.Size]byte
+	time   time.Time
 }
 
 const (
 	EmailVerificationPurpose = "v"
 	PasswordResetPurpose     = "r"
+	passwordResetResendDelay = 30 * time.Second
 )
 
 var verificationMutex sync.Mutex
@@ -32,27 +35,48 @@ func GenerateVerificationCode(length int) string {
 	return code[:length]
 }
 
-func RegisterVerificationCodeWithKey(key string, code string, purpose string) {
+func RegisterVerificationCodeWithKey(key string, code string, purpose string) bool {
+	digest := sha256.Sum256([]byte(code))
 	verificationMutex.Lock()
 	defer verificationMutex.Unlock()
-	verificationMap[purpose+key] = verificationValue{
-		code: code,
-		time: time.Now(),
+	mapKey := purpose + key
+	now := time.Now()
+	if previous, exists := verificationMap[mapKey]; purpose == PasswordResetPurpose && exists && now.Sub(previous.time) < passwordResetResendDelay {
+		return false
 	}
+	verificationMap[mapKey] = verificationValue{digest: digest, time: now}
 	if len(verificationMap) > verificationMapMaxSize {
 		removeExpiredPairs()
 	}
+	return true
 }
 
 func VerifyCodeWithKey(key string, code string, purpose string) bool {
+	digest := sha256.Sum256([]byte(code))
 	verificationMutex.Lock()
 	defer verificationMutex.Unlock()
-	value, okay := verificationMap[purpose+key]
-	now := time.Now()
-	if !okay || int(now.Sub(value.time).Seconds()) >= VerificationValidMinutes*60 {
+	return verificationCodeMatches(purpose+key, digest)
+}
+
+// ConsumeVerificationCodeWithKey checks and removes a valid challenge while
+// holding the same lock so concurrent requests cannot both use it.
+func ConsumeVerificationCodeWithKey(key string, code string, purpose string) bool {
+	digest := sha256.Sum256([]byte(code))
+	verificationMutex.Lock()
+	defer verificationMutex.Unlock()
+	mapKey := purpose + key
+	if !verificationCodeMatches(mapKey, digest) {
 		return false
 	}
-	return code == value.code
+	delete(verificationMap, mapKey)
+	return true
+}
+
+// Callers must hold verificationMutex.
+func verificationCodeMatches(key string, digest [sha256.Size]byte) bool {
+	value, exists := verificationMap[key]
+	return subtle.ConstantTimeCompare(digest[:], value.digest[:]) == 1 &&
+		exists && time.Since(value.time) < time.Duration(VerificationValidMinutes)*time.Minute
 }
 
 func DeleteKey(key string, purpose string) {
