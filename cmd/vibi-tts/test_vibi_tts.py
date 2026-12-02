@@ -1159,6 +1159,7 @@ class FakeOfficialState:
         self.label_edits = []
         self.label_status = 200
         self.add_status = 200
+        self.requires_verification = False
         self.delete_status = 0
 
 
@@ -1230,7 +1231,9 @@ class FakeOfficialHandler(BaseHTTPRequestHandler):
             "name": fields["name"][2].decode(),
             "category": "cloned",
         }
-        self.send_json(200, {"voice_id": voice_id, "requires_verification": False})
+        self.send_json(
+            200, {"voice_id": voice_id, "requires_verification": state.requires_verification}
+        )
 
     def do_DELETE(self):  # noqa: N802
         state = self.server.state
@@ -1317,6 +1320,15 @@ class OfficialCloneTests(unittest.TestCase):
             sample,
             "audio/mpeg",
         )
+
+    def test_created_clone_is_flagged_when_upstream_requires_verification(self):
+        self.upstream.requires_verification = True
+
+        status, result = self.create()
+
+        self.assertEqual(status, 200)
+        self.assertIn(result["voice_id"], self.app.client.voice_verification_flags())
+        self.assertEqual(len(self.upstream.adds), 1)
 
     def test_create_attaches_display_labels_upstream(self):
         status, payload = self.create(
@@ -4379,6 +4391,7 @@ class FakeStreamUpstreamState:
     def __init__(self):
         self.stream_requests = []
         self.plain_requests = []
+        self.timestamp_requests = []
 
 
 class FakeStreamUpstreamHandler(BaseHTTPRequestHandler):
@@ -4397,7 +4410,10 @@ class FakeStreamUpstreamHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/v1/models":
-            self._json([{"model_id": "eleven_v4", "can_do_text_to_speech": True}])
+            self._json([
+                {"model_id": model, "can_do_text_to_speech": True}
+                for model in ("eleven_v3", "eleven_v4", "eleven_multilingual_v2")
+            ])
             return
         if self.path == "/v1/voices":
             self._json({"voices": [{"voice_id": "voice-1", "name": "One"}]})
@@ -4419,6 +4435,17 @@ class FakeStreamUpstreamHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b"%x\r\n" % len(audio) + audio + b"\r\n")
             self.wfile.write(b"0\r\n\r\n")
+            return
+        if self.path.startswith("/v1/text-to-speech/voice-1/with-timestamps"):
+            state.timestamp_requests.append((self.path, body))
+            self._json({
+                "audio_base64": "SUQz",
+                "alignment": {
+                    "characters": ["你", "好"],
+                    "character_start_times_seconds": [0.0, 0.1],
+                    "character_end_times_seconds": [0.1, 0.3],
+                },
+            })
             return
         if self.path.startswith("/v1/text-to-speech/voice-1"):
             state.plain_requests.append((self.headers.get("xi-api-key"), body))
@@ -4475,12 +4502,12 @@ class OfficialSpeechStreamHttpTests(unittest.TestCase):
         self.addCleanup(adapter.shutdown)
         self.base = f"http://127.0.0.1:{adapter.server_port}"
 
-    def speech(self, payload):
+    def speech(self, payload, path="/v1/audio/speech"):
         request = Request(
-            self.base + "/v1/audio/speech",
+            self.base + path,
             data=json.dumps(payload).encode(),
             method="POST",
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", "X-TTS-Route": "official"},
         )
         with urlopen(request, timeout=15) as response:
             return response.status, response.headers, response.read()
@@ -4488,10 +4515,11 @@ class OfficialSpeechStreamHttpTests(unittest.TestCase):
     def test_a_chunked_request_streams_transfer_encoded_audio(self):
         status, headers, body = self.speech(
             {
-                "model": "eleven-v4",
-                "input": "你好",
+                "model": "eleven-v3",
+                "input": "[低语][sighs]你好",
                 "voice": "voice-1",
                 "stream_format": "chunked",
+                "voice_settings": {"stability": 0, "use_speaker_boost": False},
             }
         )
         self.assertEqual(status, 200)
@@ -4502,19 +4530,68 @@ class OfficialSpeechStreamHttpTests(unittest.TestCase):
         )
         key, upstream_body = self.upstream.stream_requests[0]
         self.assertEqual(key, "synthetic-official-key")
-        self.assertEqual(upstream_body["text"], "你好")
+        self.assertEqual(upstream_body["text"], "[whispers][sighs]你好")
+        self.assertEqual(upstream_body["voice_settings"]["stability"], 0)
+        self.assertIs(upstream_body["voice_settings"]["use_speaker_boost"], False)
         self.assertEqual(self.upstream.plain_requests, [])
 
     def test_without_stream_format_the_buffered_answer_is_unchanged(self):
         status, headers, body = self.speech(
-            {"model": "eleven-v4", "input": "你好", "voice": "voice-1"}
+            {"model": "eleven-multilingual-v2", "input": "[旁白]你好", "voice": "voice-1"}
         )
         self.assertEqual(status, 200)
         self.assertEqual(headers.get("Content-Length"), str(len(b"ID3-buffered-audio")))
         self.assertEqual(body, b"ID3-buffered-audio")
         key, upstream_body = self.upstream.plain_requests[0]
         self.assertEqual(key, "synthetic-official-key")
+        self.assertEqual(upstream_body["text"], "[旁白]你好")
         self.assertEqual(self.upstream.stream_requests, [])
+
+    def test_timestamps_normalizes_tags_and_returns_alignment(self):
+        status, _, body = self.speech(
+            {
+                "model": "eleven-v4",
+                "input": "【低语】[sighs]你好",
+                "voice": "voice-1",
+            },
+            "/v1/audio/speech/with-timestamps?output_format=mp3_22050_32",
+        )
+        self.assertEqual(status, 200)
+        result = json.loads(body)
+        self.assertEqual(result["audio_base64"], "SUQz")
+        self.assertEqual(result["alignment"]["characters"], ["你", "好"])
+        self.assertEqual(len(self.upstream.timestamp_requests), 1)
+        upstream_path, upstream_body = self.upstream.timestamp_requests[0]
+        self.assertIn("output_format=mp3_22050_32", upstream_path)
+        self.assertEqual(upstream_body["text"], "[whispers][sighs]你好")
+
+    def test_official_audio_tags_require_a_supported_model_and_spoken_text(self):
+        routes = (
+            ("/v1/audio/speech", {}),
+            ("/v1/audio/speech", {"stream_format": "chunked"}),
+            ("/v1/audio/speech/with-timestamps", {}),
+        )
+        cases = (
+            ("eleven-multilingual-v2", "[whispers]你好", "音频标签只支持"),
+            ("eleven-v3", "【低语】 [sighs]", "只有标签"),
+        )
+        for path, options in routes:
+            for model, text, message in cases:
+                with self.subTest(path=path, options=options, model=model):
+                    with self.assertRaises(urllib.error.HTTPError) as raised:
+                        self.speech(
+                            {"model": model, "input": text, "voice": "voice-1", **options},
+                            path,
+                        )
+                    with raised.exception as response:
+                        self.assertEqual(response.code, 400)
+                        error = json.load(response)["error"]
+                    self.assertEqual(error["code"], "speech_input_invalid")
+                    self.assertIn(message, error["message"])
+        self.assertEqual(self.upstream.plain_requests, [])
+        self.assertEqual(self.upstream.stream_requests, [])
+        self.assertEqual(self.upstream.timestamp_requests, [])
+
 
 class FakeTokenUpstreamState:
     def __init__(self):
@@ -4725,3 +4802,203 @@ class OfficialCreditReportTests(unittest.TestCase):
             [item["remaining"] for item in second["accounts"]],
             [item["remaining"] for item in first["accounts"]],
         )
+
+
+class OfficialAccountRegistryTests(unittest.TestCase):
+    """Bought accounts come and go; the voices on them must not."""
+
+    def setUp(self):
+        work = tempfile.TemporaryDirectory(prefix="official-accounts-", dir=os.environ.get("TEMP"))
+        self.addCleanup(work.cleanup)
+        self.work = work.name
+        self.clone_dir = os.path.join(self.work, "clones")
+        values = {
+            "ELEVENLABS_API_KEYS": "key-a,key-b,key-c",
+            "ELEVENLABS_CREDIT_RESERVE": "0",
+            "VIBI_CACHE_DIR": os.path.join(self.work, "cache"),
+            "OFFICIAL_CLONE_DIR": self.clone_dir,
+            "NO_PROXY": "127.0.0.1,localhost",
+            "no_proxy": "127.0.0.1,localhost",
+        }
+        for name in ("ELEVENLABS_API_KEY", "ELEVENLABS_API_KEY_FILE", "ELEVENLABS_API_KEYS_FILE"):
+            patcher = patch.dict(os.environ, {name: ""})
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        patcher = patch.dict(os.environ, values)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.server = mod.Server(mod.Config("127.0.0.1:0"))
+        self.client = self.server.client
+        self.slots = {"key-a": (10, 30), "key-b": (10, 30), "key-c": (10, 30)}
+        self.used = {"key-a": 500, "key-b": 300, "key-c": 100}
+        self.client.official_voice_slots = lambda key: self.slots.get(key)
+        self.server.official_account = lambda key=None: {"used": self.used.get(key, 0), "limit": 1000}
+        self.index = {
+            "v-1": {"voice_id": "v-1", "name": "她的声音", "category": "cloned"},
+            "premade-1": {"voice_id": "premade-1", "name": "Rachel", "category": "premade"},
+        }
+        self.server.official_voice_index = self.index
+        self.server.official_voice_map = lambda: (self.index, None)
+        self.client.official_subscription = lambda key=None, key_only=False: {
+            "tier": "creator",
+            "status": "active",
+            "voice_limit": 30,
+            "character_limit": 131000,
+            "can_use_instant_voice_cloning": True,
+        }
+        self.client.remember_official_voice_holder("v-1", "key-a")
+        for key in ("key-a", "key-b", "key-c"):
+            self.client.remember_official_voice_holder("premade-1", key)
+        self.bundle = os.path.join(self.clone_dir, "v-1")
+        os.makedirs(os.path.join(self.bundle, "samples"))
+        with open(os.path.join(self.bundle, "samples", "01.bin"), "wb") as stream:
+            stream.write(b"ID3-original")
+        with open(os.path.join(self.bundle, "meta.json"), "w", encoding="utf-8") as stream:
+            json.dump({"name": "她的声音", "samples": [{"file": "01.bin"}]}, stream)
+        self.copies = iter(["copy-1", "copy-2", "copy-3"])
+        self.client.official_voice_add = Mock(side_effect=lambda name, samples, key=None: next(self.copies))
+
+    def key_id(self, key):
+        return self.client.official_key_id(key)
+
+    def test_a_dead_account_leaves_the_pool_and_its_voices_are_rebuilt_elsewhere(self):
+        self.slots["key-b"] = (30, 30)
+        self.server.official_account_set(self.key_id("key-a"), state="dead")
+        self.assertEqual(self.server.cfg.official_keys, ("key-b", "key-c"))
+        self.assertEqual(self.server.official_account_entry(self.key_id("key-a"))["rescue"], ["v-1"])
+        self.assertFalse(self.client.official_voice_holders_of("v-1"))
+
+        results = self.server.official_account_rescue()
+
+        self.assertEqual([item["status"] for item in results], ["rescued"])
+        self.assertEqual(self.client.official_voice_add.call_args.args[2], "key-c")
+        self.assertEqual(self.client.official_voice_for("key-c", "v-1"), "copy-1")
+        self.assertEqual(self.server.official_account_entry(self.key_id("key-a"))["rescue"], [])
+        with open(os.path.join(self.bundle, "voiceprint-checks.json"), encoding="utf-8") as stream:
+            self.assertEqual([check["kind"] for check in json.load(stream)], ["rescue"])
+
+    def test_an_account_near_its_end_drains_and_takes_no_new_voices(self):
+        self.used["key-a"] = 0
+        self.server.official_account_set(self.key_id("key-a"), expires=int(mod.time.time()) + 3 * 86400)
+        self.assertEqual(self.server.official_account_state(self.key_id("key-a")), "draining")
+        self.assertEqual(self.server.official_clone_key(), "key-c")
+
+        results = self.server.official_account_drain()
+
+        self.assertEqual([item["status"] for item in results], ["drained"])
+        self.assertEqual(self.client.official_voice_for("key-c", "v-1"), "copy-1")
+        # The old account still holds the voice, as the fallback.
+        keys, _, _ = self.server._official_credit_plan(1, "v-1")
+        self.assertEqual(keys, ["key-c", "key-a"])
+        self.assertEqual(self.server.official_account_drain(), [])
+
+    def test_a_drifted_drain_copy_is_retried_until_the_end_is_close(self):
+        self.server.official_voice_add_checked = Mock(
+            side_effect=lambda name, samples, key, directory: (
+                next(self.copies),
+                {"status": "review", "score": 0.8, "bar": 0.9, "passed": False},
+            )
+        )
+        discarded = []
+        self.server.official_voice_discard = discarded.append
+        self.server.official_account_set(self.key_id("key-a"), expires=int(mod.time.time()) + 5 * 86400)
+
+        self.assertEqual([item["status"] for item in self.server.official_account_drain()], ["retry"])
+        self.assertEqual(discarded, ["copy-1"])
+        self.assertEqual(self.client.official_voice_for("key-c", "v-1"), "v-1")
+
+        self.server.official_account_set(self.key_id("key-a"), expires=int(mod.time.time()) + 86400)
+        self.assertEqual([item["status"] for item in self.server.official_account_drain()], ["drained"])
+        self.assertEqual(self.client.official_voice_for("key-c", "v-1"), "copy-2")
+
+    def test_spare_and_team_accounts_stay_out_of_the_public_pool(self):
+        self.server.official_account_set(self.key_id("key-b"), state="spare")
+        self.server.official_account_set(self.key_id("key-c"), team="team-1")
+        self.assertEqual(self.server.official_clone_key(), "key-a")
+        keys, _, _ = self.server._official_credit_plan(1)
+        self.assertEqual(keys, ["key-a"])
+        self.assertEqual({self.client.pick_official_key() for _ in range(3)}, {"key-a"})
+
+        self.assertEqual(self.server.official_move_target("team-1"), "key-c")
+        self.slots["key-a"] = (30, 30)
+        # The public pool is full, so the spare is put into service.
+        self.assertEqual(self.server.official_move_target(""), "key-b")
+        self.assertEqual(self.server.official_account_state(self.key_id("key-b")), "active")
+
+    def test_two_refusals_in_a_row_mark_the_account_dead_and_rescue_its_voices(self):
+        healthy = self.client.official_subscription
+
+        def subscription(key=None, key_only=False):
+            if key == "key-a":
+                raise mod.OfficialAPIError(401)
+            if key == "key-b":
+                raise mod.OfficialAPIError(0)
+            return healthy(key, key_only)
+
+        self.client.official_subscription = subscription
+        first = self.server.official_account_sweep()
+        self.assertEqual(first["accounts"][self.key_id("key-a")[:8]]["strikes"], 1)
+        # A transport failure says nothing about the account.
+        self.assertEqual(first["accounts"][self.key_id("key-b")[:8]], {})
+        self.assertIn("key-a", self.server.cfg.official_keys)
+
+        second = self.server.official_account_sweep()
+        entry = self.server.official_account_entry(self.key_id("key-a"))
+        self.assertEqual((entry["state"], entry["dead_reason"]), ("dead", "status 401"))
+        self.assertNotIn("key-a", self.server.cfg.official_keys)
+        self.assertEqual([item["status"] for item in second["rescued"]], ["rescued"])
+
+    def test_an_added_key_is_written_to_the_keys_file_and_never_echoed(self):
+        keys_file = os.path.join(self.work, "elevenlabs.keys")
+        with open(keys_file, "w", encoding="utf-8") as stream:
+            stream.write("key-a\nkey-b\nkey-c")
+        self.server.cfg.official_keys_file = keys_file
+        new_key = "sk_" + "n" * 40
+        adapter = mod.AppServer(("127.0.0.1", 0), self.server)
+        thread = threading.Thread(target=lambda: adapter.serve_forever(poll_interval=0.01), daemon=True)
+        thread.start()
+        self.addCleanup(adapter.server_close)
+        self.addCleanup(thread.join, 2)
+        self.addCleanup(adapter.shutdown)
+        base = f"http://127.0.0.1:{adapter.server_port}/v1/official-accounts"
+
+        def post(path, payload):
+            request = Request(
+                base + path,
+                data=json.dumps(payload).encode(),
+                method="POST",
+                headers={"Content-Type": "application/json"},
+            )
+            try:
+                with urlopen(request, timeout=5) as response:
+                    return response.status, response.read().decode()
+            except urllib.error.HTTPError as exc:
+                return exc.code, exc.read().decode()
+
+        status, body = post("/add", {"key": new_key, "label": "四号", "expires": "2027-03-01", "state": "spare"})
+        self.assertEqual(status, 200)
+        self.assertNotIn(new_key, body)
+        new_id = self.key_id(new_key)[:8]
+        self.assertEqual(json.loads(body)["key_id"], new_id)
+        with open(keys_file, encoding="utf-8") as stream:
+            self.assertEqual(stream.read().splitlines(), ["key-a", "key-b", "key-c", new_key])
+        self.assertIn(new_key, self.server.cfg.official_keys)
+        self.assertEqual(json.loads(post("/add", {"key": new_key})[1])["added"], False)
+
+        status, body = post("/" + new_id, {"state": "active", "note": "拼团备用"})
+        self.assertEqual(status, 200)
+        row = json.loads(body)
+        self.assertEqual((row["state"], row["note"], row["label"]), ("active", "拼团备用", "四号"))
+        self.assertEqual(row["expires"], mod.official_expiry_unix("2027-03-01"))
+        self.assertEqual(mod.official_expiry_unix("2027-03-01"), 1803830400)
+
+        with urlopen(base, timeout=5) as response:
+            listed = json.loads(response.read())
+        self.assertNotIn(new_key, json.dumps(listed))
+        self.assertEqual([row["key_id"] for row in listed["accounts"]][-1], new_id)
+
+        self.client.official_subscription = Mock(side_effect=mod.OfficialAPIError(401))
+        status, body = post("/add", {"key": "sk_" + "r" * 40})
+        self.assertEqual(status, 400)
+        self.assertNotIn("r" * 40, body)
+        self.assertEqual(post("/unknown1", {"note": "x"})[0], 404)
