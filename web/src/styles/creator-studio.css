@@ -135,6 +135,14 @@ body[data-creator-studio] :where([data-slot='select-item-text']) {
 }
 
 @media (width < 640px) {
+  body[data-creator-studio] :where([data-slot='select-content']) {
+    min-inline-size: min(
+      9rem,
+      var(--available-width, 100vw),
+      calc(100vw - 1rem)
+    );
+  }
+
   body[data-creator-studio]
     :where(
       [data-slot='input']:not([type='file']),
