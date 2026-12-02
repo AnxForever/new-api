@@ -114,11 +114,37 @@ test('hides destinations whose modules are disabled', async () => {
     screen.queryByRole('link', { name: 'Text to speech' })
   ).not.toBeInTheDocument()
   expect(
+    screen.queryByRole('link', { name: 'Clone a voice' })
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('link', { name: 'Voice Design' })
+  ).not.toBeInTheDocument()
+  expect(
     screen.queryByRole('link', { name: 'Music Studio' })
   ).not.toBeInTheDocument()
   expect(
     screen.queryByRole('link', { name: 'Voice Agent' })
   ).not.toBeInTheDocument()
+})
+
+test('pins the direct voice creation links before other tools and marks the current page', async () => {
+  await renderSidebar('/voice-studio/design', {}, true)
+
+  const clone = screen.getByRole('link', { name: 'Clone a voice' })
+  const design = screen.getByRole('link', { name: 'Voice Design' })
+  const speech = screen.getByRole('link', { name: 'Text to speech' })
+  expect(clone).toHaveAttribute('href', '/voice-studio/clone')
+  expect(design).toHaveAttribute('href', '/voice-studio/design')
+  expect(design).toHaveAttribute('aria-current', 'page')
+  expect(
+    screen.getByRole('link', { name: 'Create voice' })
+  ).not.toHaveAttribute('aria-current')
+  expect(
+    clone.compareDocumentPosition(design) & Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy()
+  expect(
+    design.compareDocumentPosition(speech) & Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy()
 })
 
 test('opens a new voice tool and moves the active item inside the workspace', async () => {

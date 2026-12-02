@@ -145,7 +145,9 @@ export const usageLogs = {
 export const accountTools = [wallet, apiKeys, usageLogs] as const
 
 export const primaryTools = [creatorHome, voices, studio, assets] as const
+export const voiceCreationTools = [cloneVoice, voiceDesign] as const
 export const pinnedTools = [
+  ...voiceCreationTools,
   speech,
   createVoice,
   audioTools[2],
@@ -155,13 +157,7 @@ export const pinnedTools = [
   audioTools[3],
   audioTools[5],
 ] as const
-export const moreTools = [
-  audioTools[0],
-  audioTools[1],
-  cloneVoice,
-  voiceDesign,
-  voiceWorkbench,
-] as const
+export const moreTools = [audioTools[0], audioTools[1], voiceWorkbench] as const
 
 export const creatorNavigation = [
   { id: 'workspace', label: 'Workspaces', items: primaryTools },

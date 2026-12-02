@@ -52,8 +52,6 @@ import { cn } from '@/lib/utils'
 import {
   accountTools,
   audioTools,
-  cloneVoice,
-  createVoice,
   creatorHome,
   creatorToolIsActive,
   moreTools,
@@ -62,7 +60,7 @@ import {
   primaryTools,
   speech,
   voiceAgent,
-  voiceDesign,
+  voiceCreationTools,
   works,
   type CreatorDestination,
 } from './catalog'
@@ -70,8 +68,8 @@ import { CreatorToolLink } from './tool-link'
 import { useCreatorDestinationEnabled } from './use-creator-navigation'
 
 const publicGroups = [
+  { label: 'Voice', items: voiceCreationTools },
   { label: 'Tools', items: [speech, ...audioTools] },
-  { label: 'Voice', items: [cloneVoice, voiceDesign] },
   { label: 'Workspaces', items: otherWorkspaces },
 ] as const
 
@@ -91,17 +89,12 @@ export function CreatorSidebar(props: { workspace?: boolean }) {
 
   function renderTool(tool: CreatorDestination) {
     const isCurrent = creatorToolIsActive(tool, location)
-    const isActive =
-      isCurrent ||
-      (tool === createVoice &&
-        (creatorToolIsActive(cloneVoice, location) ||
-          creatorToolIsActive(voiceDesign, location)))
     const label = t(tool.title)
 
     return (
       <SidebarMenuItem key={tool.title}>
         <SidebarMenuButton
-          isActive={isActive}
+          isActive={isCurrent}
           tooltip={label}
           className={workspaceRow}
           render={

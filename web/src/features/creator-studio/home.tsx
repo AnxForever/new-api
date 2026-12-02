@@ -34,12 +34,12 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import {
   audioTools,
-  cloneVoice,
   isolation,
   music,
   otherWorkspaces,
   speech,
   voiceAgent,
+  voiceCreationTools,
   voiceDesign,
   works,
 } from './catalog'
@@ -56,25 +56,21 @@ const WorkspaceGallery = lazy(() =>
   }))
 )
 
-const homeShortcuts = [
-  speech,
+const primaryVoiceTools = [...voiceCreationTools, speech] as const
+const otherShortcuts = [
   music,
-  cloneVoice,
-  voiceDesign,
   audioTools[5],
   audioTools[3],
   audioTools[0],
   isolation,
 ]
-const quickStartTools = [...homeShortcuts, audioTools[2], voiceAgent]
-const landingTools = [
-  speech,
-  cloneVoice,
-  voiceDesign,
-  ...audioTools,
+const quickStartTools = [
+  ...primaryVoiceTools,
+  ...otherShortcuts,
+  audioTools[2],
   voiceAgent,
-  ...otherWorkspaces.slice(1),
 ]
+const landingTools = [...audioTools, ...otherWorkspaces]
 
 // A calm ink banner for Voice Design, in place of the official promo carousel.
 function VoiceDesignBanner() {
@@ -115,6 +111,7 @@ function CreatorHomeWorkspace() {
   )
   const [query, setQuery] = useState('')
   const isToolEnabled = useCreatorDestinationEnabled()
+  const primaryShortcuts = primaryVoiceTools.filter(isToolEnabled)
   const visibleTools = quickStartTools
     .filter(isToolEnabled)
     .filter((tool) =>
@@ -151,12 +148,22 @@ function CreatorHomeWorkspace() {
     <CreatorShell>
       <Main className='min-h-0 flex-1 overflow-y-auto overscroll-y-contain'>
         <div className='mx-auto w-full max-w-[1130px] px-4 pb-12 sm:px-6'>
-          <section className='anx-rise flex min-h-[19rem] flex-col items-center justify-center gap-5 pt-10 pb-8 text-center sm:min-h-[24rem] sm:pt-16'>
+          <section className='anx-rise flex min-h-[19rem] flex-col items-center justify-center gap-4 pt-6 pb-6 text-center sm:min-h-[24rem] sm:gap-5 sm:pt-12'>
             <h1 className='text-2xl font-medium tracking-tight text-balance sm:text-[28px]'>
               {name
                 ? t('What would you like to create, {{name}}?', { name })
                 : t('What would you like to create?')}
             </h1>
+            {primaryShortcuts.length > 0 && (
+              <nav
+                aria-label={t('Voice')}
+                className='flex flex-wrap justify-center gap-x-3 gap-y-2 sm:gap-x-5'
+              >
+                {primaryShortcuts.map((tool) => (
+                  <CreatorToolShortcut key={tool.title} destination={tool} />
+                ))}
+              </nav>
+            )}
             {isToolEnabled(speech) && (
               <CreatorSpeechDraftForm
                 className='anx-composer'
@@ -169,7 +176,7 @@ function CreatorHomeWorkspace() {
             aria-label={t('Tools')}
             className='flex flex-wrap justify-center gap-x-3 gap-y-5 sm:gap-x-5'
           >
-            {homeShortcuts.filter(isToolEnabled).map((tool) => (
+            {otherShortcuts.filter(isToolEnabled).map((tool) => (
               <CreatorToolShortcut key={tool.title} destination={tool} />
             ))}
           </nav>
@@ -285,8 +292,20 @@ export function CreatorHome() {
                 </p>
               </div>
               <div className='flex flex-wrap justify-center gap-2'>
+                {voiceCreationTools.filter(isToolEnabled).map((tool, index) => (
+                  <Button
+                    key={tool.title}
+                    variant={index === 0 ? 'default' : 'outline'}
+                    className='h-10 rounded-lg px-4'
+                    render={<CreatorToolLink destination={tool} />}
+                  >
+                    <tool.icon aria-hidden='true' />
+                    {t(tool.title)}
+                  </Button>
+                ))}
                 {isToolEnabled(speech) && (
                   <Button
+                    variant='outline'
                     className='h-10 rounded-lg px-4'
                     render={<CreatorToolLink destination={speech} />}
                   >
