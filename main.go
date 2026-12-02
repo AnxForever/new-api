@@ -175,6 +175,10 @@ func main() {
 	// land on the 会员 group, which carries the voice 9折 rate.
 	service.StartMembershipUpgradeTask()
 
+	// Refund voice package teams that did not fill up, end packages whose
+	// period is over, and bind running packages to official accounts.
+	controller.StartVoicePackageTask()
+
 	// Report this process as a system instance so the System Info page can show
 	// all currently alive nodes in multi-instance deployments.
 	service.StartSystemInstanceReporter()

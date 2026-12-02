@@ -190,8 +190,27 @@ func officialCloneAdapterError(status int, payload []byte, quota *officialCloneQ
 // still works: the standard engine keeps cloning while keyed reads are down.
 const officialCloneQuotaUnavailableMessage = "官方克隆名额这会儿读不出来（官方那边响应慢，不是你操作错了）：等一分钟再点一次「重查名额」。已经用标准引擎克隆过音色的，可以直接在那个音色上点「搬到官方」，不用等名额。"
 
-func fetchOfficialCloneQuota(ctx context.Context, channel *model.Channel) (*officialCloneQuota, error) {
-	status, payload, err := voiceAdapterRequest(ctx, channel, http.MethodGet, "/v1/official-clones/quota", nil, "")
+// officialClonePlacement names the voice package a user's new clones belong
+// to, so the adapter puts them on the package's own account first. Empty
+// means the public pool.
+func officialClonePlacement(userId int) string {
+	team, err := model.ActiveVoiceTeamForUser(userId)
+	if err != nil || team == nil {
+		return ""
+	}
+	return team.PlacementName()
+}
+
+// officialCloneTeamQuery is the query string that carries the placement.
+func officialCloneTeamQuery(team string) string {
+	if team == "" {
+		return ""
+	}
+	return "?team=" + url.QueryEscape(team)
+}
+
+func fetchOfficialCloneQuota(ctx context.Context, channel *model.Channel, team string) (*officialCloneQuota, error) {
+	status, payload, err := voiceAdapterRequest(ctx, channel, http.MethodGet, "/v1/official-clones/quota"+officialCloneTeamQuery(team), nil, "")
 	if err != nil {
 		return nil, errors.New(officialCloneQuotaUnavailableMessage)
 	}
@@ -214,8 +233,10 @@ func upstreamIdOf(record *model.UserVoice) string {
 
 // reserveOfficialCloneSlot checks the owner's own limits and the account's,
 // stowing the longest-idle clones when the account is full. The caller must
-// hold officialCloneMu and spend the reservation right away.
-func reserveOfficialCloneSlot(ctx context.Context, channel *model.Channel, ownerId int, kind string, exempt bool) (*officialCloneQuota, error) {
+// hold officialCloneMu and spend the reservation right away. team is the
+// placement the voice will be created with, so the account read here is the
+// one that spends the slot.
+func reserveOfficialCloneSlot(ctx context.Context, channel *model.Channel, ownerId int, kind string, exempt bool, team string) (*officialCloneQuota, error) {
 	now := common.GetTimestamp()
 	if !exempt {
 		if kind == model.VoiceCloneOpCreate {
@@ -231,11 +252,11 @@ func reserveOfficialCloneSlot(ctx context.Context, channel *model.Channel, owner
 		if err != nil {
 			return nil, errors.New("官方克隆记录读不出来，请稍后再试")
 		}
-		if ops >= model.OfficialCloneMaxOps {
-			return nil, fmt.Errorf("30 天内最多新建或启用 %d 次官方克隆，你已经用完了：请过几天再试，这期间先用官方音色（Sarah、Adam、Bella 等）合成", model.OfficialCloneMaxOps)
+		if maxOps := model.OfficialCloneMaxOpsForUser(ownerId); ops >= maxOps {
+			return nil, fmt.Errorf("30 天内最多新建或启用 %d 次官方克隆，你已经用完了：请过几天再试，这期间先用官方音色（Sarah、Adam、Bella 等）合成", maxOps)
 		}
 	}
-	quota, err := fetchOfficialCloneQuota(ctx, channel)
+	quota, err := fetchOfficialCloneQuota(ctx, channel, team)
 	if err != nil {
 		return nil, err
 	}
@@ -267,6 +288,19 @@ func reserveOfficialCloneSlot(ctx context.Context, channel *model.Channel, owner
 // stowOfficialClone deletes a clone upstream while the adapter keeps its
 // sample, so its owner can restore it later under the same site id.
 func stowOfficialClone(ctx context.Context, channel *model.Channel, record *model.UserVoice, now int64) error {
+	if err := stowOfficialCloneRecord(ctx, channel, record, now); err != nil {
+		return err
+	}
+	notifyOfficialCloneOwner(record.UserId, kitdto.NotifyTypeVoiceCloneStowed,
+		"你的官方克隆音色被暂时收起了",
+		fmt.Sprintf("你的官方克隆「%s」超过 7 天没用，为了给其他人腾出名额，已经暂时收起，录音还在。想再用时，打开音色工坊（%s），在这个音色上点「启用」，大约 10 秒后就能用。", record.VoiceName, voiceStudioLink()),
+	)
+	return nil
+}
+
+// stowOfficialCloneRecord stows without telling the owner, for callers that
+// send their own notice.
+func stowOfficialCloneRecord(ctx context.Context, channel *model.Channel, record *model.UserVoice, now int64) error {
 	if record.Source == model.VoiceSourceDesign {
 		// No recording exists, so a stow would destroy the voice for good.
 		return errors.New("这个音色是一句话生成的，没有录音样本，不能收起")
@@ -282,14 +316,7 @@ func stowOfficialClone(ctx context.Context, channel *model.Channel, record *mode
 	if status < 200 || status >= 300 {
 		return officialCloneAdapterError(status, payload, nil)
 	}
-	if err := model.MarkOfficialCloneStowed(record.Id, now); err != nil {
-		return err
-	}
-	notifyOfficialCloneOwner(record.UserId, kitdto.NotifyTypeVoiceCloneStowed,
-		"你的官方克隆音色被暂时收起了",
-		fmt.Sprintf("你的官方克隆「%s」超过 7 天没用，为了给其他人腾出名额，已经暂时收起，录音还在。想再用时，打开音色工坊（%s），在这个音色上点「启用」，大约 10 秒后就能用。", record.VoiceName, voiceStudioLink()),
-	)
-	return nil
+	return model.MarkOfficialCloneStowed(record.Id, now)
 }
 
 type officialCloneUpload struct {
@@ -412,11 +439,15 @@ func createOfficialClone(ctx context.Context, channel *model.Channel, userId int
 	officialCloneMu.Lock()
 	defer officialCloneMu.Unlock()
 
-	quota, err := reserveOfficialCloneSlot(ctx, channel, userId, model.VoiceCloneOpCreate, isAdmin)
+	team := officialClonePlacement(userId)
+	quota, err := reserveOfficialCloneSlot(ctx, channel, userId, model.VoiceCloneOpCreate, isAdmin, team)
 	if err != nil {
 		return nil, err
 	}
 	query := url.Values{}
+	if team != "" {
+		query.Set("team", team)
+	}
 	query.Set("name", upload.Name)
 	query.Set("filename", upload.Filename)
 	// Labels travel to the adapter so it can attach them upstream after the
@@ -500,7 +531,8 @@ func restoreOfficialClone(ctx context.Context, channel *model.Channel, voiceId s
 	if record.Source == model.VoiceSourceDesign {
 		return nil, errors.New("这个音色是一句话生成的，没有录音样本，无法启用；不用了请直接删除它，再重新生成一个")
 	}
-	quota, err := reserveOfficialCloneSlot(ctx, channel, record.UserId, model.VoiceCloneOpRestore, actorIsAdmin)
+	team := officialClonePlacement(record.UserId)
+	quota, err := reserveOfficialCloneSlot(ctx, channel, record.UserId, model.VoiceCloneOpRestore, actorIsAdmin, team)
 	if err != nil {
 		return nil, err
 	}
@@ -508,7 +540,7 @@ func restoreOfficialClone(ctx context.Context, channel *model.Channel, voiceId s
 	if err != nil {
 		return nil, errors.New("启用没成功，请稍后再试")
 	}
-	status, payload, err := voiceAdapterRequest(ctx, channel, http.MethodPost, "/v1/official-clones/"+url.PathEscape(record.VoiceId)+"/restore", body, "application/json")
+	status, payload, err := voiceAdapterRequest(ctx, channel, http.MethodPost, "/v1/official-clones/"+url.PathEscape(record.VoiceId)+"/restore"+officialCloneTeamQuery(team), body, "application/json")
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			return nil, errors.New("启用超时了：上游可能已经恢复。请先刷新音色列表看看能不能用了，确认没有再来点一次")
@@ -785,12 +817,12 @@ func GetOfficialCloneQuota(c *gin.Context) {
 		common.ApiErrorMsg(c, err.Error())
 		return
 	}
-	quota, err := fetchOfficialCloneQuota(c.Request.Context(), channel)
+	userId := c.GetInt("id")
+	quota, err := fetchOfficialCloneQuota(c.Request.Context(), channel, officialClonePlacement(userId))
 	if err != nil {
 		common.ApiErrorMsg(c, err.Error())
 		return
 	}
-	userId := c.GetInt("id")
 	clones, err := model.CountOfficialClones(userId)
 	if err != nil {
 		common.ApiErrorMsg(c, "官方克隆记录读不出来，请稍后再试")
@@ -807,7 +839,7 @@ func GetOfficialCloneQuota(c *gin.Context) {
 			"clones":     clones,
 			"max_clones": model.OfficialCloneLimitForUser(userId),
 			"ops_30d":    ops,
-			"max_ops":    model.OfficialCloneMaxOps,
+			"max_ops":    model.OfficialCloneMaxOpsForUser(userId),
 		},
 	})
 }

@@ -6220,6 +6220,45 @@ class Server:
             row for row in self.official_account_report()["accounts"] if row["key_id"] == key_id[:8]
         )
 
+    def official_account_claim(self, payload: dict) -> dict:
+        """Bind an account to a voice package: the one it has, else a spare.
+
+        With no spare left the package keeps working on the public pool and
+        the answer says so, so the gateway can retry later.
+        """
+        team = str(payload.get("team") or "").strip()
+        if not team or not OFFICIAL_TEAM_RE.fullmatch(team):
+            raise ValueError("invalid team")
+        configured = tuple(getattr(self.cfg, "official_keys_configured", self.cfg.official_keys))
+        known = sorted({self.client.official_key_id(key) for key in configured})
+        for key_id in known:
+            entry = self.official_account_entry(key_id)
+            if str(entry.get("team") or "") == team and self.official_account_state(key_id) == "active":
+                return {"team": team, "key_id": key_id[:8], "claimed": False}
+        for key_id in known:
+            entry = self.official_account_entry(key_id)
+            if self.official_account_state(key_id) == "spare" and not str(entry.get("team") or ""):
+                self.official_account_set(key_id, state="active", team=team)
+                LOG.info("official spare account %s claimed team=%s", key_id[:8], team)
+                return {"team": team, "key_id": key_id[:8], "claimed": True}
+        return {"team": team, "key_id": None, "claimed": False}
+
+    def official_account_release(self, payload: dict) -> dict:
+        """A package ended: its accounts and the voices on them join the pool."""
+        team = str(payload.get("team") or "").strip()
+        if not team or not OFFICIAL_TEAM_RE.fullmatch(team):
+            raise ValueError("invalid team")
+        with self.official_registry_lock:
+            bound = sorted(
+                key_id
+                for key_id, entry in self.official_registry.items()
+                if str(entry.get("team") or "") == team
+            )
+        for key_id in bound:
+            self.official_account_set(key_id, team="")
+            LOG.info("official account %s released team=%s", key_id[:8], team)
+        return {"team": team, "released": [key_id[:8] for key_id in bound]}
+
     def official_account_add(self, payload: dict) -> dict:
         """Add a bought account to the pool and to the keys file.
 
@@ -6285,7 +6324,7 @@ class Server:
             "character_limit": subscription.get("character_limit"),
         }
 
-    def official_clone_key(self) -> str | None:
+    def official_clone_key(self, team: str = "") -> str | None:
         """The account a new clone should land on, or None to round-robin.
 
         A clone costs one voice slot and is then spoken with the credits of
@@ -6293,11 +6332,28 @@ class Server:
         those accounts, the one with the most credit left. An account whose
         slot count cannot be read goes behind the measured ones; with no room
         anywhere the pool round-robins exactly as before.
+
+        A voice package's clones go to the package's own accounts first and
+        to the public pool only when those are full or not bound yet.
         """
+        if team:
+            own = self._official_clone_rank(team)
+            if own is not None:
+                return own
+        return self._official_clone_rank("")
+
+    def _official_clone_rank(self, team: str) -> str | None:
         ranked: list[tuple[int, str]] = []
         spare: str | None = None
         for key in self.client.official_keys_available():
-            if not self.official_placeable(key):
+            if team:
+                key_id = self.client.official_key_id(key)
+                if (
+                    str(self.official_account_entry(key_id).get("team") or "") != team
+                    or self.official_account_state(key_id) != "active"
+                ):
+                    continue
+            elif not self.official_placeable(key):
                 continue
             slots = self.client.official_voice_slots(key)
             if slots is None:
@@ -6320,7 +6376,7 @@ class Server:
         return ranked[0][1]
 
     def official_clone_create(
-        self, name, filename: str, content_type: str, sample: bytes, labels=None
+        self, name, filename: str, content_type: str, sample: bytes, labels=None, team: str = ""
     ) -> dict:
         name = self.official_clone_name(name)
         if not sample:
@@ -6331,7 +6387,7 @@ class Server:
         media_type = (content_type or "").split(";", 1)[0].strip().lower()
         if not re.fullmatch(r"(audio|video)/[a-z0-9.+-]{1,64}", media_type):
             media_type = "application/octet-stream"
-        key = self.official_clone_key()
+        key = self.official_clone_key(team)
         self.official_clone_admit(key)
         root = self.cfg.official_clone_dir
         # Write the sample before spending an edit: a full disk discovered
@@ -6424,13 +6480,13 @@ class Server:
         self.official_fingerprint_later(voice_id)
         return {"voice_id": voice_id, "name": name}
 
-    def official_clone_restore(self, site_id: str, name="") -> dict:
+    def official_clone_restore(self, site_id: str, name="", team: str = "") -> dict:
         directory = self.official_clone_path(site_id)
         samples, meta = self.official_clone_samples(directory)
         if not samples:
             raise OfficialCloneError(404, "sample_missing", "录音不在了，无法重建")
         name = self.official_clone_name(name or meta.get("name"))
-        key = self.official_clone_key()
+        key = self.official_clone_key(team)
         self.official_clone_admit(key)
         voice_id, verdict = self.official_voice_add_checked(name, samples, key, directory)
         if key:
@@ -8333,13 +8389,16 @@ class Handler(BaseHTTPRequestHandler):
         def one(name: str) -> str:
             return ((query.get(name) or [""])[0]).strip()
 
+        team = one("team")
         try:
+            if team and not OFFICIAL_TEAM_RE.fullmatch(team):
+                raise OfficialCloneError(400, "bad_request", "invalid team")
             if self.command in ("GET", "HEAD") and parts == ["quota"]:
                 # The gateway gates and stows on this answer, so it must
                 # describe the account a new clone would land on, not
                 # whichever account the round-robin happens to read.
                 self.send_json(
-                    200, self.app.official_clone_quota(self.app.official_clone_key())
+                    200, self.app.official_clone_quota(self.app.official_clone_key(team))
                 )
             elif self.command == "POST" and not parts:
                 try:
@@ -8367,6 +8426,7 @@ class Handler(BaseHTTPRequestHandler):
                             "gender": one("gender"),
                             "accent": one("accent"),
                         },
+                        team,
                     ),
                 )
             elif self.command == "POST" and parts == ["keep-all"]:
@@ -8411,7 +8471,7 @@ class Handler(BaseHTTPRequestHandler):
                         )
                 if parts[1] == "restore":
                     result = self.app.official_clone_restore(
-                        parts[0], payload.get("name") or ""
+                        parts[0], payload.get("name") or "", team
                     )
                 elif parts[1] == "keep":
                     result = self.app.official_clone_keep(
@@ -8659,6 +8719,10 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("request body must be a JSON object")
             if tail == "add":
                 self.send_json(200, self.app.official_account_add(payload))
+            elif tail == "claim":
+                self.send_json(200, self.app.official_account_claim(payload))
+            elif tail == "release":
+                self.send_json(200, self.app.official_account_release(payload))
             else:
                 self.send_json(200, self.app.official_account_update(tail, payload))
         except (ValueError, UnicodeDecodeError) as exc:
@@ -8666,7 +8730,7 @@ class Handler(BaseHTTPRequestHandler):
         except OfficialAPIError as exc:
             LOG.warning(
                 "official accounts %s failed: status=%s",
-                "update" if tail not in ("add", "sweep") else tail,
+                "update" if tail not in ("add", "sweep", "claim", "release") else tail,
                 exc.status or "transport",
             )
             self.send_error_json(exc.status if exc.status in (400, 404, 409) else exc.client_status, exc.detail or str(exc))

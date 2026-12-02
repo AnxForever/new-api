@@ -483,7 +483,7 @@ func createDesignVoice(ctx context.Context, channel *model.Channel, userId int, 
 	officialCloneMu.Lock()
 	defer officialCloneMu.Unlock()
 
-	quota, err := reserveOfficialCloneSlot(ctx, channel, userId, model.VoiceCloneOpCreate, isAdmin)
+	quota, err := reserveOfficialCloneSlot(ctx, channel, userId, model.VoiceCloneOpCreate, isAdmin, "")
 	if err != nil {
 		return nil, err
 	}

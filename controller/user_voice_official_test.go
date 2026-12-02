@@ -154,7 +154,7 @@ type officialCloneNotice struct {
 func setupOfficialCloneTest(t *testing.T, quota officialCloneQuota) (*gorm.DB, *fakeOfficialAdapter, *model.Channel, *[]officialCloneNotice) {
 	t.Helper()
 	db := setupVoiceCatalogDB(t)
-	require.NoError(t, db.AutoMigrate(&model.VoiceCloneOp{}))
+	require.NoError(t, db.AutoMigrate(&model.VoiceCloneOp{}, &model.VoiceTeam{}, &model.VoiceTeamMember{}))
 	adapter := &fakeOfficialAdapter{quota: quota}
 	server := httptest.NewServer(http.HandlerFunc(adapter.serve))
 	t.Cleanup(server.Close)

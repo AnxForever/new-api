@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"gorm.io/gorm"
 )
@@ -173,13 +174,29 @@ func touchOfficialCloneUsage(record *UserVoice, now int64) {
 //
 // A registration time that cannot be read counts as a new user, so a lookup
 // failure never grants the larger legacy allowance.
+//
+// A member of a running voice package keeps the larger of the two: the
+// package's share of clone slots, or the ordinary allowance.
 func OfficialCloneLimitForUser(userId int) int {
+	limit := OfficialCloneMaxPerUser
 	var createdAt int64
 	err := DB.Model(&User{}).Select("created_at").Where("id = ?", userId).Scan(&createdAt).Error
 	if err == nil && createdAt > 0 && createdAt < OfficialCloneLegacyCutoff {
-		return OfficialCloneMaxPerLegacyUser
+		limit = OfficialCloneMaxPerLegacyUser
 	}
-	return OfficialCloneMaxPerUser
+	if team, err := ActiveVoiceTeamForUser(userId); err == nil && team != nil {
+		limit = max(limit, VoiceTeamSlots(team.Size))
+	}
+	return limit
+}
+
+// OfficialCloneMaxOpsForUser is the create/restore budget per window. A
+// voice package raises it, since its members own many more slots to fill.
+func OfficialCloneMaxOpsForUser(userId int) int64 {
+	if team, err := ActiveVoiceTeamForUser(userId); err == nil && team != nil {
+		return max(OfficialCloneMaxOps, int64(operation_setting.GetVoicePackageSetting().MaxOps))
+	}
+	return OfficialCloneMaxOps
 }
 
 // CountOfficialClones counts the user's official clones, stowed ones included:
@@ -216,17 +233,37 @@ const officialCloneLastActive = "COALESCE(NULLIF(last_used_at, 0), created_at)"
 
 // PickStowableOfficialClones returns up to limit available official clones
 // idle since before cutoff, the longest idle first. Design voices are left
-// alone: they have no recording, so a stow would destroy them for good.
+// alone: they have no recording, so a stow would destroy them for good. Voices
+// of a running voice package are paid for, so they are never stowed to make
+// room for someone else.
 func PickStowableOfficialClones(cutoff int64, limit int) ([]UserVoice, error) {
 	var voices []UserVoice
 	err := DB.Where(
 		"engine = ? AND status = ? AND COALESCE(NULLIF(source, ''), ?) <> ? AND "+officialCloneLastActive+" < ?",
 		VoiceEngineOfficial, VoiceStatusDone, VoiceSourceSample, VoiceSourceDesign, cutoff,
 	).
+		Where("user_id NOT IN (?)", activeVoiceTeamMembers(common.GetTimestamp())).
 		Order(officialCloneLastActive + " ASC, id ASC").
 		Limit(limit).
 		Find(&voices).Error
 	return voices, err
+}
+
+// PickOfficialClonesBeyond returns the user's available recorded clones past
+// the keep most recently used ones. When a voice package ends, these are the
+// voices the user no longer has room for; they are stowed, never deleted.
+func PickOfficialClonesBeyond(userId int, keep int) ([]UserVoice, error) {
+	var voices []UserVoice
+	err := DB.Where(
+		"user_id = ? AND engine = ? AND status = ? AND COALESCE(NULLIF(source, ''), ?) <> ?",
+		userId, VoiceEngineOfficial, VoiceStatusDone, VoiceSourceSample, VoiceSourceDesign,
+	).
+		Order(officialCloneLastActive + " DESC, id DESC").
+		Find(&voices).Error
+	if err != nil || len(voices) <= keep {
+		return nil, err
+	}
+	return voices[max(keep, 0):], nil
 }
 
 // RenameOfficialClone stores the new display name once the upstream accepted

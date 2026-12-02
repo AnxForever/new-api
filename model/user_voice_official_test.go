@@ -12,8 +12,11 @@ import (
 func useOfficialCloneDB(t *testing.T) {
 	t.Helper()
 	useUserVoiceDB(t)
-	require.NoError(t, DB.AutoMigrate(&VoiceCloneOp{}))
-	require.NoError(t, DB.Where("1 = 1").Delete(&VoiceCloneOp{}).Error)
+	// Members of a running voice package are exempt from the idle stow.
+	require.NoError(t, DB.AutoMigrate(&VoiceCloneOp{}, &VoiceTeam{}, &VoiceTeamMember{}))
+	for _, table := range []any{&VoiceCloneOp{}, &VoiceTeam{}, &VoiceTeamMember{}} {
+		require.NoError(t, DB.Where("1 = 1").Delete(table).Error)
+	}
 }
 
 func TestResolveOfficialCloneForGroup(t *testing.T) {

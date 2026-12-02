@@ -5002,3 +5002,26 @@ class OfficialAccountRegistryTests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertNotIn("r" * 40, body)
         self.assertEqual(post("/unknown1", {"note": "x"})[0], 404)
+
+    def test_a_package_claims_a_spare_and_its_clones_land_there_first(self):
+        spare = self.key_id("key-b")
+        self.server.official_account_set(spare, state="spare")
+
+        claim = self.server.official_account_claim({"team": "team-7"})
+
+        self.assertEqual(claim, {"team": "team-7", "key_id": spare[:8], "claimed": True})
+        self.assertEqual(self.server.official_account_claim({"team": "team-7"})["claimed"], False)
+        self.assertEqual(self.server.official_clone_key("team-7"), "key-b")
+        # Everyone else still lands on the public pool.
+        self.assertEqual(self.server.official_clone_key(), "key-c")
+        self.slots["key-b"] = (30, 30)
+        self.assertEqual(self.server.official_clone_key("team-7"), "key-c")
+        self.assertIsNone(self.server.official_account_claim({"team": "team-8"})["key_id"])
+
+        released = self.server.official_account_release({"team": "team-7"})
+
+        self.assertEqual(released["released"], [spare[:8]])
+        self.assertNotIn(spare, self.client.official_reserved)
+        self.assertEqual(self.server.official_account_state(spare), "active")
+        with self.assertRaises(ValueError):
+            self.server.official_account_claim({"team": "bad team!"})
