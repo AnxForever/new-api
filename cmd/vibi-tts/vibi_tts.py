@@ -5062,6 +5062,17 @@ class Server:
         # The new voice must be routable immediately, otherwise the smart group
         # would send it to Vibi and fail with "voice not found".
         self.invalidate_official_voices()
+
+        # A designed voice exists only on the account it was saved to; keep
+        # its takes now so a lapsed or banned account cannot take it along.
+        # The nightly keep-all catches whatever this misses.
+        def keep() -> None:
+            try:
+                self.official_clone_keep(voice_id)
+            except (OfficialCloneError, OfficialAPIError, RuntimeError) as exc:
+                LOG.warning("voice design keep failed voice=%s: %s", voice_id, exc)
+
+        threading.Thread(target=keep, daemon=True).start()
         return payload
 
     def official_upload(
@@ -5212,6 +5223,35 @@ class Server:
             )
         except OSError:
             return False
+
+    def official_clone_bundle(self, voice_id: str) -> Path | None:
+        """The kept bundle behind a voice id, or None when nothing is kept.
+
+        A restored clone keeps its bundle under the permanent site id while
+        the account answers to the id the restore got, and listings, holders
+        and mirrors all speak that upstream id. Restores write it into
+        `meta.json`, so either id finds the same takes.
+        """
+        try:
+            directory = self.official_clone_path(voice_id)
+        except OfficialCloneError:
+            return None
+        if directory.is_dir():
+            return directory
+        try:
+            entries = list(self.cfg.official_clone_dir.iterdir())
+        except OSError:
+            return None
+        for entry in entries:
+            if entry.name.startswith(".") or not entry.is_dir():
+                continue
+            try:
+                meta = json.loads((entry / "meta.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(meta, dict) and meta.get("upstream_voice_id") == voice_id:
+                return entry
+        return None
 
     def official_mirror_report(self) -> dict:
         """Exclusive voices and the copies that already exist, for the panel.
@@ -5382,11 +5422,8 @@ class Server:
         the original upload order. Voices cloned on the provider's own site
         still expose their takes, so they are fetched one by one.
         """
-        try:
-            directory = self.official_clone_path(voice_id)
-        except OfficialCloneError:
-            directory = None
-        if directory is not None and directory.is_dir():
+        directory = self.official_clone_bundle(voice_id)
+        if directory is not None:
             try:
                 samples, meta = self.official_clone_samples(directory)
                 if samples:
@@ -5398,23 +5435,46 @@ class Server:
                 # The handler speaks OfficialAPIError; a broken kept bundle is
                 # the same refusal, just reported by the clone code.
                 raise OfficialAPIError(exc.status, detail=str(exc)) from None
+        name, takes = self.official_upstream_takes(voice_id, source_keys)
+        return name, [
+            (
+                str(sample.get("file_name") or "sample.bin"),
+                str(sample.get("mime_type") or "audio/mpeg"),
+                audio,
+            )
+            for sample, audio in takes
+        ]
+
+    def official_upstream_takes(
+        self, voice_id: str, source_keys: list[str]
+    ) -> tuple[str, list[tuple[dict, bytes]]]:
+        """The takes the provider still serves for a voice, one download each.
+
+        These are not the uploaded bytes: the provider strips ID3 tags (and
+        embedded cover art) before serving a sample, so its `hash` — the md5
+        of the original upload — never matches a download. The audio frames
+        are what a clone is built from, and a kept upload is still preferred
+        whenever one exists.
+        """
         detail = None
+        holder = None
         for key in source_keys:
             try:
                 detail = self.client.official_voice(voice_id, key=key)
+                holder = key
                 break
             except OfficialAPIError:
                 continue
-        if detail is None:
+        if detail is None or holder is None:
             raise OfficialAPIError(502, detail="读不到这个音色的资料，稍后再试")
-        samples = []
+        takes: list[tuple[dict, bytes]] = []
         total = 0
         for sample in detail.get("samples") or []:
             if not isinstance(sample, dict) or not sample.get("sample_id"):
                 continue
             try:
                 audio = self.client.official_sample_audio(
-                    voice_id, str(sample["sample_id"]), source_keys[0]
+                    voice_id, str(sample["sample_id"]), holder
                 )
             except OfficialAPIError:
                 continue
@@ -5423,19 +5483,13 @@ class Server:
             if total + len(audio) > MAX_AUDIO:
                 break
             total += len(audio)
-            samples.append(
-                (
-                    str(sample.get("file_name") or "sample.bin"),
-                    str(sample.get("mime_type") or "audio/mpeg"),
-                    audio,
-                )
-            )
-        if not samples:
+            takes.append((sample, audio))
+        if not takes:
             raise OfficialAPIError(
                 409,
                 detail="这个音色的样本取不回来（多见于专业音色），需要到官方后台手工处理",
             )
-        return self.official_clone_name(detail.get("name") or voice_id), samples
+        return self.official_clone_name(detail.get("name") or voice_id), takes
 
     def official_clone_key(self) -> str | None:
         """The account a new clone should land on, or None to round-robin.
@@ -5584,6 +5638,15 @@ class Server:
         voice_id = self.client.official_voice_add(name, samples, key)
         if key:
             self.client.remember_official_voice_holder(voice_id, key)
+        # Mirrors and migrations look the takes up by the id the account now
+        # answers to; without this they would download worse copies instead.
+        meta["upstream_voice_id"] = voice_id
+        try:
+            (directory / "meta.json").write_text(
+                json.dumps(meta, ensure_ascii=False), "utf-8"
+            )
+        except OSError as exc:
+            LOG.warning("official clone meta write failed voice=%s: %s", site_id, exc)
         self.invalidate_official_voices()
         LOG.info(
             "official clone restored site=%s voice=%s takes=%d",
@@ -5592,6 +5655,155 @@ class Server:
             len(samples),
         )
         return {"voice_id": voice_id}
+
+    def official_clone_keep(self, site_id: str, upstream_voice_id: str = "") -> dict:
+        """Keep the takes of a voice that has no kept bundle yet.
+
+        Every voice must be rebuildable from this machine: an account can be
+        banned or lapse at any moment, and a voice without kept takes would be
+        gone with it. Clones uploaded here are kept at creation; this covers
+        Voice Design voices, clones made on the provider's own site, and the
+        restored clones whose bundle does not know its upstream id yet. An
+        existing bundle is never replaced — the original upload beats any
+        download.
+        """
+        directory = self.official_clone_path(site_id)
+        upstream = str(upstream_voice_id or "").strip() or site_id
+        if not VOICE_ID_RE.fullmatch(upstream):
+            raise OfficialCloneError(400, "bad_request", "invalid upstream_voice_id")
+        if self.official_clone_has_sample(directory):
+            if upstream == site_id:
+                return {"voice_id": site_id, "kept": False}
+            meta_path = directory / "meta.json"
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                meta = {}
+            if not isinstance(meta, dict):
+                meta = {}
+            if meta.get("upstream_voice_id") == upstream:
+                return {"voice_id": site_id, "kept": False}
+            meta["upstream_voice_id"] = upstream
+            try:
+                meta_path.write_text(json.dumps(meta, ensure_ascii=False), "utf-8")
+            except OSError as exc:
+                LOG.warning("official clone meta write failed voice=%s: %s", site_id, exc)
+                raise OfficialCloneError(
+                    502, "upstream_error", "official clone sample could not be stored"
+                ) from None
+            return {"voice_id": site_id, "kept": False, "linked": upstream}
+        holders = self.client.official_voice_holders_of(upstream)
+        if not holders:
+            self.invalidate_official_voices()
+            self.official_voice_map()
+            holders = self.client.official_voice_holders_of(upstream) or frozenset()
+        available = self.client.official_keys_available()
+        source_keys = [
+            key for key in available if self.client.official_key_id(key) in holders
+        ] or available
+        name, takes = self.official_upstream_takes(upstream, source_keys)
+        root = self.cfg.official_clone_dir
+        try:
+            root.mkdir(parents=True, exist_ok=True)
+            staging = Path(tempfile.mkdtemp(prefix=".tmp-", dir=root))
+        except OSError as exc:
+            LOG.warning("official clone staging failed: %s", exc)
+            raise OfficialCloneError(
+                502, "upstream_error", "official clone sample could not be stored"
+            ) from None
+        entries = []
+        try:
+            (staging / "samples").mkdir()
+            for number, (sample, audio) in enumerate(takes, start=1):
+                file_name = f"{number:02d}.bin"
+                (staging / "samples" / file_name).write_bytes(audio)
+                if number == 1:
+                    (staging / "sample.bin").write_bytes(audio)
+                entries.append(
+                    {
+                        "file": file_name,
+                        "filename": str(sample.get("file_name") or file_name),
+                        "content_type": str(sample.get("mime_type") or "audio/mpeg"),
+                        "md5": hashlib.md5(audio).hexdigest(),
+                        "upstream_hash": str(sample.get("hash") or ""),
+                        "upstream_size": sample.get("size_bytes"),
+                    }
+                )
+            (staging / "meta.json").write_text(
+                json.dumps(
+                    {
+                        "name": name,
+                        "filename": entries[0]["filename"],
+                        "content_type": entries[0]["content_type"],
+                        "created_unix": int(time.time()),
+                        "upstream_voice_id": upstream,
+                        # Downloads, not the uploaded files: see
+                        # official_upstream_takes.
+                        "source": "download",
+                        "samples": entries,
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            if self.official_clone_has_sample(directory):
+                # Kept by a concurrent call while this one downloaded.
+                shutil.rmtree(staging, ignore_errors=True)
+                return {"voice_id": site_id, "kept": False}
+            if directory.exists():
+                shutil.rmtree(directory)
+            staging.rename(directory)
+        except OSError as exc:
+            shutil.rmtree(staging, ignore_errors=True)
+            LOG.warning("official clone keep failed voice=%s: %s", site_id, exc)
+            raise OfficialCloneError(
+                502, "upstream_error", "official clone sample could not be stored"
+            ) from None
+        LOG.info(
+            "official clone kept site=%s voice=%s takes=%d",
+            site_id,
+            upstream,
+            len(entries),
+        )
+        return {"voice_id": site_id, "kept": True, "takes": len(entries)}
+
+    def official_clone_keep_all(self, pairs=None) -> dict:
+        """Keep every voice that has no bundle yet; the nightly safety net.
+
+        Without pairs it walks the accounts' own instant clones and Voice
+        Design voices, skipping mirror copies and anything already kept under
+        either id. The gateway passes explicit site/upstream pairs to link the
+        restored clones that predate `upstream_voice_id` in the meta.
+        """
+        if pairs is None:
+            self.invalidate_official_voices()
+            index, error = self.official_voice_map()
+            if error is not None and not index:
+                raise OfficialAPIError(error or 502)
+            copies = self.client.official_mirror_ids()
+            pairs = [
+                {"site_id": voice_id, "upstream_voice_id": voice_id}
+                for voice_id, voice in sorted(index.items())
+                if voice_id not in copies
+                and voice.get("category") in ("cloned", "generated")
+                and self.official_clone_bundle(voice_id) is None
+            ]
+        results = []
+        for pair in pairs:
+            if not isinstance(pair, dict):
+                continue
+            site_id = str(pair.get("site_id") or "").strip()
+            upstream = str(pair.get("upstream_voice_id") or "").strip()
+            try:
+                result = self.official_clone_keep(site_id, upstream)
+            except (OfficialCloneError, OfficialAPIError) as exc:
+                result = {"voice_id": site_id, "error": str(exc)}
+            results.append(result)
+        return {
+            "kept": sum(1 for result in results if result.get("kept")),
+            "failed": sum(1 for result in results if result.get("error")),
+            "voices": results,
+        }
 
     def official_clone_remove_upstream(self, voice_id: str) -> None:
         """Delete an instant clone upstream; an already missing one is fine.
@@ -6968,10 +7180,21 @@ class Handler(BaseHTTPRequestHandler):
                         },
                     ),
                 )
+            elif self.command == "POST" and parts == ["keep-all"]:
+                pairs = None
+                if int(self.headers.get("Content-Length") or 0) > 0:
+                    body = self.body_bytes(MAX_BODY)
+                    payload = json.loads(body) if body is not None else None
+                    if not isinstance(payload, dict) or not isinstance(
+                        payload.get("voices", []), list
+                    ):
+                        raise OfficialCloneError(400, "bad_request", "invalid request body")
+                    pairs = payload.get("voices")
+                self.send_json(200, self.app.official_clone_keep_all(pairs))
             elif (
                 self.command == "POST"
                 and len(parts) == 2
-                and parts[1] in ("restore", "stow", "rename")
+                and parts[1] in ("restore", "stow", "rename", "keep")
             ):
                 payload = {}
                 if int(self.headers.get("Content-Length") or 0) > 0:
@@ -6986,6 +7209,10 @@ class Handler(BaseHTTPRequestHandler):
                 if parts[1] == "restore":
                     result = self.app.official_clone_restore(
                         parts[0], payload.get("name") or ""
+                    )
+                elif parts[1] == "keep":
+                    result = self.app.official_clone_keep(
+                        parts[0], str(payload.get("upstream_voice_id") or "")
                     )
                 elif parts[1] == "rename":
                     result = self.app.official_clone_rename(

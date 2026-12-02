@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Focused tests for the Vibi adapter's routing and library normalisation."""
+import hashlib
 import json
 import io
 import os
@@ -1603,8 +1604,11 @@ class OfficialCloneTests(unittest.TestCase):
         resent = self.upstream.adds[1]
         self.assertEqual(resent["name"][2].decode(), "改个名")
         self.assertEqual([part[2] for part in resent["files"]], [b"ID3-synthetic-sample"])
-        # The site id is permanent, so the sample stays where it was.
+        # The site id is permanent, so the sample stays where it was, and the
+        # bundle learns the id the account answers to now.
         self.assertEqual(os.listdir(self.root), ["ivcclone0001"])
+        with open(os.path.join(self.root, "ivcclone0001", "meta.json"), encoding="utf-8") as stream:
+            self.assertEqual(json.load(stream)["upstream_voice_id"], "ivcclone0002")
 
     def test_restore_resends_every_kept_take(self):
         # A voice cloned on the provider's own site keeps all its takes; the
@@ -3081,6 +3085,74 @@ class OfficialMirrorTests(unittest.TestCase):
         self.assertEqual(name, "上游音色")
         self.assertEqual(samples, [("upstream.mp3", "audio/mpeg", b"ID3-upstream")])
         download.assert_called_once_with("site-1", "sample-1", "key-a")
+
+    def test_keep_all_keeps_each_unkept_voice_once(self):
+        self.index["copy-b1"] = {"voice_id": "copy-b1", "name": "Copy", "category": "cloned"}
+        self.client.remember_official_mirror("site-1", "key-b", "copy-b1")
+        self.client.official_voice = Mock(
+            return_value={
+                "voice_id": "site-1",
+                "name": "设计音色",
+                "samples": [
+                    {
+                        "sample_id": "sample-1",
+                        "file_name": "preview.mp3",
+                        "mime_type": "audio/mpeg",
+                        "hash": "md5-of-the-upload",
+                        "size_bytes": 12,
+                    }
+                ],
+            }
+        )
+        self.client.official_sample_audio = Mock(return_value=b"ID3-take")
+        result = self.server.official_clone_keep_all()
+        # Premade voices and mirror copies are not ours to keep.
+        self.assertEqual(
+            result,
+            {"kept": 1, "failed": 0, "voices": [{"voice_id": "site-1", "kept": True, "takes": 1}]},
+        )
+        self.client.official_voice.assert_called_once_with("site-1", key="key-a")
+        with open(os.path.join(self.clone_dir, "site-1", "meta.json"), encoding="utf-8") as stream:
+            meta = json.load(stream)
+        self.assertEqual((meta["name"], meta["source"]), ("设计音色", "download"))
+        self.assertEqual(
+            meta["samples"],
+            [
+                {
+                    "file": "01.bin",
+                    "filename": "preview.mp3",
+                    "content_type": "audio/mpeg",
+                    "md5": hashlib.md5(b"ID3-take").hexdigest(),
+                    "upstream_hash": "md5-of-the-upload",
+                    "upstream_size": 12,
+                }
+            ],
+        )
+        self.assertEqual(
+            self.server._official_mirror_samples("site-1", ["key-a"]),
+            ("设计音色", [("preview.mp3", "audio/mpeg", b"ID3-take")]),
+        )
+        self.assertEqual(self.server.official_clone_keep_all(), {"kept": 0, "failed": 0, "voices": []})
+        self.assertEqual(self.client.official_sample_audio.call_count, 1)
+
+    def test_a_restored_clone_is_found_by_the_id_the_account_answers_to(self):
+        directory = os.path.join(self.clone_dir, "site-1")
+        os.makedirs(os.path.join(directory, "samples"))
+        with open(os.path.join(directory, "samples", "01.bin"), "wb") as stream:
+            stream.write(b"ID3-original")
+        with open(os.path.join(directory, "meta.json"), "w", encoding="utf-8") as stream:
+            json.dump({"name": "我的声音", "samples": [{"file": "01.bin"}]}, stream)
+        self.client.official_voice = Mock(
+            side_effect=AssertionError("the original upload needs no download")
+        )
+        self.assertEqual(
+            self.server.official_clone_keep("site-1", "restored-1"),
+            {"voice_id": "site-1", "kept": False, "linked": "restored-1"},
+        )
+        name, samples = self.server._official_mirror_samples("restored-1", ["key-a"])
+        self.assertEqual(
+            (name, [audio for _, _, audio in samples]), ("我的声音", [b"ID3-original"])
+        )
 
 
 class SecretListTests(unittest.TestCase):
