@@ -33,6 +33,7 @@ import { DirectionProvider } from './context/direction-provider'
 import { FontProvider } from './context/font-provider'
 import { ThemeProvider } from './context/theme-provider'
 import { i18nReady } from './i18n/config'
+import { preloadInitialStudioChecks } from './routes/__root'
 // Generated Routes
 import { routeTree } from './routeTree.gen'
 
@@ -70,9 +71,13 @@ declare module '@tanstack/react-router' {
 }
 
 if (isCreatorStudio && import.meta.env.PROD) {
+  const { pathname } = router.latestLocation
+  if (pathname === '/' || /^\/voice-studio\/?$/.test(pathname)) {
+    preloadInitialStudioChecks()
+  }
   // Start downloading the visible route while translations and the startup
   // checks are pending. The router still runs every guard before rendering it.
-  const [routes] = router.getMatchedRoutes(router.latestLocation.pathname)
+  const [routes] = router.getMatchedRoutes(pathname)
   for (const route of routes) {
     void router.loadRouteChunk(route)?.catch(() => {
       // Let the router handle a failed chunk when it loads the route normally.

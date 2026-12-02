@@ -115,6 +115,27 @@ function RootComponent() {
 
 // 同一页面会话内避免重复检查；刷新后重新校验当前服务实例。
 let setupStatusChecked = false
+let initialStudioChecks: ReturnType<typeof checkSetupAndSession> | undefined
+
+function checkSetupAndSession() {
+  const authBootstrap = bootstrapAuthentication()
+  return Promise.all([
+    getSetupStatus().catch((error) => {
+      if (import.meta.env.DEV) {
+        // eslint-disable-next-line no-console
+        console.warn('[root.beforeLoad] setup status check failed', error)
+      }
+      return null
+    }),
+    authBootstrap,
+  ])
+}
+
+export function preloadInitialStudioChecks() {
+  initialStudioChecks = checkSetupAndSession()
+  // The router reports errors when it consumes the promise.
+  void initialStudioChecks.catch(() => {})
+}
 
 export const Route = createRootRouteWithContext<{
   queryClient: QueryClient
@@ -132,20 +153,10 @@ export const Route = createRootRouteWithContext<{
     }
     const needsSetupCheck =
       !setupStatusChecked && !pathname.startsWith('/setup')
-    const authBootstrap = bootstrapAuthentication()
-
-    // 只检查 setup 状态（如果需要）
     if (needsSetupCheck) {
-      const [status] = await Promise.all([
-        getSetupStatus().catch((error) => {
-          if (import.meta.env.DEV) {
-            // eslint-disable-next-line no-console
-            console.warn('[root.beforeLoad] setup status check failed', error)
-          }
-          return null
-        }),
-        authBootstrap,
-      ])
+      const checks = initialStudioChecks ?? checkSetupAndSession()
+      initialStudioChecks = undefined
+      const [status] = await checks
 
       if (status?.success && status.data) {
         if (!status.data.status) {
@@ -154,7 +165,7 @@ export const Route = createRootRouteWithContext<{
         setupStatusChecked = true
       }
     } else {
-      await authBootstrap
+      await bootstrapAuthentication()
     }
   },
   component: RootComponent,
