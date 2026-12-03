@@ -751,9 +751,11 @@ func TokenAuth() func(c *gin.Context) {
 		// While no official account is in service, the operator can serve the
 		// official voice group from another one (the third-party copies of every
 		// official clone), so customers keep their keys and their voice ids.
-		// The stand-in group also decides the channel and the price.
-		if standIn := common.GetEnvOrDefaultString("VOICE_OFFICIAL_STAND_IN_GROUP", ""); userGroup == model.OfficialCloneGroup &&
-			standIn != "" && ratio_setting.ContainsGroupRatio(standIn) {
+		// The stand-in group also decides the channel and the price, and it
+		// replaces the token group too because relay retries select by that.
+		standIn := common.GetEnvOrDefaultString("VOICE_OFFICIAL_STAND_IN_GROUP", "")
+		standingIn := userGroup == model.OfficialCloneGroup && standIn != "" && ratio_setting.ContainsGroupRatio(standIn)
+		if standingIn {
 			userGroup = standIn
 		}
 		common.SetContextKey(c, constant.ContextKeyUsingGroup, userGroup)
@@ -761,6 +763,9 @@ func TokenAuth() func(c *gin.Context) {
 		err = SetupContextForToken(c, token, parts...)
 		if err != nil {
 			return
+		}
+		if standingIn && token.Group == model.OfficialCloneGroup {
+			common.SetContextKey(c, constant.ContextKeyTokenGroup, standIn)
 		}
 		c.Next()
 	}

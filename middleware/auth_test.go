@@ -446,7 +446,12 @@ func TestTokenAuthServesOfficialVoiceGroupFromStandIn(t *testing.T) {
 	}).Error)
 	router := gin.New()
 	router.POST("/v1/audio/speech", TokenAuth(), func(c *gin.Context) {
-		c.String(http.StatusOK, common.GetContextKeyString(c, constant.ContextKeyUsingGroup))
+		using, token := common.GetContextKeyString(c, constant.ContextKeyUsingGroup), common.GetContextKeyString(c, constant.ContextKeyTokenGroup)
+		if using != token {
+			c.String(http.StatusOK, "using "+using+" but token "+token)
+			return
+		}
+		c.String(http.StatusOK, using)
 	})
 	usingGroup := func() string {
 		req := httptest.NewRequest(http.MethodPost, "/v1/audio/speech", nil)
