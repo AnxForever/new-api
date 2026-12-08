@@ -436,14 +436,12 @@ func runVoicePackageTaskOnce() {
 	}
 	defer voicePackageRunning.Store(false)
 
-	if !common.BatchUpdateEnabled {
-		refunds, settled, err := model.RefundOverdueVoiceTeams(voicePackageBatch)
-		if err != nil {
-			common.SysError("voice package refund failed: " + err.Error())
-		}
-		if settled > 0 {
-			common.SysLog(fmt.Sprintf("voice packages refunded: teams=%d shares=%d", settled, len(refunds)))
-		}
+	refunds, settled, err := model.RefundOverdueVoiceTeams(voicePackageBatch)
+	if err != nil {
+		common.SysError("voice package refund failed: " + err.Error())
+	}
+	if settled > 0 {
+		common.SysLog(fmt.Sprintf("voice packages refunded: teams=%d shares=%d", settled, len(refunds)))
 	}
 	if _, err := model.ExpireEndedVoiceTeams(voicePackageBatch); err != nil {
 		common.SysError("voice package expiry failed: " + err.Error())

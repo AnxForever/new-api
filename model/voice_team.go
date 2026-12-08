@@ -184,9 +184,6 @@ func VoiceTeamSlots(size int) int {
 }
 
 func deductVoiceTeamShareTx(tx *gorm.DB, userId int, quota int) error {
-	if common.BatchUpdateEnabled {
-		return ErrVoiceWalletBatchMode
-	}
 	if quota <= 0 || quota > common.MaxWalletQuota {
 		return errors.New("invalid voice package wallet charge")
 	}
@@ -228,9 +225,6 @@ func chargeVoiceTeamBuyerTx(tx *gorm.DB, userId int, quota int) error {
 // CreateVoiceTeam opens a team of the given size and charges the leader's
 // share. A team of one is formed right away.
 func CreateVoiceTeam(userId int, size int) (*VoiceTeam, []VoiceTeamCharge, error) {
-	if common.BatchUpdateEnabled {
-		return nil, nil, ErrVoiceWalletBatchMode
-	}
 	if userId <= 0 {
 		return nil, nil, errors.New("invalid user id")
 	}
@@ -289,9 +283,6 @@ func CreateVoiceTeam(userId int, size int) (*VoiceTeam, []VoiceTeamCharge, error
 // JoinVoiceTeam adds a paying member to an open team and forms the team when
 // the last seat is taken.
 func JoinVoiceTeam(userId int, inviteCode string) (*VoiceTeam, []VoiceTeamCharge, error) {
-	if common.BatchUpdateEnabled {
-		return nil, nil, ErrVoiceWalletBatchMode
-	}
 	inviteCode = strings.TrimSpace(inviteCode)
 	if userId <= 0 || inviteCode == "" {
 		return nil, nil, common.NewMessage("This invite link is not valid")
@@ -394,9 +385,6 @@ func formVoiceTeamTx(tx *gorm.DB, team *VoiceTeam, plan *SubscriptionPlan) error
 // refundVoiceTeamTx returns every unrefunded share of a forming team to the
 // wallet and closes the team.
 func refundVoiceTeamTx(tx *gorm.DB, team *VoiceTeam, keepUserId int) ([]VoiceTeamCharge, error) {
-	if common.BatchUpdateEnabled {
-		return nil, ErrVoiceWalletBatchMode
-	}
 	var members []VoiceTeamMember
 	if err := tx.Where("team_id = ? AND refunded_at = 0", team.Id).Find(&members).Error; err != nil {
 		return nil, err
@@ -439,9 +427,6 @@ func refundVoiceTeamTx(tx *gorm.DB, team *VoiceTeam, keepUserId int) ([]VoiceTea
 // member joining at the last second either completes the team or is refunded
 // with the rest, never both.
 func RefundOverdueVoiceTeams(limit int) ([]VoiceTeamCharge, int, error) {
-	if common.BatchUpdateEnabled {
-		return nil, 0, ErrVoiceWalletBatchMode
-	}
 	var due []VoiceTeam
 	err := DB.Select("id", "plan_id").
 		Where("status = ? AND form_deadline <= ?", VoiceTeamStatusForming, common.GetTimestamp()).
@@ -488,9 +473,6 @@ func RefundOverdueVoiceTeams(limit int) ([]VoiceTeamCharge, int, error) {
 // refunded, the leader pays the rest of the full price, and the package
 // starts as a team of one.
 func UpgradeVoiceTeamToSolo(userId int, teamId int) (*VoiceTeam, []VoiceTeamCharge, error) {
-	if common.BatchUpdateEnabled {
-		return nil, nil, ErrVoiceWalletBatchMode
-	}
 	var target VoiceTeam
 	if err := DB.Select("id", "plan_id").Where("id = ?", teamId).First(&target).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {

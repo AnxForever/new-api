@@ -452,6 +452,9 @@ func TestPrepareTieredBillingForSelectedGroupPaidToFreeKeepsFreeModelFalse(t *te
 
 func TestPrepareTieredBillingForSelectedGroupTopUpArrearsAllowsNegativeBalance(t *testing.T) {
 	truncate(t)
+	previousBatch := common.BatchUpdateEnabled
+	common.BatchUpdateEnabled = true
+	t.Cleanup(func() { common.BatchUpdateEnabled = previousBatch })
 
 	const userID = 701
 	// Balance covers the initial 50k pre-consume (already deducted before this
@@ -647,11 +650,14 @@ func TestBillingSessionDoesNotTrustStaleWalletCache(t *testing.T) {
 	server := miniredis.RunT(t)
 	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
 	previousRedis, previousClient := common.RedisEnabled, common.RDB
+	previousBatch := common.BatchUpdateEnabled
 	previousTrust := operation_setting.GetQuotaSetting().TrustQuotaUSD
 	common.RedisEnabled, common.RDB = true, client
+	common.BatchUpdateEnabled = true
 	operation_setting.GetQuotaSetting().TrustQuotaUSD = 0.001
 	t.Cleanup(func() {
 		common.RedisEnabled, common.RDB = previousRedis, previousClient
+		common.BatchUpdateEnabled = previousBatch
 		operation_setting.GetQuotaSetting().TrustQuotaUSD = previousTrust
 		client.Close()
 	})
@@ -670,6 +676,18 @@ func TestBillingSessionDoesNotTrustStaleWalletCache(t *testing.T) {
 	quota, err := model.GetUserQuota(8500, true)
 	require.NoError(t, err)
 	assert.Equal(t, 50, quota)
+
+	// A low stale cache must not reject a wallet that has enough durable
+	// balance either. Disabling the trust shortcut makes the debit observable.
+	require.NoError(t, client.HSet(context.Background(), "user:8500", "Quota", 0).Err())
+	operation_setting.GetQuotaSetting().TrustQuotaUSD = 0
+	session, apiErr = NewBillingSession(ctx, info, 25)
+	require.Nil(t, apiErr)
+	require.NotNil(t, session)
+	assert.Equal(t, 25, session.GetPreConsumedQuota())
+	quota, err = model.GetUserQuota(8500, false)
+	require.NoError(t, err)
+	assert.Equal(t, 25, quota)
 }
 
 func TestTryTieredSettleUsesFinalGroupAfterRetry(t *testing.T) {

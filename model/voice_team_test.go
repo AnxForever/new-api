@@ -318,24 +318,53 @@ func TestVoiceWalletRefundFailureRollsBackEarlierMembers(t *testing.T) {
 	assert.Zero(t, count, "no refund projection escapes a failed team transaction")
 }
 
-func TestVoiceWalletBatchModeKeepsMoneyAndPendingWorkUntouched(t *testing.T) {
-	useVoiceTeamDB(t, 40_000_000, 20_000_000)
+func TestVoiceWalletPurchaseAndRecoveryWithBatchEnabled(t *testing.T) {
+	useVoiceTeamDB(t, 40_000_000, 20_000_000, 20_000_000)
+	resetBatchUpdateTestState(t)
+	useUserCacheMiniRedis(t)
+	common.BatchUpdateEnabled = true
+	ctx := context.Background()
+
+	_, err := GetUserCache(1)
+	require.NoError(t, err)
+	reserved, err := TryReserveUserQuota(1, 5_000_000)
+	require.NoError(t, err)
+	require.True(t, reserved)
+	assert.Equal(t, 35_000_000, voiceTeamUserQuota(t, 1))
+
 	team, _, err := CreateVoiceTeam(1, 3)
 	require.NoError(t, err)
-	common.BatchUpdateEnabled = true
-	_, _, err = CreateVoiceTeam(2, 1)
-	assert.ErrorIs(t, err, ErrVoiceWalletBatchMode)
 	_, _, err = JoinVoiceTeam(2, team.InviteCode)
-	assert.ErrorIs(t, err, ErrVoiceWalletBatchMode)
+	require.NoError(t, err)
 	_, _, err = UpgradeVoiceTeamToSolo(1, team.Id)
-	assert.ErrorIs(t, err, ErrVoiceWalletBatchMode)
-	require.NoError(t, DB.Model(&VoiceTeam{}).Where("id = ?", team.Id).Update("form_deadline", common.GetTimestamp()-1).Error)
-	_, _, err = RefundOverdueVoiceTeams(10)
-	assert.ErrorIs(t, err, ErrVoiceWalletBatchMode)
-	_, err = RecoverVoiceWalletEvents(context.Background(), 10)
-	assert.ErrorIs(t, err, ErrVoiceWalletBatchMode)
-	assert.Equal(t, 28_500_000, voiceTeamUserQuota(t, 1))
+	require.NoError(t, err)
+	assert.Equal(t, 500_000, voiceTeamUserQuota(t, 1))
 	assert.Equal(t, 20_000_000, voiceTeamUserQuota(t, 2))
+
+	due, _, err := CreateVoiceTeam(3, 2)
+	require.NoError(t, err)
+	require.NoError(t, DB.Model(due).Update("form_deadline", common.GetTimestamp()-1).Error)
+	_, settled, err := RefundOverdueVoiceTeams(10)
+	require.NoError(t, err)
+	require.Equal(t, 1, settled)
+
+	completed, err := RecoverVoiceWalletEvents(ctx, 10)
+	require.NoError(t, err)
+	require.Equal(t, 6, completed)
+	completed, err = RecoverVoiceWalletEvents(ctx, 10)
+	require.NoError(t, err)
+	assert.Zero(t, completed)
+	var logs int64
+	require.NoError(t, LOG_DB.Model(&Log{}).Where("wallet_event_id IS NOT NULL").Count(&logs).Error)
+	assert.EqualValues(t, 6, logs)
+
+	batchUpdate()
+	assert.Equal(t, 500_000, voiceTeamUserQuota(t, 1))
+	assert.Equal(t, 20_000_000, voiceTeamUserQuota(t, 2))
+	assert.Equal(t, 20_000_000, voiceTeamUserQuota(t, 3))
+	cache, err := GetUserCache(1)
+	require.NoError(t, err)
+	assert.Equal(t, 500_000, cache.Quota)
 }
 
 func TestVoiceWalletEventRetryCannotDuplicateLogOrCompleteAnExpiredLease(t *testing.T) {

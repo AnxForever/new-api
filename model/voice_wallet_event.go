@@ -22,15 +22,10 @@ const (
 	voiceWalletMaxAttempts     = 12
 )
 
-var (
-	ErrVoiceWalletBatchMode = common.NewMessage("Voice package wallet operations require batch updates to be disabled")
-	ErrVoiceWalletLeaseLost = errors.New("voice wallet event lease lost")
-)
+var ErrVoiceWalletLeaseLost = errors.New("voice wallet event lease lost")
 
 // VoiceWalletEvent is committed with the wallet movement. Recovery only
 // projects cache invalidation and the audit log; it must never move money.
-// Batch mode is deliberately excluded: its unflushed reservations live in
-// cache, so invalidating that cache would restore already reserved funds.
 type VoiceWalletEvent struct {
 	ID             int64  `gorm:"primaryKey"`
 	EventKey       string `gorm:"type:varchar(96);not null;uniqueIndex"`
@@ -54,9 +49,6 @@ type VoiceWalletEvent struct {
 }
 
 func enqueueVoiceWalletEventTx(tx *gorm.DB, team *VoiceTeam, member *VoiceTeamMember, kind string, delta int64) error {
-	if common.BatchUpdateEnabled {
-		return ErrVoiceWalletBatchMode
-	}
 	if delta == 0 {
 		return nil
 	}
@@ -187,9 +179,6 @@ func recordVoiceWalletLog(ctx context.Context, event *VoiceWalletEvent) error {
 }
 
 func projectVoiceWalletEvent(ctx context.Context, event *VoiceWalletEvent) error {
-	if common.BatchUpdateEnabled {
-		return ErrVoiceWalletBatchMode
-	}
 	if event.CacheAppliedAt == 0 {
 		if common.RedisEnabled {
 			if err := common.RDB.Del(ctx, getUserCacheKey(event.UserID)).Err(); err != nil {
@@ -216,9 +205,6 @@ func projectVoiceWalletEvent(ctx context.Context, event *VoiceWalletEvent) error
 // RecoverVoiceWalletEvents reclaims expired leases and retries durable effects.
 // No database transaction is held across cache or separate log-database I/O.
 func RecoverVoiceWalletEvents(ctx context.Context, limit int) (int, error) {
-	if common.BatchUpdateEnabled {
-		return 0, ErrVoiceWalletBatchMode
-	}
 	if limit <= 0 {
 		return 0, nil
 	}
