@@ -181,6 +181,77 @@ func TestVoiceTeamPurchaseRejectsMembershipAfterSnapshot(t *testing.T) {
 	assert.Equal(t, 45_500_000, voiceTeamUserQuota(t, 1))
 }
 
+func TestVoiceTeamJoinCountsTheLastCommittedMember(t *testing.T) {
+	useVoiceTeamDB(t, 20_000_000, 20_000_000, 20_000_000)
+	if !common.UsingMainDatabase(common.DatabaseTypeMySQL) {
+		t.Skip("requires MySQL repeatable-read and two independent connections")
+	}
+	team, _, err := CreateVoiceTeam(1, 3)
+	require.NoError(t, err)
+	const callback = "test:join_after_team_lookup"
+	joined := false
+	require.NoError(t, DB.Callback().Query().After("gorm:query").Register(callback, func(query *gorm.DB) {
+		lookup, ok := query.Statement.Dest.(*VoiceTeam)
+		if !ok || lookup.Id != team.Id || joined {
+			return
+		}
+		joined = true
+		// Commit the second seat after the last buyer's initial lookup.
+		_, _, joinErr := JoinVoiceTeam(2, team.InviteCode)
+		if joinErr != nil {
+			query.AddError(joinErr)
+		}
+	}))
+	t.Cleanup(func() { DB.Callback().Query().Remove(callback) })
+	formed, _, err := JoinVoiceTeam(3, team.InviteCode)
+	require.NoError(t, err)
+	require.True(t, joined)
+	assert.Equal(t, VoiceTeamStatusActive, formed.Status)
+	var subscriptions []UserSubscription
+	require.NoError(t, DB.Where("plan_id = ?", voiceTeamTestPlanId).Find(&subscriptions).Error)
+	assert.Len(t, subscriptions, 3)
+}
+
+func TestVoiceTeamActivationUsesTheLockedPlan(t *testing.T) {
+	for _, scenario := range []struct {
+		name string
+		solo bool
+	}{
+		{name: "last seat"},
+		{name: "solo upgrade", solo: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			useVoiceTeamDB(t, 60_000_000, 30_000_000)
+			team, _, err := CreateVoiceTeam(1, 2)
+			require.NoError(t, err)
+			_, err = VoicePackagePlan()
+			require.NoError(t, err)
+			// A different process updates the plan before this node's cache sees it.
+			require.NoError(t, DB.Model(&SubscriptionPlan{}).Where("id = ?", team.PlanId).
+				Updates(map[string]any{"price_amount": 80, "total_amount": 18_000_000}).Error)
+			if scenario.solo {
+				_, _, err = UpgradeVoiceTeamToSolo(1, team.Id)
+				require.NoError(t, err)
+				assert.Equal(t, 20_000_000, voiceTeamUserQuota(t, 1))
+			} else {
+				_, _, err = JoinVoiceTeam(2, team.InviteCode)
+				require.NoError(t, err)
+				assert.Equal(t, 30_000_000-team.ShareQuota, voiceTeamUserQuota(t, 2))
+			}
+			var subscriptions []UserSubscription
+			require.NoError(t, DB.Where("plan_id = ?", team.PlanId).Find(&subscriptions).Error)
+			wantSeats := 2
+			if scenario.solo {
+				wantSeats = 1
+			}
+			require.Len(t, subscriptions, wantSeats)
+			for _, subscription := range subscriptions {
+				assert.Equal(t, int64(18_000_000/wantSeats), subscription.AmountTotal)
+			}
+		})
+	}
+}
+
 func TestVoiceWalletEventEnqueueFailureRollsBackPurchase(t *testing.T) {
 	useVoiceTeamDB(t, 40_000_000)
 	require.NoError(t, DB.Migrator().DropTable(&VoiceWalletEvent{}))

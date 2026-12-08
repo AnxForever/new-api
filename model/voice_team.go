@@ -125,7 +125,10 @@ func lockVoiceTeamPlanTx(tx *gorm.DB, planId int) (*SubscriptionPlan, error) {
 	}
 	var plan SubscriptionPlan
 	if err := lockForUpdate(tx).Where("id = ?", planId).First(&plan).Error; err != nil {
-		return nil, common.NewMessage("Voice packages are not on sale yet")
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, common.NewMessage("Voice packages are not on sale yet")
+		}
+		return nil, err
 	}
 	plan.NormalizeDefaults()
 	return &plan, nil
@@ -293,19 +296,23 @@ func JoinVoiceTeam(userId int, inviteCode string) (*VoiceTeam, []VoiceTeamCharge
 	if userId <= 0 || inviteCode == "" {
 		return nil, nil, common.NewMessage("This invite link is not valid")
 	}
+	// Locate the team before opening the transaction so MySQL's first
+	// consistent read cannot predate the plan and team locks.
+	var target VoiceTeam
+	if err := DB.Select("id", "plan_id").Where("invite_code = ?", inviteCode).First(&target).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil, common.NewMessage("This invite link is not valid")
+		}
+		return nil, nil, err
+	}
 	var team VoiceTeam
 	var charges []VoiceTeamCharge
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("invite_code = ?", inviteCode).First(&team).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return common.NewMessage("This invite link is not valid")
-			}
+		plan, err := lockVoicePackagePlanTx(tx, target.PlanId)
+		if err != nil {
 			return err
 		}
-		if _, err := lockVoicePackagePlanTx(tx, team.PlanId); err != nil {
-			return err
-		}
-		if err := lockForUpdate(tx).Where("id = ?", team.Id).First(&team).Error; err != nil {
+		if err := lockForUpdate(tx).Where("id = ? AND plan_id = ?", target.Id, target.PlanId).First(&team).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return common.NewMessage("This invite link is not valid")
 			}
@@ -339,10 +346,6 @@ func JoinVoiceTeam(userId int, inviteCode string) (*VoiceTeam, []VoiceTeamCharge
 		charges = append(charges, VoiceTeamCharge{UserId: userId, Quota: team.ShareQuota})
 		if len(members)+1 < team.Size {
 			return nil
-		}
-		plan, err := getSubscriptionPlanByIdTx(tx, team.PlanId)
-		if err != nil {
-			return err
 		}
 		return formVoiceTeamTx(tx, &team, plan)
 	})
@@ -439,27 +442,24 @@ func RefundOverdueVoiceTeams(limit int) ([]VoiceTeamCharge, int, error) {
 	if common.BatchUpdateEnabled {
 		return nil, 0, ErrVoiceWalletBatchMode
 	}
-	var ids []int
-	err := DB.Model(&VoiceTeam{}).
+	var due []VoiceTeam
+	err := DB.Select("id", "plan_id").
 		Where("status = ? AND form_deadline <= ?", VoiceTeamStatusForming, common.GetTimestamp()).
-		Order("id ASC").Limit(limit).Pluck("id", &ids).Error
+		Order("id ASC").Limit(limit).Find(&due).Error
 	if err != nil {
 		return nil, 0, err
 	}
 	var all []VoiceTeamCharge
 	var failures []error
 	settled := 0
-	for _, id := range ids {
+	for _, target := range due {
 		var refunds []VoiceTeamCharge
 		err := DB.Transaction(func(tx *gorm.DB) error {
 			var team VoiceTeam
-			if err := tx.Where("id = ?", id).First(&team).Error; err != nil {
+			if _, err := lockVoiceTeamPlanTx(tx, target.PlanId); err != nil {
 				return err
 			}
-			if _, err := lockVoiceTeamPlanTx(tx, team.PlanId); err != nil {
-				return err
-			}
-			if err := lockForUpdate(tx).Where("id = ?", id).First(&team).Error; err != nil {
+			if err := lockForUpdate(tx).Where("id = ? AND plan_id = ?", target.Id, target.PlanId).First(&team).Error; err != nil {
 				return err
 			}
 			if team.Status != VoiceTeamStatusForming || team.FormDeadline > common.GetTimestamp() {
@@ -473,7 +473,7 @@ func RefundOverdueVoiceTeams(limit int) ([]VoiceTeamCharge, int, error) {
 			return tx.Model(&team).Update("status", VoiceTeamStatusRefunded).Error
 		})
 		if err != nil {
-			failures = append(failures, fmt.Errorf("voice team %d refund: %w", id, err))
+			failures = append(failures, fmt.Errorf("voice team %d refund: %w", target.Id, err))
 			continue
 		}
 		if refunds != nil {
@@ -491,19 +491,21 @@ func UpgradeVoiceTeamToSolo(userId int, teamId int) (*VoiceTeam, []VoiceTeamChar
 	if common.BatchUpdateEnabled {
 		return nil, nil, ErrVoiceWalletBatchMode
 	}
+	var target VoiceTeam
+	if err := DB.Select("id", "plan_id").Where("id = ?", teamId).First(&target).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil, common.NewMessage("Team not found")
+		}
+		return nil, nil, err
+	}
 	var team VoiceTeam
 	var charges []VoiceTeamCharge
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("id = ?", teamId).First(&team).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return common.NewMessage("Team not found")
-			}
+		plan, err := lockVoicePackagePlanTx(tx, target.PlanId)
+		if err != nil {
 			return err
 		}
-		if _, err := lockVoicePackagePlanTx(tx, team.PlanId); err != nil {
-			return err
-		}
-		if err := lockForUpdate(tx).Where("id = ?", team.Id).First(&team).Error; err != nil {
+		if err := lockForUpdate(tx).Where("id = ? AND plan_id = ?", target.Id, target.PlanId).First(&team).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return common.NewMessage("Team not found")
 			}
@@ -514,10 +516,6 @@ func UpgradeVoiceTeamToSolo(userId int, teamId int) (*VoiceTeam, []VoiceTeamChar
 		}
 		if team.Status != VoiceTeamStatusForming {
 			return common.NewMessage("This team is no longer taking members")
-		}
-		plan, err := getSubscriptionPlanByIdTx(tx, team.PlanId)
-		if err != nil {
-			return err
 		}
 		money, full, err := VoiceTeamShare(plan, 1)
 		if err != nil {
