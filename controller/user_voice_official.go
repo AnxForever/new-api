@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -346,19 +347,18 @@ var officialCloneAudioTypes = map[string]string{
 }
 
 func readOfficialCloneUpload(c *gin.Context) (*officialCloneUpload, error) {
+	if strings.HasPrefix(c.ContentType(), "multipart/form-data") {
+		return readMultipartOfficialCloneUpload(c)
+	}
+	return readRawOfficialCloneUpload(c)
+}
+
+func readMultipartOfficialCloneUpload(c *gin.Context) (*officialCloneUpload, error) {
 	if err := c.Request.ParseMultipartForm(maxVoiceUploadBytes); err != nil {
-		return nil, errors.New("录音读取失败，请确认文件小于 20 MB 再重新上传")
-	}
-	name := strings.TrimSpace(c.Request.FormValue("name"))
-	if name == "" {
-		return nil, errors.New("请先给音色起个名字")
-	}
-	if len([]rune(name)) > maxOfficialCloneNameRunes {
-		return nil, fmt.Errorf("音色名字最多 %d 个字，请改短一点", maxOfficialCloneNameRunes)
-	}
-	visibility := model.NormalizeNewVoiceVisibility(c.Request.FormValue("visibility"))
-	if visibility == model.VoiceVisibilityPublic && !strings.EqualFold(strings.TrimSpace(c.Request.FormValue("consent")), "true") {
-		return nil, errors.New(officialCloneConsentMessage)
+		if errors.Is(err, multipart.ErrMessageTooLarge) {
+			return nil, errors.New("录音文件超过了大小限制，请换一个 20 MB 以内的录音再上传")
+		}
+		return nil, officialCloneUploadBodyError(err)
 	}
 	file, header, err := c.Request.FormFile("file")
 	if err != nil {
@@ -370,23 +370,83 @@ func readOfficialCloneUpload(c *gin.Context) (*officialCloneUpload, error) {
 	}
 	audio, err := io.ReadAll(io.LimitReader(file, maxVoiceUploadBytes+1))
 	if err != nil {
-		return nil, errors.New("录音读取失败，请确认文件小于 20 MB 再重新上传")
+		return nil, officialCloneUploadBodyError(err)
 	}
-	if len(audio) > maxVoiceUploadBytes {
+	filename := officialCloneFilename(header.Filename)
+	return validateOfficialCloneUpload(c, &officialCloneUpload{
+		Name:        strings.TrimSpace(c.Request.FormValue("name")),
+		Filename:    filename,
+		ContentType: normalizeOfficialCloneContentType(filename, header.Header.Get("Content-Type")),
+		Visibility:  model.NormalizeNewVoiceVisibility(c.Request.FormValue("visibility")),
+		LanguageTag: trimVoiceLabel(c.Request.FormValue("language_tag"), 64),
+		Gender:      trimVoiceLabel(c.Request.FormValue("gender"), 16),
+		Accent:      strings.ToLower(trimVoiceLabel(c.Request.FormValue("accent"), 32)),
+		Audio:       audio,
+	})
+}
+
+// Mobile browsers can fail while constructing a multipart envelope even when
+// the selected file itself is readable. The clone page therefore sends the
+// sample as the raw request body and keeps its display metadata in the query.
+func readRawOfficialCloneUpload(c *gin.Context) (*officialCloneUpload, error) {
+	contentType := strings.TrimSpace(c.GetHeader("Content-Type"))
+	if !isOfficialCloneAudioContentType(contentType) {
+		return nil, errors.New("请先选择要上传的录音文件")
+	}
+	audio, err := io.ReadAll(io.LimitReader(c.Request.Body, maxVoiceUploadBytes+1))
+	if err != nil {
+		return nil, officialCloneUploadBodyError(err)
+	}
+	filename := officialCloneFilename(c.Query("filename"))
+	return validateOfficialCloneUpload(c, &officialCloneUpload{
+		Name:        strings.TrimSpace(c.Query("name")),
+		Filename:    filename,
+		ContentType: normalizeOfficialCloneContentType(filename, contentType),
+		Visibility:  model.NormalizeNewVoiceVisibility(c.Query("visibility")),
+		LanguageTag: trimVoiceLabel(c.Query("language_tag"), 64),
+		Gender:      trimVoiceLabel(c.Query("gender"), 16),
+		Accent:      strings.ToLower(trimVoiceLabel(c.Query("accent"), 32)),
+		Audio:       audio,
+	})
+}
+
+func validateOfficialCloneUpload(c *gin.Context, upload *officialCloneUpload) (*officialCloneUpload, error) {
+	if upload.Name == "" {
+		return nil, errors.New("请先给音色起个名字")
+	}
+	if len([]rune(upload.Name)) > maxOfficialCloneNameRunes {
+		return nil, fmt.Errorf("音色名字最多 %d 个字，请改短一点", maxOfficialCloneNameRunes)
+	}
+	if upload.Visibility == model.VoiceVisibilityPublic && !strings.EqualFold(strings.TrimSpace(c.Request.FormValue("consent")), "true") {
+		return nil, errors.New(officialCloneConsentMessage)
+	}
+	if len(upload.Audio) > maxVoiceUploadBytes {
 		return nil, errors.New("录音文件超过了大小限制，请换一个 20 MB 以内的录音再上传")
 	}
-	if len(audio) == 0 {
+	if len(upload.Audio) == 0 {
 		return nil, errors.New("录音文件是空的，请重新选择一段录音")
 	}
-	filename := filepath.Base(strings.ReplaceAll(header.Filename, "\\", "/"))
+	return upload, nil
+}
+
+func officialCloneFilename(raw string) string {
+	filename := filepath.Base(strings.ReplaceAll(raw, "\\", "/"))
 	if filename == "" || filename == "." || filename == "/" {
-		filename = "sample"
+		return "sample"
 	}
+	return filename
+}
+
+func isOfficialCloneAudioContentType(contentType string) bool {
+	return strings.HasPrefix(contentType, "audio/") || contentType == "application/octet-stream"
+}
+
+func normalizeOfficialCloneContentType(filename, contentType string) string {
+	contentType = strings.TrimSpace(contentType)
 	// Browsers often send recordings as application/octet-stream; the
 	// extension is a better guess at what the adapter will receive. Go's own
 	// MIME table has no audio types and slim images ship no mime.types, so
 	// the common recording formats are listed here.
-	contentType := strings.TrimSpace(header.Header.Get("Content-Type"))
 	if contentType == "" || strings.HasPrefix(contentType, "application/octet-stream") {
 		ext := strings.ToLower(filepath.Ext(filename))
 		if guessed, ok := officialCloneAudioTypes[ext]; ok {
@@ -396,20 +456,18 @@ func readOfficialCloneUpload(c *gin.Context) (*officialCloneUpload, error) {
 		}
 	}
 	if contentType == "" {
-		contentType = "application/octet-stream"
+		return "application/octet-stream"
 	}
-	return &officialCloneUpload{
-		Name:        name,
-		Filename:    filename,
-		ContentType: contentType,
-		Visibility:  visibility,
-		// Optional: the studio sends these so the clone card does not read
-		// "未知语言" forever. They are display metadata only.
-		LanguageTag: trimVoiceLabel(c.Request.FormValue("language_tag"), 64),
-		Gender:      trimVoiceLabel(c.Request.FormValue("gender"), 16),
-		Accent:      strings.ToLower(trimVoiceLabel(c.Request.FormValue("accent"), 32)),
-		Audio:       audio,
-	}, nil
+	return contentType
+}
+
+func officialCloneUploadBodyError(err error) error {
+	var sizeError *http.MaxBytesError
+	if errors.As(err, &sizeError) {
+		return errors.New("录音文件超过了大小限制，请换一个 20 MB 以内的录音再上传")
+	}
+	common.SysError(fmt.Sprintf("failed to read official clone upload: %s", err.Error()))
+	return errors.New("录音上传不完整，请重新选择文件后再试")
 }
 
 // trimVoiceLabel keeps display metadata from carrying control characters or
@@ -600,7 +658,7 @@ func CreateOfficialUserVoice(c *gin.Context) {
 		common.ApiErrorMsg(c, err.Error())
 		return
 	}
-	if !strings.HasPrefix(c.GetHeader("Content-Type"), "multipart/form-data") {
+	if !strings.HasPrefix(c.GetHeader("Content-Type"), "multipart/form-data") && !isOfficialCloneAudioContentType(c.GetHeader("Content-Type")) {
 		common.ApiErrorMsg(c, "请先选择要上传的录音文件")
 		return
 	}

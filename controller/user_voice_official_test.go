@@ -416,6 +416,61 @@ func TestOfficialCloneUploadConsentAndName(t *testing.T) {
 	assert.Equal(t, model.VoiceVisibilityPrivate, upload.Visibility)
 }
 
+func TestOfficialCloneRawUpload(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/user/voices/official?name=WZ&visibility=private&language_tag=Chinese&gender=Male&filename=wz-ele_v4.mp3", strings.NewReader("RIFF-sample"))
+	c.Request.Header.Set("Content-Type", "audio/wav")
+
+	upload, err := readOfficialCloneUpload(c)
+	require.NoError(t, err)
+	assert.Equal(t, "WZ", upload.Name)
+	assert.Equal(t, "wz-ele_v4.mp3", upload.Filename)
+	assert.Equal(t, "audio/wav", upload.ContentType)
+	assert.Equal(t, "Chinese", upload.LanguageTag)
+	assert.Equal(t, "Male", upload.Gender)
+	assert.Equal(t, model.VoiceVisibilityPrivate, upload.Visibility)
+	assert.Equal(t, []byte("RIFF-sample"), upload.Audio)
+}
+
+func TestOfficialCloneRawUploadNeedsPublicConsent(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/user/voices/official?name=WZ&visibility=public&filename=clip.wav", strings.NewReader("RIFF-sample"))
+	c.Request.Header.Set("Content-Type", "audio/wav")
+
+	_, err := readOfficialCloneUpload(c)
+	require.EqualError(t, err, officialCloneConsentMessage)
+}
+
+func TestOfficialCloneRawUploadRejectsOversizeAndEmptySamples(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want string
+	}{
+		{name: "empty", body: "", want: "录音文件是空的，请重新选择一段录音"},
+		{name: "oversize", body: strings.Repeat("a", maxVoiceUploadBytes+1), want: "录音文件超过了大小限制，请换一个 20 MB 以内的录音再上传"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/api/user/voices/official?name=WZ&filename=clip.wav", strings.NewReader(tc.body))
+			c.Request.Header.Set("Content-Type", "audio/wav")
+
+			_, err := readOfficialCloneUpload(c)
+			require.EqualError(t, err, tc.want)
+		})
+	}
+}
+
+func TestOfficialCloneMalformedMultipartDoesNotReportSizeLimit(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/user/voices/official", strings.NewReader("incomplete"))
+	c.Request.Header.Set("Content-Type", "multipart/form-data")
+
+	_, err := readOfficialCloneUpload(c)
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "20 MB")
+}
+
 func TestOfficialClonesInCatalogNeverExposeUpstreamIds(t *testing.T) {
 	db := setupVoiceCatalogDB(t)
 	for _, voice := range []model.UserVoice{
