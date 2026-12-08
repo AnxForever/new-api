@@ -18,6 +18,7 @@ import calendar
 from email import policy
 from email.parser import BytesParser
 import hashlib
+import hmac
 import io
 import json
 import logging
@@ -1633,6 +1634,7 @@ class Config:
         self.poll_interval = env_seconds("VIBI_POLL_INTERVAL", 0.4)
         self.poll_timeout = env_seconds("VIBI_POLL_TIMEOUT", 120)
         self.request_timeout = env_seconds("VIBI_REQUEST_TIMEOUT", 20)
+        self.voice_package_internal_token = env("VOICE_PACKAGE_INTERNAL_TOKEN").strip()
         # Bound recovery attempts; a paid resubmit additionally requires an
         # explicit rejection or terminal zero-charge evidence.
         self.task_retries = min(env_int("VIBI_TASK_RETRIES", 1), 5)
@@ -3162,6 +3164,7 @@ class Client:
         dictionary_ids: list[str] | None = None,
         effects: dict | None = None,
         order: tuple[str, ...] = (),
+        key_only: bool = False,
     ) -> bytes:
         if not self.official_keys:
             raise OfficialAPIError(503)
@@ -3211,7 +3214,7 @@ class Client:
 
         try:
             audio, mime, used_key = self.official_request(
-                build, self.cfg.request_timeout, MAX_AUDIO, key, order=order
+                build, self.cfg.request_timeout, MAX_AUDIO, key, key_only=key_only, order=order
             )
         except OfficialDictionaryUnknown as exc:            raise OfficialAPIError(
                 404,
@@ -6324,6 +6327,26 @@ class Server:
             "character_limit": subscription.get("character_limit"),
         }
 
+    def official_package_key(self, key_id: str, team: str) -> str:
+        """Return only the account assigned to this package, never a fallback."""
+        if not OFFICIAL_TEAM_RE.fullmatch(team or "") or not re.fullmatch(
+            r"[0-9a-f]{8}", key_id or ""
+        ):
+            raise OfficialAPIError(503, detail="package account is not ready")
+        for key in getattr(self.cfg, "official_keys_configured", self.cfg.official_keys):
+            full_id = self.client.official_key_id(key)
+            if not full_id.startswith(key_id):
+                continue
+            entry = self.official_account_entry(full_id)
+            if str(entry.get("team") or "") != team:
+                raise OfficialAPIError(503, detail="package account is not assigned")
+            if self.official_account_state(full_id) not in ("active", "draining"):
+                raise OfficialAPIError(503, detail="package account is unavailable")
+            if key not in self.client.official_keys_available():
+                raise OfficialAPIError(503, detail="package account is unavailable")
+            return key
+        raise OfficialAPIError(503, detail="package account is not ready")
+
     def official_clone_key(self, team: str = "") -> str | None:
         """The account a new clone should land on, or None to round-robin.
 
@@ -6333,13 +6356,14 @@ class Server:
         slot count cannot be read goes behind the measured ones; with no room
         anywhere the pool round-robins exactly as before.
 
-        A voice package's clones go to the package's own accounts first and
-        to the public pool only when those are full or not bound yet.
+        A voice package's clones stay on the package's assigned account. If
+        that account has no room or is not bound, creation fails closed.
         """
         if team:
             own = self._official_clone_rank(team)
-            if own is not None:
-                return own
+            if own is None:
+                raise OfficialAPIError(503, detail="package account has no clone slot")
+            return own
         return self._official_clone_rank("")
 
     def _official_clone_rank(self, team: str) -> str | None:
@@ -8266,6 +8290,68 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "vibi-tts"
     protocol_version = "HTTP/1.1"
 
+    def handle_voice_package_speech(self, route: str) -> bool:
+        """Internal Go-to-adapter call for a metered workbench package."""
+        if route != "/v1/internal/voice-package/speech":
+            return False
+        expected = getattr(self.app.cfg, "voice_package_internal_token", "")
+        supplied = self.headers.get("X-Voice-Package-Internal-Token") or ""
+        if not expected or not hmac.compare_digest(expected, supplied):
+            self.send_error_json(503, "voice package speech is not configured")
+            return True
+        if self.command != "POST":
+            self.send_error_json(404, "not found")
+            return True
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0 or length > MAX_BODY:
+                raise ValueError("invalid request body")
+            payload = json.loads(self.rfile.read(length))
+            if not isinstance(payload, dict):
+                raise ValueError("JSON object required")
+            team = str(payload.get("team") or "")
+            key_id = str(payload.get("key_id") or "")
+            member_id = payload.get("member_id")
+            if not isinstance(member_id, int) or member_id <= 0:
+                raise ValueError("invalid member")
+            if not isinstance(payload.get("request_id"), str) or not payload["request_id"]:
+                raise ValueError("invalid request id")
+            alias = str(payload.get("model") or "")
+            model = MODEL_ALIASES.get(alias.lower().strip())
+            if not model:
+                raise ValueError("unknown model")
+            voice = str(payload.get("voice") or "")
+            if not VOICE_ID_RE.fullmatch(voice):
+                raise ValueError("invalid voice")
+            text = str(payload.get("text") or "")
+            if not text.strip() or len(text) > MODEL_LIMITS.get(model, 10000):
+                raise ValueError("invalid text")
+            settings = payload.get("voice_settings")
+            if settings is not None and not isinstance(settings, dict):
+                raise ValueError("voice_settings must be an object")
+            settings = normalize_voice_settings(settings, "elevenlabs")
+            language = normalize_language(str(payload.get("language_code") or ""))
+            key = self.app.official_package_key(key_id, team)
+            audio = self.app.client.official_speech(
+                model, voice, text, settings, language, key=key, key_only=True
+            )
+        except (ValueError, UnicodeDecodeError) as exc:
+            self.send_error_json(400, str(exc), "speech_input_invalid")
+            return True
+        except OfficialVoiceAccountResting:
+            self.send_error_json(503, "The package account is temporarily unavailable")
+            return True
+        except OfficialAPIError as exc:
+            if exc.submit_unknown:
+                self.send_header("X-TTS-Submit-Unknown", "1")
+            self.send_error_json(
+                exc.client_status, exc.detail or str(exc), "speech_upstream_failed"
+            )
+            return True
+        self.send_header("X-Character-Count", str(len(text)))
+        self.send_bytes(200, "audio/mpeg", audio)
+        return True
+
     @property
     def app(self) -> Server:
         return self.server.app  # type: ignore[attr-defined]
@@ -9120,6 +9206,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         route = self.path.split("?")[0].rstrip("/")
+        if self.handle_voice_package_speech(route):
+            return
         if self.handle_owned_dubbing(route):
             return
         if self.handle_official_clone(route):
@@ -9337,6 +9425,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         route = self.path.split("?")[0].rstrip("/")
+        if self.handle_voice_package_speech(route):
+            return
         if self.handle_owned_dubbing(route):
             return
         if self.handle_official_clone(route):

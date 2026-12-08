@@ -63,11 +63,12 @@ var notifyOfficialCloneOwner = func(userId int, notifyType string, title string,
 }
 
 type officialCloneQuota struct {
-	SlotsUsed int   `json:"slots_used"`
-	SlotLimit int   `json:"slot_limit"`
-	EditsUsed int   `json:"edits_used"`
-	EditLimit int   `json:"edit_limit"`
-	ResetUnix int64 `json:"reset_unix"`
+	Provider  string `json:"provider,omitempty"`
+	SlotsUsed int    `json:"slots_used"`
+	SlotLimit int    `json:"slot_limit"`
+	EditsUsed int    `json:"edits_used"`
+	EditLimit int    `json:"edit_limit"`
+	ResetUnix int64  `json:"reset_unix"`
 }
 
 // officialCloneVoice mirrors the object CloneUserVoice returns, plus the
@@ -107,8 +108,8 @@ func officialCloneView(record *model.UserVoice) officialCloneVoice {
 // appendOfficialClones adds the official clones the caller may see. The
 // adapter no longer lists the account's cloned voices, because it cannot tell
 // whose private clone each one is.
-func appendOfficialClones(catalog voiceCatalogPayload, userId int, isAdmin bool) voiceCatalogPayload {
-	records, err := model.ListOfficialClonesVisibleTo(userId, isAdmin)
+func appendOfficialClones(catalog voiceCatalogPayload, userId int, isAdmin bool, group string) voiceCatalogPayload {
+	records, err := model.ListOfficialClonesVisibleTo(userId, isAdmin, group)
 	if err != nil {
 		common.SysError("failed to list official clones: " + err.Error())
 		return catalog
@@ -192,14 +193,23 @@ func officialCloneAdapterError(status int, payload []byte, quota *officialCloneQ
 const officialCloneQuotaUnavailableMessage = "官方克隆名额这会儿读不出来（官方那边响应慢，不是你操作错了）：等一分钟再点一次「重查名额」。已经用标准引擎克隆过音色的，可以直接在那个音色上点「搬到官方」，不用等名额。"
 
 // officialClonePlacement names the voice package a user's new clones belong
-// to, so the adapter puts them on the package's own account first. Empty
-// means the public pool.
-func officialClonePlacement(userId int) string {
-	team, err := model.ActiveVoiceTeamForUser(userId)
-	if err != nil || team == nil {
-		return ""
+// to, so the adapter puts them on the package's own account. The ordinary route
+// never carries package placement, even when the caller is a package member.
+func officialClonePlacement(userId int, group string) (string, error) {
+	if group != model.ElevenLabsCloneGroup {
+		return "", nil
 	}
-	return team.PlacementName()
+	team, err := model.ActiveVoiceTeamForUser(userId)
+	if err != nil {
+		return "", errors.New("语音套餐权限读取失败，请稍后再试")
+	}
+	if team == nil {
+		return "", nil
+	}
+	if team.KeyId == "" {
+		return "", errors.New("语音套餐的专属官方账号还没分配好，请稍后再试；现在不会把套餐音色建到公共账号上")
+	}
+	return team.PlacementName(), nil
 }
 
 // officialCloneTeamQuery is the query string that carries the placement.
@@ -239,9 +249,36 @@ func upstreamIdOf(record *model.UserVoice) string {
 // one that spends the slot.
 func reserveOfficialCloneSlot(ctx context.Context, channel *model.Channel, ownerId int, kind string, exempt bool, team string) (*officialCloneQuota, error) {
 	now := common.GetTimestamp()
-	if !exempt {
-		if kind == model.VoiceCloneOpCreate {
-			clones, err := model.CountOfficialClones(ownerId)
+	var packageTeam *model.VoiceTeam
+	if team != "" || (channel.Group == model.ElevenLabsCloneGroup && !exempt) {
+		var err error
+		packageTeam, err = model.ActiveVoiceTeamForUser(ownerId)
+		if err != nil {
+			return nil, errors.New("语音套餐权限读取失败，请稍后再试")
+		}
+		if team != "" && (packageTeam == nil || packageTeam.KeyId == "") {
+			return nil, errors.New("语音套餐的专属官方账号还没分配好，请稍后再试；现在不会把套餐音色建到公共账号上")
+		}
+	}
+	if channel.Group == model.ElevenLabsCloneGroup && !exempt {
+		if packageTeam != nil {
+			if kind == model.VoiceCloneOpCreate {
+				clones, err := model.CountOfficialClonesForGroup(ownerId, model.ElevenLabsCloneGroup)
+				if err != nil {
+					return nil, errors.New("11labs 克隆记录读不出来，请稍后再试")
+				}
+				limit := packageTeam.CloneSlotsPerMember()
+				if clones >= int64(limit) {
+					return nil, fmt.Errorf("你的语音套餐 11labs 克隆名额是 %d 个，已经用完了：请先删除不用的克隆再试", limit)
+				}
+			}
+		} else {
+			return nil, errors.New("当前账号没有可用的语音套餐，请联系管理员")
+		}
+	}
+	if !exempt && (channel.Group != model.ElevenLabsCloneGroup || packageTeam != nil) {
+		if kind == model.VoiceCloneOpCreate && channel.Group != model.ElevenLabsCloneGroup {
+			clones, err := model.CountOfficialClonesForGroup(ownerId, model.OfficialCloneGroup)
 			if err != nil {
 				return nil, errors.New("官方克隆记录读不出来，请稍后再试")
 			}
@@ -249,11 +286,18 @@ func reserveOfficialCloneSlot(ctx context.Context, channel *model.Channel, owner
 				return nil, fmt.Errorf("每人最多 %d 个官方克隆（已收起的也算）：请在音色工坊（/voice-studio）先点「收起」或删掉一个不用的官方克隆再试", limit)
 			}
 		}
-		ops, err := model.CountVoiceCloneOpsSince(ownerId, now-model.OfficialCloneOpsWindow)
+		opsGroup := channel.Group
+		opsSince := model.OfficialCloneOpsWindowStartForUser(ownerId, now)
+		maxOps := model.OfficialCloneMaxOpsForUser(ownerId)
+		if channel.Group == model.ElevenLabsCloneGroup && packageTeam != nil {
+			opsSince = model.VoicePackageOpsWindowStartForUser(ownerId, now)
+			maxOps = model.VoicePackageMaxOpsForUser(ownerId)
+		}
+		ops, err := model.CountVoiceCloneOpsSince(ownerId, opsGroup, opsSince)
 		if err != nil {
 			return nil, errors.New("官方克隆记录读不出来，请稍后再试")
 		}
-		if maxOps := model.OfficialCloneMaxOpsForUser(ownerId); ops >= maxOps {
+		if ops >= maxOps {
 			return nil, fmt.Errorf("30 天内最多新建或启用 %d 次官方克隆，你已经用完了：请过几天再试，这期间先用官方音色（Sarah、Adam、Bella 等）合成", maxOps)
 		}
 	}
@@ -261,11 +305,17 @@ func reserveOfficialCloneSlot(ctx context.Context, channel *model.Channel, owner
 	if err != nil {
 		return nil, err
 	}
+	if quota.Provider == "fish" {
+		return quota, nil
+	}
 	if quota.EditsUsed >= quota.EditLimit {
 		return nil, errors.New(officialCloneEditsExhaustedMessage(quota.ResetUnix))
 	}
 	if quota.SlotsUsed < quota.SlotLimit {
 		return quota, nil
+	}
+	if channel.Group == model.ElevenLabsCloneGroup && packageTeam != nil {
+		return nil, errors.New(officialCloneSlotsFullMessage)
 	}
 	need := quota.SlotsUsed - quota.SlotLimit + 1
 	candidates, err := model.PickStowableOfficialClones(now-model.OfficialCloneIdleForStow, need)
@@ -497,7 +547,10 @@ func createOfficialClone(ctx context.Context, channel *model.Channel, userId int
 	officialCloneMu.Lock()
 	defer officialCloneMu.Unlock()
 
-	team := officialClonePlacement(userId)
+	team, err := officialClonePlacement(userId, channel.Group)
+	if err != nil {
+		return nil, err
+	}
 	quota, err := reserveOfficialCloneSlot(ctx, channel, userId, model.VoiceCloneOpCreate, isAdmin, team)
 	if err != nil {
 		return nil, err
@@ -545,6 +598,7 @@ func createOfficialClone(ctx context.Context, channel *model.Channel, userId int
 		Status:          model.VoiceStatusDone,
 		Visibility:      upload.Visibility,
 		Engine:          model.VoiceEngineOfficial,
+		Group:           channel.Group,
 		UpstreamVoiceId: created.VoiceId,
 		LanguageTag:     upload.LanguageTag,
 		Gender:          upload.Gender,
@@ -589,7 +643,17 @@ func restoreOfficialClone(ctx context.Context, channel *model.Channel, voiceId s
 	if record.Source == model.VoiceSourceDesign {
 		return nil, errors.New("这个音色是一句话生成的，没有录音样本，无法启用；不用了请直接删除它，再重新生成一个")
 	}
-	team := officialClonePlacement(record.UserId)
+	voiceGroup := record.Group
+	if voiceGroup == "" {
+		voiceGroup = model.OfficialCloneGroup
+	}
+	if voiceGroup != channel.Group {
+		return nil, errors.New("This voice belongs to a different official route")
+	}
+	team, err := officialClonePlacement(record.UserId, channel.Group)
+	if err != nil {
+		return nil, err
+	}
 	quota, err := reserveOfficialCloneSlot(ctx, channel, record.UserId, model.VoiceCloneOpRestore, actorIsAdmin, team)
 	if err != nil {
 		return nil, err
@@ -876,17 +940,36 @@ func GetOfficialCloneQuota(c *gin.Context) {
 		return
 	}
 	userId := c.GetInt("id")
-	quota, err := fetchOfficialCloneQuota(c.Request.Context(), channel, officialClonePlacement(userId))
+	team, err := officialClonePlacement(userId, channel.Group)
 	if err != nil {
 		common.ApiErrorMsg(c, err.Error())
 		return
 	}
-	clones, err := model.CountOfficialClones(userId)
+	quota, err := fetchOfficialCloneQuota(c.Request.Context(), channel, team)
+	if err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	var clones int64
+	var opsSince int64
+	var maxClones int
+	var maxOps int64
+	if channel.Group == model.ElevenLabsCloneGroup {
+		clones, err = model.CountOfficialClonesForGroup(userId, model.ElevenLabsCloneGroup)
+		opsSince = model.VoicePackageOpsWindowStartForUser(userId, common.GetTimestamp())
+		maxClones = model.VoicePackageCloneLimitForUser(userId)
+		maxOps = model.VoicePackageMaxOpsForUser(userId)
+	} else {
+		clones, err = model.CountOfficialClonesForGroup(userId, model.OfficialCloneGroup)
+		opsSince = model.OfficialCloneOpsWindowStartForUser(userId, common.GetTimestamp())
+		maxClones = model.OfficialCloneLimitForUser(userId)
+		maxOps = model.OfficialCloneMaxOpsForUser(userId)
+	}
 	if err != nil {
 		common.ApiErrorMsg(c, "官方克隆记录读不出来，请稍后再试")
 		return
 	}
-	ops, err := model.CountVoiceCloneOpsSince(userId, common.GetTimestamp()-model.OfficialCloneOpsWindow)
+	ops, err := model.CountVoiceCloneOpsSince(userId, channel.Group, opsSince)
 	if err != nil {
 		common.ApiErrorMsg(c, "官方克隆记录读不出来，请稍后再试")
 		return
@@ -895,9 +978,9 @@ func GetOfficialCloneQuota(c *gin.Context) {
 		"account": quota,
 		"user": gin.H{
 			"clones":     clones,
-			"max_clones": model.OfficialCloneLimitForUser(userId),
+			"max_clones": maxClones,
 			"ops_30d":    ops,
-			"max_ops":    model.OfficialCloneMaxOpsForUser(userId),
+			"max_ops":    maxOps,
 		},
 	})
 }

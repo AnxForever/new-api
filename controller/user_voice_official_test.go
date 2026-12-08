@@ -161,7 +161,7 @@ func setupOfficialCloneTest(t *testing.T, quota officialCloneQuota) (*gorm.DB, *
 	server := httptest.NewServer(http.HandlerFunc(adapter.serve))
 	t.Cleanup(server.Close)
 	baseURL := server.URL
-	channel := &model.Channel{Key: "adapter-key", BaseURL: &baseURL}
+	channel := &model.Channel{Key: "adapter-key", BaseURL: &baseURL, Group: model.OfficialCloneGroup}
 
 	var mu sync.Mutex
 	notices := &[]officialCloneNotice{}
@@ -215,7 +215,7 @@ func TestCreateOfficialCloneStowsTheLongestIdleVoice(t *testing.T) {
 
 	assert.Equal(t, model.VoiceEngineOfficial, record.Engine)
 	assert.Equal(t, record.VoiceId, record.UpstreamVoiceId)
-	ops, err := model.CountVoiceCloneOpsSince(4, 0)
+	ops, err := model.CountVoiceCloneOpsSince(4, model.OfficialCloneGroup, 0)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), ops)
 }
@@ -317,7 +317,7 @@ func TestRestoreOfficialClone(t *testing.T) {
 	assert.Equal(t, "restored-upstream", stored.UpstreamVoiceId)
 	assert.NotZero(t, stored.LastUsedAt)
 	assert.Zero(t, stored.StowedAt)
-	ops, err := model.CountVoiceCloneOpsSince(7, 0)
+	ops, err := model.CountVoiceCloneOpsSince(7, model.OfficialCloneGroup, 0)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), ops)
 	require.Len(t, *notices, 1)
@@ -327,6 +327,24 @@ func TestRestoreOfficialClone(t *testing.T) {
 	_, err = restoreOfficialClone(context.Background(), channel, "live", false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "已经启用")
+
+	require.NoError(t, db.Create(&model.UserVoice{
+		UserId: 7, VoiceId: "package-site", VoiceName: "套餐音色", Engine: model.VoiceEngineOfficial,
+		Group: model.ElevenLabsCloneGroup, Status: model.VoiceStatusStowed,
+	}).Error)
+	callsBefore := len(adapter.calls)
+	_, err = restoreOfficialClone(context.Background(), channel, "package-site", false)
+	require.Error(t, err, "a package voice must never restore through the public account route")
+	assert.Len(t, adapter.calls, callsBefore, "a cross-group restore is refused before the adapter")
+
+	require.NoError(t, db.Create(&model.UserVoice{
+		UserId: 7, VoiceId: "legacy-site", VoiceName: "旧版音色", Engine: model.VoiceEngineOfficial,
+		Status: model.VoiceStatusStowed,
+	}).Error)
+	channel.Group = model.ElevenLabsCloneGroup
+	_, err = restoreOfficialClone(context.Background(), channel, "legacy-site", false)
+	require.Error(t, err, "legacy empty-group voices belong to the ordinary route")
+	assert.Len(t, adapter.calls, callsBefore, "a legacy voice cannot enter the package account route")
 }
 
 func TestRestoreOfficialCloneSampleMissing(t *testing.T) {
@@ -486,7 +504,7 @@ func TestOfficialClonesInCatalogNeverExposeUpstreamIds(t *testing.T) {
 		{VoiceId: "mine-up-secret", Source: "cloned"},
 		{VoiceId: "theirs-up-secret", Source: "cloned"},
 	}}
-	result := appendOfficialClones(filterVisibleVoices(catalog, 7, false), 7, false)
+	result := appendOfficialClones(filterVisibleVoices(catalog, 7, false), 7, false, model.OfficialCloneGroup)
 
 	payload, err := common.Marshal(result)
 	require.NoError(t, err)
@@ -506,7 +524,7 @@ func TestOfficialClonesInCatalogNeverExposeUpstreamIds(t *testing.T) {
 		}
 	}
 
-	admin := appendOfficialClones(voiceCatalogPayload{}, 1, true)
+	admin := appendOfficialClones(voiceCatalogPayload{}, 1, true, model.OfficialCloneGroup)
 	assert.Len(t, admin.Voices, 3)
 
 	view, err := common.Marshal(officialCloneView(&model.UserVoice{VoiceId: "mine", UpstreamVoiceId: "mine-up-secret"}))
@@ -705,7 +723,7 @@ func TestCreateDesignVoiceRecordsOwnershipAndSource(t *testing.T) {
 	require.NotNil(t, stored)
 	assert.Equal(t, model.VoiceSourceDesign, stored.Source)
 
-	ops, err := model.CountVoiceCloneOpsSince(41, 0)
+	ops, err := model.CountVoiceCloneOpsSince(41, model.OfficialCloneGroup, 0)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), ops)
 }
@@ -770,12 +788,12 @@ func TestDesignPreviewBudgetCountsPerDayAndKind(t *testing.T) {
 	db, _, _, _ := setupOfficialCloneTest(t, officialCloneQuota{})
 	now := common.GetTimestamp()
 	for i := 0; i < designPreviewDailyLimit; i++ {
-		require.NoError(t, model.RecordVoiceCloneOp(5, "", model.VoiceCloneOpDesignPreview, now-int64(i)))
+		require.NoError(t, model.RecordVoiceCloneOp(5, "", model.VoiceCloneOpDesignPreview, model.OfficialCloneGroup, now-int64(i)))
 	}
 	// Its own kind only, and only inside the rolling day.
-	require.NoError(t, model.RecordVoiceCloneOp(5, "", model.VoiceCloneOpCreate, now))
-	require.NoError(t, model.RecordVoiceCloneOp(5, "", model.VoiceCloneOpDesignPreview, now-25*60*60))
-	require.NoError(t, model.RecordVoiceCloneOp(6, "", model.VoiceCloneOpDesignPreview, now))
+	require.NoError(t, model.RecordVoiceCloneOp(5, "", model.VoiceCloneOpCreate, model.OfficialCloneGroup, now))
+	require.NoError(t, model.RecordVoiceCloneOp(5, "", model.VoiceCloneOpDesignPreview, model.OfficialCloneGroup, now-25*60*60))
+	require.NoError(t, model.RecordVoiceCloneOp(6, "", model.VoiceCloneOpDesignPreview, model.OfficialCloneGroup, now))
 
 	used, err := model.CountVoiceCloneOpsSinceKind(5, model.VoiceCloneOpDesignPreview, now-24*60*60)
 	require.NoError(t, err)
@@ -937,7 +955,7 @@ func TestVoiceAdapterRequestReadsLargeDesignPreviews(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	baseURL := server.URL
-	channel := &model.Channel{Key: "adapter-key", BaseURL: &baseURL}
+	channel := &model.Channel{Key: "adapter-key", BaseURL: &baseURL, Group: model.OfficialCloneGroup}
 	previous := voiceProxyClient
 	voiceProxyClient = server.Client()
 	t.Cleanup(func() { voiceProxyClient = previous })

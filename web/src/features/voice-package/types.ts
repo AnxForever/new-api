@@ -1,0 +1,106 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+export type VoiceTeamStatus = 'forming' | 'active' | 'expired' | 'refunded'
+
+export type VoiceTeamMember = {
+  name: string
+  is_leader: boolean
+  is_self: boolean
+  joined_at: number
+}
+
+/** One way to buy the package: alone, or one share of a team of 2 or 3. */
+export type VoicePackageOption = {
+  size: number
+  share_money: number
+  share_quota: number
+  clone_slots: number
+  chars: number
+}
+
+export type VoiceTeam = {
+  id: number
+  size: number
+  status: VoiceTeamStatus
+  is_leader: boolean
+  invite_code?: string
+  members: VoiceTeamMember[]
+  share_money: number
+  share_quota: number
+  clone_slots: number
+  chars: number
+  dedicated: boolean
+  refunded: boolean
+  form_deadline: number
+  start_time: number
+  end_time: number
+  created_at: number
+}
+
+export type VoicePackageKey = {
+  id: number
+  name: string
+  key_prefix: string
+  created_at: number
+  last_used_at: number
+}
+
+export type VoicePackageKeys = {
+  keys: VoicePackageKey[]
+  base_url: string
+  speech_url: string
+  chars_limit: number
+  chars_used: number
+  period_end: number
+}
+
+export type VoicePackageKeyCreated = VoicePackageKeys & {
+  key: string
+}
+
+export type VoicePackage = {
+  on_sale: boolean
+  clone_slots: number
+  chars: number
+  max_ops: number
+  form_hours: number
+  max_size: number
+  plan?: {
+    title: string
+    price_amount: number
+    currency: string
+    duration_unit: string
+    duration_value: number
+    custom_seconds: number
+  }
+  options: VoicePackageOption[]
+  teams: VoiceTeam[]
+}
+
+export type VoiceTeamInvite = {
+  size: number
+  status: VoiceTeamStatus
+  members: VoiceTeamMember[]
+  joined: boolean
+  share_money: number
+  share_quota: number
+  clone_slots: number
+  chars: number
+  form_deadline: number
+}

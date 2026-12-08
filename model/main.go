@@ -390,6 +390,9 @@ func migrateDB() error {
 		&VoiceTeam{},
 		&VoiceTeamMember{},
 		&VoiceWalletEvent{},
+		&VoiceTeamCharUsage{},
+		&VoicePackageSpeechRequest{},
+		&VoicePackageKey{},
 	)
 	if err != nil {
 		return err

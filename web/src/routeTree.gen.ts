@@ -83,7 +83,9 @@ import { Route as AuthenticatedSystemSettingsSecurityIndexRouteImport } from './
 import { Route as AuthenticatedSystemSettingsSecuritySectionRouteImport } from './routes/_authenticated/system-settings/security/$section'
 import { Route as AuthenticatedSystemSettingsSiteIndexRouteImport } from './routes/_authenticated/system-settings/site/index'
 import { Route as AuthenticatedSystemSettingsSiteSectionRouteImport } from './routes/_authenticated/system-settings/site/$section'
+import { Route as AuthenticatedVoiceStudioPackageIndexRouteImport } from './routes/_authenticated/voice-studio/package/index'
 import { Route as AuthenticatedOauthPluginKeyCallbackRouteImport } from './routes/_authenticated/oauth/plugin/$key/callback'
+import { Route as AuthenticatedVoiceStudioPackageJoinCodeRouteImport } from './routes/_authenticated/voice-studio/package/join.$code'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -498,10 +500,22 @@ const AuthenticatedSystemSettingsSiteSectionRoute =
     path: '/site/$section',
     getParentRoute: () => AuthenticatedSystemSettingsRouteRoute,
   } as any)
+const AuthenticatedVoiceStudioPackageIndexRoute =
+  AuthenticatedVoiceStudioPackageIndexRouteImport.update({
+    id: '/voice-studio/package/',
+    path: '/voice-studio/package/',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedOauthPluginKeyCallbackRoute =
   AuthenticatedOauthPluginKeyCallbackRouteImport.update({
     id: '/oauth/plugin/$key/callback',
     path: '/oauth/plugin/$key/callback',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedVoiceStudioPackageJoinCodeRoute =
+  AuthenticatedVoiceStudioPackageJoinCodeRouteImport.update({
+    id: '/voice-studio/package/join/$code',
+    path: '/voice-studio/package/join/$code',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
 
@@ -578,7 +592,9 @@ export interface FileRoutesByFullPath {
   '/system-settings/request-policies/': typeof AuthenticatedSystemSettingsRequestPoliciesIndexRoute
   '/system-settings/security/': typeof AuthenticatedSystemSettingsSecurityIndexRoute
   '/system-settings/site/': typeof AuthenticatedSystemSettingsSiteIndexRoute
+  '/voice-studio/package/': typeof AuthenticatedVoiceStudioPackageIndexRoute
   '/oauth/plugin/$key/callback': typeof AuthenticatedOauthPluginKeyCallbackRoute
+  '/voice-studio/package/join/$code': typeof AuthenticatedVoiceStudioPackageJoinCodeRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -652,7 +668,9 @@ export interface FileRoutesByTo {
   '/system-settings/request-policies': typeof AuthenticatedSystemSettingsRequestPoliciesIndexRoute
   '/system-settings/security': typeof AuthenticatedSystemSettingsSecurityIndexRoute
   '/system-settings/site': typeof AuthenticatedSystemSettingsSiteIndexRoute
+  '/voice-studio/package': typeof AuthenticatedVoiceStudioPackageIndexRoute
   '/oauth/plugin/$key/callback': typeof AuthenticatedOauthPluginKeyCallbackRoute
+  '/voice-studio/package/join/$code': typeof AuthenticatedVoiceStudioPackageJoinCodeRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -730,7 +748,9 @@ export interface FileRoutesById {
   '/_authenticated/system-settings/request-policies/': typeof AuthenticatedSystemSettingsRequestPoliciesIndexRoute
   '/_authenticated/system-settings/security/': typeof AuthenticatedSystemSettingsSecurityIndexRoute
   '/_authenticated/system-settings/site/': typeof AuthenticatedSystemSettingsSiteIndexRoute
+  '/_authenticated/voice-studio/package/': typeof AuthenticatedVoiceStudioPackageIndexRoute
   '/_authenticated/oauth/plugin/$key/callback': typeof AuthenticatedOauthPluginKeyCallbackRoute
+  '/_authenticated/voice-studio/package/join/$code': typeof AuthenticatedVoiceStudioPackageJoinCodeRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -807,7 +827,9 @@ export interface FileRouteTypes {
     | '/system-settings/request-policies/'
     | '/system-settings/security/'
     | '/system-settings/site/'
+    | '/voice-studio/package/'
     | '/oauth/plugin/$key/callback'
+    | '/voice-studio/package/join/$code'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -881,7 +903,9 @@ export interface FileRouteTypes {
     | '/system-settings/request-policies'
     | '/system-settings/security'
     | '/system-settings/site'
+    | '/voice-studio/package'
     | '/oauth/plugin/$key/callback'
+    | '/voice-studio/package/join/$code'
   id:
     | '__root__'
     | '/'
@@ -958,7 +982,9 @@ export interface FileRouteTypes {
     | '/_authenticated/system-settings/request-policies/'
     | '/_authenticated/system-settings/security/'
     | '/_authenticated/system-settings/site/'
+    | '/_authenticated/voice-studio/package/'
     | '/_authenticated/oauth/plugin/$key/callback'
+    | '/_authenticated/voice-studio/package/join/$code'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -1500,11 +1526,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedSystemSettingsSiteSectionRouteImport
       parentRoute: typeof AuthenticatedSystemSettingsRouteRoute
     }
+    '/_authenticated/voice-studio/package/': {
+      id: '/_authenticated/voice-studio/package/'
+      path: '/voice-studio/package'
+      fullPath: '/voice-studio/package/'
+      preLoaderRoute: typeof AuthenticatedVoiceStudioPackageIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/oauth/plugin/$key/callback': {
       id: '/_authenticated/oauth/plugin/$key/callback'
       path: '/oauth/plugin/$key/callback'
       fullPath: '/oauth/plugin/$key/callback'
       preLoaderRoute: typeof AuthenticatedOauthPluginKeyCallbackRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/voice-studio/package/join/$code': {
+      id: '/_authenticated/voice-studio/package/join/$code'
+      path: '/voice-studio/package/join/$code'
+      fullPath: '/voice-studio/package/join/$code'
+      preLoaderRoute: typeof AuthenticatedVoiceStudioPackageJoinCodeRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
   }
@@ -1634,7 +1674,9 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedVoiceStudioIndexRoute: typeof AuthenticatedVoiceStudioIndexRoute
   AuthenticatedVoiceToolsIndexRoute: typeof AuthenticatedVoiceToolsIndexRoute
   AuthenticatedWalletIndexRoute: typeof AuthenticatedWalletIndexRoute
+  AuthenticatedVoiceStudioPackageIndexRoute: typeof AuthenticatedVoiceStudioPackageIndexRoute
   AuthenticatedOauthPluginKeyCallbackRoute: typeof AuthenticatedOauthPluginKeyCallbackRoute
+  AuthenticatedVoiceStudioPackageJoinCodeRoute: typeof AuthenticatedVoiceStudioPackageJoinCodeRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
@@ -1672,8 +1714,12 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedVoiceStudioIndexRoute: AuthenticatedVoiceStudioIndexRoute,
   AuthenticatedVoiceToolsIndexRoute: AuthenticatedVoiceToolsIndexRoute,
   AuthenticatedWalletIndexRoute: AuthenticatedWalletIndexRoute,
+  AuthenticatedVoiceStudioPackageIndexRoute:
+    AuthenticatedVoiceStudioPackageIndexRoute,
   AuthenticatedOauthPluginKeyCallbackRoute:
     AuthenticatedOauthPluginKeyCallbackRoute,
+  AuthenticatedVoiceStudioPackageJoinCodeRoute:
+    AuthenticatedVoiceStudioPackageJoinCodeRoute,
 }
 
 const AuthenticatedRouteRouteWithChildren =

@@ -155,7 +155,7 @@ func TestResolveOwnVoiceOfficialClone(t *testing.T) {
 	})
 
 	t.Run("wrong group and stowed clones are caller errors", func(t *testing.T) {
-		_, _, apiErr := resolveOwnVoice(caller(5), "语音-第三方", "site-id")
+		_, _, apiErr := resolveOwnVoice(caller(5), model.ElevenLabsCloneGroup, "site-id")
 		require.NotNil(t, apiErr)
 		assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
 		assert.Contains(t, apiErr.Error(), "语音-官方")

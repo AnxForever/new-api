@@ -165,12 +165,16 @@ func SetApiRouter(router *gin.Engine) {
 				// Voice packages: bought alone or split by up to three people,
 				// who share the characters and the clone slots.
 				voicePackage := selfRoute.Group("/voice-package")
+				voicePackage.Use(middleware.VoicePackageWorkbench())
 				{
 					voicePackage.GET("", controller.GetVoicePackage)
 					voicePackage.POST("/teams", middleware.UserCriticalRateLimit("voice-package"), controller.CreateVoicePackageTeam)
 					voicePackage.GET("/join/:code", controller.PreviewVoicePackageTeam)
 					voicePackage.POST("/join/:code", middleware.UserCriticalRateLimit("voice-package"), controller.JoinVoicePackageTeam)
 					voicePackage.POST("/teams/:id/solo", middleware.UserCriticalRateLimit("voice-package"), controller.UpgradeVoicePackageTeam)
+					voicePackage.GET("/keys", controller.ListVoicePackageKeys)
+					voicePackage.POST("/keys", middleware.SessionCookieOriginGuard(), controller.CreateVoicePackageKey)
+					voicePackage.DELETE("/keys/:id", middleware.SessionCookieOriginGuard(), controller.RevokeVoicePackageKey)
 				}
 				// Advanced upstream speech tools. Every task belongs to the
 				// shared provider account, so these stay admin-only until

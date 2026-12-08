@@ -14,14 +14,15 @@ type VoicePackageSetting struct {
 	PlanId     int `json:"plan_id"`
 	CloneSlots int `json:"clone_slots"`
 	Chars      int `json:"chars"`
-	// MaxOps replaces the ordinary monthly create/restore cap for members.
+	// MaxOps is the whole package's create/restore allowance for its period;
+	// team members split it evenly, separate from the ordinary rolling cap.
 	MaxOps int `json:"max_ops"`
 	// FormHours is how long a team waits for its members before refunding.
 	FormHours int `json:"form_hours"`
 }
 
 var voicePackageSetting = VoicePackageSetting{
-	CloneSlots: 24,
+	CloneSlots: 30,
 	Chars:      120000,
 	MaxOps:     30,
 	FormHours:  24,

@@ -67,6 +67,7 @@ func useVoiceTeamDB(t *testing.T, balances ...int) {
 	previous := *setting
 	previousUnit := common.QuotaPerUnit
 	setting.PlanId = voiceTeamTestPlanId
+	setting.Chars = 120_000
 	setting.CloneSlots = 24
 	setting.MaxOps = 30
 	setting.FormHours = 24
@@ -579,9 +580,17 @@ func TestVoiceTeamOfThreeFormsWhenTheLastSeatIsPaid(t *testing.T) {
 		assert.Equal(t, team.EndTime, sub.EndTime, "members share one period")
 	}
 	for userId := 1; userId <= 3; userId++ {
-		assert.Equal(t, 8, OfficialCloneLimitForUser(userId))
-		assert.EqualValues(t, 30, OfficialCloneMaxOpsForUser(userId))
+		assert.Equal(t, 8, VoicePackageCloneLimitForUser(userId))
+		assert.EqualValues(t, 10, VoicePackageMaxOpsForUser(userId))
+		assert.Equal(t, OfficialCloneMaxPerUser, OfficialCloneLimitForUser(userId))
+		assert.EqualValues(t, OfficialCloneMaxOps, OfficialCloneMaxOpsForUser(userId))
 	}
+	require.NoError(t, DB.Model(&VoiceTeam{}).Where("id = ?", team.Id).Updates(map[string]any{
+		"clone_slots": 6,
+		"max_ops":     9,
+	}).Error)
+	assert.Equal(t, 2, VoicePackageCloneLimitForUser(1), "a frozen package limit is not raised to the ordinary minimum")
+	assert.EqualValues(t, 3, VoicePackageMaxOpsForUser(1), "a frozen package operation budget is enforced exactly")
 	assert.Equal(t, OfficialCloneMaxPerUser, OfficialCloneLimitForUser(4))
 	assert.EqualValues(t, OfficialCloneMaxOps, OfficialCloneMaxOpsForUser(4))
 }
@@ -632,7 +641,7 @@ func TestVoiceTeamLeaderCanStopWaitingAndBuyAlone(t *testing.T) {
 	assert.Equal(t, 1, team.Size)
 	assert.Equal(t, []VoiceTeamCharge{{UserId: 1, Quota: 17_250_000}}, charges)
 	assert.Equal(t, 40_000_000-34_500_000, voiceTeamUserQuota(t, 1), "the leader pays the full price in total")
-	assert.Equal(t, 24, OfficialCloneLimitForUser(1))
+	assert.Equal(t, 24, VoicePackageCloneLimitForUser(1))
 
 	_, _, err = JoinVoiceTeam(2, team.InviteCode)
 	assert.EqualError(t, err, "This team is no longer taking members")

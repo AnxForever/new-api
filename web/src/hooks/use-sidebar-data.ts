@@ -26,6 +26,7 @@ import {
   FileText,
   FlaskConical,
   Gauge,
+  Gift,
   Key,
   KeyRound,
   LayoutDashboard,
@@ -49,6 +50,7 @@ import {
 import { useTranslation } from 'react-i18next'
 
 import type { SidebarBadges, SidebarData } from '@/components/layout/types'
+import { isCreatorStudio } from '@/lib/creator-studio'
 import { ROLE } from '@/lib/roles'
 
 /**
@@ -76,6 +78,15 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             url: '/voice-studio',
             icon: AudioLines,
           },
+          ...(isCreatorStudio
+            ? [
+                {
+                  title: t('Voice packages'),
+                  url: '/voice-studio/package',
+                  icon: Gift,
+                },
+              ]
+            : []),
           {
             // 音乐工作台：走站内 /api/user/voices/music，按秒计费
             title: t('Music Studio'),

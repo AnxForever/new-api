@@ -57,10 +57,17 @@ func TestResolveOfficialCloneForGroup(t *testing.T) {
 	})
 
 	t.Run("other groups refuse official clones", func(t *testing.T) {
-		_, _, err := ResolveUserVoiceForGroup(8, "site-public", false, "语音-第三方")
+		_, _, err := ResolveUserVoiceForGroup(8, "site-public", false, "生图")
 		assert.ErrorIs(t, err, ErrOfficialCloneWrongGroup)
 		_, err = ResolveUserVoiceForSpeech(8, "site-public", false)
 		assert.ErrorIs(t, err, ErrOfficialCloneWrongGroup)
+	})
+
+	t.Run("retired third-party group routes to the official clone", func(t *testing.T) {
+		visible, upstream, err := ResolveUserVoiceForGroup(8, "site-public", false, ThirdPartyCloneGroup)
+		require.NoError(t, err)
+		assert.Equal(t, "site-public", visible)
+		assert.Equal(t, "site-public", upstream)
 	})
 
 	t.Run("stowed clone tells the owner how to restore it", func(t *testing.T) {
@@ -94,13 +101,10 @@ func TestOfficialCloneMyCloneAlias(t *testing.T) {
 	assert.Equal(t, "official-new", visible)
 	assert.Equal(t, "official-new-up", upstream)
 
-	// 其他分组保持原来的行为：取最新的 MiniMax 克隆，即使官方克隆更新。
-	resolved, err := ResolveUserVoiceForSpeech(5, "my-clone", false)
+	// The retired third-party group now resolves through the official route.
+	_, upstream, err = ResolveUserVoiceForGroup(5, "my-clone~s~speed_0.8", false, ThirdPartyCloneGroup)
 	require.NoError(t, err)
-	assert.Equal(t, "minimax-new", resolved)
-	_, upstream, err = ResolveUserVoiceForGroup(5, "my-clone~s~speed_0.8", false, "语音-第三方")
-	require.NoError(t, err)
-	assert.Equal(t, "minimax-new", upstream)
+	assert.Equal(t, "official-new-up", upstream)
 
 	_, _, err = ResolveUserVoiceForGroup(6, "my-clone", false, OfficialCloneGroup)
 	require.ErrorIs(t, err, ErrOfficialCloneStowed)
@@ -198,7 +202,7 @@ func TestMarkOfficialCloneRestoredRequiresStowed(t *testing.T) {
 	assert.Equal(t, "up-2", stored.UpstreamVoiceId)
 	assert.Equal(t, int64(1000), stored.LastUsedAt)
 	assert.Zero(t, stored.StowedAt)
-	ops, err := CountVoiceCloneOpsSince(3, 0)
+	ops, err := CountVoiceCloneOpsSince(3, OfficialCloneGroup, 0)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), ops)
 	assert.True(t, errors.Is(&OfficialCloneStowedError{}, ErrOfficialCloneStowed))

@@ -3,9 +3,9 @@ package model
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"gorm.io/gorm"
 )
@@ -20,12 +20,13 @@ const (
 	VoiceStatusDone   = "done"
 	VoiceStatusStowed = "stowed"
 
-	// OfficialCloneGroup is the only token group whose channel reaches the
-	// official account, so it is the only group that can synthesize these.
-	OfficialCloneGroup = common.OfficialCloneGroup
-	// ThirdPartyCloneGroup prices the clearance route and speaks the third-party
-	// library, which mirrors the official premade voices plus the Chinese
-	// presets. It is the only group that can use a standard-engine clone.
+	// OfficialCloneGroup is the shared official speech route.
+	OfficialCloneGroup = "语音-官方"
+	// ElevenLabsCloneGroup is the private, account-gated ElevenLabs route used
+	// by the voice workbench and group-buy entitlements.
+	ElevenLabsCloneGroup = "11labs"
+	// ThirdPartyCloneGroup is retained for stored keys and historical rows. It
+	// is no longer selectable; requests that still name it use the official route.
 	ThirdPartyCloneGroup = "语音-第三方"
 
 	// Users registered before OfficialCloneLegacyCutoff (2026-11-29 00:00
@@ -46,6 +47,21 @@ const (
 	// are rationed per day instead of against the create/restore budget.
 	VoiceCloneOpDesignPreview = "design_preview"
 )
+
+// NormalizeVoiceGroup keeps retired third-party keys and saved UI state on the
+// official route. The third-party group is no longer user-selectable.
+func NormalizeVoiceGroup(group string) string {
+	if group == ThirdPartyCloneGroup {
+		return OfficialCloneGroup
+	}
+	return group
+}
+
+// IsOfficialVoiceGroup reports whether a group reaches an official ElevenLabs
+// account rather than the standard/Fish speech route.
+func IsOfficialVoiceGroup(group string) bool {
+	return group == OfficialCloneGroup || group == ElevenLabsCloneGroup
+}
 
 var (
 	ErrOfficialCloneWrongGroup = errors.New("这是官方引擎克隆的音色，只能在 语音-官方 分组用：打开「API 密钥」页面，点这把 Key 右边的铅笔图标，把分组改成「语音-官方」保存，再试一次就行（Key 本身不用换）")
@@ -79,6 +95,7 @@ func (e *OfficialCloneStowedError) Is(target error) bool {
 type VoiceCloneOp struct {
 	Id        int    `json:"id" gorm:"primaryKey"`
 	UserId    int    `json:"user_id" gorm:"index;not null"`
+	Group     string `json:"group" gorm:"type:varchar(32);not null;default:'';index"`
 	VoiceId   string `json:"voice_id" gorm:"type:varchar(64)"`
 	Kind      string `json:"kind" gorm:"type:varchar(16)"`
 	CreatedAt int64  `json:"created_at"`
@@ -86,6 +103,33 @@ type VoiceCloneOp struct {
 
 func (VoiceCloneOp) TableName() string {
 	return "voice_clone_ops"
+}
+
+// ResolveVoicePackageVoice resolves only the member's own finished official
+// clone. A package key is not a general relay token and must never read another
+// member's private voice or a third-party clone.
+func ResolveVoicePackageVoice(userId int, voiceId string) (string, error) {
+	var record *UserVoice
+	var err error
+	if strings.EqualFold(strings.TrimSpace(voiceId), "my-clone") {
+		record, err = preferredOfficialCloneForAlias(userId, ElevenLabsCloneGroup)
+	} else {
+		record, err = GetUserVoiceBySpeechId(strings.TrimSpace(voiceId))
+		if err == nil && record != nil && strings.EqualFold(record.VoiceName, strings.TrimSpace(voiceId)) {
+			record, err = GetUserVoiceByNameForGroup(userId, voiceId, ElevenLabsCloneGroup)
+		}
+	}
+	if err != nil {
+		return "", err
+	}
+	if record == nil || record.UserId != userId || record.Group != ElevenLabsCloneGroup || record.Engine != VoiceEngineOfficial || record.Status != VoiceStatusDone {
+		return "", common.NewMessage("Voice not found in this voice package")
+	}
+	upstream := record.UpstreamVoiceId
+	if upstream == "" {
+		upstream = record.VoiceId
+	}
+	return upstream, nil
 }
 
 // GetUserVoiceBySpeechId finds a clone by its site id or, for official clones,
@@ -109,20 +153,28 @@ func GetUserVoiceBySpeechId(voiceId string) (*UserVoice, error) {
 // preferredOfficialCloneForAlias resolves my-clone inside the official group.
 // When the user only has stowed clones the stowed message is more useful than
 // "you have none", because one click on 启用 fixes it.
-func preferredOfficialCloneForAlias(userId int) (*UserVoice, error) {
+func preferredOfficialCloneForAlias(userId int, group string) (*UserVoice, error) {
 	var voice UserVoice
-	err := DB.Where("user_id = ? AND engine = ? AND status = ?", userId, VoiceEngineOfficial, VoiceStatusDone).
-		Order("created_at DESC, id DESC").
-		First(&voice).Error
+	query := DB.Where("user_id = ? AND engine = ? AND status = ?", userId, VoiceEngineOfficial, VoiceStatusDone)
+	if group == ElevenLabsCloneGroup {
+		query = query.Where("voice_group = ?", ElevenLabsCloneGroup)
+	} else {
+		query = query.Where("voice_group IN ?", []string{"", OfficialCloneGroup})
+	}
+	err := query.Order("created_at DESC, id DESC").First(&voice).Error
 	if err == nil {
 		return &voice, nil
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
 	}
-	err = DB.Where("user_id = ? AND engine = ? AND status = ?", userId, VoiceEngineOfficial, VoiceStatusStowed).
-		Order("created_at DESC, id DESC").
-		First(&voice).Error
+	if group == ElevenLabsCloneGroup {
+		err = DB.Where("user_id = ? AND engine = ? AND status = ? AND voice_group = ?", userId, VoiceEngineOfficial, VoiceStatusStowed, ElevenLabsCloneGroup).
+			Order("created_at DESC, id DESC").First(&voice).Error
+	} else {
+		err = DB.Where("user_id = ? AND engine = ? AND status = ? AND voice_group IN ?", userId, VoiceEngineOfficial, VoiceStatusStowed, []string{"", OfficialCloneGroup}).
+			Order("created_at DESC, id DESC").First(&voice).Error
+	}
 	if err == nil {
 		return nil, &OfficialCloneStowedError{VoiceName: voice.VoiceName, Owner: true}
 	}
@@ -141,7 +193,13 @@ func resolveOfficialCloneForSpeech(record *UserVoice, userId int, group string) 
 	if record.Status != VoiceStatusDone {
 		return "", ErrUserVoiceNotReady
 	}
-	if group != OfficialCloneGroup {
+	if !IsOfficialVoiceGroup(group) {
+		return "", ErrOfficialCloneWrongGroup
+	}
+	if group == ElevenLabsCloneGroup && record.Group != ElevenLabsCloneGroup {
+		return "", ErrOfficialCloneWrongGroup
+	}
+	if group == OfficialCloneGroup && record.Group == ElevenLabsCloneGroup {
 		return "", ErrOfficialCloneWrongGroup
 	}
 	touchOfficialCloneUsage(record, common.GetTimestamp())
@@ -167,16 +225,7 @@ func touchOfficialCloneUsage(record *UserVoice, now int64) {
 	record.LastUsedAt = now
 }
 
-// OfficialCloneLimitForUser is how many official clones one user may own.
-// Every gate and the studio quota read the limit through this function so a
-// later entitlement (for example one slot per amount recharged) only has to
-// change one place instead of every caller.
-//
-// A registration time that cannot be read counts as a new user, so a lookup
-// failure never grants the larger legacy allowance.
-//
-// A member of a running voice package keeps the larger of the two: the
-// package's share of clone slots, or the ordinary allowance.
+// OfficialCloneLimitForUser is the ordinary route's clone allowance.
 func OfficialCloneLimitForUser(userId int) int {
 	limit := OfficialCloneMaxPerUser
 	var createdAt int64
@@ -184,19 +233,65 @@ func OfficialCloneLimitForUser(userId int) int {
 	if err == nil && createdAt > 0 && createdAt < OfficialCloneLegacyCutoff {
 		limit = OfficialCloneMaxPerLegacyUser
 	}
-	if team, err := ActiveVoiceTeamForUser(userId); err == nil && team != nil {
-		limit = max(limit, VoiceTeamSlots(team.Size))
-	}
 	return limit
 }
 
-// OfficialCloneMaxOpsForUser is the create/restore budget per window. A
-// voice package raises it, since its members own many more slots to fill.
-func OfficialCloneMaxOpsForUser(userId int) int64 {
+// VoicePackageCloneLimitForUser is the frozen private-route allowance.
+func VoicePackageCloneLimitForUser(userId int) int {
 	if team, err := ActiveVoiceTeamForUser(userId); err == nil && team != nil {
-		return max(OfficialCloneMaxOps, int64(operation_setting.GetVoicePackageSetting().MaxOps))
+		return team.CloneSlotsPerMember()
+	}
+	return OfficialCloneLimitForUser(userId)
+}
+
+// OfficialCloneMaxOpsForUser is the ordinary route's rolling create/restore
+// budget. Package membership does not change it.
+func OfficialCloneMaxOpsForUser(userId int) int64 {
+	return OfficialCloneMaxOps
+}
+
+// VoicePackageMaxOpsForUser is the frozen private-route operation budget.
+func VoicePackageMaxOpsForUser(userId int) int64 {
+	if team, err := ActiveVoiceTeamForUser(userId); err == nil && team != nil {
+		return team.MaxOpsPerMember()
 	}
 	return OfficialCloneMaxOps
+}
+
+// OfficialCloneOpsWindowStartForUser keeps the ordinary rolling window.
+func OfficialCloneOpsWindowStartForUser(userId int, now int64) int64 {
+	return now - OfficialCloneOpsWindow
+}
+
+// VoicePackageOpsWindowStartForUser starts a package member's create/restore
+// budget when their package starts; ordinary users keep the rolling window.
+func VoicePackageOpsWindowStartForUser(userId int, now int64) int64 {
+	start := now - OfficialCloneOpsWindow
+	if team, err := ActiveVoiceTeamForUser(userId); err == nil && team != nil {
+		start = max(start, team.StartTime)
+	}
+	return start
+}
+
+// CountOfficialClonesForGroup counts only clones stored on the requested
+// official route. Legacy rows with an empty group belong to 语音-官方.
+func CountOfficialClonesForGroup(userId int, group string) (int64, error) {
+	if userId <= 0 {
+		return 0, nil
+	}
+	query := DB.Model(&UserVoice{}).
+		Where("user_id = ? AND engine = ?", userId, VoiceEngineOfficial)
+	switch group {
+	case ElevenLabsCloneGroup:
+		query = query.Where("voice_group = ?", ElevenLabsCloneGroup)
+	case OfficialCloneGroup:
+		query = query.Where("voice_group IN ?", []string{"", OfficialCloneGroup})
+	default:
+		return 0, nil
+	}
+	var count int64
+	err := query.Count(&count).Error
+	return count, err
 }
 
 // CountOfficialClones counts the user's official clones, stowed ones included:
@@ -207,9 +302,17 @@ func CountOfficialClones(userId int) (int64, error) {
 	return count, err
 }
 
-func CountVoiceCloneOpsSince(userId int, since int64) (int64, error) {
+// CountVoiceCloneOpsSince counts operations on one route. Legacy empty-group
+// rows belong to the ordinary route; package operations never spend its budget.
+func CountVoiceCloneOpsSince(userId int, group string, since int64) (int64, error) {
 	var count int64
-	err := DB.Model(&VoiceCloneOp{}).Where("user_id = ? AND created_at >= ?", userId, since).Count(&count).Error
+	query := DB.Model(&VoiceCloneOp{}).Where("user_id = ? AND created_at >= ?", userId, since)
+	if group == ElevenLabsCloneGroup {
+		query = query.Where(commonGroupCol+" = ?", ElevenLabsCloneGroup)
+	} else {
+		query = query.Where(commonGroupCol+" IN ?", []string{"", OfficialCloneGroup})
+	}
+	err := query.Count(&count).Error
 	return count, err
 }
 
@@ -223,8 +326,8 @@ func CountVoiceCloneOpsSinceKind(userId int, kind string, since int64) (int64, e
 
 // RecordVoiceCloneOp stores an operation that spent account credits without
 // creating a voice row, so the daily budget cannot be bypassed by reloading.
-func RecordVoiceCloneOp(userId int, voiceId, kind string, now int64) error {
-	return DB.Create(&VoiceCloneOp{UserId: userId, VoiceId: voiceId, Kind: kind, CreatedAt: now}).Error
+func RecordVoiceCloneOp(userId int, voiceId, kind, group string, now int64) error {
+	return DB.Create(&VoiceCloneOp{UserId: userId, Group: group, VoiceId: voiceId, Kind: kind, CreatedAt: now}).Error
 }
 
 // officialCloneLastActive is the stow ordering key: the last synthesis, or the
@@ -249,15 +352,27 @@ func PickStowableOfficialClones(cutoff int64, limit int) ([]UserVoice, error) {
 	return voices, err
 }
 
-// PickOfficialClonesBeyond returns the user's available recorded clones past
-// the keep most recently used ones. When a voice package ends, these are the
-// voices the user no longer has room for; they are stowed, never deleted.
+// PickOfficialClonesBeyond returns the user's ordinary official clones past
+// the keep most recently used ones. Legacy empty-group rows belong to this
+// route as well.
 func PickOfficialClonesBeyond(userId int, keep int) ([]UserVoice, error) {
+	return PickOfficialClonesBeyondForGroup(userId, OfficialCloneGroup, keep)
+}
+
+// PickOfficialClonesBeyondForGroup keeps group cleanup on the adapter that
+// owns those voices; private package clones must never be sent to a Fish route.
+func PickOfficialClonesBeyondForGroup(userId int, group string, keep int) ([]UserVoice, error) {
 	var voices []UserVoice
-	err := DB.Where(
+	query := DB.Where(
 		"user_id = ? AND engine = ? AND status = ? AND COALESCE(NULLIF(source, ''), ?) <> ?",
 		userId, VoiceEngineOfficial, VoiceStatusDone, VoiceSourceSample, VoiceSourceDesign,
-	).
+	)
+	if group == ElevenLabsCloneGroup {
+		query = query.Where("voice_group = ?", ElevenLabsCloneGroup)
+	} else {
+		query = query.Where("voice_group IN ?", []string{"", OfficialCloneGroup})
+	}
+	err := query.
 		Order(officialCloneLastActive + " DESC, id DESC").
 		Find(&voices).Error
 	if err != nil || len(voices) <= keep {
@@ -297,7 +412,7 @@ func CreateOfficialClone(voice *UserVoice, now int64) error {
 		if err := tx.Create(voice).Error; err != nil {
 			return err
 		}
-		return tx.Create(&VoiceCloneOp{UserId: voice.UserId, VoiceId: voice.VoiceId, Kind: VoiceCloneOpCreate, CreatedAt: now}).Error
+		return tx.Create(&VoiceCloneOp{UserId: voice.UserId, Group: voice.Group, VoiceId: voice.VoiceId, Kind: VoiceCloneOpCreate, CreatedAt: now}).Error
 	})
 }
 
@@ -318,15 +433,20 @@ func MarkOfficialCloneRestored(voice *UserVoice, upstreamVoiceId string, now int
 		if result.RowsAffected == 0 {
 			return errors.New("official clone is no longer stowed")
 		}
-		return tx.Create(&VoiceCloneOp{UserId: voice.UserId, VoiceId: voice.VoiceId, Kind: VoiceCloneOpRestore, CreatedAt: now}).Error
+		return tx.Create(&VoiceCloneOp{UserId: voice.UserId, Group: voice.Group, VoiceId: voice.VoiceId, Kind: VoiceCloneOpRestore, CreatedAt: now}).Error
 	})
 }
 
 // ListOfficialClonesVisibleTo returns the official clones a caller may see:
 // their own, everyone's public ones, or all of them for an admin.
-func ListOfficialClonesVisibleTo(userId int, isAdmin bool) ([]UserVoice, error) {
+func ListOfficialClonesVisibleTo(userId int, isAdmin bool, group string) ([]UserVoice, error) {
 	var voices []UserVoice
 	query := DB.Where("engine = ?", VoiceEngineOfficial)
+	if group == ElevenLabsCloneGroup {
+		query = query.Where("voice_group = ?", ElevenLabsCloneGroup)
+	} else if group == OfficialCloneGroup {
+		query = query.Where("voice_group IN ?", []string{"", OfficialCloneGroup})
+	}
 	if !isAdmin {
 		query = query.Where("user_id = ? OR visibility = ?", userId, VoiceVisibilityPublic)
 	}

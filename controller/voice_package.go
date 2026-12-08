@@ -2,7 +2,6 @@ package controller
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -79,8 +78,8 @@ func buildVoiceTeamView(team *model.VoiceTeam, viewerId int) (*voiceTeamView, er
 		Members:      members,
 		ShareMoney:   team.ShareMoney,
 		ShareQuota:   team.ShareQuota,
-		CloneSlots:   model.VoiceTeamSlots(team.Size),
-		Chars:        operation_setting.GetVoicePackageSetting().Chars / max(team.Size, 1),
+		CloneSlots:   team.CloneSlotsPerMember(),
+		Chars:        team.CharsPerMember(),
 		Dedicated:    team.KeyId != "",
 		Refunded:     membership != nil && membership.RefundedAt > 0,
 		FormDeadline: team.FormDeadline,
@@ -198,8 +197,8 @@ func PreviewVoicePackageTeam(c *gin.Context) {
 		"joined":        joined,
 		"share_money":   team.ShareMoney,
 		"share_quota":   team.ShareQuota,
-		"clone_slots":   model.VoiceTeamSlots(team.Size),
-		"chars":         operation_setting.GetVoicePackageSetting().Chars / max(team.Size, 1),
+		"clone_slots":   team.CloneSlotsPerMember(),
+		"chars":         team.CharsPerMember(),
 		"form_deadline": team.FormDeadline,
 	})
 }
@@ -305,8 +304,8 @@ func respondVoiceTeam(c *gin.Context, team *model.VoiceTeam, userId int) {
 	common.ApiSuccess(c, view)
 }
 
-// finishVoiceTeamPurchase assigns an account once a purchased package runs.
-// The durable wallet-event worker owns cache and log projection.
+// finishVoiceTeamPurchase claims a dedicated account once the committed package
+// starts. Durable wallet events already own balance and log projection.
 func finishVoiceTeamPurchase(team *model.VoiceTeam) {
 	if team.Status != model.VoiceTeamStatusActive {
 		return
@@ -321,22 +320,31 @@ func finishVoiceTeamPurchase(team *model.VoiceTeam) {
 	})
 }
 
-// officialVoiceAdapterChannel finds the official speech channel for work that
-// runs outside a request.
+// voicePackageAdapterChannel finds the private ElevenLabs adapter used for a
+// package's account and clones. The ordinary official group may run on Fish, so
+// package placement must never resolve through it.
+func voicePackageAdapterChannel() (*model.Channel, error) {
+	return voiceAdapterChannelForGroup(model.ElevenLabsCloneGroup)
+}
+
 func officialVoiceAdapterChannel() (*model.Channel, error) {
+	return voiceAdapterChannelForGroup(model.OfficialCloneGroup)
+}
+
+func voiceAdapterChannelForGroup(group string) (*model.Channel, error) {
 	filter := []dto.ChannelFilter{{Kind: dto.FilterRequestPath, RequestPath: "/v1/audio/speech"}}
-	channel, err := model.GetChannel(model.OfficialCloneGroup, voicePackageAdapterModel, 0, filter)
+	channel, err := model.GetChannel(group, voicePackageAdapterModel, 0, filter)
 	if err != nil {
 		return nil, err
 	}
 	if channel == nil || channel.Status != common.ChannelStatusEnabled || len(channel.GetKeys()) == 0 {
-		return nil, errors.New("the official voice channel is not available")
+		return nil, fmt.Errorf("the %s voice channel is not available", group)
 	}
 	return channel, nil
 }
 
 func voicePackageAdapterPost(ctx context.Context, path string, team *model.VoiceTeam, out any) error {
-	channel, err := officialVoiceAdapterChannel()
+	channel, err := voicePackageAdapterChannel()
 	if err != nil {
 		return err
 	}
@@ -358,7 +366,8 @@ func voicePackageAdapterPost(ctx context.Context, path string, team *model.Voice
 }
 
 // claimVoiceTeamAccount binds a spare account to a running package. With no
-// spare left the package keeps working on the public pool until one is added.
+// spare left the package stays unbound and its speech and clone operations fail
+// closed until an account is available; they never fall back to the public pool.
 func claimVoiceTeamAccount(ctx context.Context, team *model.VoiceTeam) error {
 	var claimed struct {
 		KeyId *string `json:"key_id"`
@@ -385,27 +394,40 @@ func settleEndedVoiceTeam(ctx context.Context, team *model.VoiceTeam) error {
 	if err != nil {
 		return err
 	}
-	channel, err := officialVoiceAdapterChannel()
-	if err != nil {
-		return err
-	}
 	officialCloneMu.Lock()
 	defer officialCloneMu.Unlock()
 	now := common.GetTimestamp()
 	for _, userId := range memberIds {
-		extra, err := model.PickOfficialClonesBeyond(userId, model.OfficialCloneLimitForUser(userId))
-		if err != nil {
-			return err
-		}
-		for i := range extra {
-			if err := stowOfficialCloneRecord(ctx, channel, &extra[i], now); err != nil {
+		limit := model.OfficialCloneLimitForUser(userId)
+		stowed := 0
+		for _, group := range []string{model.ElevenLabsCloneGroup, model.OfficialCloneGroup} {
+			extra, err := model.PickOfficialClonesBeyondForGroup(userId, group, limit)
+			if err != nil {
 				return err
 			}
+			if len(extra) == 0 {
+				continue
+			}
+			var channel *model.Channel
+			if group == model.ElevenLabsCloneGroup {
+				channel, err = voicePackageAdapterChannel()
+			} else {
+				channel, err = officialVoiceAdapterChannel()
+			}
+			if err != nil {
+				return err
+			}
+			for i := range extra {
+				if err := stowOfficialCloneRecord(ctx, channel, &extra[i], now); err != nil {
+					return err
+				}
+				stowed++
+			}
 		}
-		if len(extra) > 0 {
+		if stowed > 0 {
 			notifyOfficialCloneOwner(userId, kitdto.NotifyTypeVoiceCloneStowed,
 				"你的语音套餐到期了",
-				fmt.Sprintf("套餐到期后，有 %d 个官方克隆暂时收起了，录音都还在。想继续用哪一个，打开音色工坊（%s）点「启用」就好；想全部留着，可以再开一个套餐。", len(extra), voiceStudioLink()),
+				fmt.Sprintf("套餐到期后，有 %d 个官方克隆暂时收起了，录音都还在。想继续用哪一个，打开音色工坊（%s）点「启用」就好；想全部留着，可以再开一个套餐。", stowed, voiceStudioLink()),
 			)
 		}
 	}
@@ -436,12 +458,11 @@ func runVoicePackageTaskOnce() {
 	}
 	defer voicePackageRunning.Store(false)
 
-	refunds, settled, err := model.RefundOverdueVoiceTeams(voicePackageBatch)
+	_, settled, err := model.RefundOverdueVoiceTeams(voicePackageBatch)
 	if err != nil {
 		common.SysError("voice package refund failed: " + err.Error())
-	}
-	if settled > 0 {
-		common.SysLog(fmt.Sprintf("voice packages refunded: teams=%d shares=%d", settled, len(refunds)))
+	} else if settled > 0 {
+		common.SysLog(fmt.Sprintf("voice packages refunded: teams=%d", settled))
 	}
 	if _, err := model.ExpireEndedVoiceTeams(voicePackageBatch); err != nil {
 		common.SysError("voice package expiry failed: " + err.Error())

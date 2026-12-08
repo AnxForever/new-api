@@ -327,6 +327,71 @@ class PollDetailErrorTests(unittest.TestCase):
         )
 
 
+class VoicePackageSpeechTests(unittest.TestCase):
+    def handler(self, token="internal-secret"):
+        payload = {
+            "team": "team-7", "key_id": "abcd1234", "member_id": 3,
+            "request_id": "request-1", "model": "eleven-v4",
+            "voice": "upstream-voice", "text": "hello",
+        }
+        body = json.dumps(payload).encode()
+        handler = object.__new__(mod.Handler)
+        handler.path = "/v1/internal/voice-package/speech"
+        handler.command = "POST"
+        handler.headers = {
+            "Content-Length": str(len(body)),
+            "X-Voice-Package-Internal-Token": token,
+        }
+        handler.rfile = io.BytesIO(body)
+        handler.send_json = Mock()
+        handler.send_error_json = Mock()
+        handler.send_header = Mock()
+        handler.send_bytes = Mock()
+        app = Mock()
+        app.cfg.voice_package_internal_token = "internal-secret"
+        app.official_package_key.return_value = "key-a"
+        app.client.official_speech.return_value = b"ID3-package"
+        handler.server = SimpleNamespace(app=app)
+        return handler, app
+
+    def test_package_speech_is_internally_authenticated_and_key_only(self):
+        handler, app = self.handler()
+
+        self.assertTrue(handler.handle_voice_package_speech(handler.path))
+
+        app.official_package_key.assert_called_once_with("abcd1234", "team-7")
+        app.client.official_speech.assert_called_once_with(
+            "eleven_v4", "upstream-voice", "hello", {}, "",
+            key="key-a", key_only=True,
+        )
+        handler.send_bytes.assert_called_once_with(200, "audio/mpeg", b"ID3-package")
+
+    def test_package_speech_is_dispatched_from_real_post_requests(self):
+        handler, app = self.handler()
+        handler.handle_owned_dubbing = Mock(return_value=False)
+        handler.handle_official_clone = Mock(return_value=False)
+        handler.handle_official_dictionaries = Mock(return_value=False)
+        handler.handle_official_library = Mock(return_value=False)
+        handler.handle_official_mirror = Mock(return_value=False)
+        handler.handle_official_accounts = Mock(return_value=False)
+
+        handler.do_POST()
+
+        app.official_package_key.assert_called_once_with("abcd1234", "team-7")
+        handler.send_bytes.assert_called_once_with(200, "audio/mpeg", b"ID3-package")
+
+    def test_package_speech_fails_closed_without_the_internal_secret(self):
+        handler, app = self.handler(token="wrong")
+
+        self.assertTrue(handler.handle_voice_package_speech(handler.path))
+
+        app.official_package_key.assert_not_called()
+        app.client.official_speech.assert_not_called()
+        handler.send_error_json.assert_called_once_with(
+            503, "voice package speech is not configured"
+        )
+
+
 class SpeechErrorClassificationTests(unittest.TestCase):
     def handler(self, error=None, payload=None, route="auto"):
         handler = object.__new__(mod.Handler)
@@ -5015,8 +5080,19 @@ class OfficialAccountRegistryTests(unittest.TestCase):
         # Everyone else still lands on the public pool.
         self.assertEqual(self.server.official_clone_key(), "key-c")
         self.slots["key-b"] = (30, 30)
-        self.assertEqual(self.server.official_clone_key("team-7"), "key-c")
+        with self.assertRaises(mod.OfficialAPIError):
+            self.server.official_clone_key("team-7")
         self.assertIsNone(self.server.official_account_claim({"team": "team-8"})["key_id"])
+        with self.assertRaises(mod.OfficialAPIError):
+            self.server.official_clone_key("team-8")
+
+        self.assertEqual(
+            self.server.official_package_key(spare[:8], "team-7"), "key-b"
+        )
+        with self.assertRaises(mod.OfficialAPIError):
+            self.server.official_package_key(spare[:8], "team-8")
+        with self.assertRaises(mod.OfficialAPIError):
+            self.server.official_package_key("deadbeef", "team-7")
 
         released = self.server.official_account_release({"team": "team-7"})
 

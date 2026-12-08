@@ -233,7 +233,7 @@ func PreviewUserDesignVoice(c *gin.Context) {
 		common.ApiErrorMsg(c, upstreamVoiceMessage(status, response))
 		return
 	}
-	if err := model.RecordVoiceCloneOp(userId, "", model.VoiceCloneOpDesignPreview, now); err != nil {
+	if err := model.RecordVoiceCloneOp(userId, "", model.VoiceCloneOpDesignPreview, model.OfficialCloneGroup, now); err != nil {
 		common.SysError("failed to record design preview: " + err.Error())
 	}
 	var previews struct {
@@ -337,7 +337,7 @@ func PreviewUserRemixVoice(c *gin.Context) {
 		common.ApiErrorMsg(c, err.Error())
 		return
 	}
-	if err := model.RecordVoiceCloneOp(userId, "", model.VoiceCloneOpDesignPreview, now); err != nil {
+	if err := model.RecordVoiceCloneOp(userId, "", model.VoiceCloneOpDesignPreview, model.OfficialCloneGroup, now); err != nil {
 		common.SysError("failed to record remix preview: " + err.Error())
 	}
 	common.ApiSuccess(c, gin.H{

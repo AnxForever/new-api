@@ -39,8 +39,15 @@ type VoiceTeam struct {
 	Status     string  `json:"status" gorm:"type:varchar(16);index;not null"`
 	ShareQuota int     `json:"share_quota" gorm:"not null;default:0"`
 	ShareMoney float64 `json:"share_money" gorm:"type:decimal(10,6);not null;default:0"`
+	// CharsLimit freezes the package's character allowance when it is bought,
+	// so later changes to the sale settings cannot change a paid entitlement.
+	CharsLimit int `json:"chars_limit" gorm:"not null;default:0"`
+	// CloneSlots and MaxOps freeze the other package allowances at purchase.
+	CloneSlots int `json:"clone_slots" gorm:"not null;default:0"`
+	MaxOps     int `json:"max_ops" gorm:"not null;default:0"`
 	// KeyId is the official account bound to the team, 8 hex characters of the
-	// adapter's key id; empty while the team's clones live in the public pool.
+	// adapter's key id; empty until a dedicated account is claimed. Package
+	// speech and clone operations fail closed while it is empty.
 	KeyId        string `json:"key_id" gorm:"type:varchar(16);default:''"`
 	FormDeadline int64  `json:"form_deadline" gorm:"bigint;index"`
 	StartTime    int64  `json:"start_time" gorm:"bigint"`
@@ -74,11 +81,46 @@ func (t *VoiceTeam) PlacementName() string {
 	return fmt.Sprintf(voiceTeamPlacementName, t.Id)
 }
 
+// CharsPerMember returns the frozen share for a paid team. The settings
+// fallback only backfills teams created before the snapshot existed.
+func (t *VoiceTeam) CharsPerMember() int {
+	if t.Size < 1 {
+		return 0
+	}
+	if t.CharsLimit > 0 {
+		return t.CharsLimit / t.Size
+	}
+	return VoiceTeamCharsPerMember(t.Size)
+}
+
+// CloneSlotsPerMember and MaxOpsPerMember use the purchase-time snapshot. The
+// settings fallback only backfills teams created before these snapshots existed.
+func (t *VoiceTeam) CloneSlotsPerMember() int {
+	if t.Size < 1 {
+		return 0
+	}
+	if t.CloneSlots > 0 {
+		return t.CloneSlots / t.Size
+	}
+	return VoiceTeamSlots(t.Size)
+}
+
+func (t *VoiceTeam) MaxOpsPerMember() int64 {
+	if t.Size < 1 {
+		return 0
+	}
+	if t.MaxOps > 0 {
+		return int64(t.MaxOps / t.Size)
+	}
+	return int64(operation_setting.GetVoicePackageSetting().MaxOps / t.Size)
+}
+
 type VoiceTeamMember struct {
 	Id                 int   `json:"id"`
 	TeamId             int   `json:"team_id" gorm:"not null;uniqueIndex:idx_voice_team_member,priority:1"`
 	UserId             int   `json:"user_id" gorm:"not null;index;uniqueIndex:idx_voice_team_member,priority:2"`
 	UserSubscriptionId int   `json:"user_subscription_id" gorm:"not null;default:0"`
+	CharsLimit         int   `json:"chars_limit" gorm:"not null;default:0"`
 	PaidQuota          int   `json:"paid_quota" gorm:"not null;default:0"`
 	JoinedAt           int64 `json:"joined_at" gorm:"bigint"`
 	RefundedAt         int64 `json:"refunded_at" gorm:"bigint;not null;default:0"`
@@ -256,6 +298,9 @@ func CreateVoiceTeam(userId int, size int) (*VoiceTeam, []VoiceTeamCharge, error
 			Status:       VoiceTeamStatusForming,
 			ShareQuota:   quota,
 			ShareMoney:   money,
+			CharsLimit:   setting.Chars,
+			CloneSlots:   setting.CloneSlots,
+			MaxOps:       setting.MaxOps,
 			FormDeadline: now + int64(setting.FormHours)*3600,
 		}
 		if err := tx.Create(team).Error; err != nil {
@@ -368,7 +413,10 @@ func formVoiceTeamTx(tx *gorm.DB, team *VoiceTeam, plan *SubscriptionPlan) error
 		if err != nil {
 			return err
 		}
-		if err := tx.Model(&members[i]).Update("user_subscription_id", sub.Id).Error; err != nil {
+		if err := tx.Model(&members[i]).Updates(map[string]any{
+			"user_subscription_id": sub.Id,
+			"chars_limit":          team.CharsPerMember(),
+		}).Error; err != nil {
 			return err
 		}
 		team.StartTime = sub.StartTime

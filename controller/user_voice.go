@@ -430,8 +430,8 @@ func GetUserVoices(c *gin.Context) {
 	// Official clones only synthesize in the official and smart groups. Listing
 	// them under 语音-第三方 offers a voice that is guaranteed to fail at
 	// generation time.
-	if group != model.ThirdPartyCloneGroup {
-		catalog = appendOfficialClones(catalog, c.GetInt("id"), c.GetInt("role") >= common.RoleAdminUser)
+	if model.IsOfficialVoiceGroup(group) {
+		catalog = appendOfficialClones(catalog, c.GetInt("id"), c.GetInt("role") >= common.RoleAdminUser, group)
 	}
 	// Clones come from this database, so the adapter's per-item flag cannot
 	// reach them; the id map it also reports covers them here.
@@ -549,8 +549,8 @@ func GetAPIVoiceCatalog(c *gin.Context) {
 	catalog = filterCatalogForGroup(catalog, group)
 	// Only the official group can synthesize official clones, so listing them
 	// to a third-party-group client would only produce failing requests.
-	if group == model.OfficialCloneGroup {
-		catalog = appendOfficialClones(catalog, c.GetInt("id"), user.Role >= common.RoleAdminUser)
+	if model.IsOfficialVoiceGroup(group) {
+		catalog = appendOfficialClones(catalog, c.GetInt("id"), user.Role >= common.RoleAdminUser, group)
 	}
 	// fetchVoiceCatalog normalises before the clones are merged, so redo it
 	// here: the clones come from this database and only the adapter's id map
