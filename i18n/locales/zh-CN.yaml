@@ -31,6 +31,7 @@ distributor.invalid_request_parse_model: "无法识别请求里的模型名：�
 quota.user_insufficient: "余额不够用了：你现在的余额是 {{.Remaining}}。请打开「钱包」页面充值后再试"
 quota.pre_consume_insufficient: "余额不够这次调用：现在剩 {{.Remaining}}，这次大约需要 {{.Required}}。请打开「钱包」页面充值后再试"
 quota.subscription_insufficient: "套餐额度不够，或者还没有开通套餐：{{.Error}}。请打开「钱包」页面充值或升级套餐"
+quota.subscription_scope_mismatch: "语音套餐不能用于当前转发分组，请使用官方语音分组重试"
 relay.model_price_not_configured: "模型 {{.Model}} 还没有定价，暂时不能使用，请联系站长开通"
 relay.model_price_not_configured_admin: "模型 {{.Model}} 的价格未配置。请前往「系统设置 → 运营设置」开启自用模式，或在「系统设置 → 分组与模型定价设置」中为该模型配置价格"
 relay.task_usage_price_unsupported: "模型 {{.Model}} 使用了任务用量表达式；请为普通转发配置常规定价，并为插件单独配置计费表达式"

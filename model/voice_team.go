@@ -88,8 +88,8 @@ func (VoiceTeamMember) TableName() string {
 	return "voice_team_members"
 }
 
-// VoiceTeamCharge is a wallet movement made inside a team transaction. The
-// cache update and the log are written once the transaction has committed.
+// VoiceTeamCharge describes a committed wallet movement to the caller. Durable
+// VoiceWalletEvent rows, rather than the caller, own its cache/log projection.
 type VoiceTeamCharge struct {
 	UserId int
 	Quota  int
@@ -110,13 +110,46 @@ func voicePackagePlanTx(tx *gorm.DB, planId int) (*SubscriptionPlan, error) {
 	if err != nil {
 		return nil, common.NewMessage("Voice packages are not on sale yet")
 	}
-	if !plan.Enabled || plan.PriceAmount <= 0 || plan.TotalAmount <= 0 {
-		return nil, common.NewMessage("Voice packages are not on sale yet")
-	}
-	if plan.AllowBalancePay != nil && !*plan.AllowBalancePay {
-		return nil, common.NewMessage("Voice packages are not on sale yet")
+	if err := validateVoicePackagePlan(plan); err != nil {
+		return nil, err
 	}
 	return plan, nil
+}
+
+// lockVoiceTeamPlanTx is the first lock taken by every voice-team wallet
+// transaction. Serializing operations per package plan keeps the lock order
+// plan -> team -> user consistent across create, join, upgrade and refund.
+func lockVoiceTeamPlanTx(tx *gorm.DB, planId int) (*SubscriptionPlan, error) {
+	if planId <= 0 {
+		return nil, common.NewMessage("Voice packages are not on sale yet")
+	}
+	var plan SubscriptionPlan
+	if err := lockForUpdate(tx).Where("id = ?", planId).First(&plan).Error; err != nil {
+		return nil, common.NewMessage("Voice packages are not on sale yet")
+	}
+	plan.NormalizeDefaults()
+	return &plan, nil
+}
+
+func lockVoicePackagePlanTx(tx *gorm.DB, planId int) (*SubscriptionPlan, error) {
+	plan, err := lockVoiceTeamPlanTx(tx, planId)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateVoicePackagePlan(plan); err != nil {
+		return nil, err
+	}
+	return plan, nil
+}
+
+func validateVoicePackagePlan(plan *SubscriptionPlan) error {
+	if plan == nil || !plan.Enabled || plan.PriceAmount <= 0 || plan.TotalAmount <= 0 {
+		return common.NewMessage("Voice packages are not on sale yet")
+	}
+	if plan.AllowBalancePay != nil && !*plan.AllowBalancePay {
+		return common.NewMessage("Voice packages are not on sale yet")
+	}
+	return nil
 }
 
 // VoiceTeamShare is one member's part of a package price: the amount shown
@@ -148,6 +181,12 @@ func VoiceTeamSlots(size int) int {
 }
 
 func deductVoiceTeamShareTx(tx *gorm.DB, userId int, quota int) error {
+	if common.BatchUpdateEnabled {
+		return ErrVoiceWalletBatchMode
+	}
+	if quota <= 0 || quota > common.MaxWalletQuota {
+		return errors.New("invalid voice package wallet charge")
+	}
 	var user User
 	if err := lockForUpdate(tx).Where("id = ?", userId).First(&user).Error; err != nil {
 		return err
@@ -168,16 +207,16 @@ func chargeVoiceTeamBuyerTx(tx *gorm.DB, userId int, quota int) error {
 	if err := lockForUpdate(tx).Select("id").Where("id = ?", userId).First(&user).Error; err != nil {
 		return err
 	}
-	var live int64
-	err := tx.Model(&VoiceTeamMember{}).
+	var member VoiceTeamMember
+	err := lockForUpdate(tx).Model(&VoiceTeamMember{}).Select("voice_team_members.id").
 		Joins("JOIN voice_teams ON voice_teams.id = voice_team_members.team_id").
 		Where("voice_team_members.user_id = ? AND voice_team_members.refunded_at = 0 AND voice_teams.status IN ?",
 			userId, []string{VoiceTeamStatusForming, VoiceTeamStatusActive}).
-		Count(&live).Error
+		Limit(1).Find(&member).Error
 	if err != nil {
 		return err
 	}
-	if live > 0 {
+	if member.Id > 0 {
 		return common.NewMessage("You already have a voice package or an open team")
 	}
 	return deductVoiceTeamShareTx(tx, userId, quota)
@@ -186,6 +225,9 @@ func chargeVoiceTeamBuyerTx(tx *gorm.DB, userId int, quota int) error {
 // CreateVoiceTeam opens a team of the given size and charges the leader's
 // share. A team of one is formed right away.
 func CreateVoiceTeam(userId int, size int) (*VoiceTeam, []VoiceTeamCharge, error) {
+	if common.BatchUpdateEnabled {
+		return nil, nil, ErrVoiceWalletBatchMode
+	}
 	if userId <= 0 {
 		return nil, nil, errors.New("invalid user id")
 	}
@@ -193,7 +235,7 @@ func CreateVoiceTeam(userId int, size int) (*VoiceTeam, []VoiceTeamCharge, error
 	var team *VoiceTeam
 	var charges []VoiceTeamCharge
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		plan, err := voicePackagePlanTx(tx, setting.PlanId)
+		plan, err := lockVoicePackagePlanTx(tx, setting.PlanId)
 		if err != nil {
 			return err
 		}
@@ -222,7 +264,11 @@ func CreateVoiceTeam(userId int, size int) (*VoiceTeam, []VoiceTeamCharge, error
 		if err := tx.Create(team).Error; err != nil {
 			return err
 		}
-		if err := tx.Create(&VoiceTeamMember{TeamId: team.Id, UserId: userId, PaidQuota: quota, JoinedAt: now}).Error; err != nil {
+		member := VoiceTeamMember{TeamId: team.Id, UserId: userId, PaidQuota: quota, JoinedAt: now}
+		if err := tx.Create(&member).Error; err != nil {
+			return err
+		}
+		if err := enqueueVoiceWalletEventTx(tx, team, &member, "debit", -int64(quota)); err != nil {
 			return err
 		}
 		charges = append(charges, VoiceTeamCharge{UserId: userId, Quota: quota})
@@ -240,6 +286,9 @@ func CreateVoiceTeam(userId int, size int) (*VoiceTeam, []VoiceTeamCharge, error
 // JoinVoiceTeam adds a paying member to an open team and forms the team when
 // the last seat is taken.
 func JoinVoiceTeam(userId int, inviteCode string) (*VoiceTeam, []VoiceTeamCharge, error) {
+	if common.BatchUpdateEnabled {
+		return nil, nil, ErrVoiceWalletBatchMode
+	}
 	inviteCode = strings.TrimSpace(inviteCode)
 	if userId <= 0 || inviteCode == "" {
 		return nil, nil, common.NewMessage("This invite link is not valid")
@@ -247,11 +296,19 @@ func JoinVoiceTeam(userId int, inviteCode string) (*VoiceTeam, []VoiceTeamCharge
 	var team VoiceTeam
 	var charges []VoiceTeamCharge
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		err := lockForUpdate(tx).Where("invite_code = ?", inviteCode).First(&team).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return common.NewMessage("This invite link is not valid")
+		if err := tx.Where("invite_code = ?", inviteCode).First(&team).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return common.NewMessage("This invite link is not valid")
+			}
+			return err
 		}
-		if err != nil {
+		if _, err := lockVoicePackagePlanTx(tx, team.PlanId); err != nil {
+			return err
+		}
+		if err := lockForUpdate(tx).Where("id = ?", team.Id).First(&team).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return common.NewMessage("This invite link is not valid")
+			}
 			return err
 		}
 		if team.Status != VoiceTeamStatusForming || team.FormDeadline <= common.GetTimestamp() {
@@ -274,6 +331,9 @@ func JoinVoiceTeam(userId int, inviteCode string) (*VoiceTeam, []VoiceTeamCharge
 		}
 		member := VoiceTeamMember{TeamId: team.Id, UserId: userId, PaidQuota: team.ShareQuota, JoinedAt: common.GetTimestamp()}
 		if err := tx.Create(&member).Error; err != nil {
+			return err
+		}
+		if err := enqueueVoiceWalletEventTx(tx, &team, &member, "debit", -int64(team.ShareQuota)); err != nil {
 			return err
 		}
 		charges = append(charges, VoiceTeamCharge{UserId: userId, Quota: team.ShareQuota})
@@ -331,6 +391,9 @@ func formVoiceTeamTx(tx *gorm.DB, team *VoiceTeam, plan *SubscriptionPlan) error
 // refundVoiceTeamTx returns every unrefunded share of a forming team to the
 // wallet and closes the team.
 func refundVoiceTeamTx(tx *gorm.DB, team *VoiceTeam, keepUserId int) ([]VoiceTeamCharge, error) {
+	if common.BatchUpdateEnabled {
+		return nil, ErrVoiceWalletBatchMode
+	}
 	var members []VoiceTeamMember
 	if err := tx.Where("team_id = ? AND refunded_at = 0", team.Id).Find(&members).Error; err != nil {
 		return nil, err
@@ -341,9 +404,22 @@ func refundVoiceTeamTx(tx *gorm.DB, team *VoiceTeam, keepUserId int) ([]VoiceTea
 		if member.UserId == keepUserId {
 			continue
 		}
+		if member.PaidQuota < 0 {
+			return nil, errors.New("invalid voice package refund amount")
+		}
 		if member.PaidQuota > 0 {
-			if err := tx.Model(&User{}).Where("id = ?", member.UserId).
-				Update("quota", gorm.Expr("quota + ?", member.PaidQuota)).Error; err != nil {
+			if member.PaidQuota > common.MaxWalletQuota {
+				return nil, ErrWalletQuotaLimitExceeded
+			}
+			result := tx.Model(&User{}).Where("id = ? AND quota <= ?", member.UserId, common.MaxWalletQuota-member.PaidQuota).
+				Update("quota", gorm.Expr("quota + ?", member.PaidQuota))
+			if result.Error != nil {
+				return nil, result.Error
+			}
+			if result.RowsAffected != 1 {
+				return nil, ErrWalletQuotaLimitExceeded
+			}
+			if err := enqueueVoiceWalletEventTx(tx, team, &member, "refund", int64(member.PaidQuota)); err != nil {
 				return nil, err
 			}
 		}
@@ -360,6 +436,9 @@ func refundVoiceTeamTx(tx *gorm.DB, team *VoiceTeam, keepUserId int) ([]VoiceTea
 // member joining at the last second either completes the team or is refunded
 // with the rest, never both.
 func RefundOverdueVoiceTeams(limit int) ([]VoiceTeamCharge, int, error) {
+	if common.BatchUpdateEnabled {
+		return nil, 0, ErrVoiceWalletBatchMode
+	}
 	var ids []int
 	err := DB.Model(&VoiceTeam{}).
 		Where("status = ? AND form_deadline <= ?", VoiceTeamStatusForming, common.GetTimestamp()).
@@ -368,11 +447,18 @@ func RefundOverdueVoiceTeams(limit int) ([]VoiceTeamCharge, int, error) {
 		return nil, 0, err
 	}
 	var all []VoiceTeamCharge
+	var failures []error
 	settled := 0
 	for _, id := range ids {
 		var refunds []VoiceTeamCharge
 		err := DB.Transaction(func(tx *gorm.DB) error {
 			var team VoiceTeam
+			if err := tx.Where("id = ?", id).First(&team).Error; err != nil {
+				return err
+			}
+			if _, err := lockVoiceTeamPlanTx(tx, team.PlanId); err != nil {
+				return err
+			}
 			if err := lockForUpdate(tx).Where("id = ?", id).First(&team).Error; err != nil {
 				return err
 			}
@@ -387,24 +473,37 @@ func RefundOverdueVoiceTeams(limit int) ([]VoiceTeamCharge, int, error) {
 			return tx.Model(&team).Update("status", VoiceTeamStatusRefunded).Error
 		})
 		if err != nil {
-			return all, settled, err
+			failures = append(failures, fmt.Errorf("voice team %d refund: %w", id, err))
+			continue
 		}
 		if refunds != nil {
 			settled++
 		}
 		all = append(all, refunds...)
 	}
-	return all, settled, nil
+	return all, settled, errors.Join(failures...)
 }
 
 // UpgradeVoiceTeamToSolo lets the leader stop waiting: the other members are
 // refunded, the leader pays the rest of the full price, and the package
 // starts as a team of one.
 func UpgradeVoiceTeamToSolo(userId int, teamId int) (*VoiceTeam, []VoiceTeamCharge, error) {
+	if common.BatchUpdateEnabled {
+		return nil, nil, ErrVoiceWalletBatchMode
+	}
 	var team VoiceTeam
 	var charges []VoiceTeamCharge
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		if err := lockForUpdate(tx).Where("id = ?", teamId).First(&team).Error; err != nil {
+		if err := tx.Where("id = ?", teamId).First(&team).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return common.NewMessage("Team not found")
+			}
+			return err
+		}
+		if _, err := lockVoicePackagePlanTx(tx, team.PlanId); err != nil {
+			return err
+		}
+		if err := lockForUpdate(tx).Where("id = ?", team.Id).First(&team).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return common.NewMessage("Team not found")
 			}
@@ -428,6 +527,9 @@ func UpgradeVoiceTeamToSolo(userId int, teamId int) (*VoiceTeam, []VoiceTeamChar
 		if err := tx.Where("team_id = ? AND user_id = ? AND refunded_at = 0", team.Id, userId).First(&leader).Error; err != nil {
 			return err
 		}
+		if leader.PaidQuota < 0 || leader.PaidQuota > common.MaxWalletQuota {
+			return errors.New("invalid voice package paid amount")
+		}
 		refunds, err := refundVoiceTeamTx(tx, &team, userId)
 		if err != nil {
 			return err
@@ -438,6 +540,11 @@ func UpgradeVoiceTeamToSolo(userId int, teamId int) (*VoiceTeam, []VoiceTeamChar
 				return err
 			}
 			if err := tx.Model(&leader).Update("paid_quota", full).Error; err != nil {
+				return err
+			}
+			solo := team
+			solo.Size = 1
+			if err := enqueueVoiceWalletEventTx(tx, &solo, &leader, "upgrade", -int64(extra)); err != nil {
 				return err
 			}
 			charges = append(charges, VoiceTeamCharge{UserId: userId, Quota: extra})
@@ -637,30 +744,6 @@ func ListVoiceTeams(status string, offset int, limit int) ([]VoiceTeam, int64, e
 	var teams []VoiceTeam
 	err := query.Order("id DESC").Offset(offset).Limit(limit).Find(&teams).Error
 	return teams, total, err
-}
-
-// SettleVoiceTeamCharges updates the cached balances and writes one wallet
-// log per movement, after the transaction that made them has committed.
-func SettleVoiceTeamCharges(charges []VoiceTeamCharge, teamSize int) {
-	for _, charge := range charges {
-		if charge.Quota <= 0 {
-			continue
-		}
-		if charge.Refund {
-			syncCreditUserQuotaCache(charge.UserId, charge.Quota, "voice team refund")
-			RecordLog(charge.UserId, LogTypeRefund, common.NewMessage("Voice package team refunded to wallet, quota returned: {{quota}}", map[string]any{
-				"quota": charge.Quota,
-			}))
-			continue
-		}
-		if err := cacheDecrUserQuota(charge.UserId, int64(charge.Quota)); err != nil {
-			common.SysLog(common.LogText("failed to decrease user quota cache after voice package purchase: %s", err.Error()))
-		}
-		RecordLog(charge.UserId, LogTypeTopup, common.NewMessage("Voice package paid with balance, team of {{size}}, quota deducted: {{quota}}", map[string]any{
-			"size":  teamSize,
-			"quota": charge.Quota,
-		}))
-	}
 }
 
 // GetVoiceTeamMembership returns the user's row in a team, refunded or not,

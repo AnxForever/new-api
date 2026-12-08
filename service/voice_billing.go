@@ -127,19 +127,20 @@ func NewVoiceBillingRelayInfo(c *gin.Context, modelName, usingGroup string, isSe
 		// ChannelId and the rest of the channel metadata live on an embedded
 		// *ChannelMeta, and settling assigns info.ChannelId. Leaving it nil
 		// panicked on every successful billed voice call.
-		ChannelMeta:           &relaycommon.ChannelMeta{},
-		TokenId:               c.GetInt("token_id"),
-		TokenKey:              c.GetString("token_key"),
-		TokenUnlimited:        c.GetBool("token_unlimited_quota"),
-		OriginModelName:       modelName,
-		UserGroup:             userCache.Group,
-		UsingGroup:            usingGroup,
-		IsPlayground:          isSession,
-		ForcePreConsume:       true,
-		StartTime:             time.Now(),
-		UserSetting:           userCache.GetSetting(),
-		QuotaClamp:            clamp,
-		TieredBillingSnapshot: snap,
+		ChannelMeta:            &relaycommon.ChannelMeta{},
+		TokenId:                c.GetInt("token_id"),
+		TokenKey:               c.GetString("token_key"),
+		TokenUnlimited:         c.GetBool("token_unlimited_quota"),
+		OriginModelName:        modelName,
+		UserGroup:              userCache.Group,
+		UsingGroup:             usingGroup,
+		IsPlayground:           isSession,
+		ForcePreConsume:        true,
+		SubscriptionUsageScope: common.SubscriptionUsageOfficialVoice,
+		StartTime:              time.Now(),
+		UserSetting:            userCache.GetSetting(),
+		QuotaClamp:             clamp,
+		TieredBillingSnapshot:  snap,
 		PriceData: hosttypes.PriceData{
 			ModelRatio: modelRatio,
 			GroupRatioInfo: hosttypes.GroupRatioInfo{

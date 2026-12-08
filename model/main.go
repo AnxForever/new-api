@@ -389,6 +389,7 @@ func migrateDB() error {
 		&VoiceGeneration{},
 		&VoiceTeam{},
 		&VoiceTeamMember{},
+		&VoiceWalletEvent{},
 	)
 	if err != nil {
 		return err
@@ -435,6 +436,9 @@ func migrateClickHouseLogDB() error {
 	if err := LOG_DB.Exec(clickHouseLogCreateTableSQL(ttlDays)).Error; err != nil {
 		return err
 	}
+	if err := LOG_DB.Exec("ALTER TABLE logs ADD COLUMN IF NOT EXISTS wallet_event_id Nullable(String)").Error; err != nil {
+		return err
+	}
 	return syncClickHouseLogTTL(ttlDays)
 }
 
@@ -465,6 +469,7 @@ func clickHouseLogCreateTableSQL(ttlDays int) string {
 	return fmt.Sprintf(`
 CREATE TABLE IF NOT EXISTS logs (
 	id Int64 DEFAULT 0,
+	wallet_event_id Nullable(String),
 	user_id Int32 DEFAULT 0,
 	created_at Int64 DEFAULT 0,
 	type Int32 DEFAULT 0,

@@ -10,6 +10,8 @@ import (
 
 type cacheQuotaResult int
 
+var errWalletReservationInsufficient = errors.New("wallet balance changed before reservation was persisted")
+
 const (
 	cacheQuotaInsufficient cacheQuotaResult = iota
 	cacheQuotaOK
@@ -109,11 +111,25 @@ func persistUserQuotaDelta(id int, delta int) error {
 		addNewRecord(BatchUpdateTypeUserQuota, id, delta)
 		return nil
 	}
-	result := DB.Model(&User{}).Where("id = ?", id).Update("quota", gorm.Expr("quota + ?", delta))
+	query := DB.Model(&User{}).Where("id = ?", id)
+	if delta < 0 {
+		query = query.Where("quota >= ?", -delta)
+	}
+	result := query.Update("quota", gorm.Expr("quota + ?", delta))
 	if result.Error != nil {
 		return result.Error
 	}
 	if result.RowsAffected != 1 {
+		if delta < 0 {
+			var count int64
+			if err := DB.Model(&User{}).Where("id = ?", id).Count(&count).Error; err != nil {
+				return err
+			}
+			if count == 0 {
+				return gorm.ErrRecordNotFound
+			}
+			return errWalletReservationInsufficient
+		}
 		return gorm.ErrRecordNotFound
 	}
 	return nil
@@ -191,6 +207,9 @@ func TryReserveUserQuota(id int, quota int) (bool, error) {
 		compensated, compensateErr := cacheApplyUserQuotaDelta(id, int64(quota))
 		if compensateErr != nil || compensated != cacheQuotaOK {
 			common.SysError(common.LogText("failed to compensate reserved user quota: result=%d error=%v", compensated, compensateErr))
+		}
+		if errors.Is(err, errWalletReservationInsufficient) {
+			return false, nil
 		}
 		return false, err
 	}

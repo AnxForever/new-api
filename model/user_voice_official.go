@@ -22,7 +22,7 @@ const (
 
 	// OfficialCloneGroup is the only token group whose channel reaches the
 	// official account, so it is the only group that can synthesize these.
-	OfficialCloneGroup = "语音-官方"
+	OfficialCloneGroup = common.OfficialCloneGroup
 	// ThirdPartyCloneGroup prices the clearance route and speaks the third-party
 	// library, which mirrors the official premade voices plus the Chinese
 	// presets. It is the only group that can use a standard-engine clone.

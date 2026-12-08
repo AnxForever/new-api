@@ -225,8 +225,19 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			newAPIError = channelErr
 			break
 		}
+		if relayInfo.Billing == nil {
+			relayInfo.SetSubscriptionUsageScopeForGroup(relayInfo.UsingGroup)
+		}
+		if billingErr := service.ValidateSubscriptionForSelectedGroup(c, relayInfo); billingErr != nil {
+			newAPIError = billingErr
+			break
+		}
 		service.AppendUsedChannel(c, channel.Id)
 		if billingErr := service.PrepareTieredBillingForSelectedGroup(c, relayInfo); billingErr != nil {
+			newAPIError = billingErr
+			break
+		}
+		if billingErr := service.ValidateSubscriptionForSelectedGroup(c, relayInfo); billingErr != nil {
 			newAPIError = billingErr
 			break
 		}

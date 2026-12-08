@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -878,15 +879,28 @@ func GetAllActiveUserSubscriptions(userId int) ([]SubscriptionSummary, error) {
 	return buildSubscriptionSummaries(subs), nil
 }
 
-// HasActiveUserSubscription returns whether the user has any active subscription.
-// This is a lightweight existence check to avoid heavy pre-consume transactions.
-func HasActiveUserSubscription(userId int) (bool, error) {
+// applySubscriptionUsageScope restricts selection to subscription sources that
+// may fund the request's trusted billing context.
+func applySubscriptionUsageScope(query *gorm.DB, scope common.SubscriptionUsageScope) *gorm.DB {
+	if scope == common.SubscriptionUsageOfficialVoice {
+		return query
+	}
+	return query.Where("(source IS NULL OR source <> ?)", VoiceTeamSubscription)
+}
+
+func subscriptionAllowsUsageScope(sub *UserSubscription, scope common.SubscriptionUsageScope) bool {
+	return sub != nil && (scope == common.SubscriptionUsageOfficialVoice || sub.Source != VoiceTeamSubscription)
+}
+
+// HasActiveUserSubscription returns whether the user has an active subscription
+// eligible for the trusted usage scope.
+func HasActiveUserSubscription(userId int, scope common.SubscriptionUsageScope) (bool, error) {
 	if userId <= 0 {
 		return false, errors.New("invalid userId")
 	}
 	now := common.GetTimestamp()
 	var count int64
-	if err := DB.Model(&UserSubscription{}).
+	if err := applySubscriptionUsageScope(DB.Model(&UserSubscription{}), scope).
 		Where("user_id = ? AND status = ? AND end_time > ?", userId, "active", now).
 		Count(&count).Error; err != nil {
 		return false, err
@@ -895,15 +909,15 @@ func HasActiveUserSubscription(userId int) (bool, error) {
 }
 
 // UserActiveSubscriptionsAllowWalletOverflow returns whether wallet balance may be used
-// after the user's subscription quota is exhausted. A single active subscription that
+// after the user's eligible subscription quota is exhausted. A single active subscription that
 // disallows wallet overflow (allow_wallet_overflow = false) blocks the fallback.
-func UserActiveSubscriptionsAllowWalletOverflow(userId int) (bool, error) {
+func UserActiveSubscriptionsAllowWalletOverflow(userId int, scope common.SubscriptionUsageScope) (bool, error) {
 	if userId <= 0 {
 		return false, errors.New("invalid userId")
 	}
 	now := common.GetTimestamp()
 	var strictCount int64
-	if err := DB.Model(&UserSubscription{}).
+	if err := applySubscriptionUsageScope(DB.Model(&UserSubscription{}), scope).
 		Where("user_id = ? AND status = ? AND end_time > ? AND allow_wallet_overflow = ?",
 			userId, "active", now, false).
 		Count(&strictCount).Error; err != nil {
@@ -957,6 +971,9 @@ func AdminInvalidateUserSubscription(userSubscriptionId int) (*common.Message, e
 			return err
 		}
 		userId = sub.UserId
+		if sub.Source == VoiceTeamSubscription {
+			return common.NewMessage("Voice team subscriptions must be managed through voice package operations")
+		}
 		if err := tx.Model(&sub).Updates(map[string]any{
 			"status":     "cancelled",
 			"end_time":   now,
@@ -1002,6 +1019,9 @@ func AdminDeleteUserSubscription(userSubscriptionId int) (*common.Message, error
 			return err
 		}
 		userId = sub.UserId
+		if sub.Source == VoiceTeamSubscription {
+			return common.NewMessage("Voice team subscriptions must be managed through voice package operations")
+		}
 		target, err := downgradeUserGroupForSubscriptionTx(tx, &sub, now)
 		if err != nil {
 			return err
@@ -1071,7 +1091,7 @@ func adminResetUserSubscriptionsByPlanTx(tx *gorm.DB, userId int, plan *Subscrip
 	}
 	var subs []UserSubscription
 	if err := lockForUpdate(tx).
-		Where("user_id = ? AND plan_id = ? AND status = ? AND end_time > ?", userId, plan.Id, "active", now).
+		Where("user_id = ? AND plan_id = ? AND status = ? AND end_time > ? AND (source IS NULL OR source <> ?)", userId, plan.Id, "active", now, VoiceTeamSubscription).
 		Order("end_time asc, id asc").
 		Find(&subs).Error; err != nil {
 		return nil, err
@@ -1093,7 +1113,7 @@ func adminResetPlanSubscriptionsTx(tx *gorm.DB, plan *SubscriptionPlan, now int6
 	}
 	var subs []UserSubscription
 	if err := lockForUpdate(tx).
-		Where("plan_id = ? AND status = ? AND end_time > ?", plan.Id, "active", now).
+		Where("plan_id = ? AND status = ? AND end_time > ? AND (source IS NULL OR source <> ?)", plan.Id, "active", now, VoiceTeamSubscription).
 		Order("user_id asc, end_time asc, id asc").
 		Find(&subs).Error; err != nil {
 		return nil, err
@@ -1148,6 +1168,7 @@ func AdminResetPlanSubscriptions(planId int, advanceResetTime bool) (*Subscripti
 
 type SubscriptionPreConsumeResult struct {
 	UserSubscriptionId int
+	Source             string
 	PreConsumed        int64
 	AmountTotal        int64
 	AmountUsedBefore   int64
@@ -1264,6 +1285,17 @@ type SubscriptionPreConsumeRecord struct {
 	UpdatedAt          int64  `json:"updated_at" gorm:"bigint;index"`
 }
 
+// HasSubscriptionPreConsume keeps retries on their original subscription funding
+// path so changing scope or billing preference cannot charge a second source.
+func HasSubscriptionPreConsume(requestId string) (bool, error) {
+	if strings.TrimSpace(requestId) == "" {
+		return false, nil
+	}
+	var count int64
+	err := DB.Model(&SubscriptionPreConsumeRecord{}).Where("request_id = ?", requestId).Count(&count).Error
+	return count > 0, err
+}
+
 func (r *SubscriptionPreConsumeRecord) BeforeCreate(tx *gorm.DB) error {
 	now := common.GetTimestamp()
 	r.CreatedAt = now
@@ -1312,8 +1344,9 @@ func maybeResetUserSubscriptionWithPlanTx(tx *gorm.DB, sub *UserSubscription, pl
 	return tx.Save(sub).Error
 }
 
-// PreConsumeUserSubscription pre-consumes from any active subscription total quota.
-func PreConsumeUserSubscription(requestId string, userId int, modelName string, quotaType int, amount int64) (*SubscriptionPreConsumeResult, error) {
+// PreConsumeUserSubscription pre-consumes from an active subscription eligible
+// for the trusted usage scope.
+func PreConsumeUserSubscription(requestId string, userId int, modelName string, quotaType int, amount int64, scope common.SubscriptionUsageScope) (*SubscriptionPreConsumeResult, error) {
 	if userId <= 0 {
 		return nil, errors.New("invalid userId")
 	}
@@ -1337,11 +1370,21 @@ func PreConsumeUserSubscription(requestId string, userId int, modelName string, 
 			if existing.Status == "refunded" {
 				return errors.New("subscription pre-consume already refunded")
 			}
+			if existing.UserId != userId {
+				return errors.New("subscription pre-consume user mismatch")
+			}
+			if existing.PreConsumed != amount {
+				return errors.New("subscription pre-consume amount mismatch")
+			}
 			var sub UserSubscription
 			if err := tx.Where("id = ?", existing.UserSubscriptionId).First(&sub).Error; err != nil {
 				return err
 			}
+			if sub.UserId != userId || !subscriptionAllowsUsageScope(&sub, scope) {
+				return errors.New("subscription pre-consume is not eligible for this usage scope")
+			}
 			returnValue.UserSubscriptionId = sub.Id
+			returnValue.Source = sub.Source
 			returnValue.PreConsumed = existing.PreConsumed
 			returnValue.AmountTotal = sub.AmountTotal
 			returnValue.AmountUsedBefore = sub.AmountUsed
@@ -1350,7 +1393,7 @@ func PreConsumeUserSubscription(requestId string, userId int, modelName string, 
 		}
 
 		var subs []UserSubscription
-		if err := lockForUpdate(tx).
+		if err := applySubscriptionUsageScope(lockForUpdate(tx), scope).
 			Where("user_id = ? AND status = ? AND end_time > ?", userId, "active", now).
 			Order("end_time asc, id asc").
 			Find(&subs).Error; err != nil {
@@ -1369,6 +1412,9 @@ func PreConsumeUserSubscription(requestId string, userId int, modelName string, 
 				return err
 			}
 			usedBefore := sub.AmountUsed
+			if usedBefore < 0 || usedBefore > math.MaxInt64-amount {
+				return errors.New("subscription used amount is out of range")
+			}
 			if sub.AmountTotal > 0 {
 				remain := sub.AmountTotal - usedBefore
 				if remain < amount {
@@ -1382,26 +1428,57 @@ func PreConsumeUserSubscription(requestId string, userId int, modelName string, 
 				PreConsumed:        amount,
 				Status:             "consumed",
 			}
-			if err := tx.Create(record).Error; err != nil {
+			// A duplicate INSERT aborts a PostgreSQL transaction. Restore the
+			// savepoint before reading a concurrent reservation; affected-row
+			// counts from MySQL upserts depend on CLIENT_FOUND_ROWS.
+			// MySQL 5.7 rejects SAVEPOINT in the prepared-statement protocol.
+			// Use the underlying transaction, as GORM's savepoint wrapper does,
+			// while retaining errors that some dialect implementations discard.
+			savepointConn := tx.Statement.ConnPool
+			if prepared, ok := savepointConn.(*gorm.PreparedStmtTX); ok {
+				savepointConn = prepared.Tx
+			}
+			if _, err := savepointConn.ExecContext(tx.Statement.Context, "SAVEPOINT subscription_preconsume_insert"); err != nil {
+				return err
+			}
+			if insertErr := tx.Create(record).Error; insertErr != nil {
+				if _, err := savepointConn.ExecContext(tx.Statement.Context, "ROLLBACK TO SAVEPOINT subscription_preconsume_insert"); err != nil {
+					return err
+				}
 				var dup SubscriptionPreConsumeRecord
-				if err2 := tx.Where("request_id = ?", requestId).First(&dup).Error; err2 == nil {
+				if err2 := lockForUpdate(tx).Where("request_id = ?", requestId).First(&dup).Error; err2 == nil {
 					if dup.Status == "refunded" {
 						return errors.New("subscription pre-consume already refunded")
 					}
-					returnValue.UserSubscriptionId = sub.Id
+					if dup.UserId != userId {
+						return errors.New("subscription pre-consume user mismatch")
+					}
+					if dup.PreConsumed != amount {
+						return errors.New("subscription pre-consume amount mismatch")
+					}
+					var dupSub UserSubscription
+					if err2 := lockForUpdate(tx).Where("id = ?", dup.UserSubscriptionId).First(&dupSub).Error; err2 != nil {
+						return err2
+					}
+					if dupSub.UserId != userId || !subscriptionAllowsUsageScope(&dupSub, scope) {
+						return errors.New("subscription pre-consume is not eligible for this usage scope")
+					}
+					returnValue.UserSubscriptionId = dupSub.Id
+					returnValue.Source = dupSub.Source
 					returnValue.PreConsumed = dup.PreConsumed
-					returnValue.AmountTotal = sub.AmountTotal
-					returnValue.AmountUsedBefore = sub.AmountUsed
-					returnValue.AmountUsedAfter = sub.AmountUsed
+					returnValue.AmountTotal = dupSub.AmountTotal
+					returnValue.AmountUsedBefore = dupSub.AmountUsed
+					returnValue.AmountUsedAfter = dupSub.AmountUsed
 					return nil
 				}
-				return err
+				return insertErr
 			}
 			sub.AmountUsed += amount
 			if err := tx.Save(&sub).Error; err != nil {
 				return err
 			}
 			returnValue.UserSubscriptionId = sub.Id
+			returnValue.Source = sub.Source
 			returnValue.PreConsumed = amount
 			returnValue.AmountTotal = sub.AmountTotal
 			returnValue.AmountUsedBefore = usedBefore
@@ -1434,7 +1511,7 @@ func RefundSubscriptionPreConsume(requestId string) error {
 			record.Status = "refunded"
 			return tx.Save(&record).Error
 		}
-		if err := PostConsumeUserSubscriptionDelta(record.UserSubscriptionId, -record.PreConsumed); err != nil {
+		if err := postConsumeUserSubscriptionDeltaTx(tx, record.UserSubscriptionId, -record.PreConsumed); err != nil {
 			return err
 		}
 		record.Status = "refunded"
@@ -1533,17 +1610,25 @@ func PostConsumeUserSubscriptionDelta(userSubscriptionId int, delta int64) error
 		return nil
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
-		var sub UserSubscription
-		if err := lockForUpdate(tx).
-			Where("id = ?", userSubscriptionId).
-			First(&sub).Error; err != nil {
-			return err
-		}
-		newUsed := max(sub.AmountUsed+delta, 0)
-		if sub.AmountTotal > 0 && newUsed > sub.AmountTotal {
-			return fmt.Errorf("subscription used exceeds total, used=%d total=%d", newUsed, sub.AmountTotal)
-		}
-		sub.AmountUsed = newUsed
-		return tx.Save(&sub).Error
+		return postConsumeUserSubscriptionDeltaTx(tx, userSubscriptionId, delta)
 	})
+}
+
+func postConsumeUserSubscriptionDeltaTx(tx *gorm.DB, userSubscriptionId int, delta int64) error {
+	var sub UserSubscription
+	if err := lockForUpdate(tx).Where("id = ?", userSubscriptionId).First(&sub).Error; err != nil {
+		return err
+	}
+	if sub.AmountUsed < 0 || delta > 0 && sub.AmountUsed > math.MaxInt64-delta {
+		return errors.New("subscription used amount is out of range")
+	}
+	newUsed := int64(0)
+	if delta >= -sub.AmountUsed {
+		newUsed = sub.AmountUsed + delta
+	}
+	if sub.AmountTotal > 0 && newUsed > sub.AmountTotal {
+		return fmt.Errorf("subscription used exceeds total, used=%d total=%d", newUsed, sub.AmountTotal)
+	}
+	sub.AmountUsed = newUsed
+	return tx.Save(&sub).Error
 }

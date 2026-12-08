@@ -161,12 +161,12 @@ func CreateVoicePackageTeam(c *gin.Context) {
 		return
 	}
 	userId := c.GetInt("id")
-	team, charges, err := model.CreateVoiceTeam(userId, request.Size)
+	team, _, err := model.CreateVoiceTeam(userId, request.Size)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	finishVoiceTeamPurchase(team, charges)
+	finishVoiceTeamPurchase(team)
 	respondVoiceTeam(c, team, userId)
 }
 
@@ -207,12 +207,12 @@ func PreviewVoicePackageTeam(c *gin.Context) {
 // JoinVoicePackageTeam pays one share of an open team.
 func JoinVoicePackageTeam(c *gin.Context) {
 	userId := c.GetInt("id")
-	team, charges, err := model.JoinVoiceTeam(userId, c.Param("code"))
+	team, _, err := model.JoinVoiceTeam(userId, c.Param("code"))
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	finishVoiceTeamPurchase(team, charges)
+	finishVoiceTeamPurchase(team)
 	respondVoiceTeam(c, team, userId)
 }
 
@@ -225,12 +225,12 @@ func UpgradeVoicePackageTeam(c *gin.Context) {
 		common.ApiError(c, common.NewMessage("Team not found"))
 		return
 	}
-	team, charges, err := model.UpgradeVoiceTeamToSolo(userId, teamId)
+	team, _, err := model.UpgradeVoiceTeamToSolo(userId, teamId)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	finishVoiceTeamPurchase(team, charges)
+	finishVoiceTeamPurchase(team)
 	respondVoiceTeam(c, team, userId)
 }
 
@@ -305,10 +305,9 @@ func respondVoiceTeam(c *gin.Context, team *model.VoiceTeam, userId int) {
 	common.ApiSuccess(c, view)
 }
 
-// finishVoiceTeamPurchase does what follows a committed purchase: balances,
-// logs, and, once the package runs, an account of its own.
-func finishVoiceTeamPurchase(team *model.VoiceTeam, charges []model.VoiceTeamCharge) {
-	model.SettleVoiceTeamCharges(charges, team.Size)
+// finishVoiceTeamPurchase assigns an account once a purchased package runs.
+// The durable wallet-event worker owns cache and log projection.
+func finishVoiceTeamPurchase(team *model.VoiceTeam) {
 	if team.Status != model.VoiceTeamStatusActive {
 		return
 	}
@@ -437,12 +436,14 @@ func runVoicePackageTaskOnce() {
 	}
 	defer voicePackageRunning.Store(false)
 
-	refunds, settled, err := model.RefundOverdueVoiceTeams(voicePackageBatch)
-	model.SettleVoiceTeamCharges(refunds, 0)
-	if err != nil {
-		common.SysError("voice package refund failed: " + err.Error())
-	} else if settled > 0 {
-		common.SysLog(fmt.Sprintf("voice packages refunded: teams=%d shares=%d", settled, len(refunds)))
+	if !common.BatchUpdateEnabled {
+		refunds, settled, err := model.RefundOverdueVoiceTeams(voicePackageBatch)
+		if err != nil {
+			common.SysError("voice package refund failed: " + err.Error())
+		}
+		if settled > 0 {
+			common.SysLog(fmt.Sprintf("voice packages refunded: teams=%d shares=%d", settled, len(refunds)))
+		}
 	}
 	if _, err := model.ExpireEndedVoiceTeams(voicePackageBatch); err != nil {
 		common.SysError("voice package expiry failed: " + err.Error())
