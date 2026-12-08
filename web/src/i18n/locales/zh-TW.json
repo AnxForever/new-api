@@ -9376,6 +9376,10 @@
     "You are in. The package starts once every seat is paid.": "您已加入。所有席位支付後，套餐即開始。",
     "Your team is open. Send the link to your friends.": "您的團隊已建立。請把連結傳給朋友。",
     "Your voice package": "您的語音套餐",
-    "Your voice package is ready": "您的語音套餐已就緒"
+    "Your voice package is ready": "您的語音套餐已就緒",
+    "If the team is not full by {{date}}, your share goes back to your wallet.": "如果在 {{date}} 前團隊仍未滿員，您的份額將退回錢包。",
+    "Send this link to your friends. The package starts once all {{size}} seats are paid; if not by {{date}}, everyone gets their share back.": "把這個連結傳給朋友。所有 {{size}} 個席位支付後套件即開始；如果到 {{date}} 仍未滿員，所有人都會退回各自份額。",
+    "You pay your share of {{amount}} now and get an invite link. If the team is not full within {{hours}} hours, every share goes back to the wallet.": "現在支付您的份額 {{amount}} 即可取得邀請連結。如果在 {{hours}} 小時內團隊仍未滿員，所有份額都將退回錢包。",
+    "You pay {{amount}} more and the whole package is yours. Friends who already joined get their share back.": "再支付 {{amount}}，整個套件就歸您。已加入的朋友將退回各自份額。"
   }
 }

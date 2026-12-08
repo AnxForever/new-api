@@ -9376,6 +9376,10 @@
     "You are in. The package starts once every seat is paid.": "参加しました。すべての席が支払われるとパッケージが開始されます。",
     "Your team is open. Send the link to your friends.": "チームを作成しました。リンクを友達に送ってください。",
     "Your voice package": "あなたの音声パッケージ",
-    "Your voice package is ready": "音声パッケージの準備ができました"
+    "Your voice package is ready": "音声パッケージの準備ができました",
+    "If the team is not full by {{date}}, your share goes back to your wallet.": "{{date}} までにチームが満員にならない場合、あなたの負担金はウォレットに返金されます。",
+    "Send this link to your friends. The package starts once all {{size}} seats are paid; if not by {{date}}, everyone gets their share back.": "このリンクを友達に送ってください。{{size}} 席すべての支払いが完了するとパッケージが開始されます。{{date}} までに満員にならない場合、全員に負担金が返金されます。",
+    "You pay your share of {{amount}} now and get an invite link. If the team is not full within {{hours}} hours, every share goes back to the wallet.": "今すぐ自分の負担額 {{amount}} を支払うと招待リンクが届きます。{{hours}} 時間以内にチームが満員にならない場合、すべての負担金がウォレットに返金されます。",
+    "You pay {{amount}} more and the whole package is yours. Friends who already joined get their share back.": "さらに {{amount}} を支払うと、パッケージ全体があなたのものになります。既に参加した友達には負担金が返金されます。"
   }
 }

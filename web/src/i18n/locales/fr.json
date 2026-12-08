@@ -9376,6 +9376,10 @@
     "You are in. The package starts once every seat is paid.": "Vous êtes inscrit. Le forfait commencera une fois toutes les places payées.",
     "Your team is open. Send the link to your friends.": "Votre équipe est ouverte. Envoyez le lien à vos amis.",
     "Your voice package": "Votre forfait vocal",
-    "Your voice package is ready": "Votre forfait vocal est prêt"
+    "Your voice package is ready": "Votre forfait vocal est prêt",
+    "If the team is not full by {{date}}, your share goes back to your wallet.": "Si l’équipe n’est pas complète au {{date}}, votre part est recréditée sur votre portefeuille.",
+    "Send this link to your friends. The package starts once all {{size}} seats are paid; if not by {{date}}, everyone gets their share back.": "Envoyez ce lien à vos amis. Le forfait commence une fois les {{size}} places payées ; sinon, au {{date}}, chacun récupère sa part.",
+    "You pay your share of {{amount}} now and get an invite link. If the team is not full within {{hours}} hours, every share goes back to the wallet.": "Vous payez maintenant votre part de {{amount}} et recevez un lien d’invitation. Si l’équipe n’est pas complète sous {{hours}} heures, chaque part retourne au portefeuille.",
+    "You pay {{amount}} more and the whole package is yours. Friends who already joined get their share back.": "Vous payez {{amount}} de plus et tout le forfait est à vous. Les amis déjà inscrits récupèrent leur part."
   }
 }

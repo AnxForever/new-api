@@ -9376,6 +9376,10 @@
     "You are in. The package starts once every seat is paid.": "Bạn đã tham gia. Gói sẽ bắt đầu khi tất cả các chỗ đều được thanh toán.",
     "Your team is open. Send the link to your friends.": "Nhóm của bạn đã được tạo. Hãy gửi liên kết cho bạn bè.",
     "Your voice package": "Gói giọng nói của bạn",
-    "Your voice package is ready": "Gói giọng nói của bạn đã sẵn sàng"
+    "Your voice package is ready": "Gói giọng nói của bạn đã sẵn sàng",
+    "If the team is not full by {{date}}, your share goes back to your wallet.": "Nếu nhóm chưa đủ người trước {{date}}, phần tiền của bạn sẽ được hoàn lại vào ví.",
+    "Send this link to your friends. The package starts once all {{size}} seats are paid; if not by {{date}}, everyone gets their share back.": "Gửi liên kết này cho bạn bè. Gói bắt đầu khi tất cả {{size}} chỗ đều được thanh toán; nếu không đủ người trước {{date}}, mọi người sẽ nhận lại phần tiền của mình.",
+    "You pay your share of {{amount}} now and get an invite link. If the team is not full within {{hours}} hours, every share goes back to the wallet.": "Bạn thanh toán ngay phần tiền {{amount}} của mình và nhận được liên kết mời. Nếu nhóm chưa đủ người trong {{hours}} giờ, mọi phần tiền sẽ được hoàn lại vào ví.",
+    "You pay {{amount}} more and the whole package is yours. Friends who already joined get their share back.": "Bạn thanh toán thêm {{amount}} và toàn bộ gói sẽ thuộc về bạn. Những người bạn đã tham gia sẽ nhận lại phần tiền của họ."
   }
 }
