@@ -4983,12 +4983,92 @@ class OfficialAccountRegistryTests(unittest.TestCase):
         keys, _, _ = self.server._official_credit_plan(1)
         self.assertEqual(keys, ["key-a"])
         self.assertEqual({self.client.pick_official_key() for _ in range(3)}, {"key-a"})
+        self.assertNotIn("key-c", self.server.cfg.official_keys)
+        self.assertNotIn("key-c", self.client.official_keys_available())
+        self.assertEqual(self.server.official_clone_key("team-1"), "key-c")
+        self.assertEqual(
+            self.server.official_package_key(self.key_id("key-c")[:8], "team-1"),
+            "key-c",
+        )
+        opener = PooledOpener({"key-c": (b"ID3-package", "audio/mpeg")})
+        self.client.official_opener = opener
+        public_keys = self.server.cfg.official_keys
+        self.server.cfg.official_keys = ()
+        self.client.official_keys = ()
+        self.assertEqual(
+            self.client.official_speech(
+                "eleven_v4", "package-voice", "hi", key="key-c", key_only=True
+            ),
+            b"ID3-package",
+        )
+        self.assertEqual(opener.used, ["key-c"])
+        self.server.cfg.official_keys = public_keys
+        self.client.official_keys = public_keys
 
         self.assertEqual(self.server.official_move_target("team-1"), "key-c")
         self.slots["key-a"] = (30, 30)
         # The public pool is full, so the spare is put into service.
         self.assertEqual(self.server.official_move_target(""), "key-b")
         self.assertEqual(self.server.official_account_state(self.key_id("key-b")), "active")
+
+    def test_a_cloning_disabled_account_stays_available_but_cannot_take_new_clones(self):
+        self.client.official_subscription = lambda key=None, key_only=False: {
+            "tier": "payg",
+            "status": "active",
+            "voice_limit": 3,
+            "character_limit": 10000,
+            "can_use_instant_voice_cloning": False,
+        }
+
+        self.server.official_account_probe("key-a")
+        self.server.official_account_probe("key-a")
+
+        self.assertEqual(self.server.official_account_state(self.key_id("key-a")), "active")
+        self.assertIn("key-a", self.client.official_keys_available())
+        self.assertFalse(self.server.official_account_entry(self.key_id("key-a"))["health"]["can_clone"])
+        self.slots["key-a"] = (0, 30)
+        self.slots["key-b"] = (30, 30)
+        self.slots["key-c"] = (30, 30)
+        self.assertNotEqual(self.server.official_clone_key(), "key-a")
+        self.assertIsNone(self.server.official_move_target(""))
+
+    def test_team_account_quota_checks_do_not_depend_on_the_public_pool(self):
+        self.server.official_account_set(self.key_id("key-c"), team="team-1")
+        self.server.cfg.official_keys = ()
+        self.client.official_keys = ()
+        self.client.official_slots_cache.clear()
+        self.server.official_accounts.clear()
+        subscription = {
+            "tier": "creator",
+            "status": "active",
+            "voice_limit": 30,
+            "voice_slots_used": 10,
+            "character_limit": 1000,
+            "can_use_instant_voice_cloning": True,
+        }
+        self.client.official_subscription = lambda key=None, key_only=False: dict(subscription)
+        self.client.official_user = lambda key=None: {
+            "subscription": {"character_count": 100, "character_limit": 1000}
+        }
+        slots = mod.Client.official_voice_slots.__get__(self.client)
+        account = mod.Server.official_account.__get__(self.server)
+        self.client.official_voice_slots = slots
+        self.server.official_account = account
+
+        self.assertEqual(slots("key-c"), (10, 30))
+        self.assertEqual(account("key-c"), {"used": 100, "limit": 1000})
+        self.assertEqual(self.server.official_move_target("team-1"), "key-c")
+
+        subscription["voice_slots_used"] = 30
+        self.client.official_slots_cache.clear()
+        self.assertIsNone(self.server.official_move_target("team-1"))
+
+    def test_reactivating_an_account_invalidates_the_voice_catalogue(self):
+        self.server.invalidate_official_voices = Mock()
+        self.server.official_account_set(self.key_id("key-a"), state="dead")
+        self.server.invalidate_official_voices.reset_mock()
+        self.server.official_account_set(self.key_id("key-a"), state="active")
+        self.server.invalidate_official_voices.assert_called_once_with()
 
     def test_two_refusals_in_a_row_mark_the_account_dead_and_rescue_its_voices(self):
         healthy = self.client.official_subscription
