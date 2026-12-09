@@ -1,0 +1,32 @@
+[Unit]
+Description=Fish Audio web-credit TTS adapter
+After=network-online.target
+
+[Service]
+Type=simple
+User=fish-web-tts
+Group=fish-web-tts
+EnvironmentFile=-/etc/fish-web-tts/fish-web-tts.env
+UMask=0077
+Environment=FISH_ACCOUNTS_FILE=/etc/fish-web-tts/accounts.json
+Environment=FISH_STATE_FILE=/var/lib/fish-web-tts/pool-state.json
+Environment=FISH_CACHE_DIR=/var/cache/fish-web-tts
+ExecStart=/usr/bin/python3 /opt/fish-web-tts/fish_web_tts.py
+Restart=always
+RestartSec=3
+TimeoutStopSec=210
+StateDirectory=fish-web-tts
+StateDirectoryMode=0700
+CacheDirectory=fish-web-tts
+CacheDirectoryMode=0700
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/fish-web-tts /var/cache/fish-web-tts
+CapabilityBoundingSet=
+LockPersonality=true
+MemoryDenyWriteExecute=true
+
+[Install]
+WantedBy=multi-user.target

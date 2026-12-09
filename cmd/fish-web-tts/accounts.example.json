@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "accounts": [
+    {
+      "id": "fish-primary",
+      "token_env": "FISH_PRIMARY_WEB_TOKEN",
+      "team_env": "FISH_PRIMARY_TEAM",
+      "enabled": true,
+      "max_concurrency": 2,
+      "credit_reserve": 100
+    },
+    {
+      "id": "fish-backup",
+      "token_file": "/etc/fish-web-tts/fish-backup-token",
+      "team_file": "/etc/fish-web-tts/fish-backup-team",
+      "enabled": false,
+      "max_concurrency": 1,
+      "credit_reserve": 100
+    }
+  ]
+}

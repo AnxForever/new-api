@@ -45,7 +45,8 @@ import urllib.parse
 import urllib.request
 import uuid
 from collections import OrderedDict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from email.utils import parsedate_to_datetime
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -60,6 +61,9 @@ USER_AGENT = (
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 HEX_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+ACCOUNT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+MAX_RETRY_AFTER = 86400.0
+DIRECTORY_FSYNC_SUPPORTED = os.name != "nt"
 
 MODEL_BACKENDS = {
     "drama-3": "drama-3",
@@ -181,6 +185,11 @@ class Config:
     allow_unknown_model: bool
     shutdown_timeout: float
     log_level: str
+    accounts_file: Path | None = None
+    state_file: Path | None = None
+    pool_health_interval: float = 30.0
+    max_pending_submissions: int = 1024
+    pool_strategy: str = "least_load"
 
     @classmethod
     def from_env(cls) -> Config:
@@ -227,12 +236,92 @@ class Config:
             allow_unknown_model=env_bool("FISH_ALLOW_UNKNOWN_MODEL", False),
             shutdown_timeout=env_float("FISH_SHUTDOWN_TIMEOUT", 25, 1),
             log_level=env_str("FISH_LOG_LEVEL", "INFO").upper(),
+            accounts_file=Path(env_str("FISH_ACCOUNTS_FILE")) if env_str("FISH_ACCOUNTS_FILE") else None,
+            state_file=Path(env_str("FISH_STATE_FILE")) if env_str("FISH_STATE_FILE") else None,
+            pool_health_interval=env_float("FISH_POOL_HEALTH_INTERVAL", 30, 0.1),
+            max_pending_submissions=env_int("FISH_MAX_PENDING_SUBMISSIONS", 1024, 1),
+            pool_strategy=env_str("FISH_POOL_STRATEGY", "least_load").lower(),
         )
 
 
+def _credential(cfg: Config, item: dict[str, Any], key: str, file_key: str, limit: int) -> str:
+    env_name = item.get(key + "_env")
+    if env_name is not None:
+        if not isinstance(env_name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", env_name):
+            raise ValueError(f"{key}_env must be an environment variable name")
+        return env_str(env_name)[:limit]
+    if file_key in item:
+        raw = Path(item[file_key]).expanduser()
+        return raw.read_text(encoding="utf-8").strip()[:limit]
+    value = item.get(key, "")
+    if not isinstance(value, str):
+        raise ValueError(f"account {key} must be a string")
+    return value.strip()[:limit]
+
+
+def load_account_configs(cfg: Config) -> list[AccountConfig]:
+    if cfg.accounts_file is None:
+        return [AccountConfig(
+            id="legacy", name="legacy", token=cfg.token, team=cfg.team,
+            enabled=True, max_concurrency=cfg.concurrency,
+            credit_reserve=cfg.credit_reserve, proxies=cfg.proxies,
+        )]
+    with cfg.accounts_file.open(encoding="utf-8") as handle:
+        document = json.load(handle)
+    if not isinstance(document, dict) or type(document.get("version")) is not int or document["version"] != 1:
+        raise ValueError("accounts file version must be 1")
+    items = document.get("accounts")
+    if not isinstance(items, list) or not items:
+        raise ValueError("accounts file must contain at least one account")
+    accounts: list[AccountConfig] = []
+    seen: set[str] = set()
+    for item in items:
+        if not isinstance(item, dict):
+            raise ValueError("each account must be an object")
+        account_id = item.get("id")
+        if not isinstance(account_id, str) or not ACCOUNT_ID_RE.fullmatch(account_id):
+            raise ValueError("account id must be bounded and match [A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+        if account_id in seen:
+            raise ValueError(f"duplicate account id: {account_id}")
+        seen.add(account_id)
+        token = _credential(cfg, item, "token", "token_file", 16384)
+        team = _credential(cfg, item, "team", "team_file", 1024)
+        if not token or not team:
+            raise ValueError(f"account {account_id}: token and team must resolve to non-empty credentials")
+        concurrency = item.get("max_concurrency", 1)
+        reserve = item.get("credit_reserve", cfg.credit_reserve)
+        if type(concurrency) is not int or not 1 <= concurrency <= 1024:
+            raise ValueError(f"account {account_id}: max_concurrency must be a positive bounded integer")
+        if type(reserve) is not int or not 0 <= reserve <= 2**53 - 1:
+            raise ValueError(f"account {account_id}: credit_reserve must be a non-negative bounded integer")
+        proxies = item.get("proxies", list(cfg.proxies))
+        if not isinstance(proxies, list) or not all(isinstance(p, str) and p.strip() for p in proxies):
+            raise ValueError(f"account {account_id}: proxies must be a list of URLs")
+        enabled = item.get("enabled", True)
+        if type(enabled) is not bool:
+            raise ValueError(f"account {account_id}: enabled must be a boolean")
+        name = item.get("name", account_id)
+        if not isinstance(name, str):
+            raise ValueError(f"account {account_id}: name must be a string")
+        accounts.append(AccountConfig(
+            id=account_id, name=name[:128], token=token, team=team, enabled=enabled,
+            max_concurrency=concurrency, credit_reserve=reserve,
+            proxies=tuple(p.strip() for p in proxies),
+        ))
+    return accounts
+
+
 def validate_config(cfg: Config) -> None:
-    if not cfg.token or not cfg.team:
+    if cfg.accounts_file is None and (not cfg.token or not cfg.team):
         raise ValueError("FISH_WEB_TOKEN (or FISH_TOKEN) and FISH_TEAM are required")
+    if cfg.pool_strategy not in ("priority", "least_load", "highest_credit", "round_robin"):
+        raise ValueError("FISH_POOL_STRATEGY must be priority, least_load, highest_credit or round_robin")
+    if cfg.max_pending_submissions < 1:
+        raise ValueError("FISH_MAX_PENDING_SUBMISSIONS must be positive")
+    if cfg.accounts_file is not None:
+        if cfg.state_file is None:
+            raise ValueError("FISH_STATE_FILE is required with FISH_ACCOUNTS_FILE for durable submission affinity")
+        load_account_configs(cfg)
     try:
         loopback = ipaddress.ip_address(cfg.listen).is_loopback
     except ValueError:
@@ -458,8 +547,11 @@ class _DeadlineHTTPSHandler(urllib.request.HTTPSHandler):
 
 
 class UpstreamClient:
-    def __init__(self, cfg: Config) -> None:
-        self.cfg = cfg
+    def __init__(self, cfg: Config, token: str | None = None, team: str | None = None,
+                 proxies: tuple[str, ...] | None = None) -> None:
+        self.cfg = replace(cfg, token=cfg.token if token is None else token,
+                           team=cfg.team if team is None else team,
+                           proxies=cfg.proxies if proxies is None else proxies)
         self._proxy_lock = threading.Lock()
         self._proxy_cursor = 0
         self._resolver_slots = threading.BoundedSemaphore(max(4, cfg.concurrency + 2))
@@ -651,15 +743,27 @@ class CircuitBreaker:
             elif status == 402:
                 cooldown = self.quota_cooldown
             elif status == 429:
-                cooldown = max(self.cooldown, retry_after or 1)
+                delay = retry_after if retry_after is not None and math.isfinite(retry_after) else 1.0
+                cooldown = max(self.cooldown, min(MAX_RETRY_AFTER, max(0.0, delay)))
             else:
                 cooldown = self.cooldown
+            cooldown = min(MAX_RETRY_AFTER, max(0.0, cooldown))
             immediate = status in (401, 403, 402, 429)
             if self._half_open or immediate or self._failure_count >= self.failures:
                 self._opened_until = time.monotonic() + cooldown
                 self._failure_count = 0
                 self._half_open = False
                 self._half_open_busy = False
+
+    def restore(self, opened_until: float = 0.0) -> None:
+        """Restore a bounded persisted open deadline, never counters or half-open state."""
+        opened_until = bounded_deadline(opened_until)
+        remaining = max(0.0, opened_until - time.time())
+        with self._lock:
+            self._opened_until = time.monotonic() + remaining if remaining else 0.0
+            self._failure_count = self.failures if remaining else 0
+            self._half_open = False
+            self._half_open_busy = False
 
     def state(self) -> tuple[str, float]:
         with self._lock:
@@ -987,46 +1091,888 @@ def retry_after_seconds(headers: dict[str, str]) -> float | None:
     if not raw:
         return None
     try:
-        return max(0.0, float(raw))
+        value = float(raw)
     except ValueError:
+        try:
+            parsed = parsedate_to_datetime(raw)
+            if parsed.tzinfo is None:
+                return None
+            value = parsed.timestamp() - time.time()
+        except (TypeError, ValueError, OverflowError):
+            return None
+    if not math.isfinite(value):
         return None
+    return min(MAX_RETRY_AFTER, max(0.0, value))
+
+
+def bounded_deadline(value: Any, default: float = 0.0) -> float:
+    if type(value) not in (int, float) or not math.isfinite(value):
+        return default
+    return min(time.time() + MAX_RETRY_AFTER, max(default, float(value)))
+
+
+@dataclass(frozen=True)
+class AccountConfig:
+    id: str
+    name: str
+    token: str
+    team: str
+    enabled: bool
+    max_concurrency: int
+    credit_reserve: int
+    proxies: tuple[str, ...] = ()
+
+
+@dataclass
+class AccountState:
+    config: AccountConfig
+    client: UpstreamClient
+    circuit: CircuitBreaker
+    wallet_circuit: CircuitBreaker
+    active: int = 0
+    balance: int | None = None
+    total: int | None = None
+    observed_mono: float = 0.0
+    reserved_credits: int = 0
+    cooldown_until: float = 0.0
+    health_status: str = "unknown"
+    last_error: str = ""
+    credit_ok: bool = False
+    requests: int = 0
+    state_corrupt: bool = False
+    health_event: threading.Event | None = None
+    completion_seq: int = 0
+
+
+@dataclass
+class SubmissionLease:
+    account: AccountState
+    credits: int
+    circuit_checked: bool = False
+    completion_started: bool = False
+
+
+@dataclass
+class Affinity:
+    account_id: str
+    ambiguous: bool = True
+    credits: int = 0
+    in_flight: bool = True
+    completed_seq: int = 0
+    created_at: float = field(default_factory=time.time)
+
+
+class StateReplaceError(OSError):
+    def __init__(self, message: str, replaced: bool) -> None:
+        super().__init__(message)
+        self.replaced = replaced
+
+
+class StatePersistenceError(AdapterError):
+    def __init__(self, replaced: bool, code: str = "state_unavailable") -> None:
+        super().__init__(
+            "cannot durably persist submission state",
+            status=503, code=code, submit_unknown=code == "completion_persist_failed",
+        )
+        self.replaced = replaced
+
+
+class AccountPool:
+    def __init__(self, cfg: Config, client: UpstreamClient | None = None,
+                 configs: list[AccountConfig] | None = None) -> None:
+        self.cfg = cfg
+        if cfg.accounts_file is not None and cfg.state_file is None:
+            raise ValueError("FISH_STATE_FILE is required with FISH_ACCOUNTS_FILE for durable submission affinity")
+        self.metrics = Metrics()
+        self._lock = threading.RLock()
+        self._accounts: list[AccountState] = []
+        self._pending: OrderedDict[str, Affinity] = OrderedDict()
+        self._rr_cursor = 0
+        self._configs_mtime: tuple[int, int] | None = None
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._flush_timer: threading.Timer | None = None
+        self._last_flush = 0.0
+        self._reconcile_marker = cfg.state_file.with_name(cfg.state_file.name + ".reconcile") if cfg.state_file else None
+        self._abort_marker = cfg.state_file.with_name(cfg.state_file.name + ".abort") if cfg.state_file else None
+        configs = configs if configs is not None else load_account_configs(cfg)
+        for index, account in enumerate(configs):
+            account_client = client if client is not None and index == 0 and len(configs) == 1 else UpstreamClient(
+                cfg, token=account.token, team=account.team, proxies=account.proxies,
+            )
+            self._accounts.append(AccountState(
+                config=account, client=account_client,
+                circuit=self._circuit(), wallet_circuit=self._circuit(),
+            ))
+        self._ensure_marker_files()
+        self._load_state()
+        if cfg.accounts_file is not None:
+            self._configs_mtime = self._mtime()
+
+    def _circuit(self) -> CircuitBreaker:
+        cfg = self.cfg
+        return CircuitBreaker(cfg.circuit_failures, cfg.circuit_cooldown, cfg.auth_cooldown, cfg.quota_cooldown)
+
+    def _mtime(self) -> tuple[int, int] | None:
+        if self.cfg.accounts_file is None:
+            return None
+        try:
+            stat = self.cfg.accounts_file.stat()
+            return (stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            return None
+
+    @property
+    def accounts(self) -> list[AccountState]:
+        with self._lock:
+            return list(self._accounts)
+
+    def get(self, account_id: str) -> AccountState:
+        with self._lock:
+            for account in self._accounts:
+                if account.config.id == account_id:
+                    return account
+        raise KeyError(account_id)
+
+    @property
+    def legacy(self) -> AccountState | None:
+        with self._lock:
+            return next((a for a in self._accounts if a.config.id == "legacy"), None)
+
+    def _snapshot(self, account: AccountState) -> dict[str, Any]:
+        state, _retry = account.circuit.state()
+        wallet_state, _wallet_retry = account.wallet_circuit.state()
+        return {
+            "id": account.config.id, "name": account.config.name,
+            "enabled": account.config.enabled,
+            "status": account.health_status,
+            "balance": account.balance, "total": account.total,
+            "inflight": account.active,
+            "cooldown": round(max(0.0, account.cooldown_until - time.time()), 3),
+            "circuit": state, "wallet_circuit": wallet_state,
+            "last_error": account.last_error,
+            "available": self._available(account),
+            "reserved_credits": account.reserved_credits,
+            "max_concurrency": account.config.max_concurrency,
+            "credit_reserve": account.config.credit_reserve,
+            "requests": account.requests,
+            "observed_at": account.observed_mono,
+        }
+
+    def _detail(self, account: AccountState, detail: str) -> str:
+        for secret in (account.config.token, account.config.team, *account.config.proxies):
+            if secret:
+                detail = detail.replace(secret, "***")
+        return detail[:300]
+
+    def _available(self, account: AccountState) -> int | None:
+        if account.balance is None:
+            return None
+        return max(0, account.balance - account.config.credit_reserve - account.reserved_credits)
+
+    def _dispatchable(self, account: AccountState, now: float) -> bool:
+        if not account.config.enabled or account.state_corrupt or account.cooldown_until > now:
+            return False
+        if account.active >= account.config.max_concurrency:
+            return False
+        return account.circuit.state()[0] != "open" and account.wallet_circuit.state()[0] != "open"
+
+    def dispatchable(self) -> list[AccountState]:
+        now = time.time()
+        with self._lock:
+            return [a for a in self._accounts if self._dispatchable(a, now)]
+
+    def earliest_retry_after(self) -> float | None:
+        now = time.time()
+        delays = []
+        with self._lock:
+            for account in self._accounts:
+                if not account.config.enabled:
+                    continue
+                candidates = [account.cooldown_until]
+                for circuit in (account.circuit, account.wallet_circuit):
+                    state, retry = circuit.state()
+                    if state == "open":
+                        candidates.append(now + retry)
+                delays.extend(delay - now for delay in candidates if delay > now)
+        return max(1.0, min(delays)) if delays else None
+
+    def _eligible(self, text: str, exclude: set[str]) -> list[AccountState]:
+        needed = max(1, math.ceil(len(text) * self.cfg.credits_per_char))
+        now = time.time()
+        with self._lock:
+            return [a for a in self._accounts if a.config.id not in exclude
+                    and self._dispatchable(a, now)
+                    and (a.balance is None or a.balance - a.config.credit_reserve - a.reserved_credits >= needed)]
+
+    @staticmethod
+    def _circuit_available(account: AccountState) -> bool:
+        try:
+            account.circuit.check()
+            return True
+        except CircuitOpenError:
+            return False
+
+    def acquire(self, text: str, exclude: set[str], account_id: str | None = None) -> SubmissionLease | None:
+        with self._lock:
+            candidates = self._eligible(text, exclude)
+            if account_id is not None:
+                candidates = [a for a in candidates if a.config.id == account_id]
+            legacy = self.legacy
+            if legacy is not None and legacy not in candidates and legacy.config.id not in exclude:
+                circuit_state, retry = legacy.circuit.state()
+                if circuit_state == "open":
+                    raise CircuitOpenError(retry)
+                if legacy.balance is not None and not self._dispatchable(legacy, time.time()):
+                    legacy.circuit.failure(402)
+                    legacy.cooldown_until = time.time() + self.cfg.quota_cooldown
+                elif legacy.balance is not None:
+                    legacy.circuit.failure(402)
+                    self.metrics.inc("fish_tts_credit_rejected_total")
+                    raise AdapterError(
+                        f"insufficient fish web credits: balance={legacy.balance}, "
+                        f"required={max(1, math.ceil(len(text) * self.cfg.credits_per_char)) + legacy.config.credit_reserve}",
+                        status=402, code="insufficient_quota",
+                    )
+            if not candidates:
+                return None
+            strategy = self.cfg.pool_strategy
+            if strategy == "highest_credit":
+                candidates.sort(key=lambda a: (a.balance if a.balance is not None else math.inf, -a.active), reverse=True)
+            elif strategy == "round_robin":
+                cursor = self._rr_cursor % len(candidates)
+                candidates = candidates[cursor:] + candidates[:cursor]
+                self._rr_cursor += 1
+            elif strategy != "priority":
+                candidates.sort(key=lambda a: (a.active / a.config.max_concurrency, a.active, a.config.id))
+            account = next((a for a in candidates if self._circuit_available(a)), None)
+            if account is None:
+                if legacy is not None and legacy.circuit.state()[0] == "half_open":
+                    raise CircuitOpenError(1)
+                return None
+            credits = max(1, math.ceil(len(text) * self.cfg.credits_per_char))
+            account.active += 1
+            account.reserved_credits += credits
+            self._mark_dirty()
+            return SubmissionLease(account, credits, circuit_checked=True)
+
+    def begin_completion(self, lease: SubmissionLease) -> None:
+        """Advance the observation generation before publishing completion state."""
+        with self._lock:
+            if not lease.completion_started:
+                lease.completion_started = True
+                lease.account.completion_seq += 1
+
+    def release(self, lease: SubmissionLease, charged: bool = False, retain_credits: bool = False,
+                key: str | None = None) -> None:
+        with self._lock:
+            account = lease.account
+            account.active = max(0, account.active - 1)
+            if not lease.completion_started:
+                lease.completion_started = True
+                account.completion_seq += 1
+            if retain_credits:
+                if key is not None and key in self._pending:
+                    self._pending[key].in_flight = False
+                    self._pending[key].completed_seq = account.completion_seq
+            else:
+                account.reserved_credits = max(0, account.reserved_credits - lease.credits)
+            self.metrics.set("fish_tts_inflight_per_account", account.active, {"account": account.config.id})
+            self._mark_dirty()
+
+    def affinity(self, key: str) -> Affinity | None:
+        with self._lock:
+            return self._pending.get(key)
+
+    def pin(self, key: str, account_id: str, credits: int = 0) -> None:
+        with self._lock:
+            if key not in self._pending and len(self._pending) >= self.cfg.max_pending_submissions:
+                raise AdapterError("too many ambiguous submissions retained", status=503, code="submission_capacity")
+            self._pending[key] = Affinity(account_id, credits=credits)
+            self._pending.move_to_end(key)
+            # A crash after the paid POST must never lose the replay block.
+            if self.cfg.state_file is not None:
+                try:
+                    persisted = self.flush(strict=True)
+                except StatePersistenceError:
+                    # No paid POST happened. Remove the guard only when that
+                    # abort is durable; otherwise keep it and fail closed.
+                    if self._record_abort(key):
+                        self._pending.pop(key, None)
+                    else:
+                        account = next((a for a in self._accounts if a.config.id == account_id), None)
+                        if account is not None:
+                            account.state_corrupt = True
+                            account.credit_ok = False
+                            account.cooldown_until = max(account.cooldown_until, time.time() + self.cfg.quota_cooldown)
+                    raise
+                if not persisted:
+                    self._pending.pop(key, None)
+                    raise AdapterError("cannot persist submission affinity before paid POST", status=503, code="state_unavailable")
+
+    def unpin(self, key: str) -> None:
+        with self._lock:
+            affinity = self._pending.get(key)
+            if affinity is None:
+                return
+            if self.cfg.state_file is not None:
+                # Write-ahead marker: a crash or failed rollback during the
+                # completion replacement must restart fail-closed.
+                if not self._record_reconcile(key, affinity.account_id):
+                    account = next((a for a in self._accounts if a.config.id == affinity.account_id), None)
+                    if account is not None:
+                        account.state_corrupt = True
+                        account.credit_ok = False
+                        account.cooldown_until = max(account.cooldown_until, time.time() + self.cfg.quota_cooldown)
+                    raise StatePersistenceError(False, code="completion_persist_failed")
+                self._pending.pop(key, None)
+                try:
+                    persisted = self.flush(strict=True)
+                except StatePersistenceError as exc:
+                    self._pending[key] = affinity
+                    account = next((a for a in self._accounts if a.config.id == affinity.account_id), None)
+                    if account is not None:
+                        account.state_corrupt = True
+                        account.credit_ok = False
+                        account.cooldown_until = max(account.cooldown_until, time.time() + self.cfg.quota_cooldown)
+                    raise StatePersistenceError(exc.replaced, code="completion_persist_failed") from exc
+                if not persisted:
+                    self._pending[key] = affinity
+                    account = next((a for a in self._accounts if a.config.id == affinity.account_id), None)
+                    if account is not None:
+                        account.state_corrupt = True
+                        account.credit_ok = False
+                        account.cooldown_until = max(account.cooldown_until, time.time() + self.cfg.quota_cooldown)
+                    raise StatePersistenceError(False, code="completion_persist_failed")
+                try:
+                    self._write_marker(self._reconcile_marker, None)
+                except OSError:
+                    self._pending[key] = affinity
+                    account = next((a for a in self._accounts if a.config.id == affinity.account_id), None)
+                    if account is not None:
+                        account.state_corrupt = True
+                        account.credit_ok = False
+                        account.cooldown_until = max(account.cooldown_until, time.time() + self.cfg.quota_cooldown)
+                    raise StatePersistenceError(False, code="completion_persist_failed")
+            else:
+                self._pending.pop(key, None)
+                self._mark_dirty()
+
+    def reconcile_wallet(self, account: AccountState, observation_seq: int) -> None:
+        """Settle only estimates completed before this wallet observation started."""
+        with self._lock:
+            settled = sum(a.credits for a in self._pending.values()
+                          if a.ambiguous and not a.in_flight and a.account_id == account.config.id
+                          and a.completed_seq <= observation_seq)
+            account.reserved_credits = max(0, account.reserved_credits - settled)
+            for affinity in self._pending.values():
+                if (not affinity.in_flight and affinity.account_id == account.config.id
+                        and affinity.completed_seq <= observation_seq):
+                    affinity.credits = 0
+
+    def consume_estimate(self, account: AccountState, amount: int) -> None:
+        with self._lock:
+            if account.balance is not None:
+                account.balance = max(0, account.balance - amount)
+                self.metrics.set("fish_tts_balance_per_account", account.balance, {"account": account.config.id})
+        self.metrics.inc("fish_tts_estimated_credits_consumed_total", value=amount)
+
+    def set_balance(self, account: AccountState, balance: int, total: int) -> None:
+        with self._lock:
+            account.balance, account.total = balance, total
+            account.observed_mono = time.monotonic()
+            self.metrics.set("fish_tts_balance_per_account", balance, {"account": account.config.id})
+            self._mark_dirty()
+
+    def install_wallet_observation(self, account: AccountState, observation_seq: int,
+                                   balance: int, total: int) -> bool:
+        """Atomically validate freshness, reconcile estimates, and install balance."""
+        with self._lock:
+            if observation_seq != account.completion_seq:
+                return False
+            self.reconcile_wallet(account, observation_seq)
+            account.balance, account.total = balance, total
+            account.observed_mono = time.monotonic()
+            self.metrics.set("fish_tts_balance_per_account", balance, {"account": account.config.id})
+            self._mark_dirty()
+            return True
+
+    def failover(self, account: AccountState, reason: str) -> None:
+        self.metrics.inc("fish_tts_failover_total", labels={"account": account.config.id, "reason": reason})
+        self._mark_dirty()
+
+    def _ensure_marker_files(self) -> None:
+        if self.cfg.state_file is None:
+            return
+        self.cfg.state_file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        for marker in (self._reconcile_marker, self._abort_marker):
+            fd = os.open(marker, os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        self._sync_directory()
+
+    def _read_marker(self, path: Path | None) -> dict[str, Any] | None:
+        if path is None:
+            return None
+        try:
+            raw = path.read_bytes()
+        except FileNotFoundError:
+            return None
+        if not raw:
+            return None
+        try:
+            value = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise ValueError("malformed durability marker") from exc
+        if not isinstance(value, dict):
+            raise ValueError("malformed durability marker")
+        return value
+
+    def _write_marker(self, path: Path | None, value: dict[str, Any] | None) -> None:
+        if path is None:
+            raise OSError("durability marker is not configured")
+        data = b"" if value is None else json.dumps(value, separators=(",", ":")).encode("utf-8")
+        fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            os.lseek(fd, 0, os.SEEK_SET)
+            view = memoryview(data)
+            while view:
+                written = os.write(fd, view)
+                if written <= 0:
+                    raise OSError("short durability marker write")
+                view = view[written:]
+            os.ftruncate(fd, len(data))
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+    def _record_abort(self, key: str) -> bool:
+        try:
+            existing = self._read_marker(self._abort_marker) or {}
+            aborted = existing.get("aborted", [])
+            keys = list(dict.fromkeys([*(aborted if isinstance(aborted, list) else []), key]))
+            self._write_marker(self._abort_marker, {"aborted": keys})
+            return True
+        except (OSError, ValueError):
+            LOG.warning("could not persist pre-POST abort marker")
+            return False
+
+    def _record_reconcile(self, key: str, account_id: str) -> bool:
+        try:
+            self._write_marker(self._reconcile_marker, {"key": key, "account_id": account_id})
+            return True
+        except OSError:
+            LOG.warning("could not persist completion reconciliation marker")
+            return False
+
+    def _load_state(self) -> None:
+        if self.cfg.state_file is None:
+            return
+        try:
+            reconcile_marker = self._read_marker(self._reconcile_marker)
+            abort_marker = self._read_marker(self._abort_marker)
+            try:
+                with self.cfg.state_file.open(encoding="utf-8") as handle:
+                    document = json.load(handle)
+            except FileNotFoundError:
+                document = {"version": 1, "accounts": {}, "pending_submissions": {}}
+            if not isinstance(document, dict) or document.get("version") != 1:
+                raise ValueError("unsupported state")
+            states = document.get("accounts", {})
+            pending = document.get("pending_submissions", {})
+            if not isinstance(states, dict) or not isinstance(pending, dict):
+                raise ValueError("invalid state shape")
+            for account in self._accounts:
+                try:
+                    raw = states.get(account.config.id, {})
+                    if not isinstance(raw, dict):
+                        raise ValueError("account state must be an object")
+                    for key in ("balance", "total"):
+                        value = raw.get(key)
+                        if value is not None and (type(value) is not int or not 0 <= value <= 2**63 - 1):
+                            raise ValueError(f"invalid {key}")
+                    cooldown = raw.get("cooldown_until", 0)
+                    if type(cooldown) not in (int, float) or not math.isfinite(cooldown):
+                        raise ValueError("invalid cooldown")
+                    synthesis_deadline = raw.get("synthesis_open_until", 0)
+                    wallet_deadline = raw.get("wallet_open_until", 0)
+                    for deadline in (synthesis_deadline, wallet_deadline):
+                        if type(deadline) not in (int, float) or not math.isfinite(deadline):
+                            raise ValueError("invalid circuit deadline")
+                    account.balance = raw.get("balance")
+                    account.total = raw.get("total")
+                    account.cooldown_until = bounded_deadline(cooldown)
+                    account.health_status = str(raw.get("status", "restored"))[:64]
+                    account.last_error = str(raw.get("last_error", ""))[:300]
+                    account.credit_ok = raw.get("credit_ok") is True
+                    account.observed_mono = time.monotonic() if raw.get("observed_at") else 0.0
+                    account.circuit.restore(synthesis_deadline)
+                    account.wallet_circuit.restore(wallet_deadline)
+                except (ValueError, TypeError, OverflowError):
+                    account.state_corrupt = True
+                    account.credit_ok = False
+                    account.health_status = "state_error"
+                    account.last_error = "persisted account state was corrupt"
+                    account.cooldown_until = time.time() + self.cfg.quota_cooldown
+            if len(pending) > self.cfg.max_pending_submissions:
+                raise ValueError("too many persisted submission affinities")
+            validated_pending: list[tuple[str, Affinity]] = []
+            for key, raw in pending.items():
+                if not isinstance(key, str) or not re.fullmatch(r"[0-9a-f]{64}", key) or not isinstance(raw, dict):
+                    raise ValueError("malformed persisted submission affinity")
+                account_id = raw.get("account_id")
+                credits = raw.get("credits", 0)
+                ambiguous = raw.get("ambiguous", True)
+                if (not isinstance(account_id, str) or not ACCOUNT_ID_RE.fullmatch(account_id)
+                        or type(credits) is not int or not 0 <= credits <= 2**63 - 1
+                        or type(ambiguous) is not bool):
+                    raise ValueError("malformed persisted submission affinity")
+                validated_pending.append((key, Affinity(account_id, ambiguous=ambiguous, credits=credits,
+                                                        in_flight=False)))
+            for key, affinity in validated_pending:
+                self._pending[key] = affinity
+                account = next((a for a in self._accounts if a.config.id == affinity.account_id), None)
+                if account is not None:
+                    account.reserved_credits += affinity.credits
+            if reconcile_marker is not None:
+                for account in self._accounts:
+                    account.state_corrupt = True
+                    account.credit_ok = False
+                    account.health_status = "reconciliation_required"
+                    account.last_error = "durable completion reconciliation is required"
+                    account.cooldown_until = time.time() + self.cfg.quota_cooldown
+                return
+            if abort_marker is not None:
+                aborted = abort_marker.get("aborted")
+                if not isinstance(aborted, list) or not all(isinstance(key, str) for key in aborted):
+                    raise ValueError("malformed pre-POST abort marker")
+                for key in aborted:
+                    affinity = self._pending.pop(key, None)
+                    if affinity is not None:
+                        account = next((a for a in self._accounts if a.config.id == affinity.account_id), None)
+                        if account is not None:
+                            account.reserved_credits = max(0, account.reserved_credits - affinity.credits)
+                # The marker is the recovery authority until the cleaned map is
+                # durable; otherwise a crash could resurrect the ghost pin.
+                self.flush(strict=True)
+                self._write_marker(self._abort_marker, None)
+        except (OSError, ValueError, TypeError, StatePersistenceError) as exc:
+            LOG.warning("pool state ignored: %s", type(exc).__name__)
+            for account in self._accounts:
+                account.state_corrupt = True
+                account.credit_ok = False
+                account.health_status = "state_error"
+                account.last_error = "persisted pool state was corrupt"
+                account.cooldown_until = time.time() + self.cfg.quota_cooldown
+
+    def _mark_dirty(self) -> None:
+        if self.cfg.state_file is None or self._stop.is_set():
+            return
+        if time.monotonic() - self._last_flush < 0.5 and self._flush_timer is None:
+            self._flush_timer = threading.Timer(0.5, self.flush)
+            self._flush_timer.daemon = True
+            self._flush_timer.start()
+
+    def _sync_directory(self) -> None:
+        if not DIRECTORY_FSYNC_SUPPORTED:
+            return
+        directory_fd = os.open(self.cfg.state_file.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+
+    def _replace_state(self, data: bytes) -> None:
+        replaced = False
+        tmp_name = ""
+        try:
+            self.cfg.state_file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            fd, tmp_name = tempfile.mkstemp(prefix=".fish-state-", dir=self.cfg.state_file.parent)
+            with os.fdopen(fd, "wb") as handle:
+                os.chmod(tmp_name, 0o600)
+                handle.write(data)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp_name, self.cfg.state_file)
+            tmp_name = ""
+            replaced = True
+            self._sync_directory()
+        except OSError as exc:
+            raise StateReplaceError(str(exc), replaced) from exc
+        finally:
+            if tmp_name:
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp_name)
+
+    def _rollback_state(self, previous: bytes | None) -> None:
+        if previous is None:
+            self.cfg.state_file.unlink(missing_ok=True)
+            self._sync_directory()
+        else:
+            self._replace_state(previous)
+
+    def flush(self, strict: bool = False) -> bool:
+        if self._flush_timer is not None:
+            self._flush_timer.cancel()
+            self._flush_timer = None
+        if self.cfg.state_file is None:
+            return not strict
+        with self._lock:
+            states = {}
+            for account in self._accounts:
+                states[account.config.id] = {
+                    "balance": account.balance, "total": account.total,
+                    "status": account.health_status, "last_error": account.last_error,
+                    "credit_ok": account.credit_ok, "observed_at": bool(account.observed_mono),
+                    "cooldown_until": account.cooldown_until,
+                    "synthesis_open_until": time.time() + account.circuit.state()[1],
+                    "wallet_open_until": time.time() + account.wallet_circuit.state()[1],
+                }
+            document = {"version": 1, "accounts": states,
+                        "pending_submissions": {k: {"account_id": v.account_id, "ambiguous": v.ambiguous,
+                                                    "credits": v.credits}
+                                                for k, v in self._pending.items()}}
+            previous: bytes | None = None
+            try:
+                if strict:
+                    try:
+                        previous = self.cfg.state_file.read_bytes()
+                    except FileNotFoundError:
+                        pass
+                    except OSError as exc:
+                        raise StatePersistenceError(False) from exc
+                self._replace_state(json.dumps(document, separators=(",", ":")).encode("utf-8"))
+            except StateReplaceError as exc:
+                if strict and exc.replaced:
+                    try:
+                        self._rollback_state(previous)
+                    except OSError:
+                        LOG.warning("pool state rollback failed after directory sync error")
+                        raise StatePersistenceError(True) from exc
+                    raise StatePersistenceError(False) from exc
+                if exc.replaced:
+                    LOG.warning("pool state directory fsync failed after replacement: %s", type(exc.__cause__).__name__)
+                    self._last_flush = time.monotonic()
+                    return True
+                LOG.warning("pool state write failed: %s", type(exc.__cause__).__name__)
+                if strict:
+                    raise StatePersistenceError(False) from exc
+                return False
+            self._last_flush = time.monotonic()
+            return True
+        return False
+
+    def reload(self) -> bool:
+        if self.cfg.accounts_file is None:
+            return False
+        mtime = self._mtime()
+        if mtime is None or mtime == self._configs_mtime:
+            return False
+        try:
+            configs = load_account_configs(self.cfg)
+        except (OSError, ValueError, TypeError) as exc:
+            LOG.warning("accounts reload rejected: %s", type(exc).__name__)
+            return False
+        with self._lock:
+            if any(account.active for account in self._accounts):
+                LOG.warning("accounts reload deferred while requests are active")
+                return False
+            old = {a.config.id: a for a in self._accounts}
+            accounts = []
+            for config in configs:
+                previous = old.get(config.id)
+                same_identity = previous is not None and (
+                    previous.config.token, previous.config.team
+                ) == (config.token, config.team)
+                if previous is not None and same_identity:
+                    proxies_changed = previous.config.proxies != config.proxies
+                    previous.config = config
+                    if proxies_changed:
+                        previous.client = UpstreamClient(self.cfg, token=config.token, team=config.team,
+                                                         proxies=config.proxies)
+                    accounts.append(previous)
+                else:
+                    # A new token/team identity starts with no inherited wallet or health state.
+                    accounts.append(AccountState(
+                        config=config, client=UpstreamClient(self.cfg, token=config.token, team=config.team,
+                                                             proxies=config.proxies),
+                        circuit=self._circuit(), wallet_circuit=self._circuit(),
+                    ))
+            self._accounts = accounts
+            # Orphaned affinities deliberately survive account removal/replacement.
+            self._configs_mtime = mtime
+            self._mark_dirty()
+        LOG.info("event=pool_accounts_reloaded count=%d", len(accounts))
+        return True
+
+    def refresh(self, account: AccountState, force: bool = True) -> None:
+        now = time.monotonic()
+        if not force and account.observed_mono:
+            ttl = self.cfg.health_success_ttl if account.credit_ok else self.cfg.health_failure_ttl
+            if now - account.observed_mono < ttl:
+                return
+        with self._lock:
+            observation_seq = account.completion_seq
+            if account.health_event is not None:
+                event = account.health_event
+                leader = False
+            else:
+                if not account.config.enabled or account.state_corrupt:
+                    return
+                event = threading.Event()
+                account.health_event = event
+                leader = True
+        if not leader:
+            event.wait(self.cfg.health_timeout + 5)
+            return
+        try:
+            wallet_state, _retry = account.wallet_circuit.state()
+            if wallet_state == "open":
+                account.health_status = "wallet_circuit_open"
+                account.credit_ok = False
+                return
+            try:
+                result = account.client.get_with_retry(
+                    f"/wallet/{urllib.parse.quote(account.config.team, safe='')}/package",
+                    timeout=self.cfg.health_timeout, max_bytes=64 * 1024, retries=self.cfg.get_retries,
+                    deadline=time.monotonic() + self.cfg.health_timeout,
+                )
+            except TransportError as exc:
+                account.wallet_circuit.failure(0)
+                account.credit_ok = False
+                account.health_status = "upstream_unavailable"
+                account.last_error = self._detail(account, str(exc))
+                self._sync_wallet_cooldown(account)
+                return
+            if result.status == 200 and not result.too_large:
+                try:
+                    payload = json.loads(result.body.decode("utf-8"))
+                    balance, total = int(payload.get("balance")), int(payload.get("total"))
+                    if not 0 <= balance <= 2**63 - 1 or not 0 <= total <= 2**63 - 1:
+                        raise ValueError("unbounded wallet values")
+                except (ValueError, UnicodeDecodeError, AttributeError, TypeError):
+                    account.wallet_circuit.failure(502)
+                    account.credit_ok = False
+                    account.health_status = "invalid_upstream_response"
+                    account.last_error = "wallet response was not valid JSON"
+                    self._sync_wallet_cooldown(account)
+                    return
+                with self._lock:
+                    fresh_observation = self.install_wallet_observation(
+                        account, observation_seq, balance, total,
+                    )
+                    if fresh_observation:
+                        account.credit_ok = balance > 0
+                        account.health_status = "ok" if balance > 0 else "quota_exhausted"
+                        account.last_error = "" if balance > 0 else "web credit balance is empty"
+                if balance <= 0 and fresh_observation:
+                    account.wallet_circuit.failure(402)
+                else:
+                    account.wallet_circuit.success()
+                self._sync_wallet_cooldown(account)
+                return
+            account.wallet_circuit.failure(result.status, retry_after_seconds(result.headers))
+            account.credit_ok = False
+            account.health_status = "auth_error" if result.status in (401, 403) else "upstream_error"
+            account.last_error = self._detail(account, f"status {result.status}: {extract_error(result.body)}")
+            self._sync_wallet_cooldown(account)
+        finally:
+            with self._lock:
+                account.observed_mono = time.monotonic()
+                event.set()
+                account.health_event = None
+                self._mark_dirty()
+
+    def _sync_wallet_cooldown(self, account: AccountState) -> None:
+        state, retry = account.wallet_circuit.state()
+        if state == "open":
+            account.cooldown_until = max(account.cooldown_until, time.time() + retry)
+
+    def refresh_all(self, force: bool = True) -> None:
+        for account in self.accounts:
+            self.refresh(account, force=force)
+
+    def _maintenance(self) -> None:
+        next_probe = time.monotonic()
+        while not self._stop.wait(0.25):
+            self.reload()
+            now = time.monotonic()
+            if now < next_probe:
+                continue
+            next_probe = now + self.cfg.pool_health_interval
+            for index, account in enumerate(self.accounts):
+                if self._stop.is_set():
+                    break
+                if index and self._stop.wait(min(0.25, self.cfg.pool_health_interval / (len(self.accounts) + 1))):
+                    break
+                self.refresh(account, force=False)
+
+    def start(self) -> None:
+        if self._thread is not None:
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._maintenance, name="fish-account-pool", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=self.cfg.health_timeout + self.cfg.get_retries + 2)
+            self._thread = None
+        self.flush()
+
+    def metrics_payload(self) -> None:
+        now = time.time()
+        with self._lock:
+            accounts = list(self._accounts)
+        eligible = sum(1 for a in accounts if self._dispatchable(a, now))
+        self.metrics.set("fish_tts_accounts_eligible", eligible)
+        self.metrics.set("fish_tts_accounts_available", sum(a.config.enabled and not a.state_corrupt for a in accounts))
+        for account in accounts:
+            labels = {"account": account.config.id}
+            self.metrics.set("fish_tts_inflight_per_account", account.active, labels)
+            self.metrics.set("fish_tts_cooldown_seconds_per_account", max(0, account.cooldown_until - now), labels)
+            self.metrics.set("fish_tts_requests_per_account_total", account.requests, labels)
+            if account.balance is not None:
+                self.metrics.set("fish_tts_balance_per_account", account.balance, labels)
 
 
 class FishApp:
     def __init__(self, cfg: Config, client: UpstreamClient | None = None) -> None:
         self.cfg = cfg
-        self.client = client or UpstreamClient(cfg)
+        self.pool = AccountPool(cfg, client=client)
         self.cache = ByteCache(cfg)
+        self.metrics = self.pool.metrics
         self.slots = threading.BoundedSemaphore(cfg.concurrency)
-        self.circuit = CircuitBreaker(
-            cfg.circuit_failures,
-            cfg.circuit_cooldown,
-            cfg.auth_cooldown,
-            cfg.quota_cooldown,
-        )
-        self.wallet_circuit = CircuitBreaker(
-            cfg.circuit_failures,
-            cfg.circuit_cooldown,
-            cfg.auth_cooldown,
-            cfg.quota_cooldown,
-        )
-        self.metrics = Metrics()
         self._flights_lock = threading.Lock()
         self._flights: dict[str, Flight] = {}
         self._active_lock = threading.Lock()
         self._active = 0
         self._started_at = time.time()
         self._stopping = False
-        self._credit_lock = threading.Lock()
-        self._credit_event: threading.Event | None = None
-        self._credit_checked_at = 0.0
-        self._credit_checked_mono = 0.0
-        self._credit_ok = False
-        self._credit_status = "unknown"
-        self._credit_detail = ""
         self._balance_lock = threading.Lock()
-        self._balance: int | None = None
-        self._total: int | None = None
+
+    @property
+    def circuit(self) -> CircuitBreaker:
+        account = self.pool.legacy or self.pool.accounts[0]
+        return account.circuit
+
+    @property
+    def wallet_circuit(self) -> CircuitBreaker:
+        account = self.pool.legacy or self.pool.accounts[0]
+        return account.wallet_circuit
+
+    @property
+    def _balance(self) -> int | None:
+        balances = [a.balance for a in self.pool.accounts if a.balance is not None]
+        return sum(balances) if balances else None
+
+    @property
+    def _total(self) -> int | None:
+        totals = [a.total for a in self.pool.accounts if a.total is not None]
+        return sum(totals) if totals else None
 
     def _cache_key(self, text: str, voice_id: str, speed: float, backend: str) -> str:
         raw = f"v1|{text}|{voice_id}|{speed:.3f}|{backend}|mp3".encode()
@@ -1063,41 +2009,21 @@ class FishApp:
     def _estimated_credits(self, text: str) -> int:
         return max(1, math.ceil(len(text) * self.cfg.credits_per_char))
 
-    def _credit_guard(self, text: str) -> None:
-        needed = self._estimated_credits(text) + self.cfg.credit_reserve
-        with self._balance_lock:
-            if self._balance is not None and self._balance < needed:
-                self.circuit.failure(402)
-                self.metrics.inc("fish_tts_credit_rejected_total")
-                raise AdapterError(
-                    f"insufficient fish web credits: balance={self._balance}, required={needed}",
-                    status=402,
-                    code="insufficient_quota",
-                )
-
-    def _consume_credits(self, text: str) -> None:
-        amount = self._estimated_credits(text)
-        with self._balance_lock:
-            if self._balance is not None:
-                self._balance = max(0, self._balance - amount)
-                self.metrics.set("fish_tts_balance", self._balance)
-        self.metrics.inc("fish_tts_estimated_credits_consumed_total", value=amount)
-
     def _set_balance(self, balance: int, total: int) -> None:
-        with self._balance_lock:
-            self._balance = balance
-            self._total = total
-            self.metrics.set("fish_tts_balance", balance)
+        account = self.pool.legacy or self.pool.accounts[0]
+        self.pool.set_balance(account, balance, total)
+        account.credit_ok = balance > 0
 
-    def _recover_task(self, task_id: str, deadline: float) -> bytes | None:
+    def _recover_task(self, task_id: str, deadline: float, account: AccountState | None = None) -> bytes | None:
         """Recover a charged task by task id without resubmitting the paid POST."""
+        client = (account or (self.pool.legacy or self.pool.accounts[0])).client
         poll_interval = 1.0
         audio_url = ""
         while time.monotonic() < deadline:
             remaining = deadline - time.monotonic()
             if not audio_url:
                 try:
-                    result = self.client.get_with_retry(
+                    result = client.get_with_retry(
                         f"/task/{urllib.parse.quote(task_id, safe='')}/public",
                         timeout=min(self.cfg.health_timeout, remaining),
                         max_bytes=64 * 1024,
@@ -1123,7 +2049,7 @@ class FishApp:
                         audio_url = url
             if audio_url:
                 try:
-                    audio = self.client.request(
+                    audio = client.request(
                         "GET",
                         audio_url,
                         timeout=min(self.cfg.upstream_timeout, max(0.001, deadline - time.monotonic())),
@@ -1175,125 +2101,168 @@ class FishApp:
             return flight.result, "singleflight"
 
         admitted = False
+        lease: SubmissionLease | None = None
         try:
             self._admit()
             admitted = True
-            self.circuit.check()
-            self._credit_guard(text)
+            affinity = self.pool.affinity(key)
+            if affinity is not None and affinity.ambiguous:
+                raise AdapterError(
+                    "a previous submission for this request is ambiguous; automatic replay is disabled",
+                    status=409, code="ambiguous_submission", submit_unknown=True,
+                )
             payload = build_payload(text, voice_id, speed, backend)
             deadline = time.monotonic() + self.cfg.upstream_timeout
-            try:
-                result = self.client.request(
-                    "POST",
-                    "/task",
-                    payload,
-                    timeout=self.cfg.upstream_timeout,
-                    max_bytes=self.cfg.max_audio_bytes,
-                    headers={"Idempotency-Key": key},
-                    deadline=deadline,
-                )
-            except TransportError as exc:
-                self.circuit.failure(0)
-                self.metrics.inc("fish_tts_upstream_requests_total", labels={"method": "POST", "status": "transport"})
-                raise UpstreamError(
-                    f"upstream transport failure ({exc}); submission was not retried to avoid duplicate charges",
-                    status=502,
-                    submit_unknown=True,
-                ) from exc
+            attempted: set[str] = set()
+            last_error: AdapterError | None = None
+            while True:
+                lease = self.pool.acquire(text, attempted, affinity.account_id if affinity else None)
+                if lease is None:
+                    if last_error is not None:
+                        raise last_error
+                    retry = self.pool.earliest_retry_after()
+                    raise AdapterError(
+                        "no enabled fish account has capacity, credit or a closed circuit",
+                        status=503 if retry is not None else 429,
+                        code="circuit_open" if retry is not None else "rate_limit_error",
+                        retry_after=retry or 1,
+                    )
+                account = lease.account
+                attempted.add(account.config.id)
+                affinity = None
+                # Pin before the paid POST. Ambiguous outcomes retain this pin.
+                self.pool.pin(key, account.config.id, lease.credits)
+                try:
+                    if not lease.circuit_checked:
+                        account.circuit.check()
+                    result = account.client.request(
+                        "POST", "/task", payload, timeout=self.cfg.upstream_timeout,
+                        max_bytes=self.cfg.max_audio_bytes,
+                        headers={"Idempotency-Key": key}, deadline=deadline,
+                    )
+                except TransportError as exc:
+                    account.circuit.failure(0)
+                    account.health_status = "transport_error"
+                    account.last_error = "upstream transport failure"
+                    self.metrics.inc("fish_tts_upstream_requests_total", labels={"method": "POST", "status": "transport"})
+                    raise UpstreamError(
+                        f"upstream transport failure ({exc}); submission was not retried to avoid duplicate charges",
+                        status=502, submit_unknown=True,
+                    ) from exc
+                except CircuitOpenError:
+                    self.pool.unpin(key)
+                    raise
+                except Exception:
+                    # The POST may have reached Fish; never select another account.
+                    account.circuit.failure(500)
+                    raise
 
-            self.metrics.inc(
-                "fish_tts_upstream_requests_total",
-                labels={"method": "POST", "status": str(result.status)},
-            )
-            if result.status == 200:
+                self.metrics.inc(
+                    "fish_tts_upstream_requests_total",
+                    labels={"method": "POST", "status": str(result.status), "account": account.config.id},
+                )
+                account.requests += 1
+                if result.status == 200:
+                    if is_challenge_response(result):
+                        account.circuit.failure(403, self.cfg.auth_cooldown)
+                        raise AdapterError(
+                            "fish risk control challenge received; request was not retried",
+                            status=403, code="upstream_risk_control",
+                            retry_after=self.cfg.auth_cooldown, submit_unknown=True,
+                        )
+                    task_id = extract_task_id(result)
+                    if task_id:
+                        LOG.info("event=upstream_task request_id=- task_id=%s account_id=%s", task_id, account.config.id)
+                    if result.too_large or not valid_audio_result(result):
+                        recovered = self._recover_task(task_id, deadline, account) if task_id else None
+                        if recovered is not None:
+                            self.cache.put(key, recovered)
+                            self.pool.begin_completion(lease)
+                            self.pool.consume_estimate(account, lease.credits)
+                            account.circuit.success()
+                            self.pool.unpin(key)
+                            self.metrics.inc("fish_tts_requests_total", labels={"result": "recovered"})
+                            flight.result = recovered
+                            return recovered, "recovered"
+                        account.circuit.failure(502)
+                        raise UpstreamError(
+                            "upstream returned an invalid or oversized audio response and task recovery failed; submission was not retried",
+                            status=502, submit_unknown=True,
+                        )
+                    self.cache.put(key, result.body)
+                    self.pool.begin_completion(lease)
+                    self.pool.consume_estimate(account, lease.credits)
+                    account.circuit.success()
+                    self.pool.unpin(key)
+                    self.metrics.inc("fish_tts_requests_total", labels={"result": "success"})
+                    flight.result = result.body
+                    return result.body, "upstream"
+
+                retry_after = retry_after_seconds(result.headers)
+                message = extract_error(result.body)
                 if is_challenge_response(result):
-                    self.circuit.failure(403, self.cfg.auth_cooldown)
+                    account.circuit.failure(403, self.cfg.auth_cooldown)
                     raise AdapterError(
                         "fish risk control challenge received; request was not retried",
-                        status=403,
-                        code="upstream_risk_control",
-                        retry_after=self.cfg.auth_cooldown,
-                        submit_unknown=True,
+                        status=403, code="upstream_risk_control", retry_after=self.cfg.auth_cooldown,
                     )
-                task_id = extract_task_id(result)
-                if task_id:
-                    LOG.info("event=upstream_task request_id=- task_id=%s", task_id)
-                if result.too_large or not valid_audio_result(result):
-                    recovered = self._recover_task(task_id, deadline) if task_id else None
-                    if recovered is not None:
-                        self.cache.put(key, recovered)
-                        self._consume_credits(text)
-                        self.circuit.success()
-                        self.metrics.inc("fish_tts_requests_total", labels={"result": "recovered"})
-                        flight.result = recovered
-                        return recovered, "recovered"
-                    self.circuit.failure(502)
-                    raise UpstreamError(
-                        "upstream returned an invalid or oversized audio response and task recovery failed; submission was not retried",
-                        status=502,
-                        submit_unknown=True,
-                    )
-                self.cache.put(key, result.body)
-                self._consume_credits(text)
-                self.circuit.success()
-                self.metrics.inc("fish_tts_requests_total", labels={"result": "success"})
-                flight.result = result.body
-                return result.body, "upstream"
-
-            retry_after = retry_after_seconds(result.headers)
-            message = extract_error(result.body)
-            if is_challenge_response(result):
-                self.circuit.failure(403, self.cfg.auth_cooldown)
-                raise AdapterError(
-                    "fish risk control challenge received; request was not retried",
-                    status=403,
-                    code="upstream_risk_control",
-                    retry_after=self.cfg.auth_cooldown,
-                )
-            if result.status in (400, 401, 402, 403, 404, 413, 415, 422, 429):
+                # Only these definitive non-charging rejections may move to a new account.
+                safe_failover = result.status in (401, 402, 403, 429)
                 if result.status in (400, 404, 413, 415, 422):
-                    self.circuit.success()
+                    account.circuit.success()
                 else:
-                    self.circuit.failure(result.status, retry_after)
+                    account.circuit.failure(result.status or 502, retry_after)
+                account.last_error = self.pool._detail(account, f"status {result.status}: {message}")
+                account.health_status = "ok"
+                if result.status == 402:
+                    account.balance = 0
+                    account.credit_ok = False
+                if safe_failover:
+                    self.pool.unpin(key)
+                    self.pool.failover(account, str(result.status))
+                    if result.status == 429:
+                        last_error = BusyError(f"fish upstream rate limit: {message}", status=429, retry_after=retry_after or 1)
+                    elif result.status == 402:
+                        last_error = AdapterError(f"fish web credits exhausted: {message}", status=402, code="insufficient_quota")
+                    else:
+                        last_error = AdapterError(f"fish web session rejected: {message}", status=503, code="upstream_auth_error")
+                    self.pool.release(lease)
+                    lease = None
+                    continue
                 if result.status == 429:
                     raise BusyError(f"fish upstream rate limit: {message}", status=429, retry_after=retry_after or 1)
                 if result.status == 402:
-                    self._set_balance(0, self._total or 0)
-                    raise AdapterError(
-                        f"fish web credits exhausted: {message}",
-                        status=402,
-                        code="insufficient_quota",
-                    )
+                    raise AdapterError(f"fish web credits exhausted: {message}", status=402, code="insufficient_quota")
                 if result.status in (401, 403):
+                    raise AdapterError(f"fish web session rejected: {message}", status=503, code="upstream_auth_error")
+                if result.status in (400, 404, 413, 415, 422):
                     raise AdapterError(
-                        f"fish web session rejected: {message}",
-                        status=503,
-                        code="upstream_auth_error",
+                        f"fish upstream rejected request: {message}", status=result.status,
+                        code="invalid_request_error" if result.status in (400, 413, 415, 422) else "provider_error",
                     )
-                raise AdapterError(
-                    f"fish upstream rejected request: {message}",
-                    status=result.status,
-                    code="invalid_request_error" if result.status in (400, 413, 415, 422) else "provider_error",
+                raise UpstreamError(
+                    f"fish upstream returned {result.status}: {message}; submission was not retried",
+                    status=502, submit_unknown=True,
                 )
-
-            self.circuit.failure(result.status or 502, retry_after)
-            raise UpstreamError(
-                f"fish upstream returned {result.status}: {message}; submission was not retried",
-                status=502,
-                submit_unknown=True,
-            )
         except AdapterError as exc:
+            if lease is not None and exc.code in ("state_unavailable", "submission_capacity"):
+                lease.account.circuit.failure(502)
             flight.error = exc
             self.metrics.inc("fish_tts_requests_total", labels={"result": "error"})
             raise
         except Exception as exc:  # defensive: never leave followers waiting
-            self.circuit.failure(500)
+            if lease is not None:
+                lease.account.circuit.failure(500)
             LOG.exception("unexpected synthesis failure")
             wrapped = UpstreamError("unexpected synthesis failure", status=500, submit_unknown=True)
             flight.error = wrapped
             self.metrics.inc("fish_tts_requests_total", labels={"result": "error"})
             raise wrapped from exc
         finally:
+            if lease is not None:
+                self.pool.release(lease, charged=flight.result is not None,
+                                  retain_credits=flight.error is not None and flight.error.submit_unknown,
+                                  key=key)
             if admitted:
                 self.slots.release()
             with self._flights_lock:
@@ -1331,120 +2300,67 @@ class FishApp:
         return self.synthesize(text, voice_id, speed, backend)
 
     def health(self, force: bool = False) -> tuple[int, dict[str, Any]]:
-        with self._credit_lock:
-            now = time.monotonic()
-            state, _retry = self.circuit.state()
-            if state == "open":
-                self._credit_status = "circuit_open"
-                self._credit_detail = "synthesis circuit is open"
-                return 503, self._health_payload()
-            wallet_state, _retry = self.wallet_circuit.state()
-            if wallet_state == "open":
-                self._credit_status = "wallet_circuit_open"
-                self._credit_detail = "wallet circuit is open"
-                return 503, self._health_payload()
-            ttl = self.cfg.health_success_ttl if self._credit_ok else self.cfg.health_failure_ttl
-            if not force and self._credit_checked_mono and now - self._credit_checked_mono < ttl:
-                return self._health_response()
-            if self._credit_event is not None:
-                event = self._credit_event
-                leader = False
-            else:
-                event = threading.Event()
-                self._credit_event = event
-                leader = True
-
-        if not leader:
-            event.wait(self.cfg.health_timeout + 5)
-            return self._health_response()
-
-        self._credit_checked_at = time.time()
-        self._credit_checked_mono = time.monotonic()
-        try:
-            state, _retry = self.circuit.state()
-            if state == "open":
-                self._credit_status = "circuit_open"
-                self._credit_detail = "synthesis circuit is open"
-                return 503, self._health_payload()
-            wallet_state, _retry = self.wallet_circuit.state()
-            if wallet_state == "open":
-                self._credit_status = "wallet_circuit_open"
-                self._credit_detail = "wallet circuit is open"
-                return 503, self._health_payload()
-            try:
-                result = self.client.get_with_retry(
-                    f"/wallet/{self.cfg.team}/package",
-                    timeout=self.cfg.health_timeout,
-                    max_bytes=64 * 1024,
-                    retries=self.cfg.get_retries,
-                    deadline=time.monotonic() + self.cfg.health_timeout,
-                )
-            except TransportError as exc:
-                self.wallet_circuit.failure(0)
-                self._credit_ok = False
-                self._credit_status = "upstream_unavailable"
-                self._credit_detail = str(exc)[:300]
-                return 503, self._health_payload()
-            if result.status == 200 and not result.too_large:
-                try:
-                    payload = json.loads(result.body.decode("utf-8"))
-                    balance = int(payload.get("balance"))
-                    total = int(payload.get("total"))
-                except (ValueError, UnicodeDecodeError, AttributeError, TypeError):
-                    self.wallet_circuit.failure(502)
-                    self._credit_ok = False
-                    self._credit_status = "invalid_upstream_response"
-                    self._credit_detail = "wallet response was not valid JSON"
-                    return 503, self._health_payload()
-                self._set_balance(balance, total)
-                self._credit_status = "ok" if balance > 0 else "quota_exhausted"
-                self._credit_detail = "" if balance > 0 else "web credit balance is empty"
-                if balance <= 0:
-                    self._credit_ok = False
-                    self.wallet_circuit.failure(402)
-                    self.metrics.set("fish_tts_balance", balance)
-                    return 503, self._health_payload()
-                self._credit_ok = True
-                self.wallet_circuit.success()
-                self.metrics.set("fish_tts_balance", balance)
-                return 200, self._health_payload()
-            self.wallet_circuit.failure(result.status, retry_after_seconds(result.headers))
-            self._credit_ok = False
-            self._credit_status = "auth_error" if result.status in (401, 403) else "upstream_error"
-            self._credit_detail = f"status {result.status}: {extract_error(result.body)[:200]}"
-            return 503, self._health_payload()
-        finally:
-            with self._credit_lock:
-                self._credit_checked_at = time.time()
-                self._credit_checked_mono = time.monotonic()
-                event.set()
-                self._credit_event = None
+        accounts = self.pool.accounts
+        stale = any(not a.observed_mono or (
+            time.monotonic() - a.observed_mono >= (
+                self.cfg.health_success_ttl if a.credit_ok else self.cfg.health_failure_ttl
+            )
+        ) for a in accounts)
+        if force or stale:
+            self.pool.refresh_all(force=force)
+        return self._health_response()
 
     def _health_response(self) -> tuple[int, dict[str, Any]]:
         payload = self._health_payload()
         return (200 if payload["ok"] else 503), payload
 
     def _health_payload(self) -> dict[str, Any]:
-        state, retry = self.circuit.state()
+        accounts = self.pool.accounts
+        dispatchable = [a for a in self.pool.dispatchable() if a.credit_ok]
+        ok = bool(dispatchable) and not self._stopping
+        retry = self.pool.earliest_retry_after()
+        state, circuit_retry = self.circuit.state()
         wallet_state, _wallet_retry = self.wallet_circuit.state()
-        ok = self._credit_ok and state != "open" and wallet_state != "open"
+        if ok:
+            status, detail = "ok", ""
+        elif self._stopping:
+            status, detail = "stopping", "server is shutting down"
+        elif any(a.state_corrupt for a in accounts):
+            status, detail = "state_error", "persisted account state was corrupt"
+        elif any(a.health_status == "quota_exhausted" for a in accounts):
+            status, detail = "quota_exhausted", "web credit balance is empty"
+        elif any(a.health_status == "auth_error" for a in accounts):
+            status, detail = "auth_error", next((a.last_error for a in accounts if a.last_error), "authentication failed")
+        elif retry is not None:
+            status = "circuit_open" if state == "open" else "wallet_circuit_open"
+            detail = "all enabled accounts are cooling down"
+        elif any(a.health_status == "quota_exhausted" for a in accounts):
+            status, detail = "quota_exhausted", "web credit balance is empty"
+        elif any(not a.credit_ok for a in accounts):
+            status = accounts[0].health_status
+            detail = next((a.last_error for a in accounts if a.last_error), "no healthy fish account")
+        else:
+            status, detail = "busy", "all enabled accounts are at capacity"
         cache = self.cache.stats()
         return {
-            "status": self._credit_status,
+            "status": status,
             "ok": ok,
-            "detail": self._credit_detail,
+            "detail": detail,
             "balance": self._balance,
             "total": self._total,
-            "checked_at": self._credit_checked_at or (time.time() if self._credit_checked_mono else 0.0),
+            "checked_at": max((time.time() - (time.monotonic() - a.observed_mono) for a in accounts if a.observed_mono), default=0.0),
             "circuit": state,
             "wallet_circuit": wallet_state,
-            "circuit_retry_after": round(retry, 3),
-            "inflight": self._active,
+            "circuit_retry_after": round(retry or circuit_retry, 3),
+            "inflight": sum(a.active for a in accounts),
             "cache": cache,
             "proxy": [redact_proxy(item) for item in self.cfg.proxies],
             "voice": self.cfg.default_voice,
             "backend": self.cfg.default_backend,
             "uptime_seconds": round(time.time() - self._started_at, 3),
+            "eligible_accounts": len(dispatchable),
+            "retry_after": retry,
+            "accounts": [self.pool._snapshot(a) for a in accounts],
         }
 
     def live_payload(self) -> dict[str, Any]:
@@ -1467,8 +2383,11 @@ class FishApp:
         self.metrics.set("fish_tts_cache_memory_bytes", cache["memory_bytes"])
         self.metrics.set("fish_tts_cache_disk_entries", cache["disk_entries"])
         self.metrics.set("fish_tts_cache_disk_bytes", cache["disk_bytes"])
+        self.pool.metrics_payload()
         if self._balance is not None:
             self.metrics.set("fish_tts_balance", self._balance)
+        available = sum(self.pool._available(a) or 0 for a in self.pool.accounts)
+        self.metrics.set("fish_tts_available_credits", available)
         return self.metrics.render()
 
     def begin_request(self) -> None:
@@ -1484,6 +2403,12 @@ class FishApp:
 
     def begin_shutdown(self) -> None:
         self._stopping = True
+
+    def start_pool(self) -> None:
+        self.pool.start()
+
+    def stop_pool(self) -> None:
+        self.pool.stop()
 
     def wait_for_shutdown(self, timeout: float) -> None:
         deadline = time.monotonic() + timeout
@@ -1676,6 +2601,7 @@ def main() -> int:
     except Exception as exc:
         raise SystemExit(f"invalid configuration: {exc}") from exc
     if args.check_config:
+        accounts = load_account_configs(cfg)
         print(json.dumps({
             "api_base": cfg.api_base,
             "listen": cfg.listen,
@@ -1684,10 +2610,18 @@ def main() -> int:
             "proxy": [redact_proxy(item) for item in cfg.proxies],
             "cache_dir": str(cfg.cache_dir) if cfg.cache_dir else None,
             "service_token_configured": bool(cfg.service_token),
+            "pool_health_interval": cfg.pool_health_interval,
+            "max_pending_submissions": cfg.max_pending_submissions,
+            "pool_strategy": cfg.pool_strategy,
+            "accounts_file": str(cfg.accounts_file) if cfg.accounts_file else None,
+            "state_file": str(cfg.state_file) if cfg.state_file else None,
+            "accounts": [{"id": a.id, "enabled": a.enabled, "max_concurrency": a.max_concurrency,
+                          "credit_reserve": a.credit_reserve, "proxy_count": len(a.proxies)} for a in accounts],
         }, ensure_ascii=False, indent=2))
         return 0
 
     app = FishApp(cfg)
+    app.start_pool()
     httpd = AppServer((cfg.listen, cfg.port), app)
     stop_event = threading.Event()
 
@@ -1715,8 +2649,11 @@ def main() -> int:
     try:
         httpd.serve_forever(poll_interval=0.5)
     finally:
+        # server_close joins non-daemon request threads: drain paid POSTs before
+        # the final state flush so successful draining cannot be lost on restart.
         httpd.server_close()
         app.wait_for_shutdown(cfg.shutdown_timeout)
+        app.stop_pool()
         LOG.info("event=shutdown_complete")
     return 0
 
