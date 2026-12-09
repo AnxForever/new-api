@@ -5011,6 +5011,18 @@ class OfficialAccountRegistryTests(unittest.TestCase):
         self.assertEqual(self.server.official_move_target(""), "key-b")
         self.assertEqual(self.server.official_account_state(self.key_id("key-b")), "active")
 
+    def test_team_clone_creation_and_restore_fail_closed_without_public_fallback(self):
+        self.server.official_account_set(self.key_id("key-c"), team="team-1")
+        self.slots["key-c"] = (30, 30)
+
+        with self.assertRaises(mod.OfficialAPIError):
+            self.server.official_clone_create(
+                "团队音色", "sample.mp3", "audio/mpeg", b"ID3-sample", team="team-1"
+            )
+        with self.assertRaises(mod.OfficialAPIError):
+            self.server.official_clone_restore("v-1", team="team-1")
+        self.client.official_voice_add.assert_not_called()
+
     def test_a_cloning_disabled_account_stays_available_but_cannot_take_new_clones(self):
         self.client.official_subscription = lambda key=None, key_only=False: {
             "tier": "payg",
