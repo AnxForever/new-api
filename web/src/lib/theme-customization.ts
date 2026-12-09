@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { isCreatorStudio } from '@/lib/creator-studio'
+
 /**
  * Theme customization constants and types.
  *
@@ -117,7 +119,7 @@ export type ThemeCustomization = {
 }
 
 export const DEFAULT_THEME_CUSTOMIZATION: ThemeCustomization = {
-  preset: 'berry-cream',
+  preset: isCreatorStudio ? 'default' : 'berry-cream',
   font: 'default',
   radius: 'default',
   scale: 'default',

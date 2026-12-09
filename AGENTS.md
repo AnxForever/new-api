@@ -2,6 +2,15 @@
 
 DO NOT send optional commentary
 
+## 双站项目边界（用户明确约定，必须先读）
+
+- **中转站 = `https://11lab.cn`。工作台 = `https://11labs.fans`（Anx Studio）。** 用户说“工作台”时，目标固定为 `11labs.fans`。
+- **工作台语音套餐及其拼团、开团、参团、续团、退款、克隆权益、套餐专用 API Key 和套餐语音接口均属于工作台业务。** 本轮及其后续拼团工作在 `11labs.fans` 实现、展示和验收。中转站已有的普通订阅套餐仍按中转站业务处理。
+- 两站可以复用源码、Go 后端、用户账号、数据库与钱包基础设施。业务归属、额度规则、密钥、前端构建和发布目标必须按站点区分。禁止因为当前目录是 `new-api`、文件在 `controller/` 或接口带 `/v1`，就把工作台需求归到中转站。
+- 开始相关开发、委派或发布前，完整阅读 [双站项目边界与工作台开发规范](docs/workbench-boundaries.md)。任务记录及子代理指令必须带上目标站点、业务范围、工作目录和发布范围。
+- 工作台前端使用 `VITE_ANX_CREATOR_STUDIO=true`。发布前核实 `11labs.fans` 对应的构建产物、反向代理与静态目录。共享后端变更按双站影响检查，工作台前端需求不自动扩展为中转站前端发布。
+- worktree、分支名、提交时间和本地测试结果只证明各自代码状态。生产版本以实际运行实例和产物证据为准。继续任务时保留已有未提交修改，并将“开发中、验证通过、已部署”分别记录。
+
 ## Overview
 
 This is an AI API gateway/proxy built with Go. It aggregates 40+ upstream AI providers (OpenAI, Claude, Gemini, Azure, AWS Bedrock, etc.) behind a unified API, with user management, billing, rate limiting, and an admin dashboard.

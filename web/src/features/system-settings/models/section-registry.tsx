@@ -18,11 +18,12 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { IoNetDeploymentSettingsSection } from '../integrations/ionet-deployment-settings-section'
 import type { ModelSettings } from '../types'
-import { createSectionRegistry } from '../utils/section-registry'
+import { attachSectionBuilders } from '../utils/section-registry'
 import { ClaudeSettingsCard } from './claude-settings-card'
 import { GeminiSettingsCard } from './gemini-settings-card'
 import { GlobalSettingsCard } from './global-settings-card'
 import { GrokSettingsCard } from './grok-settings-card'
+import { MODELS_SECTION_NAV, type ModelSectionId } from './section-nav'
 
 function formatJsonForEditor(value: string, fallback: string) {
   const raw = (value ?? '').toString().trim()
@@ -34,11 +35,10 @@ function formatJsonForEditor(value: string, fallback: string) {
   }
 }
 
-const MODELS_SECTIONS = [
+const modelsRegistry = attachSectionBuilders<ModelSectionId, ModelSettings>(
+  MODELS_SECTION_NAV,
   {
-    id: 'global',
-    titleKey: 'Global Model Configuration',
-    build: (settings: ModelSettings) => (
+    global: (settings: ModelSettings) => (
       <GlobalSettingsCard
         defaultValues={{
           global: {
@@ -62,12 +62,7 @@ const MODELS_SECTIONS = [
         }}
       />
     ),
-  },
-
-  {
-    id: 'gemini',
-    titleKey: 'Gemini',
-    build: (settings: ModelSettings) => (
+    gemini: (settings: ModelSettings) => (
       <GeminiSettingsCard
         defaultValues={{
           gemini: {
@@ -87,11 +82,7 @@ const MODELS_SECTIONS = [
         }}
       />
     ),
-  },
-  {
-    id: 'claude',
-    titleKey: 'Claude',
-    build: (settings: ModelSettings) => (
+    claude: (settings: ModelSettings) => (
       <ClaudeSettingsCard
         defaultValues={{
           claude: {
@@ -105,11 +96,7 @@ const MODELS_SECTIONS = [
         }}
       />
     ),
-  },
-  {
-    id: 'grok',
-    titleKey: 'Grok',
-    build: (settings: ModelSettings) => (
+    grok: (settings: ModelSettings) => (
       <GrokSettingsCard
         defaultValues={{
           'grok.violation_deduction_enabled':
@@ -119,12 +106,7 @@ const MODELS_SECTIONS = [
         }}
       />
     ),
-  },
-
-  {
-    id: 'model-deployment',
-    titleKey: 'Model Deployment',
-    build: (settings: ModelSettings) => (
+    'model-deployment': (settings: ModelSettings) => (
       <IoNetDeploymentSettingsSection
         defaultValues={{
           enabled: settings['model_deployment.ionet.enabled'],
@@ -132,20 +114,8 @@ const MODELS_SECTIONS = [
         }}
       />
     ),
-  },
-] as const
+  }
+)
 
-export type ModelSectionId = (typeof MODELS_SECTIONS)[number]['id']
-
-const modelsRegistry = createSectionRegistry<ModelSectionId, ModelSettings>({
-  sections: MODELS_SECTIONS,
-  defaultSection: 'global',
-  basePath: '/system-settings/models',
-  urlStyle: 'path',
-})
-
-export const MODELS_SECTION_IDS = modelsRegistry.sectionIds
-export const MODELS_DEFAULT_SECTION = modelsRegistry.defaultSection
-export const getModelsSectionNavItems = modelsRegistry.getSectionNavItems
 export const getModelsSectionContent = modelsRegistry.getSectionContent
 export const getModelsSectionMeta = modelsRegistry.getSectionMeta

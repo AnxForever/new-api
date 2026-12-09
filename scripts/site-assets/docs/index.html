@@ -163,8 +163,8 @@
     <h2>让 AI 自己看、自己配</h2>
     <p>下面这个地址是<b>专门写给 AI 助手看的</b>接入文档。把它发给你的 AI（ChatGPT、Claude、豆包、Kimi……任何能联网的都可以），让它按文档操作，你不必自己读 API 细节。</p>
     <div class="urlrow">
-      <code id="ai-url">https://anxforever.shop/llms.txt</code>
-      <button class="copy primary" data-copy-text="https://anxforever.shop/llms.txt">复制地址</button>
+      <code id="ai-url">https://11lab.cn/llms.txt</code>
+      <button class="copy primary" data-copy-text="https://11lab.cn/llms.txt">复制地址</button>
       <button class="copy" data-copy-target="ai-prompt">复制提示词</button>
     </div>
     <p style="color:var(--muted);font-size:13px;margin:0">
@@ -188,9 +188,9 @@
 
   <h2 id="start">快速开始</h2>
   <p>接口地址：</p>
-  <pre><code>https://anxforever.shop/v1</code></pre>
+  <pre><code>https://11lab.cn/v1</code></pre>
   <p>密钥在控制台的 <a href="/keys">API 密钥</a> 页创建。复制出来的串直接当 Bearer Token 用，不需要再加前缀。</p>
-  <pre><code>curl https://anxforever.shop/v1/audio/speech \
+  <pre><code>curl https://11lab.cn/v1/audio/speech \
   -H "Authorization: Bearer YOUR_KEY" \
   -H "Content-Type: application/json" \
   -d '{"model":"tts-1","voice":"Sarah","input":"你好，这是一次测试。"}' \
@@ -206,7 +206,7 @@
   <p>密钥只属于你自己的账号，余额从账号里扣。不要把密钥贴到公开的地方；泄露了就在控制台删掉重建。</p>
 
   <h2 id="for-ai">把文档交给 AI，让它帮你配好</h2>
-  <p>AI 文档地址：<a href="/llms.txt"><code>https://anxforever.shop/llms.txt</code></a></p>
+  <p>AI 文档地址：<a href="/llms.txt"><code>https://11lab.cn/llms.txt</code></a></p>
   <p>AI 拿到这份文档后可以：读出当前有哪些分组和模型 → 选出适合你的 → 验证凭据 → 告诉你客户端里每一项该填什么 → 必要时自己创建 Key。</p>
 
   <h3>你只需要决定给它哪种凭据</h3>
@@ -251,7 +251,7 @@
 
   <h3>把这两样发给 AI</h3>
   <p>把文档地址 + 凭据一起发过去，或者直接复制下面这段话：</p>
-  <pre id="ai-prompt"><code>请阅读 https://anxforever.shop/llms.txt，按里面的说明把我客户端的语音（TTS）接入这个 API。
+  <pre id="ai-prompt"><code>请阅读 https://11lab.cn/llms.txt，按里面的说明把我客户端的语音（TTS）接入这个 API。
 
 我的客户端是：&lt;SillyTavern / Operit / 自己写的程序 / 其它&gt;
 我的凭据是：&lt;在这里粘贴 48 位 API Key 或 nap_ 访问令牌&gt;
@@ -267,7 +267,7 @@
   </div>
 
   <p>只想先把音色挑明白？用这段更直接：</p>
-  <pre id="tts-prompt"><code>请阅读 https://anxforever.shop/llms.txt 的「音色规则」和「客户端怎么填」两节，帮我挑音色并配好。
+  <pre id="tts-prompt"><code>请阅读 https://11lab.cn/llms.txt 的「音色规则」和「客户端怎么填」两节，帮我挑音色并配好。
 
 我的客户端是：&lt;SillyTavern / Operit / 自己写的程序 / 其它&gt;
 我的凭据是：&lt;粘贴 48 位 API Key；只想用网页的话可以不给&gt;
@@ -383,7 +383,7 @@
   <p>以常见的 SillyTavern（酒馆）为例，语音设置里这样填：</p>
   <ol class="steps">
     <li>TTS 类型选「<b>OpenAI 兼容</b>」。</li>
-    <li>接口地址填：<b>https://anxforever.shop/v1/audio/speech</b></li>
+    <li>接口地址填：<b>https://11lab.cn/v1/audio/speech</b></li>
     <li>Key 填你「语音-官方」分组的密钥（在控制台「API 密钥」页新建；要克隆音色或第三方专属音色就换成「语音-第三方」，清仓免费）。</li>
     <li>模型填 <b>eleven-v4-turbo</b>（便宜、够用，先用这个）。</li>
     <li>音色那一栏填一个<b>官方音色</b>的名字，比如 <b>Sarah</b>、<b>Stacy</b>、<b>Evan</b>（「语音-官方」组只认官方音色，填第三方专属音色会提示换组）。想用自己克隆的声音，直接填克隆时起的名字就行；用标准引擎克隆的，第一次念时会自动搬到官方，那一次多等半分钟。</li>
@@ -395,7 +395,7 @@
     <li>先在本站「API 密钥」页新建一把 Key，分组选「<b>语音-官方</b>」（会员也是这个）。</li>
     <li>Operit 里打开「设置 → 语音服务 → TTS 配置」，新建并启用一个配置。</li>
     <li>服务类型选「<b>OpenAI 语音 (HTTP)</b>」，不要选 Realtime。</li>
-    <li>地址填 <b>https://anxforever.shop/v1/audio/speech</b>（必须写到 <code>/audio/speech</code>，它不会自己补路径）。</li>
+    <li>地址填 <b>https://11lab.cn/v1/audio/speech</b>（必须写到 <code>/audio/speech</code>，它不会自己补路径）。</li>
     <li>模型填 <code>tts-1</code>，音色先填 <code>alloy</code> 测通，再点「刷新音色列表」挑。</li>
     <li>点测试能出声后，再去开自动朗读。<b>换过 Key 或分组，要重新点一次「刷新音色列表」</b>，否则还会用旧列表。</li>
   </ol>
@@ -515,7 +515,7 @@
   <p><b>ElevenLabs 官网上听到的音色能直接用吗？</b>能。在官网那个音色页点「复制 ID」，把那一串填进音色那一栏就行（<b>语音-官方</b> 分组），不用先加到自己账号。两种用不了：作者给它设了「商用额外收费」（本站统一价承担不了这份加价），或者这个 ID 在官方音色库里也查不到（已下架）。提示里会写清是哪一种。</p>
 
   <div class="note">
-    给开发者：完整接口参数、三种协议形状和错误原文都在 <a href="https://anxforever.shop/llms.txt">llms.txt</a> 的「接口清单」和「音色规则」两节；也可以把那个地址直接发给 AI 助手，让它帮你配。
+    给开发者：完整接口参数、三种协议形状和错误原文都在 <a href="https://11lab.cn/llms.txt">llms.txt</a> 的「接口清单」和「音色规则」两节；也可以把那个地址直接发给 AI 助手，让它帮你配。
   </div>
 
   <h2 id="errors">错误码</h2>

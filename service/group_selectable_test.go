@@ -28,12 +28,17 @@ func TestSelectableGroupsHidesPrivateOwnGroup(t *testing.T) {
 	member := SelectableGroups("会员")
 	assert.NotContains(t, member, "会员")
 	assert.Contains(t, member, "语音-官方")
-	assert.Contains(t, member, "语音-第三方")
+	assert.NotContains(t, member, "语音-第三方")
 	assert.Contains(t, member, "生图")
 
 	official := SelectableGroups("语音-官方")
 	assert.Contains(t, official, "语音-官方", "a publicly usable own group stays selectable")
 
 	anonymous := SelectableGroups("")
-	assert.Len(t, anonymous, 3, "anonymous visitors see exactly the public service groups")
+	assert.Len(t, anonymous, 2, "anonymous visitors see exactly the public service groups")
+
+	retired := GetUserUsableGroups("语音-第三方")
+	assert.Contains(t, retired, "语音-官方")
+	assert.NotContains(t, retired, "语音-第三方")
+	assert.False(t, IsUserSelectableGroup("语音-第三方", "语音-第三方"))
 }

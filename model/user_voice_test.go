@@ -155,6 +155,28 @@ func TestGetPreferredUserVoice(t *testing.T) {
 	assert.Equal(t, "newer", preferred.VoiceId)
 }
 
+func TestListUsableVoiceNamesFiltersByGroup(t *testing.T) {
+	useUserVoiceDB(t)
+	for _, voice := range []*UserVoice{
+		{UserId: 7, VoiceId: "official", VoiceName: "官方音色", Status: VoiceStatusDone, Engine: VoiceEngineOfficial, LastUsedAt: 100},
+		{UserId: 7, VoiceId: "standard", VoiceName: "标准音色", Status: VoiceStatusDone, Engine: VoiceEngineStandard, LastUsedAt: 200},
+		{UserId: 7, VoiceId: "promoted", VoiceName: "已搬运", Status: VoiceStatusDone, Engine: VoiceEngineOfficial, PromotedFrom: "standard", LastUsedAt: 300},
+		{UserId: 7, VoiceId: "stowed", VoiceName: "已收起", Status: VoiceStatusStowed, Engine: VoiceEngineOfficial, LastUsedAt: 400},
+		{UserId: 7, VoiceId: "retired", VoiceName: "已退役", Status: VoiceStatusDone, Engine: VoiceEngineRetired, LastUsedAt: 500},
+		{UserId: 8, VoiceId: "other", VoiceName: "别人的", Status: VoiceStatusDone, Engine: VoiceEngineOfficial, LastUsedAt: 600},
+	} {
+		require.NoError(t, DB.Create(voice).Error)
+	}
+
+	official, err := ListUsableVoiceNames(7, OfficialCloneGroup, 3)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"已搬运", "官方音色"}, official)
+
+	thirdParty, err := ListUsableVoiceNames(7, ThirdPartyCloneGroup, 3)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"已搬运", "官方音色"}, thirdParty)
+}
+
 func TestVoiceTuningDefaultStoresOnlyApprovedSettings(t *testing.T) {
 	useUserVoiceDB(t)
 	common.OptionMapRWMutex.Lock()

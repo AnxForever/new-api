@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -266,7 +267,7 @@ var voiceModelPattern = regexp.MustCompile(`[^A-Za-z0-9._-]`)
 // voiceNamePattern keeps a log voice's display name inside one sentence. A
 // clone name is user-written, so it may contain quotes, newlines or markup
 // that would otherwise break the error text around it.
-var voiceNamePattern = regexp.MustCompile(`["\r\n` + "`" + `<>]`)
+var voiceNamePattern = regexp.MustCompile("[\"\\r\\n`<>\\x00-\\x1f\\x7f]")
 
 // voiceRejected reports whether the request failed because the voice id does
 // not exist. The three layers word that differently and none of them is
@@ -288,6 +289,7 @@ func voiceRejected(text string) bool {
 		"unknown voice",
 		"官方音色库里也找不到",
 		"找不到这个音色",
+		"不在可用音色库",
 	} {
 		if strings.Contains(text, marker) {
 			return true
@@ -337,10 +339,7 @@ func annotateVoiceMissingOnAccount(apiErr *types.NewAPIError, voice, ownCloneNam
 		shown = "（未提供）"
 	}
 	message := fmt.Sprintf(
-		"你用的音色「%s」现在这个分组用不了：它不在这个分组对应的语音账号里。"+
-			"打开「音色工坊」页面（/voice-studio）确认它在哪个分组；"+
-			"自己的标准引擎克隆，在这个音色上点一次「搬到官方」（名额满了就先收起一个不用的官方克隆）；"+
-			"官方音色请从列表里带「官方」标记的那几个里重新选一个。换完请在客户端刷新一次音色列表，不要反复重试同一个音色。",
+		"音色「%s」不能在当前分组使用。请切换到它所属的分组，或在音色工坊（/voice-studio）重新选择标有「官方」的音色；自己的标准克隆可点击「搬到官方」。",
 		shown,
 	)
 	apiErr.SetMessage(message)
@@ -358,30 +357,36 @@ func annotateVoiceMissingOnAccount(apiErr *types.NewAPIError, voice, ownCloneNam
 // own wording says the id is not in the account catalog but not which one; a
 // user with several ids, or a script retrying one, cannot tell what to change
 // without it. The message also points at the two ways to get a usable id.
-func annotateVoiceNotFound(apiErr *types.NewAPIError, voice, modelName, ownCloneName string) {
+func annotateVoiceNotFound(c *gin.Context, apiErr *types.NewAPIError, voice, modelName, ownCloneName string, availableNames []string) {
 	if apiErr == nil || !voiceRejected(apiErr.Error()) {
 		return
 	}
 	voiceId, _, _ := strings.Cut(strings.TrimSpace(voice), "~s~")
-	voiceId = voiceIdPattern.ReplaceAllString(voiceId, "")
-	if len([]rune(voiceId)) > 64 {
-		voiceId = string([]rune(voiceId)[:64])
+	voiceId = voiceNamePattern.ReplaceAllString(voiceId, "")
+	if len([]rune(voiceId)) > 128 {
+		voiceId = string([]rune(voiceId)[:128])
 	}
 	if voiceId == "" {
-		voiceId = "（未提供）"
+		voiceId = i18n.T(c, i18n.MsgSpeechVoiceUnspecified)
 	}
 	modelName = voiceModelPattern.ReplaceAllString(strings.TrimSpace(modelName), "")
 	shown := voiceId
 	if name := voiceNamePattern.ReplaceAllString(strings.TrimSpace(ownCloneName), ""); name != "" {
 		shown = name
 	}
-	message := fmt.Sprintf(
-		"你用的音色「%s」在这个账号用不了：找不到这个音色。"+
-			"打开「音色工坊」页面（/voice-studio），在音色下拉列表里重新选一个，再点一次生成；"+
-			"手动填音色时请填列表里的「音色 ID」（填你自己克隆的音色名也可以）。客户端（Operit 等）的音色列表是缓存的，换过令牌或分组后必须在客户端里点一次「刷新音色列表」，否则会一直重发这个旧音色。"+
-			"刚克隆的音色要等列表里显示「已完成」才可以用。接程序的用户可以用自己的密钥访问 GET /v1/voices?model=%s 查看可用音色。不要反复提交同一个音色。",
-		shown, modelName,
-	)
+	message := i18n.T(c, i18n.MsgSpeechVoiceNotFound, map[string]any{"Voice": shown, "Model": modelName})
+	cleanNames := make([]string, 0, len(availableNames))
+	for _, name := range availableNames {
+		name = voiceNamePattern.ReplaceAllString(strings.TrimSpace(name), "")
+		if name != "" {
+			cleanNames = append(cleanNames, name)
+		}
+	}
+	if len(cleanNames) > 0 {
+		message += " " + i18n.T(c, i18n.MsgSpeechVoiceNames, map[string]any{"Names": strings.Join(cleanNames, ", ")})
+	} else {
+		message += " " + i18n.T(c, i18n.MsgSpeechVoiceNoPrivate)
+	}
 	apiErr.SetMessage(message)
 	// ToOpenAIError returns RelayError verbatim for upstream errors, so the
 	// client-visible body needs the same message, not only the log line.
@@ -453,9 +458,9 @@ func annotateOfficialVoiceMismatch(apiErr *types.NewAPIError, voice, modelName, 
 		return
 	}
 	voiceId, _, _ := strings.Cut(strings.TrimSpace(voice), "~s~")
-	voiceId = voiceIdPattern.ReplaceAllString(voiceId, "")
-	if len([]rune(voiceId)) > 64 {
-		voiceId = string([]rune(voiceId)[:64])
+	voiceId = voiceNamePattern.ReplaceAllString(voiceId, "")
+	if len([]rune(voiceId)) > 128 {
+		voiceId = string([]rune(voiceId)[:128])
 	}
 	if voiceId == "" {
 		voiceId = "（未提供）"
@@ -795,6 +800,16 @@ func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 	if !ok {
 		return types.NewError(errors.New("invalid request type"), types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
 	}
+	if strings.TrimSpace(audioReq.Voice) == "" {
+		modelName := voiceModelPattern.ReplaceAllString(strings.TrimSpace(audioReq.Model), "")
+		message := i18n.T(c, i18n.MsgSpeechVoiceRequired, map[string]any{"Model": modelName})
+		return types.NewError(
+			errors.New(message),
+			types.ErrorCodeInvalidRequest,
+			types.ErrOptionWithStatusCode(http.StatusBadRequest),
+			types.ErrOptionWithSkipRetry(),
+		)
+	}
 	// Pronunciation dictionaries exist on the official account only, and only
 	// their owner may apply them. Refuse here so neither the third-party route
 	// nor another user's dictionary is silently ignored mid-stream.
@@ -892,7 +907,8 @@ func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 			// reset status code 重置状态码
 			service.ResetStatusCode(newAPIError, statusCodeMappingStr)
 			ownClone := ownStandardCloneName(c, displayVoice)
-			annotateVoiceNotFound(newAPIError, displayVoice, audioReq.Model, ownClone)
+			availableNames, _ := model.ListUsableVoiceNames(c.GetInt("id"), info.UsingGroup, 3)
+			annotateVoiceNotFound(c, newAPIError, displayVoice, audioReq.Model, ownClone, availableNames)
 			annotateVoiceMissingOnAccount(newAPIError, displayVoice, ownClone)
 			annotateOfficialVoiceMismatch(newAPIError, displayVoice, audioReq.Model, ownClone)
 			annotateTransportFailure(newAPIError)

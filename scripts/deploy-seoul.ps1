@@ -32,6 +32,7 @@ param(
     [string]$Binary = '',
     [string]$Bucket = 'chatgpt2api-images',
     [string]$PublishBase = 'https://img.anxforever.cn',
+    [string]$HomeAnnouncementId = '9',
     [switch]$SkipWebBuild,
     [switch]$SkipWeb,
     [switch]$KeepRemote,
@@ -65,11 +66,16 @@ if (-not $BinaryPath) {
             throw 'bun not found; install bun or pass -Binary to reuse an existing build'
         }
         Push-Location web
+        $previousHomeAnnouncementId = $env:VITE_HOME_ANNOUNCEMENT_ID
+        $env:VITE_HOME_ANNOUNCEMENT_ID = $HomeAnnouncementId
         try {
             bun run build
             if ($LASTEXITCODE -ne 0) { throw "bun run build failed (exit $LASTEXITCODE)" }
         }
-        finally { Pop-Location }
+        finally {
+            $env:VITE_HOME_ANNOUNCEMENT_ID = $previousHomeAnnouncementId
+            Pop-Location
+        }
     }
 
     Write-Host "==> [2/5] Cross-compiling linux/amd64 binary ($Version)..." -ForegroundColor Cyan

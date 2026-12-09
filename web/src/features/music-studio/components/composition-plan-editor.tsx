@@ -27,6 +27,7 @@ import type {
   MusicCompositionPlan,
   MusicCompositionSection,
 } from '@/features/voice-tools/api'
+import { cn } from '@/lib/utils'
 
 import {
   MUSIC_SECTION_MAX_MS,
@@ -44,6 +45,7 @@ function splitStyles(text: string): string[] {
 
 interface CompositionPlanEditorProps {
   plan: MusicCompositionPlan
+  workspace?: boolean
   disabled?: boolean
   respectSectionsDurations: boolean
   onRespectSectionsDurationsChange: (checked: boolean) => void
@@ -88,12 +90,24 @@ export function CompositionPlanEditor(props: CompositionPlanEditorProps) {
   }
 
   return (
-    <div className='bg-background/80 mb-2 max-h-72 space-y-3 overflow-y-auto rounded-2xl border p-3'>
+    <section
+      aria-label={props.workspace ? t('Composition plan') : undefined}
+      className={cn(
+        'space-y-3',
+        props.workspace
+          ? 'w-full'
+          : 'bg-background/80 mb-2 max-h-72 overflow-y-auto rounded-2xl border p-3'
+      )}
+    >
       <div className='flex flex-wrap items-center justify-between gap-2'>
         <div className='flex items-center gap-2'>
-          <span className='text-xs font-semibold'>
-            {t('Composition plan')}
-          </span>
+          {props.workspace ? (
+            <h2 className='text-sm font-semibold'>{t('Composition plan')}</h2>
+          ) : (
+            <span className='text-xs font-semibold'>
+              {t('Composition plan')}
+            </span>
+          )}
           <span className='text-muted-foreground text-xs tabular-nums'>
             {sections.length} · {formatMusicLength(totalMS)}
           </span>
@@ -101,7 +115,7 @@ export function CompositionPlanEditor(props: CompositionPlanEditorProps) {
         <div className='flex items-center gap-3'>
           <div className='flex items-center gap-1.5'>
             <label
-              className='text-muted-foreground cursor-pointer select-none text-xs'
+              className='text-muted-foreground cursor-pointer text-xs select-none'
               htmlFor='music-studio-respect-durations'
             >
               {t('Strict section timing')}
@@ -174,64 +188,81 @@ export function CompositionPlanEditor(props: CompositionPlanEditorProps) {
             const seconds = Math.round((section.duration_ms || 0) / 1000)
             return (
               <div
-                className='bg-card/60 space-y-2 rounded-xl border p-2.5'
+                className={cn(
+                  'space-y-2',
+                  props.workspace
+                    ? 'border-b py-2'
+                    : 'bg-card/60 rounded-xl border p-2.5'
+                )}
                 key={sectionKey}
               >
-              <div className='flex items-center gap-2'>
-                <Input
-                  aria-label={t('Section name')}
-                  className='h-7 flex-1 text-xs font-medium'
-                  disabled={props.disabled}
-                  onChange={(event) =>
-                    updateSection(index, { section_name: event.target.value })
-                  }
-                  value={section.section_name}
-                />
-                <div className='flex items-center gap-1'>
+                <div className='flex items-center gap-2'>
                   <Input
-                    aria-label={t('Section duration (s)')}
-                    className='h-7 w-18 text-right text-xs tabular-nums'
+                    aria-label={t('Section name')}
+                    className={cn(
+                      'h-7 min-w-0 flex-1 font-medium',
+                      props.workspace
+                        ? 'border-transparent px-0 text-sm shadow-none focus-visible:border-input focus-visible:px-2'
+                        : 'text-xs'
+                    )}
                     disabled={props.disabled}
-                    max={MUSIC_SECTION_MAX_MS / 1000}
-                    min={MUSIC_SECTION_MIN_MS / 1000}
-                    onChange={(event) => {
-                      const nextSec = Number(event.target.value)
-                      if (!Number.isFinite(nextSec)) return
-                      updateSection(index, {
-                        duration_ms: Math.round(nextSec * 1000),
-                      })
-                    }}
-                    type='number'
-                    value={seconds}
+                    onChange={(event) =>
+                      updateSection(index, { section_name: event.target.value })
+                    }
+                    value={section.section_name}
                   />
-                  <span className='text-muted-foreground text-xs'>s</span>
+                  <div className='flex items-center gap-1'>
+                    <Input
+                      aria-label={t('Section duration (s)')}
+                      className='h-7 w-18 text-right text-xs tabular-nums'
+                      disabled={props.disabled}
+                      max={MUSIC_SECTION_MAX_MS / 1000}
+                      min={MUSIC_SECTION_MIN_MS / 1000}
+                      onChange={(event) => {
+                        const nextSec = Number(event.target.value)
+                        if (!Number.isFinite(nextSec)) return
+                        updateSection(index, {
+                          duration_ms: Math.round(nextSec * 1000),
+                        })
+                      }}
+                      type='number'
+                      value={seconds}
+                    />
+                    <span className='text-muted-foreground text-xs'>s</span>
+                  </div>
+                  <Button
+                    aria-label={t('Remove section')}
+                    disabled={props.disabled || sections.length <= 1}
+                    onClick={() => removeSection(index)}
+                    size='icon-xs'
+                    type='button'
+                    variant='ghost'
+                  >
+                    <Trash2 className='size-3.5' aria-hidden='true' />
+                  </Button>
                 </div>
-                <Button
-                  aria-label={t('Remove section')}
-                  disabled={props.disabled || sections.length <= 1}
-                  onClick={() => removeSection(index)}
-                  size='icon-xs'
-                  type='button'
-                  variant='ghost'
-                >
-                  <Trash2 className='size-3.5' aria-hidden='true' />
-                </Button>
-              </div>
-              <Textarea
-                aria-label={t('Lyrics or section cues')}
-                className='min-h-14 resize-none text-xs'
-                disabled={props.disabled}
-                onChange={(event) => {
-                  const lines = event.target.value
-                    .split('\n')
-                    .map((line) => line.trim())
-                    .filter(Boolean)
-                  updateSection(index, { lines })
-                }}
-                placeholder={t('Lyrics (one line per row, leave empty for instrumental)')}
-                rows={2}
-                value={(section.lines ?? []).join('\n')}
-              />
+                <Textarea
+                  aria-label={t('Lyrics or section cues')}
+                  className={cn(
+                    'min-h-14 resize-none',
+                    props.workspace
+                      ? 'border-transparent px-0 text-sm shadow-none focus-visible:border-input focus-visible:px-2'
+                      : 'text-xs'
+                  )}
+                  disabled={props.disabled}
+                  onChange={(event) => {
+                    const lines = event.target.value
+                      .split('\n')
+                      .map((line) => line.trim())
+                      .filter(Boolean)
+                    updateSection(index, { lines })
+                  }}
+                  placeholder={t(
+                    'Lyrics (one line per row, leave empty for instrumental)'
+                  )}
+                  rows={2}
+                  value={(section.lines ?? []).join('\n')}
+                />
               </div>
             )
           })
@@ -248,6 +279,6 @@ export function CompositionPlanEditor(props: CompositionPlanEditorProps) {
         <Plus className='size-3.5' aria-hidden='true' />
         {t('Add section')}
       </Button>
-    </div>
+    </section>
   )
 }

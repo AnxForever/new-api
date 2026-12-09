@@ -50,7 +50,7 @@ function leftOf(used?: number | null, limit?: number | null) {
  * are shared by every user. This page shows the pressure before callers start
  * hitting slots_full or edits_exhausted, and who is holding the slots.
  */
-export function OfficialClonesPanel() {
+export function OfficialClonesPanel(props: { fish?: boolean }) {
   const { t } = useTranslation()
   const [overview, setOverview] = useState<OfficialCloneOverview | null>(null)
   const [quota, setQuota] = useState<VoiceLibraryQuota | null>(null)
@@ -63,7 +63,9 @@ export function OfficialClonesPanel() {
     try {
       const [next, pool] = await Promise.all([
         getOfficialCloneOverview(),
-        getVoiceLibraryPool().catch(() => null),
+        props.fish
+          ? Promise.resolve(null)
+          : getVoiceLibraryPool().catch(() => null),
       ])
       setOverview(next)
       setQuota(pool?.quota ?? null)
@@ -76,7 +78,7 @@ export function OfficialClonesPanel() {
     } finally {
       setLoading(false)
     }
-  }, [t])
+  }, [t, props.fish])
 
   useEffect(() => {
     void load()
@@ -105,9 +107,13 @@ export function OfficialClonesPanel() {
             </Button>
           </CardTitle>
           <CardDescription>
-            {t(
-              'Who holds official clone slots, which are put away, and which will be put away within a day.'
-            )}
+            {props.fish
+              ? t(
+                  'Clone usage in the active Fish shared pool. Fish does not use ElevenLabs account slots or idle stow.'
+                )
+              : t(
+                  'Who holds official clone slots, which are put away, and which will be put away within a day.'
+                )}
           </CardDescription>
           {error ? <p className='text-destructive text-sm'>{error}</p> : null}
         </CardHeader>
@@ -116,121 +122,156 @@ export function OfficialClonesPanel() {
             <Loader2 aria-hidden='true' className='size-4 animate-spin' />
           ) : null}
 
-          <div>
-            <p className='mb-2 text-sm font-medium'>{t('Account capacity')}</p>
-            <div className='space-y-2 text-sm'>
-              {accounts.length === 0 ? (
-                <p className='text-muted-foreground'>
-                  {t('Account capacity is still loading.')}
+          {props.fish ? (
+            <div className='grid gap-3 sm:grid-cols-3'>
+              {[
+                [t('Official clones'), overview?.totals.all ?? 0],
+                [t('Active'), overview?.totals.active ?? 0],
+                [t('Stowed'), overview?.totals.stowed ?? 0],
+              ].map(([label, value]) => (
+                <div className='rounded-xl border p-3' key={label}>
+                  <p className='text-muted-foreground text-xs'>{label}</p>
+                  <p className='text-2xl font-semibold tabular-nums'>{value}</p>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <>
+              <div>
+                <p className='mb-2 text-sm font-medium'>
+                  {t('Account capacity')}
                 </p>
-              ) : (
-                accounts.map((item, index) => {
-                  const slotsLeft = leftOf(item.used, item.limit)
-                  const editsLeft = leftOf(item.edits_used, item.edits_limit)
-                  const slotsTight =
-                    slotsLeft !== null && slotsLeft <= item.reserve
-                  const editsTight = editsLeft !== null && editsLeft <= 3
-                  const slotsPercent =
-                    item.used != null && item.limit
-                      ? Math.min(100, Math.round((item.used / item.limit) * 100))
-                      : 0
-                  const editsPercent =
-                    item.edits_used != null && item.edits_limit
-                      ? Math.min(
-                          100,
-                          Math.round((item.edits_used / item.edits_limit) * 100)
-                        )
-                      : 0
-                  return (
-                    <div
-                      key={item.key ?? index}
-                      className='bg-muted/25 space-y-2.5 rounded-xl border p-3'
-                    >
-                      <div className='flex flex-wrap items-center justify-between gap-2'>
-                        <span className='font-medium'>
-                          {t('account {{n}}', { n: index + 1 })}
-                        </span>
-                        {slotsTight || editsTight ? (
-                          <Badge variant='destructive'>
-                            {t('Close to the limit')}
-                          </Badge>
-                        ) : null}
-                      </div>
-                      <div className='grid gap-3 sm:grid-cols-2'>
-                        <div className='space-y-1.5'>
-                          <div className='flex flex-wrap items-baseline justify-between gap-1 text-xs'>
-                            <span className='font-medium tabular-nums'>
-                              {t('Voice slots: {{used}}/{{limit}}', {
-                                used: item.used ?? '?',
-                                limit: item.limit ?? '?',
-                              })}
+                <div className='space-y-2 text-sm'>
+                  {accounts.length === 0 ? (
+                    <p className='text-muted-foreground'>
+                      {t('Account capacity is still loading.')}
+                    </p>
+                  ) : (
+                    accounts.map((item, index) => {
+                      const slotsLeft = leftOf(item.used, item.limit)
+                      const editsLeft = leftOf(
+                        item.edits_used,
+                        item.edits_limit
+                      )
+                      const slotsTight =
+                        slotsLeft !== null && slotsLeft <= item.reserve
+                      const editsTight = editsLeft !== null && editsLeft <= 3
+                      const slotsPercent =
+                        item.used != null && item.limit
+                          ? Math.min(
+                              100,
+                              Math.round((item.used / item.limit) * 100)
+                            )
+                          : 0
+                      const editsPercent =
+                        item.edits_used != null && item.edits_limit
+                          ? Math.min(
+                              100,
+                              Math.round(
+                                (item.edits_used / item.edits_limit) * 100
+                              )
+                            )
+                          : 0
+                      return (
+                        <div
+                          key={item.key ?? index}
+                          className='bg-muted/25 space-y-2.5 rounded-xl border p-3'
+                        >
+                          <div className='flex flex-wrap items-center justify-between gap-2'>
+                            <span className='font-medium'>
+                              {t('account {{n}}', { n: index + 1 })}
                             </span>
-                            <span className='text-muted-foreground'>
-                              {t('{{reserve}} kept for user clones', {
-                                reserve: item.reserve,
-                              })}
-                            </span>
-                          </div>
-                          <Progress value={slotsPercent} className='h-1.5' />
-                        </div>
-                        <div className='space-y-1.5'>
-                          <div className='flex flex-wrap items-baseline justify-between gap-1 text-xs'>
-                            <span className='font-medium tabular-nums'>
-                              {t('Monthly creates/edits: {{used}}/{{limit}}', {
-                                used: item.edits_used ?? '?',
-                                limit: item.edits_limit ?? '?',
-                              })}
-                            </span>
-                            {item.edits_reset_unix ? (
-                              <span className='text-muted-foreground'>
-                                {t('resets {{date}}', {
-                                  date: formatUnix(item.edits_reset_unix),
-                                })}
-                              </span>
+                            {slotsTight || editsTight ? (
+                              <Badge variant='destructive'>
+                                {t('Close to the limit')}
+                              </Badge>
                             ) : null}
                           </div>
-                          <Progress value={editsPercent} className='h-1.5' />
+                          <div className='grid gap-3 sm:grid-cols-2'>
+                            <div className='space-y-1.5'>
+                              <div className='flex flex-wrap items-baseline justify-between gap-1 text-xs'>
+                                <span className='font-medium tabular-nums'>
+                                  {t('Voice slots: {{used}}/{{limit}}', {
+                                    used: item.used ?? '?',
+                                    limit: item.limit ?? '?',
+                                  })}
+                                </span>
+                                <span className='text-muted-foreground'>
+                                  {t('{{reserve}} kept for user clones', {
+                                    reserve: item.reserve,
+                                  })}
+                                </span>
+                              </div>
+                              <Progress
+                                value={slotsPercent}
+                                className='h-1.5'
+                              />
+                            </div>
+                            <div className='space-y-1.5'>
+                              <div className='flex flex-wrap items-baseline justify-between gap-1 text-xs'>
+                                <span className='font-medium tabular-nums'>
+                                  {t(
+                                    'Monthly creates/edits: {{used}}/{{limit}}',
+                                    {
+                                      used: item.edits_used ?? '?',
+                                      limit: item.edits_limit ?? '?',
+                                    }
+                                  )}
+                                </span>
+                                {item.edits_reset_unix ? (
+                                  <span className='text-muted-foreground'>
+                                    {t('resets {{date}}', {
+                                      date: formatUnix(item.edits_reset_unix),
+                                    })}
+                                  </span>
+                                ) : null}
+                              </div>
+                              <Progress
+                                value={editsPercent}
+                                className='h-1.5'
+                              />
+                            </div>
+                          </div>
                         </div>
-                      </div>
-                    </div>
-                  )
-                })
-              )}
-            </div>
-          </div>
+                      )
+                    })
+                  )}
+                </div>
+              </div>
 
-          {overview ? (
-            <div className='flex flex-wrap gap-x-6 gap-y-1 text-sm'>
-              <span>
-                {t('All clones')}: <strong>{overview.totals.all}</strong>
-              </span>
-              <span>
-                {t('Usable now')}: <strong>{overview.totals.active}</strong>
-              </span>
-              <span>
-                {t('Put away')}: <strong>{overview.totals.stowed}</strong>
-              </span>
-              <span>
-                {t('Owners')}: <strong>{overview.totals.owners}</strong>
-              </span>
-            </div>
-          ) : null}
-          {overview ? (
-            <p className='text-muted-foreground text-xs'>
-              {t(
-                'Per user: {{clones}} clones ({{legacy}} for accounts registered before {{cutoff}}); {{ops}} creates/restores per 30 days; idle {{days}} days puts a clone away.',
-                {
-                  clones: overview.limits.per_user,
-                  legacy: overview.limits.per_user_legacy,
-                  cutoff: formatUnix(overview.limits.legacy_cutoff),
-                  ops: overview.limits.ops_30d,
-                  days: idleDays,
-                }
-              )}
-            </p>
-          ) : null}
-
-          {overview && overview.near_stow.length > 0 ? (
+              {overview ? (
+                <div className='flex flex-wrap gap-x-6 gap-y-1 text-sm'>
+                  <span>
+                    {t('All clones')}: <strong>{overview.totals.all}</strong>
+                  </span>
+                  <span>
+                    {t('Usable now')}: <strong>{overview.totals.active}</strong>
+                  </span>
+                  <span>
+                    {t('Put away')}: <strong>{overview.totals.stowed}</strong>
+                  </span>
+                  <span>
+                    {t('Owners')}: <strong>{overview.totals.owners}</strong>
+                  </span>
+                </div>
+              ) : null}
+              {overview ? (
+                <p className='text-muted-foreground text-xs'>
+                  {t(
+                    'Per user: {{clones}} clones ({{legacy}} for accounts registered before {{cutoff}}); {{ops}} creates/restores per 30 days; idle {{days}} days puts a clone away.',
+                    {
+                      clones: overview.limits.per_user,
+                      legacy: overview.limits.per_user_legacy,
+                      cutoff: formatUnix(overview.limits.legacy_cutoff),
+                      ops: overview.limits.ops_30d,
+                      days: idleDays,
+                    }
+                  )}
+                </p>
+              ) : null}
+            </>
+          )}
+          {!props.fish && overview && overview.near_stow.length > 0 ? (
             <div>
               <p className='mb-2 text-sm font-medium'>
                 {t('Put away within 24 hours')}

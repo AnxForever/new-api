@@ -48,8 +48,8 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.GET("/rankings", middleware.HeaderNavModuleAuth("rankings"), controller.GetRankings)
 		apiRouter.GET("/model_health", middleware.HeaderNavModuleAuth("modelHealth"), controller.GetPublicModelHealth)
 		apiRouter.GET("/verification", middleware.EmailVerificationRateLimit(), middleware.TurnstileCheck(), controller.SendEmailVerification)
-		apiRouter.GET("/reset_password", middleware.CriticalRateLimit(), middleware.TurnstileCheck(), controller.SendPasswordResetEmail)
-		apiRouter.POST("/user/reset", middleware.CriticalRateLimit(), anonymousRequestBodyLimit, controller.ResetPassword)
+		apiRouter.GET("/reset_password", middleware.DisableCache(), middleware.CriticalRateLimit(), middleware.EmailVerificationRateLimit(), middleware.TurnstileCheck(), controller.SendPasswordResetEmail)
+		apiRouter.POST("/user/reset", middleware.DisableCache(), middleware.CriticalRateLimit(), anonymousRequestBodyLimit, controller.ResetPassword)
 		// OAuth routes - specific routes must come before :provider wildcard
 		apiRouter.POST("/oauth/state", middleware.CriticalRateLimit(), middleware.DisableCache(), middleware.TryUserAuth(), anonymousRequestBodyLimit, controller.GenerateOAuthCode)
 		apiRouter.POST("/oauth/email/bind/start", middleware.UserAuth(), middleware.CriticalRateLimit(), middleware.UserCriticalRateLimit("account-security"), middleware.EmailVerificationRateLimit(), middleware.DisableCache(), controller.EmailBindStart)
@@ -162,6 +162,20 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.GET("/voice-characters", controller.ListVoiceCharacters)
 				selfRoute.POST("/voice-characters", controller.SaveVoiceCharacter)
 				selfRoute.DELETE("/voice-characters/:id", controller.DeleteVoiceCharacter)
+				// Voice packages: bought alone or split by up to three people,
+				// who share the characters and the clone slots.
+				voicePackage := selfRoute.Group("/voice-package")
+				voicePackage.Use(middleware.VoicePackageWorkbench())
+				{
+					voicePackage.GET("", controller.GetVoicePackage)
+					voicePackage.POST("/teams", middleware.UserCriticalRateLimit("voice-package"), controller.CreateVoicePackageTeam)
+					voicePackage.GET("/join/:code", controller.PreviewVoicePackageTeam)
+					voicePackage.POST("/join/:code", middleware.UserCriticalRateLimit("voice-package"), controller.JoinVoicePackageTeam)
+					voicePackage.POST("/teams/:id/solo", middleware.UserCriticalRateLimit("voice-package"), controller.UpgradeVoicePackageTeam)
+					voicePackage.GET("/keys", controller.ListVoicePackageKeys)
+					voicePackage.POST("/keys", middleware.SessionCookieOriginGuard(), controller.CreateVoicePackageKey)
+					voicePackage.DELETE("/keys/:id", middleware.SessionCookieOriginGuard(), controller.RevokeVoicePackageKey)
+				}
 				// Advanced upstream speech tools. Every task belongs to the
 				// shared provider account, so these stay admin-only until
 				// pricing and per-user ownership exist.
@@ -216,6 +230,14 @@ func SetApiRouter(router *gin.Engine) {
 					voiceTools.GET("/official-voices/mirrors", middleware.DisableCache(), controller.GetOfficialVoiceMirrors)
 					voiceTools.POST("/official-voices/mirrors", controller.CreateOfficialVoiceMirror)
 					voiceTools.DELETE("/official-voices/mirrors/:voiceId", controller.RemoveOfficialVoiceMirror)
+					// Bought official accounts and the voice packages bound to
+					// them. Adding an account sends its key, which the adapter
+					// never echoes back.
+					voiceTools.GET("/official-accounts", middleware.DisableCache(), controller.GetOfficialAccountRegistry)
+					voiceTools.POST("/official-accounts", controller.AddOfficialAccount)
+					voiceTools.POST("/official-accounts/sweep", controller.SweepOfficialAccounts)
+					voiceTools.POST("/official-accounts/:id", controller.UpdateOfficialAccount)
+					voiceTools.GET("/voice-package/teams", middleware.DisableCache(), controller.AdminListVoicePackageTeams)
 				}
 				selfRoute.PUT("/self", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.UpdateSelf)
 				selfRoute.DELETE("/self", middleware.DisableCache(), controller.DeleteSelf)
@@ -279,6 +301,9 @@ func SetApiRouter(router *gin.Engine) {
 				adminRoute.DELETE("/:id/oauth/bindings/:provider_id", controller.UnbindCustomOAuthByAdmin)
 				adminRoute.DELETE("/:id/bindings/:binding_type", controller.AdminClearUserBinding)
 				adminRoute.GET("/:id", controller.GetUser)
+				adminRoute.GET("/:id/voice-entitlement", controller.GetUserVoiceEntitlement)
+				adminRoute.POST("/:id/voice-entitlement", controller.UpsertUserVoiceEntitlement)
+				adminRoute.DELETE("/:id/voice-entitlement", controller.DeleteUserVoiceEntitlement)
 				adminRoute.POST("/", controller.CreateUser)
 				adminRoute.POST("/manage", controller.ManageUser)
 				adminRoute.PUT("/", controller.UpdateUser)

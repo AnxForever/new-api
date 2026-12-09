@@ -100,6 +100,38 @@ describe('getVoiceAccountHealth', () => {
     })
   })
 
+  test('keeps Fish provider and shared-pool clone status without keys', async () => {
+    get.mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          provider: 'fish',
+          clone_count: 7,
+          health: { ok: true, detail: 'fish ready' },
+          accounts: [
+            {
+              account_id: 'pool-a',
+              label: 'Pool A',
+              state: 'active',
+              clones: 7,
+            },
+          ],
+        },
+      },
+    })
+
+    const report = await getVoiceAccountHealth()
+
+    expect(report.provider).toBe('fish')
+    expect(report.clone_count).toBe(7)
+    expect(report.accounts[0]).toMatchObject({
+      key_id: 'pool-a',
+      account_id: 'pool-a',
+      state: 'active',
+      clones: 7,
+    })
+  })
+
   test('defaults a missing pool and account list', async () => {
     get.mockResolvedValue({ data: { success: true, data: {} } })
 

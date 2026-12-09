@@ -418,18 +418,20 @@ func authorizationToken(header string) (string, bool) {
 }
 
 func setDashboardAuthContext(c *gin.Context, user *model.UserBase, identity service.AuthIdentity, useAccessToken bool) {
+	effectiveGroup := model.NormalizeVoiceGroup(user.Group)
 	c.Header("Auth-Version", "864b7076dbcd0a3c01b5520316720ebf")
 	c.Set("username", user.Username)
 	c.Set("role", user.Role)
 	c.Set("id", user.Id)
-	c.Set("group", user.Group)
-	c.Set("user_group", user.Group)
+	c.Set("group", effectiveGroup)
+	c.Set("user_group", effectiveGroup)
 	c.Set("use_access_token", useAccessToken)
 	c.Set("session_id", identity.SessionID)
 	c.Set("auth_version", identity.UserAuthVersion)
 	c.Set("session_version", identity.SessionVersion)
 	c.Set(authIdentityContextKey, identity)
 	user.WriteContext(c)
+	common.SetContextKey(c, constant.ContextKeyUserGroup, effectiveGroup)
 }
 
 // abortWithWebMessage answers a web console request; the web console
@@ -730,14 +732,23 @@ func TokenAuth() func(c *gin.Context) {
 		}
 
 		userCache.WriteContext(c)
+		common.SetContextKey(c, constant.ContextKeyUserGroup, model.NormalizeVoiceGroup(userCache.Group))
 
-		userGroup := userCache.Group
-		tokenGroup := token.Group
+		userGroup := model.NormalizeVoiceGroup(userCache.Group)
+		tokenGroup := model.NormalizeVoiceGroup(token.Group)
 		if tokenGroup != "" {
-			// check common.UserUsableGroups[userGroup]
-			if _, ok := service.GetUserUsableGroups(userGroup)[tokenGroup]; !ok {
-				abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgAuthTokenGroupForbidden, map[string]any{"Group": tokenGroup}))
-				return
+			if tokenGroup == model.ElevenLabsCloneGroup && userCache.Role < common.RoleAdminUser {
+				entitlement, err := model.GetActiveVoiceEntitlement(userCache.Id)
+				if err != nil || entitlement == nil || entitlement.TokenId != token.Id {
+					abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgAuthTokenGroupForbidden, map[string]any{"Group": tokenGroup}))
+					return
+				}
+			} else {
+				// check common.UserUsableGroups[userGroup]
+				if _, ok := service.GetUserUsableGroups(userGroup)[tokenGroup]; !ok && !(token.Group == model.ThirdPartyCloneGroup && tokenGroup == model.OfficialCloneGroup) {
+					abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgAuthTokenGroupForbidden, map[string]any{"Group": tokenGroup}))
+					return
+				}
 			}
 			// check group in common.GroupRatio
 			if !ratio_setting.ContainsGroupRatio(tokenGroup) {
@@ -750,7 +761,9 @@ func TokenAuth() func(c *gin.Context) {
 		}
 		common.SetContextKey(c, constant.ContextKeyUsingGroup, userGroup)
 
-		err = SetupContextForToken(c, token, parts...)
+		effectiveToken := *token
+		effectiveToken.Group = tokenGroup
+		err = SetupContextForToken(c, &effectiveToken, parts...)
 		if err != nil {
 			return
 		}

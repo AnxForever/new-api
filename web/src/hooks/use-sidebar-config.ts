@@ -41,6 +41,7 @@ const DEFAULT_SIDEBAR_MODULES: SidebarModulesAdminConfig = {
     enabled: true,
     playground: true,
     voice: true,
+    music: false,
     chat: true,
   },
   console: {
@@ -102,6 +103,7 @@ const mergeWithDefaultSidebarModules = (
 const URL_TO_CONFIG_MAP: Record<string, { section: string; module: string }> = {
   '/playground': { section: 'chat', module: 'playground' },
   '/voice-studio': { section: 'chat', module: 'voice' },
+  '/music-studio': { section: 'chat', module: 'music' },
   '/voice-byok': { section: 'chat', module: 'voice' },
   '/dashboard': { section: 'console', module: 'detail' },
   '/dashboard/overview': { section: 'console', module: 'detail' },

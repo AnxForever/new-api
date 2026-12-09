@@ -14,10 +14,12 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import calendar
 from email import policy
 from email.parser import BytesParser
 import hashlib
+import hmac
 import io
 import json
 import logging
@@ -36,6 +38,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from concurrent.futures import ThreadPoolExecutor
@@ -163,6 +166,14 @@ OFFICIAL_BUSY_MESSAGE = (
     "官方语音这会儿太忙了（ElevenLabs 高峰限流，不是你操作的问题），"
     "已经自动换号重试过一轮。请等 10 秒左右再点一次生成；一直这样的话，"
     "可以先把令牌分组换成「语音-第三方」（免费）应急"
+)
+# Every bought account is out of service (dead or retired), so nothing official
+# can speak until one is renewed or added. Saying so beats a bare "HTTP 503":
+# the user learns it is not their mistake and that their voices are kept.
+OFFICIAL_MAINTENANCE_MESSAGE = (
+    "官方语音通道正在维护（官方账号续期中），不是你操作的问题，这次也不会扣费。"
+    "你的官方克隆已经在第三方通道备好了一份：把令牌分组换成「语音-第三方」（维护期间免费），"
+    "音色 ID 不用改就能接着用。官方维护好后原来的音色照常可用，不用重新克隆"
 )
 # eleven_v3 only accepts 0 / 0.5 / 1 for stability and answers 400 otherwise.
 OFFICIAL_V3_STABILITY_STEPS = (0.0, 0.5, 1.0)
@@ -700,6 +711,116 @@ def normalize_language(raw: str) -> str:
     raise ValueError("invalid language_code")
 
 
+FISH_LANGUAGE_NAMES = {
+    "en": "english",
+    "zh": "chinese",
+    "yue": "cantonese",
+    "ja": "japanese",
+    "ko": "korean",
+    "vi": "vietnamese",
+    "th": "thai",
+    "id": "indonesian",
+    "ms": "malay",
+    "fil": "filipino",
+    "es": "spanish",
+    "fr": "french",
+    "de": "german",
+    "it": "italian",
+    "pt": "portuguese",
+    "ru": "russian",
+    "uk": "ukrainian",
+    "pl": "polish",
+    "nl": "dutch",
+    "tr": "turkish",
+    "ar": "arabic",
+    "fa": "persian",
+    "he": "hebrew",
+    "hi": "hindi",
+    "ta": "tamil",
+    "ur": "urdu",
+    "el": "greek",
+    "cs": "czech",
+    "sk": "slovak",
+    "sl": "slovenian",
+    "hr": "croatian",
+    "bg": "bulgarian",
+    "ro": "romanian",
+    "hu": "hungarian",
+    "sv": "swedish",
+    "da": "danish",
+    "fi": "finnish",
+    "no": "norwegian",
+    "ca": "catalan",
+    "af": "afrikaans",
+}
+
+
+def fish_text_language(text: str, requested: str | None = None) -> str:
+    """Pick the text's script language, keeping a matching regional hint."""
+    if re.search(r"[぀-ヿ]", text):
+        detected = "ja"
+    elif re.search(r"[가-힯]", text):
+        detected = "ko"
+    elif re.search(r"[一-鿿]", text):
+        detected = "zh"
+    elif re.search(r"[Ѐ-ӿ]", text):
+        detected = "ru"
+    elif re.search(r"[؀-ۿ]", text):
+        detected = "ar"
+    elif re.search(r"[ऀ-ॿ]", text):
+        detected = "hi"
+    elif re.search(r"[เ-๿]", text):
+        detected = "th"
+    elif re.search(r"[א-ת]", text):
+        detected = "he"
+    elif re.search(r"[Α-ω]", text):
+        detected = "el"
+    elif re.search(r"[A-Za-z]", text):
+        detected = "en"
+    else:
+        detected = ""
+    hint = (requested or "").strip().replace("_", "-")
+    if not detected:
+        return hint
+    if hint:
+        base = hint.split("-", 1)[0].lower()
+        if base == detected or (detected == "zh" and base in ("zh", "yue", "ja")):
+            return hint
+    return detected
+
+
+def fish_voice_tags(labels: dict | None, languages=()) -> list[str]:
+    """Build Fish's free-form voice tags from site labels and inferred languages."""
+    labels = labels or {}
+    tags: list[str] = []
+    inferred = [str(item).strip() for item in languages if str(item).strip()]
+    raw_languages = inferred or [str(labels.get("language") or labels.get("language_tag") or "")]
+    for raw in raw_languages:
+        if not raw:
+            continue
+        try:
+            code = normalize_language(raw).lower()
+        except ValueError:
+            code = raw.lower()
+        base = code.split("-", 1)[0]
+        tag = FISH_LANGUAGE_NAMES.get(base) or re.sub(r"[^a-z0-9]+", "-", code).strip("-")
+        if tag and tag not in tags:
+            tags.append(tag)
+    gender = str(labels.get("gender") or "").strip().lower()
+    gender = {
+        "女": "female",
+        "女声": "female",
+        "男": "male",
+        "男声": "male",
+    }.get(gender, gender)
+    if gender in ("female", "male", "neutral") and gender not in tags:
+        tags.append(gender)
+    accent = re.sub(r"[^a-z0-9]+", "-", str(labels.get("accent") or "").lower()).strip("-")
+    if accent and accent not in tags:
+        tags.append(accent)
+    return tags
+
+
 def minimax_library_voice(item: dict) -> dict | None:
     """Normalise an upstream MiniMax system voice to the library shape.
 
@@ -790,6 +911,7 @@ USER_AGENT = (
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 MAX_BODY = 1 << 20
+MAX_VOICE_DESIGN_BODY = 16 << 20
 MAX_UPSTREAM_JSON = 16 << 20
 MAX_AUDIO = 32 << 20
 MAX_VOICE_UPLOAD = 20 << 20
@@ -806,6 +928,8 @@ VOICE_LIST_TIMEOUT = 8
 LIBRARY_TIMEOUT = 25
 LIBRARY_CACHE_TTL = 3600
 LIBRARY_CACHE_MAX = 64
+FISH_PREVIEW_CACHE_TTL = 300
+FISH_PREVIEW_CACHE_MAX = 64
 LIBRARY_SOURCES = {
     "default": "/v1/default-voices",
     "shared": "/v1/shared-voices",
@@ -881,6 +1005,16 @@ OFFICIAL_UPLOAD_ROUTES = {
     ),
 }
 
+# Official features that can be taken off sale by name in
+# OFFICIAL_PAUSED_FEATURES (comma separated). A paused route answers 503 with a
+# Chinese sentence; the gateway refunds the reserved quota on any non-audio
+# answer and shows the sentence to the caller.
+OFFICIAL_PAUSABLE_FEATURES = {
+    "music": ("/v1/music", "音乐生成"),
+    "audio-isolation": ("/v1/audio-isolation", "人声分离"),
+    "sound-generation": ("/v1/sound-generation", "音效生成"),
+}
+
 PROXY_ROUTES = {
     "dialogue": ("/v1/dialogue", "json"),
     "speech-to-text": ("/v1/speech-to-text", "multipart"),
@@ -894,6 +1028,14 @@ PROXY_ROUTES = {
 GENVOICE_VOICE_PREFIX = "gvo_"
 GENVOICE_TASK_PREFIX = "gvt_"
 SUPPLIER_ID_RE = re.compile(r"[A-Za-z0-9_-]{8,60}")
+
+# 语音-官方 speaks on Fish Audio while the ElevenLabs pool is empty. A voice
+# is cloned there once from the sample under OFFICIAL_CLONE_DIR and the
+# clone is remembered; FISH_VOICE_PREFIX names a Fish reference id directly.
+# Official requests never fall back to the third-party speech route.
+FISH_VOICE_PREFIX = "fish_"
+FISH_TIMEOUT = 180.0
+FISH_CLONE_RETRY_SECONDS = 600.0
 
 
 def supplier_id(value, prefix):
@@ -963,7 +1105,7 @@ def normalize_voice_settings(raw, provider: str = "elevenlabs") -> dict:
             speed = float(raw["speed"])
         except (TypeError, ValueError):
             raise ValueError("speed must be a number")
-        speed_limits = (0.5, 2.0) if provider in ("minimax", "capcut") else (0.7, 1.2)
+        speed_limits = (0.5, 2.0) if provider in ("minimax", "capcut", "fish") else (0.7, 1.2)
         # Out-of-range speeds are clamped instead of rejected: clients like Operit
         # send 0.25-4.0, and a hard 400 for "too fast" is worse than speaking at
         # the limit. Only a non-numeric speed is still a caller error.
@@ -1084,7 +1226,7 @@ def clamp_speed(raw, provider: str = "elevenlabs") -> float:
         speed = float(raw)
     except (TypeError, ValueError):
         raise ValueError("speed must be a number")
-    minimum, maximum = (0.5, 2.0) if provider in ("minimax", "capcut") else (0.7, 1.2)
+    minimum, maximum = (0.5, 2.0) if provider in ("minimax", "capcut", "fish") else (0.7, 1.2)
     return round(min(maximum, max(minimum, speed)), 3)
 
 
@@ -1345,6 +1487,21 @@ class OfficialAPIError(RuntimeError):
         return 502
 
 
+class OfficialMaintenance(OfficialAPIError):
+    """No bought account is in service, so nothing official can be sent."""
+
+    def __init__(self):
+        super().__init__(503)
+        self.args = (OFFICIAL_MAINTENANCE_MESSAGE,)
+
+    def __str__(self) -> str:
+        return OFFICIAL_MAINTENANCE_MESSAGE
+
+    @property
+    def client_status(self) -> int:
+        return 503
+
+
 class OfficialVoiceAccountResting(RuntimeError):
     """The only account that holds this voice is resting right now.
 
@@ -1354,6 +1511,47 @@ class OfficialVoiceAccountResting(RuntimeError):
     longer exists" is wrong: the voice works again as soon as the key does, so
     the user must be told to wait instead of picking another voice.
     """
+
+
+class FishAPIError(RuntimeError):
+    """A sanitized error from the Fish Audio upstream used by 语音-官方."""
+
+    def __init__(self, status: int = 0, detail: str = ""):
+        self.status = status
+        self.detail = detail
+        if status == 429:
+            message = "语音上游正在限流（免费档并发已满），过十几秒再试就行。"
+        elif status in (401, 403):
+            message = "语音上游账号认证失败，不是你的站内令牌有误，请联系站长处理。"
+        elif status == 404:
+            message = "所选音色在语音上游找不到，请刷新音色列表后重新选择。"
+        elif status == 422:
+            message = "语音参数无效，请缩短参考文本或调整生成参数后重试。"
+        elif status:
+            message = f"语音上游暂时失败（HTTP {status}），请稍后重试。"
+        else:
+            message = "语音上游暂时连不上，请稍后重试。"
+        super().__init__(message)
+
+    @property
+    def client_status(self) -> int:
+        if self.status == 429:
+            return 429
+        if self.status in (400, 404, 422):
+            return 400
+        return 502
+
+
+class FishVoiceUnavailable(FishAPIError):
+    """The official route has no Fish reference for the selected voice."""
+
+    def __init__(self):
+        super().__init__(503)
+        self.args = ("这个音色目前不在可用音色库中。请刷新音色列表并重新选择；自己的克隆请先在音色工坊确认状态。",)
+
+    @property
+    def client_status(self) -> int:
+        return 503
 
 
 def is_voice_not_found_detail(detail: str) -> bool:
@@ -1415,6 +1613,37 @@ def official_error_detail(exc: urllib.error.HTTPError) -> str:
         # {"status": "audio_too_short"} — that hint is the useful part.
         return str(details.get("message") or details.get("status") or "")[:200]
     return ""
+
+
+def fish_error_detail(exc: urllib.error.HTTPError, secret: str = "") -> str:
+    """Extract a bounded validation hint without echoing credentials."""
+    try:
+        payload = json.loads(exc.read(4096))
+    except (ValueError, OSError, UnicodeDecodeError):
+        return ""
+    if isinstance(payload, list):
+        details = payload
+    elif isinstance(payload, dict):
+        details = payload.get("detail")
+    else:
+        details = None
+    if isinstance(details, list):
+        hints = []
+        for item in details[:3]:
+            if not isinstance(item, dict):
+                continue
+            field = ".".join(
+                str(part) for part in item.get("loc") or [] if str(part) != "body"
+            )
+            message = str(item.get("msg") or item.get("message") or "")
+            hints.append(f"{field}: {message}" if field and message else message or field)
+        detail = "; ".join(hints)
+    elif isinstance(details, dict):
+        detail = str(details.get("message") or details.get("status") or "")
+    else:
+        detail = str(details or payload.get("message") or "") if isinstance(payload, dict) else ""
+    detail = " ".join(detail.split())[:500]
+    return detail.replace(secret, "[redacted]") if secret else detail
 
 
 def env(name: str, default: str = "") -> str:
@@ -1503,6 +1732,19 @@ class Upstream:
         return bool(self.base_url and self.api_key)
 
 
+class FishAccount:
+    """One Fish Audio account. A clone belongs to the account that made it."""
+
+    def __init__(self, base_url: str, api_key: str, model: str = "", latency: str = ""):
+        self.base_url = base_url.rstrip("/")
+        self.api_key = api_key
+        self.model = model
+        self.latency = latency
+        # Stable label for the clone map; never store the key itself there.
+        self.account_id = "f" + hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:8]
+
+
+
 def official_expiry_unix(raw) -> int | None:
     """An account's expiry: unix seconds, or a YYYY-MM-DD date in China time.
 
@@ -1554,6 +1796,7 @@ class Config:
         # to the ones in service once the account registry is applied.
         self.official_keys_configured = self.official_keys
         self.official_keys_file = env("ELEVENLABS_API_KEYS_FILE")
+        self.voice_package_internal_token = env("VOICE_PACKAGE_INTERNAL_TOKEN").strip()
         self.official_account_sweep = env_seconds("OFFICIAL_ACCOUNT_SWEEP_INTERVAL", 3600)
         self.official = Upstream(
             OFFICIAL_ELEVENLABS_BASE_URL,
@@ -1656,6 +1899,70 @@ class Config:
         self.minimax_model = env("VIBI_MINIMAX_MODEL", MINIMAX_MODEL)
         self.cache_dir = Path(env("VIBI_CACHE_DIR", "cache"))
         self.cache_ttl = env_seconds("VIBI_CACHE_TTL", 168 * 3600)
+        # 语音-官方 speaks on Fish Audio while the ElevenLabs pool is empty.
+        # Several free accounts share the work: FISH_API_KEYS keeps the pool,
+        # FISH_API_KEY remains the single-account fallback.
+        fish_base = env("FISH_BASE_URL", "https://api.fish.audio")
+        fish_keys = list(secret_env_list("FISH_API_KEYS"))
+        if not fish_keys:
+            legacy_fish_key = secret_env("FISH_API_KEY")
+            if legacy_fish_key:
+                fish_keys = [legacy_fish_key]
+        self.fish_model = env("FISH_MODEL", "s3-pro-free")
+        self.fish_latency = env(
+            "FISH_LATENCY", "low" if self.fish_model == "s3-pro" else ""
+        ).strip().lower()
+        paid_file = env("FISH_SPEECH_PAID_KEYS_FILE")
+        paid_model = env("FISH_SPEECH_MODEL", "s3-pro").strip()
+        paid_latency = env("FISH_SPEECH_LATENCY", "low").strip().lower()
+        paid_keys = []
+        if paid_file:
+            try:
+                paid_keys = [
+                    line.strip()
+                    for line in Path(paid_file).read_text(encoding="utf-8").splitlines()
+                    if line.strip() and not line.strip().startswith("#")
+                ]
+            except OSError as exc:
+                LOG.warning("ignoring Fish paid speech keys %s: %s", paid_file, exc)
+        speech_keys = paid_keys + [key for key in fish_keys if key not in paid_keys]
+        self.fish_accounts = tuple(
+            FishAccount(
+                fish_base,
+                key,
+                paid_model if key in paid_keys else self.fish_model,
+                paid_latency if key in paid_keys else self.fish_latency,
+            )
+            for key in speech_keys
+        )
+        self.fish_ready = bool(fish_base and self.fish_accounts)
+        design_keys = secret_env_list("FISH_VOICE_DESIGN_API_KEYS")
+        if not design_keys:
+            default_design_keys = Path(__file__).with_name("fish.paid.keys")
+            try:
+                design_keys = [
+                    line.strip()
+                    for line in default_design_keys.read_text(encoding="utf-8").splitlines()
+                    if line.strip() and not line.strip().startswith("#")
+                ]
+            except OSError:
+                design_keys = []
+        self.fish_design_accounts = tuple(
+            FishAccount(fish_base, key, self.fish_model, self.fish_latency)
+            for key in design_keys
+        ) or self.fish_accounts
+        self.fish_usage_file = Path(
+            env("FISH_USAGE_FILE", str(self.cache_dir / "fish-usage.json"))
+        )
+        self.fish_account_concurrency = env_int("FISH_ACCOUNT_CONCURRENCY", 5)
+        self.fish_clone_file = Path(
+            env("FISH_CLONES_FILE", str(self.cache_dir / "fish-clones.json"))
+        )
+        self.paused_features = frozenset(
+            name
+            for name in re.split(r"[\s,]+", env("OFFICIAL_PAUSED_FEATURES"))
+            if name in OFFICIAL_PAUSABLE_FEATURES
+        )
         self.max_in_flight = env_int("VIBI_MAX_IN_FLIGHT", 4)
         self.queue_wait = env_seconds("VIBI_QUEUE_TIMEOUT", 10)
         self.poll_interval = env_seconds("VIBI_POLL_INTERVAL", 0.4)
@@ -2019,6 +2326,8 @@ class Client:
             if key in available:
                 return key
         if not available:
+            if not self.official_keys:
+                raise OfficialMaintenance()
             raise OfficialAPIError(503)
         # The blind round-robin spreads public traffic over the public pool;
         # the other accounts stay reachable when nothing else is left.
@@ -3179,6 +3488,484 @@ class Client:
             raise OfficialAPIError(502)
         return payload, mime
 
+    def fish_clone(
+        self,
+        account: FishAccount,
+        voice: str,
+        sample: bytes,
+        labels: dict | None = None,
+        title: str = "",
+        description: str = "",
+        texts: list[str] | None = None,
+        voice_design_signatures: list[str] | None = None,
+    ) -> tuple[str, list[str]]:
+        """Create a private fast clone on Fish Audio and return its reference id."""
+        if sample.startswith(b"RIFF"):
+            content_type, filename = "audio/wav", "sample.wav"
+        elif sample.startswith(b"OggS"):
+            content_type, filename = "audio/ogg", "sample.opus"
+        elif sample.startswith(b"fLaC"):
+            content_type, filename = "audio/flac", "sample.flac"
+        elif sample.startswith(b"ID3") or sample[0:1] == b"\xff":
+            content_type, filename = "audio/mpeg", "sample.mp3"
+        else:
+            # Video containers and unknown bytes are not worth a round trip.
+            raise ValueError("sample is not a format Fish Audio clones")
+        boundary = uuid.uuid4().hex
+        fields = []
+        for name, value in (
+            ("type", "tts"),
+            ("title", title or f"vibi-{voice[:16]}"),
+            ("train_mode", "fast"),
+            ("visibility", "private"),
+        ):
+            fields.append(
+                (
+                    f"--{boundary}\r\nContent-Disposition: form-data; "
+                    f'name="{name}"\r\n\r\n{value}\r\n'
+                ).encode()
+            )
+        if description:
+            fields.append(
+                (
+                    f"--{boundary}\r\nContent-Disposition: form-data; "
+                    f'name="description"\r\n\r\n{description}\r\n'
+                ).encode()
+            )
+        for text in texts or []:
+            fields.append(
+                (
+                    f"--{boundary}\r\nContent-Disposition: form-data; "
+                    f'name="texts"\r\n\r\n{text}\r\n'
+                ).encode()
+            )
+        for signature in voice_design_signatures or []:
+            fields.append(
+                (
+                    f"--{boundary}\r\nContent-Disposition: form-data; "
+                    f'name="voice_design_signatures"\r\n\r\n{signature}\r\n'
+                ).encode()
+            )
+        for tag in fish_voice_tags(labels):
+            fields.append(
+                (
+                    f"--{boundary}\r\nContent-Disposition: form-data; "
+                    f'name="tags"\r\n\r\n{tag}\r\n'
+                ).encode()
+            )
+        fields.append(
+            (
+                f"--{boundary}\r\nContent-Disposition: form-data; "
+                f'name="voices"; filename="{filename}"\r\n'
+                f"Content-Type: {content_type}\r\n\r\n"
+            ).encode()
+            + sample
+            + b"\r\n"
+        )
+        fields.append(f"--{boundary}--\r\n".encode())
+        request = urllib.request.Request(
+            account.base_url + "/model",
+            data=b"".join(fields),
+            method="POST",
+            headers={
+                "Authorization": "Bearer " + account.api_key,
+                "Content-Type": "multipart/form-data; boundary=" + boundary,
+                "Accept": "application/json",
+            },
+        )
+        try:
+            with self.opener.open(request, timeout=FISH_TIMEOUT) as response:
+                payload = json.loads(response.read(65536).decode("utf-8", "replace"))
+        except urllib.error.HTTPError as exc:
+            raise FishAPIError(exc.code) from None
+        except (urllib.error.URLError, socket.timeout, TimeoutError, OSError):
+            raise FishAPIError(0) from None
+        reference_id = payload.get("_id") if isinstance(payload, dict) else None
+        if not isinstance(reference_id, str) or not reference_id:
+            raise ValueError("fish clone returned no model id")
+        languages = [
+            str(item)
+            for item in (payload.get("languages") or [])
+            if str(item).strip()
+        ] if isinstance(payload, dict) else []
+        return reference_id, languages
+
+    def fish_voice_design(self, account: FishAccount, payload: dict) -> dict:
+        """Generate voice-design candidates on the account that will own them."""
+        request = urllib.request.Request(
+            account.base_url + "/v1/voice-design",
+            data=json.dumps(payload, separators=(",", ":")).encode(),
+            method="POST",
+            headers={
+                "Authorization": "Bearer " + account.api_key,
+                "Content-Type": "application/json",
+                "model": "voice-design-1",
+                "Accept": "application/json",
+            },
+        )
+        try:
+            with self.opener.open(request, timeout=FISH_TIMEOUT) as response:
+                result = json.loads(response.read(MAX_UPSTREAM_JSON).decode("utf-8", "replace"))
+        except urllib.error.HTTPError as exc:
+            LOG.warning(
+                "fish voice design failed account=%s status=%s detail=%s",
+                account.account_id,
+                exc.code,
+                fish_error_detail(exc, account.api_key) or "none",
+            )
+            raise FishAPIError(exc.code) from None
+        except (urllib.error.URLError, socket.timeout, TimeoutError, OSError, ValueError):
+            raise FishAPIError(0) from None
+        if not isinstance(result, dict) or not isinstance(result.get("candidates"), list):
+            raise FishAPIError(502)
+        return result
+
+    def fish_voice_metadata(self, account: FishAccount, reference_id: str) -> dict:
+        request = urllib.request.Request(
+            account.base_url + "/model/" + urllib.parse.quote(reference_id, safe=""),
+            method="GET",
+            headers={
+                "Authorization": "Bearer " + account.api_key,
+                "Accept": "application/json",
+            },
+        )
+        try:
+            with self.opener.open(request, timeout=FISH_TIMEOUT) as response:
+                payload = json.loads(response.read(65536).decode("utf-8", "replace"))
+        except urllib.error.HTTPError as exc:
+            raise FishAPIError(exc.code) from None
+        except (urllib.error.URLError, socket.timeout, TimeoutError, OSError, ValueError):
+            raise FishAPIError(0) from None
+        return payload if isinstance(payload, dict) else {}
+
+    def fish_update_tags(
+        self, account: FishAccount, reference_id: str, tags: list[str], title: str = ""
+    ) -> None:
+        if not tags and not title:
+            return
+        boundary = uuid.uuid4().hex
+        body = bytearray()
+        if title:
+            body.extend(
+                (
+                    f"--{boundary}\r\nContent-Disposition: form-data; "
+                    f'name="title"\r\n\r\n{title}\r\n'
+                ).encode()
+            )
+        for tag in tags:
+            body.extend(
+                (
+                    f"--{boundary}\r\nContent-Disposition: form-data; "
+                    f'name="tags"\r\n\r\n{tag}\r\n'
+                ).encode()
+            )
+        body.extend(f"--{boundary}--\r\n".encode())
+        request = urllib.request.Request(
+            account.base_url + "/model/" + urllib.parse.quote(reference_id, safe=""),
+            data=bytes(body),
+            method="PATCH",
+            headers={
+                "Authorization": "Bearer " + account.api_key,
+                "Content-Type": "multipart/form-data; boundary=" + boundary,
+                "Accept": "application/json",
+            },
+        )
+        try:
+            with self.opener.open(request, timeout=FISH_TIMEOUT) as response:
+                response.read()
+        except urllib.error.HTTPError as exc:
+            raise FishAPIError(exc.code) from None
+        except (urllib.error.URLError, socket.timeout, TimeoutError, OSError):
+            raise FishAPIError(0) from None
+
+    def fish_delete(self, account: FishAccount, reference_id: str) -> None:
+        request = urllib.request.Request(
+            account.base_url + "/model/" + urllib.parse.quote(reference_id, safe=""),
+            method="DELETE",
+            headers={
+                "Authorization": "Bearer " + account.api_key,
+                "Accept": "application/json",
+            },
+        )
+        try:
+            with self.opener.open(request, timeout=FISH_TIMEOUT) as response:
+                response.read()
+        except urllib.error.HTTPError as exc:
+            if exc.code != 404:
+                raise FishAPIError(exc.code) from None
+        except (urllib.error.URLError, socket.timeout, TimeoutError, OSError):
+            raise FishAPIError(0) from None
+
+    def fish_speech_body(
+        self,
+        reference_id: str,
+        text: str,
+        language: str | None = None,
+        settings: dict | None = None,
+        dictionaries: list[dict] | None = None,
+        latency: str | None = None,
+    ) -> dict:
+        body = {
+            "text": text,
+            "reference_id": reference_id,
+            "format": "mp3",
+            "mp3_bitrate": 128,
+            "sample_rate": 44100,
+        }
+        if latency in ("low", "balanced", "normal"):
+            body["latency"] = latency
+        if language:
+            body["language"] = language
+        settings = settings or {}
+        prosody = {}
+        try:
+            speed = float(settings.get("speed"))
+        except (TypeError, ValueError):
+            speed = 1.0
+        if speed != 1.0:
+            prosody["speed"] = max(0.5, min(2.0, speed))
+        try:
+            stability = float(settings.get("stability"))
+        except (TypeError, ValueError):
+            stability = 0.5
+        if "stability" in settings:
+            # Fish's ElevenLabs compatibility layer maps stability to
+            # temperature. S3 currently validates but ignores it; keeping the
+            # mapping makes the same request portable to Fish models that honour
+            # the field without inventing a new site-level setting.
+            body["temperature"] = max(0.0, min(1.0, 1.0 - stability))
+        if prosody:
+            body["prosody"] = prosody
+        if dictionaries:
+            body["pronunciation_dictionary"] = dictionaries[:3]
+        return body
+
+    def fish_open_speech(
+        self,
+        account: FishAccount,
+        reference_id: str,
+        text: str,
+        language: str | None = None,
+        settings: dict | None = None,
+        dictionaries: list[dict] | None = None,
+    ):
+        body = self.fish_speech_body(
+            reference_id, text, language, settings, dictionaries, account.latency
+        )
+        request = urllib.request.Request(
+            account.base_url + "/v1/tts",
+            data=json.dumps(body).encode(),
+            method="POST",
+            headers={
+                "Authorization": "Bearer " + account.api_key,
+                "Content-Type": "application/json",
+                "model": account.model or self.cfg.fish_model,
+                "Accept": "audio/mpeg",
+            },
+        )
+        try:
+            return self.opener.open(request, timeout=FISH_TIMEOUT)
+        except urllib.error.HTTPError as exc:
+            raise FishAPIError(exc.code) from None
+        except (urllib.error.URLError, socket.timeout, TimeoutError, OSError):
+            raise FishAPIError(0) from None
+
+    def fish_speech(
+        self,
+        account: FishAccount,
+        reference_id: str,
+        text: str,
+        language: str | None = None,
+        settings: dict | None = None,
+        dictionaries: list[dict] | None = None,
+    ) -> bytes:
+        """Synthesize on Fish Audio with an existing clone or preset."""
+        with self.fish_open_speech(
+            account, reference_id, text, language, settings, dictionaries
+        ) as response:
+            data = response.read()
+        if not data:
+            raise FishAPIError(0)
+        return data
+
+    def fish_speech_with_timestamps(
+        self,
+        account: FishAccount,
+        reference_id: str,
+        text: str,
+        language: str | None = None,
+        settings: dict | None = None,
+        dictionaries: list[dict] | None = None,
+    ) -> dict:
+        """Return ElevenLabs-shaped audio and alignment from Fish SSE events."""
+        body = self.fish_speech_body(
+            reference_id, text, language, settings, dictionaries, account.latency
+        )
+        request = urllib.request.Request(
+            account.base_url + "/v1/tts/stream/with-timestamp",
+            data=json.dumps(body).encode(),
+            method="POST",
+            headers={
+                "Authorization": "Bearer " + account.api_key,
+                "Content-Type": "application/json",
+                "model": account.model or self.cfg.fish_model,
+                "Accept": "text/event-stream",
+            },
+        )
+        try:
+            with self.opener.open(request, timeout=FISH_TIMEOUT) as response:
+                raw = response.read()
+        except urllib.error.HTTPError as exc:
+            raise FishAPIError(exc.code) from None
+        except (urllib.error.URLError, socket.timeout, TimeoutError, OSError):
+            raise FishAPIError(0) from None
+
+        audio = bytearray()
+        alignments = {}
+        for block in raw.decode("utf-8", "replace").replace("\r\n", "\n").split("\n\n"):
+            data_lines = [
+                line[5:].strip()
+                for line in block.splitlines()
+                if line.startswith("data:")
+            ]
+            if not data_lines:
+                continue
+            try:
+                event = json.loads("\n".join(data_lines))
+            except ValueError:
+                continue
+            if not isinstance(event, dict):
+                continue
+            encoded = event.get("audio_base64")
+            if isinstance(encoded, str) and encoded:
+                try:
+                    audio.extend(base64.b64decode(encoded))
+                except (ValueError, TypeError):
+                    raise FishAPIError(502) from None
+            alignment = event.get("alignment")
+            if isinstance(alignment, dict):
+                try:
+                    chunk_seq = int(event.get("chunk_seq") or 0)
+                    offset = float(event.get("chunk_audio_offset_sec") or 0.0)
+                except (TypeError, ValueError):
+                    raise FishAPIError(502) from None
+                alignments[chunk_seq] = (offset, alignment)
+        if not audio:
+            raise FishAPIError(502)
+
+        characters = []
+        starts = []
+        ends = []
+        for chunk_seq in sorted(alignments):
+            offset, alignment = alignments[chunk_seq]
+            for segment in alignment.get("segments") or []:
+                if not isinstance(segment, dict):
+                    continue
+                segment_text = str(segment.get("text") or "")
+                if not segment_text:
+                    continue
+                try:
+                    start = offset + float(segment.get("start") or 0.0)
+                    end = offset + float(segment.get("end") or start)
+                except (TypeError, ValueError):
+                    raise FishAPIError(502) from None
+                chars = list(segment_text)
+                step = (end - start) / max(1, len(chars))
+                for index, char in enumerate(chars):
+                    characters.append(char)
+                    starts.append(round(start + step * index, 6))
+                    ends.append(round(start + step * (index + 1), 6))
+        result_alignment = {
+            "characters": characters,
+            "character_start_times_seconds": starts,
+            "character_end_times_seconds": ends,
+        }
+        return {
+            "audio_base64": base64.b64encode(audio).decode("ascii"),
+            "alignment": result_alignment,
+            "normalized_alignment": result_alignment,
+        }
+
+    def fish_library(
+        self,
+        account: FishAccount,
+        search: str,
+        page: int,
+        page_size: int,
+        gender: str,
+        language: str,
+    ) -> dict:
+        params = {
+            "page_size": str(max(1, min(100, page_size))),
+            "page_number": str(max(1, page + 1)),
+            "sort_by": "task_count",
+            "licensed": "true",
+        }
+        if search:
+            params["title"] = search
+        if gender:
+            params["tag"] = gender.lower()
+        if language:
+            params["language"] = language
+        request = urllib.request.Request(
+            account.base_url + "/model?" + urllib.parse.urlencode(params),
+            method="GET",
+            headers={
+                "Authorization": "Bearer " + account.api_key,
+                "Accept": "application/json",
+            },
+        )
+        try:
+            with self.opener.open(request, timeout=FISH_TIMEOUT) as response:
+                payload = json.loads(response.read(2 << 20).decode("utf-8", "replace"))
+        except urllib.error.HTTPError as exc:
+            raise FishAPIError(exc.code) from None
+        except (urllib.error.URLError, socket.timeout, TimeoutError, OSError, ValueError):
+            raise FishAPIError(0) from None
+        voices = []
+        for item in payload.get("items") or []:
+            if not isinstance(item, dict) or not item.get("_id"):
+                continue
+            if item.get("type") != "tts" or item.get("state") != "trained":
+                continue
+            if item.get("visibility") not in ("public", "unlist"):
+                continue
+            # Commercial use requires an explicit upstream license grant. A
+            # missing flag is not authorization, even on older public models.
+            if item.get("licensed") is not True:
+                continue
+            languages = [str(value) for value in (item.get("languages") or [])]
+            tags = [str(value) for value in (item.get("tags") or [])]
+            gender_label = ""
+            for tag in tags:
+                if tag.lower() in ("male", "female"):
+                    gender_label = tag.lower()
+                    break
+            voices.append(
+                {
+                    "voice_id": str(item["_id"]),
+                    "name": str(item.get("title") or item["_id"]),
+                    "description": str(item.get("description") or ""),
+                    "labels": {
+                        "gender": gender_label,
+                        "language": ", ".join(languages),
+                    },
+                    "source": "fish",
+                    "official": True,
+                    "provider": "fish",
+                    "licensed": True,
+                    "preview_url": "",
+                    "preview_proxied": True,
+                }
+            )
+        return {
+            "voices": voices,
+            "page": page,
+            "has_more": bool(payload.get("has_more")),
+            "source": "fish",
+            "provider": "fish",
+        }
+
     def official_speech(
         self,
         model: str,
@@ -3190,6 +3977,7 @@ class Client:
         dictionary_ids: list[str] | None = None,
         effects: dict | None = None,
         order: tuple[str, ...] = (),
+        key_only: bool = False,
     ) -> bytes:
         if not self.official_keys:
             raise OfficialAPIError(503)
@@ -3239,7 +4027,7 @@ class Client:
 
         try:
             audio, mime, used_key = self.official_request(
-                build, self.cfg.request_timeout, MAX_AUDIO, key, order=order
+                build, self.cfg.request_timeout, MAX_AUDIO, key, key_only=key_only, order=order
             )
         except OfficialDictionaryUnknown as exc:            raise OfficialAPIError(
                 404,
@@ -3774,6 +4562,26 @@ class Server:
     def __init__(self, cfg: Config):
         self.cfg = cfg
         self.client = Client(cfg)
+        # Fish Audio (语音-官方 while the ElevenLabs pool is empty): the voice
+        # id → {account, Fish reference id} map, how often each voice has been
+        # used, and when an account or a clone last failed.
+        self.fish_lock = threading.Lock()
+        self.fish_failures: dict[str, float] = {}
+        # A voice with no kept take stays that way until it is restored, so a
+        # missing sample is remembered apart from a clone that failed upstream:
+        # only the latter is a retryable upstream fault.
+        self.fish_missing: dict[str, float] = {}
+        self.fish_account_failures: dict[str, float] = {}
+        self.fish_usage = self._load_fish_usage()
+        self.fish_clones = self._load_fish_clones()
+        self.fish_preview_cache: dict[tuple[str, str, str], tuple[float, bytes]] = {}
+        self.fish_preview_lock = threading.Lock()
+        self.fish_account_slots = {
+            account.account_id: threading.BoundedSemaphore(
+                cfg.fish_account_concurrency
+            )
+            for account in cfg.fish_accounts
+        }
         self.slots = threading.BoundedSemaphore(cfg.max_in_flight)
         self.health_lock = threading.Lock()
         self.health_at = 0.0
@@ -3829,7 +4637,7 @@ class Server:
         self._load_official_mirrors()
         # The account registry, consecutive refusals per account, and the
         # voiceprint failures of copies a draining account still waits on.
-        self.official_registry_lock = threading.Lock()
+        self.official_registry_lock = threading.RLock()
         self.official_registry: dict[str, dict] = self._load_official_registry()
         self.official_strikes: dict[str, int] = {}
         self.official_drain_misses: dict[str, int] = {}
@@ -3859,6 +4667,428 @@ class Server:
             tmp.replace(path)
         except OSError as exc:
             LOG.warning("cache write failed: %s", exc)
+
+    # ---- Fish Audio (语音-官方 while the ElevenLabs pool is empty) -------
+    def _load_fish_usage(self) -> dict[str, int]:
+        try:
+            payload = json.loads(self.cfg.fish_usage_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(payload, dict):
+            return {}
+        return {
+            str(voice): int(count)
+            for voice, count in payload.items()
+            if isinstance(count, (int, float)) and count >= 0
+        }
+
+    def _load_fish_clones(self) -> dict[str, dict]:
+        try:
+            payload = json.loads(self.cfg.fish_clone_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(payload, dict):
+            return {}
+        default_account = (
+            self.cfg.fish_accounts[0].account_id if self.cfg.fish_accounts else ""
+        )
+        clones: dict[str, dict] = {}
+        for key, value in payload.items():
+            if isinstance(value, str) and value:
+                # Plain ids predate the account pool and belong to the first key.
+                clones[str(key)] = {"a": default_account, "r": value}
+                continue
+            if isinstance(value, dict):
+                reference = value.get("r")
+                if isinstance(reference, str) and reference:
+                    clones[str(key)] = {
+                        "a": str(value.get("a") or default_account),
+                        "r": reference,
+                    }
+        return clones
+
+
+    def _save_fish_clones(self) -> None:
+        try:
+            self.cfg.fish_clone_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.cfg.fish_clone_file.with_suffix(".tmp")
+            tmp.write_text(
+                json.dumps(self.fish_clones, ensure_ascii=False, sort_keys=True),
+                encoding="utf-8",
+            )
+            tmp.replace(self.cfg.fish_clone_file)
+        except OSError as exc:
+            LOG.warning("fish clone map write failed: %s", exc)
+
+    def _fish_convert_sample(self, voice: str, sample: bytes) -> bytes:
+        source = ""
+        try:
+            with tempfile.NamedTemporaryFile(
+                dir=str(self.cfg.cache_dir), suffix=".mp4", delete=False
+            ) as tmp:
+                tmp.write(sample)
+                source = tmp.name
+            converted = subprocess.run(
+                [
+                    "ffmpeg", "-v", "error", "-i", source, "-t", "60",
+                    "-vn", "-ac", "1", "-ar", "44100", "-f", "mp3", "pipe:1",
+                ],
+                capture_output=True,
+                timeout=120,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            LOG.warning("fish sample convert failed voice=%s err=%s", voice[:32], exc)
+            return b""
+        finally:
+            if source:
+                try:
+                    os.unlink(source)
+                except OSError:
+                    pass
+        if converted.returncode != 0 or not converted.stdout:
+            LOG.warning(
+                "fish sample convert failed voice=%s rc=%s err=%s",
+                voice[:32],
+                converted.returncode,
+                converted.stderr[:200].decode("utf-8", "replace"),
+            )
+            return b""
+        return converted.stdout
+
+    def _fish_account(self, account_id: str) -> FishAccount | None:
+        for account in self.cfg.fish_accounts:
+            if account.account_id == account_id:
+                return account
+        return None
+
+    def _fish_account_load(self, account_id: str) -> tuple[int, int]:
+        """Usage-weighted and raw clone counts for one account.
+
+        Concurrency is what a busy voice costs, so hot voices weigh more than
+        cold ones: a pool spreads its frequently used voices across keys.
+        """
+        weight = count = 0
+        for voice, entry in self.fish_clones.items():
+            if entry.get("a") != account_id:
+                continue
+            count += 1
+            weight += self.fish_usage.get(voice, 1)
+        return weight, count
+
+    def _fish_pick_account(self, skip_account_id: str = "") -> FishAccount | None:
+        now = time.time()
+        live = [
+            account
+            for account in self.cfg.fish_accounts
+            if account.account_id != skip_account_id
+            and not (
+                self.fish_account_failures.get(account.account_id, 0.0)
+                and now - self.fish_account_failures[account.account_id]
+                < FISH_CLONE_RETRY_SECONDS
+            )
+        ]
+        pool = live or [
+            account
+            for account in self.cfg.fish_accounts
+            if account.account_id != skip_account_id
+        ]
+        if not pool:
+            return None
+        return min(
+            pool,
+            key=lambda account: (
+                0 if account.latency == "low" else 1,
+                *self._fish_account_load(account.account_id),
+                self.cfg.fish_accounts.index(account),
+            ),
+        )
+
+    def _fish_pick_design_account(self) -> FishAccount | None:
+        now = time.time()
+        live = [
+            account
+            for account in self.cfg.fish_design_accounts
+            if now - self.fish_account_failures.get(account.account_id, 0.0)
+            >= FISH_CLONE_RETRY_SECONDS
+        ]
+        pool = live or list(self.cfg.fish_design_accounts)
+        return pool[0] if pool else None
+
+    def fish_drop(self, voice: str, account: FishAccount) -> None:
+        """Forget a clone that this account can no longer serve."""
+        bundle = self.official_clone_bundle(voice)
+        canonical = bundle.name if bundle is not None else voice
+        with self.fish_lock:
+            entry = self.fish_clones.get(canonical) or self.fish_clones.get(voice)
+            if entry and entry.get("a") == account.account_id:
+                self.fish_clones.pop(canonical, None)
+                self.fish_clones.pop(voice, None)
+                self._save_fish_clones()
+            self.fish_account_failures[account.account_id] = time.time()
+
+    def fish_voice_available(self, voice: str) -> bool:
+        """Whether the Fish-only official route can serve this voice now.
+
+        Listing code must not call fish_reference: that path can clone a voice,
+        update tags and persist state. This check only inspects existing routes
+        and kept samples, so it is safe for catalog and library responses.
+        """
+        if not self.cfg.fish_ready:
+            return False
+        if voice.startswith(FISH_VOICE_PREFIX):
+            return bool(voice[len(FISH_VOICE_PREFIX):])
+        with self.fish_lock:
+            entry = self.fish_clones.get(voice)
+            if entry and self._fish_account(entry.get("a", "")) is not None:
+                return True
+        bundle = self.official_clone_bundle(voice)
+        canonical_voice = bundle.name if bundle is not None else voice
+        with self.fish_lock:
+            entry = self.fish_clones.get(canonical_voice)
+            if entry and self._fish_account(entry.get("a", "")) is not None:
+                return True
+        return bundle is not None and self.official_clone_has_sample(bundle)
+
+    def fish_reference(
+        self, voice: str, skip_account_id: str = ""
+    ) -> tuple[FishAccount, str] | None:
+        """The account and Fish reference id for a voice.
+
+        Fish does not know the ElevenLabs voice ids, so a clone is created
+        once from the sample under OFFICIAL_CLONE_DIR and remembered together
+        with the account that made it. Restored clones can be requested by
+        their current upstream id; the kept bundle resolves that back to the
+        permanent site id. None means no kept sample or known Fish clone; the
+        official route must fail instead of using third-party speech.
+        """
+        if not self.cfg.fish_ready:
+            return None
+        preferred = self._fish_pick_account(skip_account_id)
+        if voice.startswith(FISH_VOICE_PREFIX):
+            raw = voice[len(FISH_VOICE_PREFIX):]
+            if not raw or preferred is None:
+                return None
+            return preferred, raw
+        if re.fullmatch(r"[0-9a-f]{32}", voice):
+            return (preferred, voice) if preferred is not None else None
+        bundle = self.official_clone_bundle(voice)
+        canonical_voice = bundle.name if bundle is not None else voice
+        labels = self.official_clone_labels(canonical_voice, bundle)
+        with self.fish_lock:
+            map_key = canonical_voice if canonical_voice in self.fish_clones else voice
+            entry = self.fish_clones.get(map_key)
+            if entry:
+                account = self._fish_account(entry.get("a", ""))
+                migrate = (
+                    account is not None
+                    and bundle is not None
+                    and (bundle / "sample.bin").is_file()
+                    and preferred is not None
+                    and preferred.latency == "low"
+                    and account.latency != "low"
+                )
+                if account is not None and not migrate:
+                    if "t" not in entry:
+                        try:
+                            metadata = self.client.fish_voice_metadata(account, entry["r"])
+                            tags = fish_voice_tags(labels, metadata.get("languages"))
+                            current = {
+                                str(item) for item in (metadata.get("tags") or [])
+                            }
+                            if set(tags) != current:
+                                self.client.fish_update_tags(account, entry["r"], tags)
+                            entry["t"] = tags
+                            self._save_fish_clones()
+                        except FishAPIError as exc:
+                            LOG.warning(
+                                "fish voice tags failed voice=%s account=%s status=%s",
+                                voice[:32],
+                                account.account_id,
+                                exc.status or "transport",
+                            )
+                    return account, entry["r"]
+                # Keep a working mapping until its replacement is ready.
+                if not migrate:
+                    self.fish_clones.pop(map_key, None)
+            now = time.time()
+            for key in (canonical_voice, voice):
+                missing_at = self.fish_missing.get(key)
+                if missing_at is not None and now - missing_at < FISH_CLONE_RETRY_SECONDS:
+                    return None
+                failed_at = self.fish_failures.get(key)
+                if failed_at is not None and now - failed_at < FISH_CLONE_RETRY_SECONDS:
+                    raise FishAPIError(503)
+            if bundle is None:
+                self.fish_missing[canonical_voice] = now
+                return None
+            try:
+                sample = (bundle / "sample.bin").read_bytes()
+            except OSError:
+                self.fish_missing[canonical_voice] = now
+                return None
+            if sample[4:8] == b"ftyp":
+                # Many kept takes are .m4a or video containers. Fish clones
+                # from wav/mp3/opus, so convert once before uploading. The
+                # container keeps its index at the end, so ffmpeg needs a
+                # real file to seek in; a pipe reads as "partial file".
+                sample = self._fish_convert_sample(voice, sample)
+                if not sample:
+                    raise FishAPIError(502)
+            account = self._fish_pick_account()
+            if account is None:
+                raise FishAPIError(503)
+            try:
+                reference_id, languages = self.client.fish_clone(
+                    account, voice, sample, labels
+                )
+            except (FishAPIError, ValueError) as exc:
+                LOG.warning(
+                    "fish clone failed voice=%s account=%s err=%s",
+                    voice[:32],
+                    account.account_id,
+                    exc,
+                )
+                if isinstance(exc, FishAPIError) and exc.status in (401, 403):
+                    self.fish_account_failures[account.account_id] = time.time()
+                self.fish_failures[canonical_voice] = time.time()
+                self.fish_failures[voice] = time.time()
+                if isinstance(exc, FishAPIError):
+                    raise
+                raise FishAPIError(502) from None
+            tags = fish_voice_tags(labels, languages)
+            entry = {"a": account.account_id, "r": reference_id}
+            if tags:
+                try:
+                    self.client.fish_update_tags(account, reference_id, tags)
+                    entry["t"] = tags
+                except FishAPIError as exc:
+                    LOG.warning(
+                        "fish clone tags failed voice=%s account=%s status=%s",
+                        voice[:32],
+                        account.account_id,
+                        exc.status or "transport",
+                    )
+            else:
+                entry["t"] = []
+            self.fish_clones[canonical_voice] = entry
+            self._save_fish_clones()
+        LOG.info(
+            "fish clone ready voice=%s account=%s", voice[:32], account.account_id
+        )
+        return account, reference_id
+
+    def fish_speak(
+        self,
+        voice: str,
+        account: FishAccount,
+        reference_id: str,
+        text: str,
+        lang: str | None,
+        settings: dict | None = None,
+        dictionaries: list[dict] | None = None,
+    ) -> bytes:
+        """Speak on the clone's own account, re-homing it if that key fails."""
+        for attempt in (0, 1):
+            slot = self.fish_account_slots.get(account.account_id)
+            if slot is not None and not slot.acquire(timeout=self.cfg.queue_wait):
+                raise Busy("server busy: too many pending speech requests")
+            try:
+                return self.client.fish_speech(
+                    account, reference_id, text, lang, settings, dictionaries
+                )
+            except FishAPIError as exc:
+                if attempt or exc.status not in (401, 402, 403, 404):
+                    LOG.warning(
+                        "fish speech failed model=%s voice=%s account=%s reference=%s status=%s",
+                        account.model or self.cfg.fish_model,
+                        voice[:64],
+                        account.account_id,
+                        reference_id,
+                        exc.status or "transport",
+                    )
+                    raise
+                LOG.warning(
+                    "fish account cannot serve voice=%s account=%s status=%s;"
+                    " cloning on another account",
+                    voice[:32],
+                    account.account_id,
+                    exc.status,
+                )
+                self.fish_drop(voice, account)
+                target = self.fish_reference(voice, account.account_id)
+                if not target or (target[0].account_id, target[1]) == (
+                    account.account_id,
+                    reference_id,
+                ):
+                    raise
+                account, reference_id = target
+            finally:
+                if slot is not None:
+                    slot.release()
+        raise FishAPIError(502)
+
+    def fish_pronunciation_dictionaries(
+        self, dictionary_ids: list[str] | None
+    ) -> list[dict]:
+        """Build Fish inline dictionaries from the site's saved rules."""
+        ids = normalize_dictionary_ids(dictionary_ids)
+        if not ids:
+            return []
+        if not NEWAPI_DB_PATH:
+            raise OfficialDictionaryKeyMissing()
+        dictionaries = []
+        uri = "file:" + NEWAPI_DB_PATH + "?mode=ro"
+        with contextlib.closing(sqlite3.connect(uri, uri=True, timeout=1.0)) as db:
+            for dictionary_id in ids:
+                row = db.execute(
+                    "SELECT rules FROM user_pronunciation_dicts WHERE dict_id = ? LIMIT 1",
+                    (dictionary_id,),
+                ).fetchone()
+                if row is None:
+                    raise OfficialDictionaryUnknown(dictionary_id)
+                try:
+                    rules = json.loads(row[0] or "[]")
+                except (TypeError, ValueError):
+                    raise OfficialDictionaryUnknown(dictionary_id) from None
+                items = []
+                for rule in rules if isinstance(rules, list) else []:
+                    if not isinstance(rule, dict):
+                        continue
+                    key = str(rule.get("string_to_replace") or "").strip()
+                    if not key:
+                        continue
+                    kind = str(rule.get("type") or "alias").lower()
+                    if kind == "phoneme":
+                        value = str(rule.get("phoneme") or "").strip()
+                    else:
+                        kind = "alias"
+                        value = str(rule.get("alias") or "").strip()
+                    if not value:
+                        continue
+                    item = {"key": key, "value": value, "type": kind}
+                    if isinstance(rule.get("case_sensitive"), bool):
+                        item["case_sensitive"] = rule["case_sensitive"]
+                    items.append(item)
+                if items:
+                    dictionaries.append({"items": items})
+        return dictionaries
+
+    def fish_remove_voice(self, voice: str) -> None:
+        """Delete a Fish reference and forget its permanent site-id mapping."""
+        bundle = self.official_clone_bundle(voice)
+        canonical = bundle.name if bundle is not None else voice
+        with self.fish_lock:
+            entry = self.fish_clones.get(canonical) or self.fish_clones.get(voice)
+            account = self._fish_account(entry.get("a", "")) if entry else None
+            if account and entry and entry.get("r"):
+                self.client.fish_delete(account, entry["r"])
+            self.fish_clones.pop(canonical, None)
+            self.fish_clones.pop(voice, None)
+            self.fish_failures.pop(canonical, None)
+            self.fish_failures.pop(voice, None)
+            self.fish_missing.pop(canonical, None)
+            self.fish_missing.pop(voice, None)
+            self._save_fish_clones()
 
     def official_models(self) -> frozenset[str]:
         """The account's text-to-speech models, cached; never raises.
@@ -3898,6 +5128,8 @@ class Server:
         last good document (empty groups before the first success) instead of
         stalling every dropdown that opens at once.
         """
+        if self.cfg.fish_ready and not self.cfg.official_keys:
+            return {}
         now = time.time()
         with self.official_effects_lock:
             if now - self.official_effects_at < OFFICIAL_AUDIO_EFFECTS_TTL:
@@ -4491,7 +5723,26 @@ class Server:
         outage. Reads only — a probe never generates audio and never charges.
         """
         if not self.cfg.official_keys:
-            return False, "official key pool is empty"
+            if not self.cfg.fish_ready:
+                return False, "official key pool is empty"
+            with self.fish_lock:
+                entries = [
+                    (self._fish_account(entry.get("a", "")), entry.get("r"))
+                    for entry in self.fish_clones.values()
+                    if entry.get("r")
+                ]
+            detail = ""
+            for account, reference_id in entries:
+                if account is None:
+                    continue
+                try:
+                    self.client.fish_voice_metadata(account, reference_id)
+                    return True, ""
+                except FishAPIError as exc:
+                    detail = f"status {exc.status}" if exc.status else "transport"
+            if entries:
+                return False, detail or "fish voice unreadable"
+            return True, ""
         available = self.client.official_keys_available()
         if not available:
             return False, "no official key available"
@@ -4674,6 +5925,8 @@ class Server:
         That is why callers poll no faster than a minute and failures are
         cached for the same window as in official_account().
         """
+        if self.cfg.fish_ready and not self.cfg.official_keys:
+            return self.official_account_report()
         now = time.time()
         available = set(self.client.official_keys_available())
         accounts = []
@@ -4896,6 +6149,7 @@ class Server:
         credit gate runs before the mint; the duration cap bounds what one
         token can spend before the listener must reconnect.
         """
+        self.require_elevenlabs_feature("实时转写")
         try:
             requested = int(str(max_duration_seconds))
         except (TypeError, ValueError):
@@ -5009,6 +6263,13 @@ class Server:
         return None
 
     # ---- official media (internal endpoints, never exposed by nginx) ----
+    def require_elevenlabs_feature(self, feature: str) -> None:
+        if self.cfg.fish_ready and not self.cfg.official_keys:
+            raise SpeechInputError(
+                f"{feature}暂时不可用：官方合成通道已切换到 Fish，"
+                "这个功能还没有 Fish 版本。无需重复提交，也不会扣费。"
+            )
+
     def sound_generation(
         self,
         text,
@@ -5017,6 +6278,7 @@ class Server:
         loop: bool = False,
         model_id: str = "",
     ) -> bytes:
+        self.require_elevenlabs_feature("音效生成")
         body_text = str(text or "").strip()
         if not body_text:
             raise SpeechInputError("text is required")
@@ -5075,6 +6337,7 @@ class Server:
         model_id: str = "",
         force_instrumental: bool = False,
     ) -> bytes:
+        self.require_elevenlabs_feature("音乐生成")
         body_prompt = str(prompt or "").strip()
         if not body_prompt:
             raise SpeechInputError("prompt is required")
@@ -5116,13 +6379,133 @@ class Server:
         self.official_credit_spent(key)
         return audio
 
+    def fish_voice_design_previews(
+        self,
+        voice_description,
+        text="",
+        guidance_scale=None,
+        language=None,
+        n=None,
+        speed=None,
+        num_step=None,
+        instruct_guidance_scale=None,
+        seed=None,
+    ) -> dict:
+        description = str(voice_description or "").strip()
+        if not 1 <= len(description) <= 2000:
+            raise SpeechInputError("voice_description must be 1-2000 characters")
+        reference_text = str(text or "").strip() or "你好，这是我的新音色。"
+        if len(reference_text) > 150:
+            raise SpeechInputError("reference_text must be at most 150 characters")
+        try:
+            language_code = normalize_language(str(language or "zh"))
+        except ValueError:
+            raise SpeechInputError("unsupported language") from None
+        try:
+            count = 3 if n is None else int(n)
+        except (TypeError, ValueError, OverflowError):
+            raise SpeechInputError("n must be an integer") from None
+        if not 1 <= count <= 4:
+            raise SpeechInputError("n must be between 1 and 4")
+        payload: dict[str, object] = {
+            "instruction": description,
+            "reference_text": reference_text,
+            "language": language_code,
+            "n": count,
+        }
+        for key, value in (
+            ("speed", speed),
+            ("guidance_scale", guidance_scale),
+            ("instruct_guidance_scale", instruct_guidance_scale),
+        ):
+            if value is None:
+                continue
+            try:
+                number = float(value)
+            except (TypeError, ValueError, OverflowError):
+                raise SpeechInputError(f"{key} must be a number") from None
+            if not math.isfinite(number):
+                raise SpeechInputError(f"{key} must be a finite number")
+            if key == "speed":
+                if not 0 < number <= 3:
+                    raise SpeechInputError("speed must be greater than 0 and at most 3")
+            elif number < 0:
+                raise SpeechInputError(f"{key} must be non-negative")
+            payload[key] = number
+        if num_step is not None:
+            try:
+                steps = int(num_step)
+            except (TypeError, ValueError, OverflowError):
+                raise SpeechInputError("num_step must be an integer") from None
+            if not 1 <= steps <= 128:
+                raise SpeechInputError("num_step must be between 1 and 128")
+            payload["num_step"] = steps
+        if seed is not None:
+            try:
+                payload["seed"] = int(seed)
+            except (TypeError, ValueError, OverflowError):
+                raise SpeechInputError("seed must be an integer") from None
+        account = self._fish_pick_design_account()
+        if account is None:
+            raise FishAPIError(503)
+        result = self.client.fish_voice_design(account, payload)
+        previews = []
+        for index, candidate in enumerate(result.get("candidates") or []):
+            if not isinstance(candidate, dict):
+                continue
+            candidate_id = str(candidate.get("id") or candidate.get("generated_voice_id") or "").strip()
+            signature = str(candidate.get("signature") or "").strip()
+            audio = candidate.get("audio_base64")
+            if not candidate_id or not signature or not isinstance(audio, str) or not audio:
+                continue
+            duration_ms = candidate.get("duration_ms")
+            try:
+                duration = float(duration_ms) / 1000 if duration_ms is not None else None
+            except (TypeError, ValueError):
+                duration = None
+            previews.append(
+                {
+                    "audio_base_64": audio,
+                    "generated_voice_id": candidate_id,
+                    "signature": signature,
+                    "account_id": account.account_id,
+                    "media_type": "audio/wav",
+                    "duration_secs": duration,
+                    "language": str(candidate.get("language") or language_code),
+                    "text": str(candidate.get("text") or reference_text),
+                    "index": candidate.get("index", index),
+                }
+            )
+        if not previews:
+            raise FishAPIError(502)
+        return {"previews": previews}
+
     def voice_design_previews(
         self,
         voice_description,
         text="",
         guidance_scale=None,
         should_enhance=None,
+        language=None,
+        n=None,
+        speed=None,
+        num_step=None,
+        instruct_guidance_scale=None,
+        seed=None,
     ) -> dict:
+        if self.cfg.fish_ready and not self.cfg.official_keys:
+            return self.fish_voice_design_previews(
+                voice_description,
+                text,
+                guidance_scale,
+                language,
+                n,
+                speed,
+                num_step,
+                instruct_guidance_scale,
+                seed,
+            )
+        self.require_elevenlabs_feature("音色设计")
         description = str(voice_description or "").strip()
         if not 20 <= len(description) <= 1000:
             raise SpeechInputError(
@@ -5245,12 +6628,88 @@ class Server:
         return payload
 
     def voice_design_create(
-        self, voice_name, voice_description, generated_voice_id
+        self,
+        voice_name,
+        voice_description,
+        generated_voice_id,
+        audio_base64="",
+        reference_text="",
+        language="",
+        design_signature="",
+        design_account_id="",
     ) -> dict:
         name = str(voice_name or "").strip()
         if not 1 <= len(name) <= 100:
             raise SpeechInputError("voice_name must be 1-100 characters")
         description = str(voice_description or "").strip()
+        if not 1 <= len(description) <= 2000:
+            raise SpeechInputError("voice_description must be 1-2000 characters")
+        generated = str(generated_voice_id or "").strip()
+        if not VOICE_ID_RE.fullmatch(generated):
+            raise SpeechInputError("invalid generated_voice_id")
+        if self.cfg.fish_ready and not self.cfg.official_keys:
+            signature = str(design_signature or "").strip()
+            if not signature:
+                raise SpeechInputError("missing voice-design signature")
+            encoded = str(audio_base64 or "").strip()
+            if encoded.startswith("data:"):
+                marker = "base64,"
+                if marker not in encoded:
+                    raise SpeechInputError("invalid designed audio")
+                encoded = encoded.split(marker, 1)[1]
+            try:
+                sample = base64.b64decode(encoded, validate=True)
+            except (ValueError, base64.binascii.Error):
+                raise SpeechInputError("invalid designed audio") from None
+            if not sample or len(sample) > MAX_VOICE_UPLOAD:
+                raise SpeechInputError("designed audio is empty or too large")
+            voice_id = "a" + uuid.uuid4().hex[:16]
+            requested_account = str(design_account_id or "").strip()
+            account = next(
+                (
+                    item
+                    for item in self.cfg.fish_design_accounts
+                    if item.account_id == requested_account
+                ),
+                None,
+            ) if requested_account else self._fish_pick_design_account()
+            if account is None:
+                raise SpeechInputError("voice-design account is no longer available")
+            labels = {"language": str(language or "")} if language else {}
+            try:
+                reference_id, languages = self.client.fish_clone(
+                    account,
+                    voice_id,
+                    sample,
+                    labels,
+                    title=name,
+                    description=description,
+                    texts=[str(reference_text or "").strip()] if reference_text else [],
+                    voice_design_signatures=[signature],
+                )
+            except FishAPIError as exc:
+                raise OfficialAPIError(
+                    exc.status or 502,
+                    generation_request=True,
+                    detail="Fish 音色保存失败，请稍后再试",
+                ) from exc
+            except ValueError as exc:
+                raise SpeechInputError(str(exc)) from None
+            tags = fish_voice_tags(labels, languages)
+            try:
+                self.client.fish_update_tags(account, reference_id, tags, title=name)
+            except FishAPIError as exc:
+                LOG.warning("fish designed voice tags failed voice=%s status=%s", voice_id, exc.status or "transport")
+            with self.fish_lock:
+                self.fish_clones[voice_id] = {
+                    "a": account.account_id,
+                    "r": reference_id,
+                    "t": tags,
+                }
+                self._save_fish_clones()
+            self.invalidate_official_voices()
+            return {"voice_id": voice_id, "name": name}
+        self.require_elevenlabs_feature("音色设计")
         if not 20 <= len(description) <= 1000:
             raise SpeechInputError(
                 "voice_description must be 20-1000 characters"
@@ -5303,6 +6762,7 @@ class Server:
         that the account can pay for anything at all instead of reserving a
         measured block.
         """
+        self.require_elevenlabs_feature(OFFICIAL_PAUSABLE_FEATURES.get(route, (route, "这个音频工具"))[1])
         upstream_path, timeout = OFFICIAL_UPLOAD_ROUTES[route]
         key = self.official_credit_check(1)
         payload, mime = self.client.official_raw(
@@ -5313,6 +6773,17 @@ class Server:
 
     # ---- official clones (internal endpoints, the gateway owns users) ----
     def official_clone_quota(self, key: str | None = None) -> dict:
+        if not self.cfg.official_keys and self.cfg.fish_ready:
+            with self.fish_lock:
+                slots_used = len(self.fish_clones)
+            return {
+                "provider": "fish",
+                "slots_used": slots_used,
+                "slot_limit": -1,
+                "edits_used": 0,
+                "edit_limit": -1,
+                "reset_unix": 0,
+            }
         payload = self.client.official_subscription(key=key, key_only=key is not None)
         try:
             return {
@@ -5335,6 +6806,8 @@ class Server:
         account's counters.
         """
         quota = self.official_clone_quota(key)
+        if quota.get("provider") == "fish":
+            return
         if quota["edits_used"] >= quota["edit_limit"]:
             raise OfficialCloneError(
                 429, "edits_exhausted", "本月官方克隆次数已用完"
@@ -5357,6 +6830,39 @@ class Server:
         ):
             raise OfficialCloneError(400, "bad_request", "name must be 1-100 characters")
         return name
+
+    def official_clone_labels(self, voice: str, bundle: Path | None = None) -> dict:
+        """Read the site's display labels for a kept clone, newest source first."""
+        labels: dict[str, str] = {}
+        if bundle is not None:
+            try:
+                meta = json.loads((bundle / "meta.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                meta = {}
+            if isinstance(meta, dict) and isinstance(meta.get("labels"), dict):
+                labels = {
+                    str(key): str(value)
+                    for key, value in meta["labels"].items()
+                    if str(value).strip()
+                }
+        if labels or not NEWAPI_DB_PATH:
+            return labels
+        try:
+            uri = "file:" + NEWAPI_DB_PATH + "?mode=ro"
+            with contextlib.closing(sqlite3.connect(uri, uri=True, timeout=1.0)) as db:
+                row = db.execute(
+                    "SELECT language_tag, gender, accent FROM user_voices "
+                    "WHERE voice_id = ? LIMIT 1",
+                    (voice,),
+                ).fetchone()
+        except Exception:
+            LOG.debug("official clone label lookup failed voice=%s", voice, exc_info=True)
+            return labels
+        if row:
+            for key, value in zip(("language", "gender", "accent"), row):
+                if value and str(value).strip():
+                    labels[key] = str(value).strip()
+        return labels
 
     def official_clone_samples(
         self, directory: Path
@@ -6162,6 +7668,41 @@ class Server:
 
     def official_account_report(self) -> dict:
         """Every account the adapter was given, what it holds, and its state."""
+        if self.cfg.fish_ready and not self.cfg.official_keys:
+            # Fish has no ElevenLabs slot/subscription semantics. Report only
+            # local, read-only facts and never echo a provider credential.
+            now = time.time()
+            rows = []
+            for account in self.cfg.fish_accounts:
+                resting = (
+                    now - self.fish_account_failures.get(account.account_id, 0.0)
+                    < FISH_CLONE_RETRY_SECONDS
+                )
+                voices = sum(
+                    1 for entry in self.fish_clones.values()
+                    if entry.get("a") == account.account_id
+                )
+                rows.append(
+                    {
+                        "account_id": account.account_id[1:9],
+                        "label": f"Fish {len(rows) + 1}",
+                        "state": "resting" if resting else "active",
+                        "clones": voices,
+                    }
+                )
+            return {
+                "provider": "fish",
+                "accounts": rows,
+                "clone_count": len(self.fish_clones),
+                "official_error": "",
+                "checked_at": int(now),
+                "health": {"ok": True, "detail": ""},
+                "pool": {
+                    "total": len(rows),
+                    "available": sum(1 for row in rows if row["state"] == "active"),
+                    "resting": sum(1 for row in rows if row["state"] == "resting"),
+                },
+            }
         index = dict(self.official_voice_index)
         holders = self.client.official_voice_holder_snapshot()
         copy_ids = self.client.official_mirror_ids()
@@ -6245,6 +7786,48 @@ class Server:
             row for row in self.official_account_report()["accounts"] if row["key_id"] == key_id[:8]
         )
 
+    def official_account_claim(self, payload: dict) -> dict:
+        """Bind an account to a voice package: the one it has, else a spare.
+
+        With no spare left the package stays unbound and fails closed, so the
+        gateway can retry later without sending paid speech to a public account.
+        """
+        team = str(payload.get("team") or "").strip()
+        if not team or not OFFICIAL_TEAM_RE.fullmatch(team):
+            raise ValueError("invalid team")
+        configured = tuple(getattr(self.cfg, "official_keys_configured", self.cfg.official_keys))
+        known = sorted({self.client.official_key_id(key) for key in configured})
+        # Selection and assignment are one critical section: two packages must
+        # never receive the same spare account.
+        with self.official_registry_lock:
+            for key_id in known:
+                entry = self.official_account_entry(key_id)
+                if str(entry.get("team") or "") == team and self.official_account_state(key_id) == "active":
+                    return {"team": team, "key_id": key_id[:8], "claimed": False}
+            for key_id in known:
+                entry = self.official_account_entry(key_id)
+                if self.official_account_state(key_id) == "spare" and not str(entry.get("team") or ""):
+                    self.official_account_set(key_id, state="active", team=team)
+                    LOG.info("official spare account %s claimed team=%s", key_id[:8], team)
+                    return {"team": team, "key_id": key_id[:8], "claimed": True}
+        return {"team": team, "key_id": None, "claimed": False}
+
+    def official_account_release(self, payload: dict) -> dict:
+        """A package ended: its accounts and the voices on them join the pool."""
+        team = str(payload.get("team") or "").strip()
+        if not team or not OFFICIAL_TEAM_RE.fullmatch(team):
+            raise ValueError("invalid team")
+        with self.official_registry_lock:
+            bound = sorted(
+                key_id
+                for key_id, entry in self.official_registry.items()
+                if str(entry.get("team") or "") == team
+            )
+        for key_id in bound:
+            self.official_account_set(key_id, team="")
+            LOG.info("official account %s released team=%s", key_id[:8], team)
+        return {"team": team, "released": [key_id[:8] for key_id in bound]}
+
     def official_account_add(self, payload: dict) -> dict:
         """Add a bought account to the pool and to the keys file.
 
@@ -6310,7 +7893,27 @@ class Server:
             "character_limit": subscription.get("character_limit"),
         }
 
-    def official_clone_key(self) -> str | None:
+    def official_package_key(self, key_id: str, team: str) -> str:
+        """Return only the account assigned to this package, never a fallback."""
+        if not OFFICIAL_TEAM_RE.fullmatch(team or "") or not re.fullmatch(
+            r"[0-9a-f]{8}", key_id or ""
+        ):
+            raise OfficialAPIError(503, detail="package account is not ready")
+        for key in getattr(self.cfg, "official_keys_configured", self.cfg.official_keys):
+            full_id = self.client.official_key_id(key)
+            if not full_id.startswith(key_id):
+                continue
+            entry = self.official_account_entry(full_id)
+            if str(entry.get("team") or "") != team:
+                raise OfficialAPIError(503, detail="package account is not assigned")
+            if self.official_account_state(full_id) not in ("active", "draining"):
+                raise OfficialAPIError(503, detail="package account is unavailable")
+            if key not in self.client.official_keys_available():
+                raise OfficialAPIError(503, detail="package account is unavailable")
+            return key
+        raise OfficialAPIError(503, detail="package account is not ready")
+
+    def official_clone_key(self, team: str = "") -> str | None:
         """The account a new clone should land on, or None to round-robin.
 
         A clone costs one voice slot and is then spoken with the credits of
@@ -6318,11 +7921,29 @@ class Server:
         those accounts, the one with the most credit left. An account whose
         slot count cannot be read goes behind the measured ones; with no room
         anywhere the pool round-robins exactly as before.
+
+        A voice package's clones stay on the package's assigned account. If
+        that account has no room or is not bound, creation fails closed.
         """
+        if team:
+            own = self._official_clone_rank(team)
+            if own is None:
+                raise OfficialAPIError(503, detail="package account has no clone slot")
+            return own
+        return self._official_clone_rank("")
+
+    def _official_clone_rank(self, team: str) -> str | None:
         ranked: list[tuple[int, str]] = []
         spare: str | None = None
         for key in self.client.official_keys_available():
-            if not self.official_placeable(key):
+            if team:
+                key_id = self.client.official_key_id(key)
+                if (
+                    str(self.official_account_entry(key_id).get("team") or "") != team
+                    or self.official_account_state(key_id) != "active"
+                ):
+                    continue
+            elif not self.official_placeable(key):
                 continue
             slots = self.client.official_voice_slots(key)
             if slots is None:
@@ -6345,18 +7966,26 @@ class Server:
         return ranked[0][1]
 
     def official_clone_create(
-        self, name, filename: str, content_type: str, sample: bytes, labels=None
+        self, name, filename: str, content_type: str, sample: bytes, labels=None, team: str = ""
     ) -> dict:
         name = self.official_clone_name(name)
         if not sample:
             raise OfficialCloneError(400, "bad_request", "audio body is required")
+        cleaned = {
+            str(k): str(v)
+            for k, v in (labels or {}).items()
+            if str(k) and str(v).strip()
+        }
         filename = "".join(
             char for char in str(filename or "") if ord(char) >= 32
         )[:200] or "sample"
         media_type = (content_type or "").split(";", 1)[0].strip().lower()
         if not re.fullmatch(r"(audio|video)/[a-z0-9.+-]{1,64}", media_type):
             media_type = "application/octet-stream"
-        key = self.official_clone_key()
+        fish_only = self.cfg.fish_ready and not self.cfg.official_keys
+        if team and fish_only:
+            raise OfficialCloneError(503, "upstream_error", "套餐专属官方账号还没分配好")
+        key = None if fish_only else self.official_clone_key(team)
         self.official_clone_admit(key)
         root = self.cfg.official_clone_dir
         # Write the sample before spending an edit: a full disk discovered
@@ -6380,6 +8009,7 @@ class Server:
                         "filename": filename,
                         "content_type": media_type,
                         "created_unix": int(time.time()),
+                        "labels": cleaned,
                         "samples": [
                             {
                                 "file": "01.bin",
@@ -6398,28 +8028,77 @@ class Server:
             raise OfficialCloneError(
                 502, "upstream_error", "official clone sample could not be stored"
             ) from None
+        fish_cleanup = None
         try:
-            voice_id = self.client.official_voice_add(
-                name, [(filename, media_type, sample)], key
-            )
-            if key:
-                self.client.remember_official_voice_holder(voice_id, key)
-            # Labels are display metadata from the site (language/gender/accent).
-            # They never shape the voice, so a rejected edit must not fail a
-            # clone that already exists upstream.
-            cleaned = {
-                str(k): str(v)
-                for k, v in (labels or {}).items()
-                if str(k) and str(v).strip()
-            }
-            if cleaned and key:
-                try:
-                    self.client.official_voice_labels(voice_id, name, cleaned, key)
-                except (OfficialAPIError, RuntimeError) as exc:
-                    LOG.warning(
-                        "official clone labels failed voice=%s: %s", voice_id, exc
+            if fish_only:
+                voice_id = "a" + uuid.uuid4().hex[:16]
+                fish_sample = sample
+                if fish_sample[4:8] == b"ftyp":
+                    fish_sample = self._fish_convert_sample(voice_id, fish_sample)
+                    if not fish_sample:
+                        raise OfficialCloneError(
+                            502, "upstream_error", "录音转换失败，请换 MP3/WAV/M4A 再试"
+                        )
+                account = self._fish_pick_account()
+                if account is None:
+                    raise OfficialCloneError(
+                        503, "upstream_error", "Fish 官方通道暂时不可用"
                     )
+                try:
+                    reference_id, languages = self.client.fish_clone(
+                        account, voice_id, fish_sample, cleaned, title=name
+                    )
+                except FishAPIError as exc:
+                    raise OfficialCloneError(
+                        502, "upstream_error", "Fish 克隆提交失败，请稍后再试"
+                    ) from exc
+                except ValueError as exc:
+                    raise OfficialCloneError(400, "bad_request", str(exc)) from exc
+                fish_cleanup = (account, reference_id)
+                tags = fish_voice_tags(cleaned, languages)
+                if tags:
+                    try:
+                        self.client.fish_update_tags(account, reference_id, tags, title=name)
+                    except FishAPIError as exc:
+                        LOG.warning(
+                            "fish clone tags failed voice=%s account=%s status=%s",
+                            voice_id,
+                            account.account_id,
+                            exc.status or "transport",
+                        )
+                with self.fish_lock:
+                    self.fish_clones[voice_id] = {
+                        "a": account.account_id,
+                        "r": reference_id,
+                        "t": tags,
+                    }
+                    self._save_fish_clones()
+            else:
+                voice_id = self.client.official_voice_add(
+                    name, [(filename, media_type, sample)], key
+                )
+                if key:
+                    self.client.remember_official_voice_holder(voice_id, key)
+                # Labels are display metadata from the site (language/gender/accent).
+                # They never shape the voice, so a rejected edit must not fail a
+                # clone that already exists upstream.
+                if cleaned and key:
+                    try:
+                        self.client.official_voice_labels(voice_id, name, cleaned, key)
+                    except (OfficialAPIError, RuntimeError) as exc:
+                        LOG.warning(
+                            "official clone labels failed voice=%s: %s", voice_id, exc
+                        )
         except BaseException:
+            if fish_cleanup is not None:
+                account, reference_id = fish_cleanup
+                try:
+                    self.client.fish_delete(account, reference_id)
+                except FishAPIError:
+                    pass
+                with self.fish_lock:
+                    self.fish_clones.pop(voice_id, None)
+                    self._save_fish_clones()
             shutil.rmtree(staging, ignore_errors=True)
             raise
         target = root / voice_id
@@ -6433,12 +8112,16 @@ class Server:
             # Without its sample the clone could never come back after a stow,
             # so take it back instead of handing out a half-kept voice.
             try:
-                self.client.official_voice_delete(voice_id)
-            except OfficialAPIError as delete_exc:
+                if fish_cleanup is not None:
+                    account, reference_id = fish_cleanup
+                    self.client.fish_delete(account, reference_id)
+                else:
+                    self.client.official_voice_delete(voice_id)
+            except (OfficialAPIError, FishAPIError) as delete_exc:
                 LOG.warning(
                     "official clone rollback failed voice=%s status=%s",
                     voice_id,
-                    delete_exc.status or "transport",
+                    getattr(delete_exc, "status", "transport"),
                 )
             self.invalidate_official_voices(voice_id)
             raise OfficialCloneError(
@@ -6446,16 +8129,71 @@ class Server:
             ) from None
         self.invalidate_official_voices()
         LOG.info("official clone created voice=%s bytes=%d", voice_id, len(sample))
-        self.official_fingerprint_later(voice_id)
+        if not fish_only:
+            self.official_fingerprint_later(voice_id)
         return {"voice_id": voice_id, "name": name}
 
-    def official_clone_restore(self, site_id: str, name="") -> dict:
+    def official_clone_restore(self, site_id: str, name="", team: str = "") -> dict:
         directory = self.official_clone_path(site_id)
         samples, meta = self.official_clone_samples(directory)
         if not samples:
             raise OfficialCloneError(404, "sample_missing", "录音不在了，无法重建")
         name = self.official_clone_name(name or meta.get("name"))
-        key = self.official_clone_key()
+        if team and self.cfg.fish_ready and not self.cfg.official_keys:
+            raise OfficialCloneError(503, "upstream_error", "套餐专属官方账号还没分配好")
+        if self.cfg.fish_ready and not self.cfg.official_keys:
+            filename, media_type, sample = samples[0]
+            if sample[4:8] == b"ftyp":
+                sample = self._fish_convert_sample(site_id, sample)
+                if not sample:
+                    raise OfficialCloneError(
+                        502, "upstream_error", "录音转换失败，无法启用"
+                    )
+            account = self._fish_pick_account()
+            if account is None:
+                raise OfficialCloneError(
+                    503, "upstream_error", "Fish 官方通道暂时不可用"
+                )
+            labels = self.official_clone_labels(site_id, directory)
+            try:
+                reference_id, languages = self.client.fish_clone(
+                    account, site_id, sample, labels, title=name
+                )
+            except FishAPIError as exc:
+                raise OfficialCloneError(
+                    502, "upstream_error", "Fish 克隆提交失败，请稍后再试"
+                ) from exc
+            except ValueError as exc:
+                raise OfficialCloneError(400, "bad_request", str(exc)) from exc
+            tags = fish_voice_tags(labels, languages)
+            if tags:
+                try:
+                    self.client.fish_update_tags(account, reference_id, tags, title=name)
+                except FishAPIError as exc:
+                    LOG.warning(
+                        "fish restore tags failed voice=%s account=%s status=%s",
+                        site_id,
+                        account.account_id,
+                        exc.status or "transport",
+                    )
+            with self.fish_lock:
+                self.fish_clones[site_id] = {
+                    "a": account.account_id,
+                    "r": reference_id,
+                    "t": tags,
+                }
+                self._save_fish_clones()
+            meta["upstream_voice_id"] = site_id
+            try:
+                (directory / "meta.json").write_text(
+                    json.dumps(meta, ensure_ascii=False), "utf-8"
+                )
+            except OSError as exc:
+                LOG.warning("official clone meta write failed site=%s: %s", site_id, exc)
+            self.invalidate_official_voices()
+            LOG.info("official clone restored on Fish site=%s", site_id)
+            return {"voice_id": site_id, "voiceprint": {"status": "fish"}}
+        key = self.official_clone_key(team)
         self.official_clone_admit(key)
         voice_id, verdict = self.official_voice_add_checked(name, samples, key, directory)
         if key:
@@ -6523,6 +8261,8 @@ class Server:
                     502, "upstream_error", "official clone sample could not be stored"
                 ) from None
             return {"voice_id": site_id, "kept": False, "linked": upstream}
+        if self.cfg.fish_ready and not self.cfg.official_keys:
+            return {"voice_id": site_id, "kept": False, "provider": "fish"}
         holders = self.client.official_voice_holders_of(upstream)
         if not holders:
             self.invalidate_official_voices()
@@ -7076,6 +8816,42 @@ class Server:
         name = self.official_clone_name(name)
         if not VOICE_ID_RE.fullmatch(upstream_voice_id or ""):
             raise OfficialCloneError(400, "bad_request", "invalid upstream_voice_id")
+        if self.cfg.fish_ready and not self.cfg.official_keys:
+            target = self.fish_reference(site_id)
+            if not target:
+                raise OfficialCloneError(
+                    404, "not_found", "这个音色尚未迁移到 Fish 官方通道，请联系站长处理"
+                )
+            account, reference_id = target
+            labels = self.official_clone_labels(site_id, directory)
+            tags = fish_voice_tags(labels)
+            try:
+                self.client.fish_update_tags(
+                    account, reference_id, tags, title=name
+                )
+            except FishAPIError as exc:
+                raise OfficialCloneError(
+                    502, "upstream_error", "改名没成功，请稍后再试"
+                ) from exc
+            with self.fish_lock:
+                entry = self.fish_clones.get(site_id)
+                if entry is not None:
+                    entry["t"] = tags
+                    self._save_fish_clones()
+            meta_path = directory / "meta.json"
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                meta = {}
+            if not isinstance(meta, dict):
+                meta = {}
+            meta["name"] = name
+            try:
+                meta_path.write_text(json.dumps(meta, ensure_ascii=False), "utf-8")
+            except OSError as exc:
+                LOG.warning("official clone meta write failed site=%s: %s", site_id, exc)
+            self.invalidate_official_voices()
+            return {"ok": True, "name": name}
         # Only instant clones may be touched here: the same account also holds
         # premade and Voice Design voices every user on the site relies on.
         try:
@@ -7124,14 +8900,20 @@ class Server:
         # another one.
         if not self.official_clone_has_sample(directory):
             raise OfficialCloneError(404, "sample_missing", "录音不在了，不能收起")
+        if self.cfg.fish_ready and not self.cfg.official_keys:
+            self.fish_remove_voice(site_id)
+            LOG.info("official clone stowed on Fish site=%s voice=%s", site_id, upstream_voice_id)
+            return {"ok": True}
         self.official_clone_remove_upstream(upstream_voice_id)
         LOG.info("official clone stowed site=%s voice=%s", site_id, upstream_voice_id)
         return {"ok": True}
 
     def official_clone_delete(self, site_id: str, upstream_voice_id: str) -> dict:
         directory = self.official_clone_path(site_id)
+        if self.cfg.fish_ready and not self.cfg.official_keys:
+            self.fish_remove_voice(site_id)
         # A stowed clone has nothing upstream; the gateway may omit the id.
-        if upstream_voice_id:
+        elif upstream_voice_id:
             self.official_clone_remove_upstream(upstream_voice_id)
         else:
             self.invalidate_official_voices()
@@ -7162,7 +8944,150 @@ class Server:
             self.official_credit_cache.clear()
             self.official_credit_errors.clear()
 
+    def fish_catalog(self) -> dict:
+        """List only voices the Fish-backed official route can actually serve."""
+        official_clone_ids = set()
+        if NEWAPI_DB_PATH:
+            try:
+                uri = "file:" + NEWAPI_DB_PATH + "?mode=ro"
+                with contextlib.closing(sqlite3.connect(uri, uri=True, timeout=1.0)) as db:
+                    official_clone_ids = {
+                        str(row[0])
+                        for row in db.execute(
+                            "SELECT voice_id FROM user_voices WHERE engine = 'official'"
+                        )
+                    }
+            except Exception:
+                LOG.debug("official clone catalog lookup failed", exc_info=True)
+
+        presets = []
+        seen = set()
+        for raw in self.cfg.voice_catalog():
+            item = dict(raw)
+            voice_id = str(item.get("voice_id") or "")
+            if not voice_id:
+                continue
+            if voice_id in self.cfg.official_voice_ids:
+                available = self.fish_voice_available(voice_id)
+                item["official"] = available
+                if available:
+                    item["provider"] = "fish"
+                else:
+                    item.pop("provider", None)
+            if item.get("source") != "library":
+                item["source"] = "preset"
+            item["status"] = "ready"
+            presets.append(item)
+            seen.add(voice_id)
+
+        for voice_id in sorted(OFFICIAL_LIBRARY_VOICE_IDS):
+            if voice_id in seen:
+                continue
+            available = self.fish_voice_available(voice_id)
+            item = {
+                "voice_id": voice_id,
+                "name": OFFICIAL_VOICE_ID_NAMES.get(voice_id, voice_id),
+                "labels": {},
+                "aliases": [],
+                "source": "preset",
+                "status": "ready",
+                "official": available,
+            }
+            if available:
+                item["provider"] = "fish"
+            presets.append(item)
+            seen.add(voice_id)
+
+        root = self.cfg.official_clone_dir
+        try:
+            directories = sorted(root.iterdir())
+        except OSError:
+            directories = []
+        for directory in directories:
+            voice_id = directory.name
+            if (
+                voice_id in seen
+                or voice_id in official_clone_ids
+                or not VOICE_ID_RE.fullmatch(voice_id)
+                or not self.fish_voice_available(voice_id)
+            ):
+                continue
+            labels = self.official_clone_labels(voice_id, directory)
+            try:
+                meta = json.loads((directory / "meta.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                meta = {}
+            name = str((meta or {}).get("name") or voice_id)
+            presets.append(
+                {
+                    "voice_id": voice_id,
+                    "name": name,
+                    "labels": labels,
+                    "aliases": [],
+                    "source": "preset",
+                    "status": "ready",
+                    "official": True,
+                    "provider": "fish",
+                }
+            )
+            seen.add(voice_id)
+
+        cloned, error = self.cloned_voices()
+        for item in cloned:
+            presets.append(
+                {
+                    "voice_id": str(item.get("id")),
+                    "name": str(item.get("voice_name") or item.get("id")),
+                    "labels": {
+                        "gender": str(item.get("gender") or ""),
+                        "language": str(item.get("language_tag") or ""),
+                    },
+                    "aliases": [],
+                    "source": "cloned",
+                    "status": str(item.get("status") or ""),
+                }
+            )
+        for item in presets:
+            voice_id = str(item.get("voice_id") or "")
+            labels = item.get("labels") or {}
+            item["id"] = voice_id
+            item["locale"] = str(labels.get("language") or "")
+            item["gender"] = str(labels.get("gender") or "")
+        default_voice_id = self.cfg.voice
+        if default_voice_id in self.cfg.official_voice_ids and not self.fish_voice_available(
+            default_voice_id
+        ):
+            default_voice_id = ""
+        payload = {
+            "voices": presets,
+            "default_voice_id": default_voice_id,
+            "official_provider": "fish",
+            "official_capabilities": {
+                "streaming": True,
+                "timestamps": True,
+                "audio_tags": True,
+                "pronunciation_dictionaries": True,
+                "audio_effects": False,
+                "speed": True,
+                "stability": False,
+                "similarity_boost": False,
+                "style": False,
+                "speaker_boost": False,
+                "voice_design": True,
+                "music": False,
+                "sound_generation": False,
+                "audio_isolation": False,
+                "voice_changer": False,
+                "realtime_stt": False,
+            },
+        }
+        if error:
+            payload["cloned_error"] = error
+        return payload
+
     def catalog(self) -> dict:
+        if self.cfg.fish_ready and not self.cfg.official_keys:
+            return self.fish_catalog()
         official_voices = {}
         official_index, official_error = self.official_voice_map()
         # A mirrored copy carries its own upstream id and the same name; only
@@ -7310,6 +9235,40 @@ class Server:
         the same shape as the local catalog so the frontend has one renderer.
         A short cache keeps search keystrokes from turning into upstream calls.
         """
+        if self.cfg.fish_ready and not self.cfg.official_keys:
+            if source == "default":
+                # The official tab means site presets the Fish route can serve,
+                # not the same public Fish models returned by `shared`.
+                needle = search.strip().lower()
+                voices = []
+                for item in self.catalog().get("voices", []):
+                    if item.get("provider") != "fish" or item.get("official") is not True:
+                        continue
+                    if needle and needle not in (
+                        f"{item.get('name') or ''} {item.get('description') or ''} "
+                        f"{item.get('labels') or {}}"
+                    ).lower():
+                        continue
+                    voices.append(
+                        {
+                            **item,
+                            "source": "fish",
+                            "licensed": True,
+                            "preview_url": "",
+                            "preview_proxied": True,
+                        }
+                    )
+                return {
+                    "voices": voices,
+                    "page": 0,
+                    "has_more": False,
+                    "source": "fish",
+                    "provider": "fish",
+                }
+            account = self.cfg.fish_accounts[0]
+            return self.client.fish_library(
+                account, search, page, page_size, gender, language
+            )
         if source == "shared" and self.cfg.official_keys:
             # The official group can speak a community voice straight from
             # the library, so browse the library on the official account: it
@@ -7590,6 +9549,81 @@ class Server:
         url = f"{target.base_url}/v1/capcut/voices/{urllib.parse.quote(voice_id)}/preview"
         return self.client.fetch_file(url, MAX_AUDIO)
 
+    def fish_preview(self, voice_id: str, model: str, language: str) -> tuple[str, bytes]:
+        if not self.cfg.fish_ready:
+            raise FishVoiceUnavailable()
+        is_reference = bool(re.fullmatch(r"[0-9a-fA-F]{32}", voice_id)) or voice_id.startswith(
+            FISH_VOICE_PREFIX
+        )
+        if not is_reference and (
+            not VOICE_ID_RE.fullmatch(voice_id) or not self.fish_voice_available(voice_id)
+        ):
+            raise FishVoiceUnavailable()
+        cache_key = (voice_id, model, language)
+        with self.fish_preview_lock:
+            now = time.monotonic()
+            cached = self.fish_preview_cache.get(cache_key)
+            if cached and cached[0] > now:
+                return "audio/mpeg", cached[1]
+            if is_reference and not voice_id.startswith(FISH_VOICE_PREFIX):
+                account = self._fish_pick_account()
+                metadata = self.client.fish_voice_metadata(account, voice_id)
+                if metadata.get("licensed") is not True:
+                    raise FishAPIError(404)
+                reference = voice_id
+            else:
+                route = self.fish_reference(voice_id) if not is_reference else None
+                if is_reference:
+                    account = self._fish_pick_account()
+                    reference = voice_id[len(FISH_VOICE_PREFIX):]
+                else:
+                    if route is None:
+                        raise FishVoiceUnavailable()
+                    account, reference = route
+            requested = (language.split(",")[0].strip() or None) if language else None
+            text = (
+                "你好，这是我的声音。"
+                if requested and requested.lower().startswith("zh")
+                else "Hello, this is a preview of my voice."
+            )
+            for attempt in (0, 1):
+                try:
+                    audio = self.client.fish_speech(
+                        account,
+                        reference,
+                        text,
+                        language=fish_text_language(text, requested),
+                    )
+                    break
+                except FishAPIError as exc:
+                    if attempt or exc.status not in (401, 402, 403, 404):
+                        raise
+                    if is_reference:
+                        fallback = self._fish_pick_account(account.account_id)
+                        if fallback is None:
+                            raise
+                        account = fallback
+                    else:
+                        self.fish_drop(voice_id, account)
+                        route = self.fish_reference(voice_id, account.account_id)
+                        if route is None:
+                            raise
+                        account, reference = route
+            else:
+                raise FishAPIError(502)
+            # A preview is shared by every card/replay, but it must not become
+            # a permanent audio store or spend credits on every page view.
+            self.fish_preview_cache = {
+                key: value
+                for key, value in self.fish_preview_cache.items()
+                if value[0] > now
+            }
+            if len(self.fish_preview_cache) >= FISH_PREVIEW_CACHE_MAX:
+                oldest = min(self.fish_preview_cache, key=self.fish_preview_cache.get)
+                self.fish_preview_cache.pop(oldest, None)
+            self.fish_preview_cache[cache_key] = (now + FISH_PREVIEW_CACHE_TTL, audio)
+            return "audio/mpeg", audio
+
     def languages(self, provider: str) -> tuple[int, bytes]:
         path = "/v1/languages"
         if provider:
@@ -7732,12 +9766,69 @@ class Server:
         lang = language
         text = normalize_audio_tags(text)
         tags_present = has_audio_tags(text)
-        official_state = self.official_voice_state(voice)
         non_official_provider = (
             provider_hint in ("minimax", "capcut")
             or minimax_model_selected
             or model == CAPCUT_MODEL
         )
+        # 语音-官方 speaks on Fish Audio while the ElevenLabs pool is empty.
+        # Every selectable voice must have a Fish reference; a missing sample
+        # is an outage to report, never a reason to serve official traffic
+        # through the third-party route.
+        if (
+            route_mode == "official"
+            and not non_official_provider
+            and self.cfg.fish_ready
+            and not self.cfg.official_keys
+        ):
+            fish_target = self.fish_reference(voice)
+            if fish_target:
+                if effects:
+                    raise SpeechInputError(
+                        "音频效果暂时用不了：Fish 官方通道不支持效果链，去掉音频效果再试"
+                    )
+                dictionaries = self.fish_pronunciation_dictionaries(dictionary_ids)
+                fish_account, fish_reference = fish_target
+                lang = fish_text_language(text, lang)
+                key = hashlib.sha256(
+                    "\x00".join(
+                        (
+                            "fish",
+                            fish_account.model or self.cfg.fish_model,
+                            fish_account.latency,
+                            fish_account.account_id,
+                            fish_reference,
+                            text,
+                            lang or "",
+                            json.dumps(settings or {}, sort_keys=True, ensure_ascii=False),
+                            json.dumps(dictionaries, sort_keys=True, ensure_ascii=False),
+                        )
+                    ).encode()
+                ).hexdigest()
+                cached = self.cache_get(key)
+                if cached:
+                    return cached, "fish-cache"
+                if not self.slots.acquire(timeout=self.cfg.queue_wait):
+                    raise Busy("server busy: too many pending speech requests")
+                try:
+                    cached = self.cache_get(key)
+                    if cached:
+                        return cached, "fish-cache"
+                    data = self.fish_speak(
+                        voice,
+                        fish_account,
+                        fish_reference,
+                        text,
+                        lang,
+                        settings,
+                        dictionaries,
+                    )
+                    self.cache_put(key, data)
+                    return data, "fish"
+                finally:
+                    self.slots.release()
+            raise FishVoiceUnavailable()
+        official_state = self.official_voice_state(voice)
         official_voice = official_state == "official" and not non_official_provider
         # A pronunciation dictionary exists only on the official account, so
         # asking for one is a request for the official route. Saying so here
@@ -7938,6 +10029,15 @@ class Server:
                 lang = language_code_for(
                     str((clone or {}).get("language_tag") or ""), self.cfg.language
                 )
+            # MiniMax reads the text in the language it is told. A clone tagged
+            # English turns Chinese text into a short mumble, so the script of
+            # the text wins over the voice's tag.
+            if re.search(r"[぀-ヿ]", text):
+                lang = "ja"
+            elif re.search(r"[가-힯]", text):
+                lang = "ko"
+            elif re.search(r"[一-鿿]", text) and lang not in ("zh", "yue", "ja"):
+                lang = "zh"
             # MiniMax cannot use the ElevenLabs knobs, but speed applies to
             # both providers. Drop values that equal the provider defaults so
             # an untouched studio request behaves exactly like before.
@@ -8093,6 +10193,78 @@ class Server:
         )
         if non_official_provider or route_mode == "vibi":
             return None
+        if self.cfg.fish_ready and not self.cfg.official_keys:
+            if effects:
+                raise SpeechInputError(
+                    "音频效果暂时用不了：Fish 官方通道不支持效果链，去掉音频效果再试"
+                )
+            text = normalize_audio_tags(text)
+            validate_official_speech_text(text, model)
+            dictionaries = self.fish_pronunciation_dictionaries(dictionary_ids)
+            target = self.fish_reference(voice)
+            if not target:
+                raise FishVoiceUnavailable()
+            account, reference_id = target
+            lang = fish_text_language(text, language)
+            if not self.slots.acquire(timeout=self.cfg.queue_wait):
+                raise Busy("server busy: too many pending speech requests")
+            account_slot = None
+            try:
+                for attempt in (0, 1):
+                    account_slot = self.fish_account_slots.get(account.account_id)
+                    if account_slot is not None and not account_slot.acquire(
+                        timeout=self.cfg.queue_wait
+                    ):
+                        raise Busy("server busy: too many pending speech requests")
+                    try:
+                        response = self.client.fish_open_speech(
+                            account,
+                            reference_id,
+                            text,
+                            lang,
+                            settings,
+                            dictionaries,
+                        )
+                        break
+                    except FishAPIError as exc:
+                        if account_slot is not None:
+                            account_slot.release()
+                            account_slot = None
+                        if attempt or exc.status not in (401, 402, 403, 404):
+                            raise
+                        self.fish_drop(voice, account)
+                        target = self.fish_reference(voice, account.account_id)
+                        if not target or (target[0].account_id, target[1]) == (
+                            account.account_id,
+                            reference_id,
+                        ):
+                            raise
+                        account, reference_id = target
+                else:
+                    raise FishAPIError(502)
+            except Exception:
+                self.slots.release()
+                raise
+            mime = (response.headers.get("Content-Type") or "").lower()
+            if not mime.startswith("audio/"):
+                response.close()
+                if account_slot is not None:
+                    account_slot.release()
+                self.slots.release()
+                raise FishAPIError(502)
+            settled = False
+
+            def finish_fish() -> None:
+                nonlocal settled
+                if settled:
+                    return
+                settled = True
+                response.close()
+                if account_slot is not None:
+                    account_slot.release()
+                self.slots.release()
+
+            return response, mime, finish_fish
         if self.official_voice_state(voice) == "not_official":
             # The buffered auto route serves this voice through Vibi.
             return None
@@ -8176,6 +10348,52 @@ class Server:
             raise SpeechInputError(
                 f"with-timestamps 只支持官方 ElevenLabs 模型，不支持 {model_alias!r}"
             )
+        if self.cfg.fish_ready and not self.cfg.official_keys:
+            if effects:
+                raise SpeechInputError(
+                    "音频效果暂时用不了：Fish 官方通道不支持效果链，去掉音频效果再试"
+                )
+            text = normalize_audio_tags(text)
+            validate_official_speech_text(text, model)
+            dictionaries = self.fish_pronunciation_dictionaries(dictionary_ids)
+            target = self.fish_reference(voice)
+            if not target:
+                raise FishVoiceUnavailable()
+            account, reference_id = target
+            lang = fish_text_language(text, language)
+            if not self.slots.acquire(timeout=self.cfg.queue_wait):
+                raise Busy("server busy: too many pending speech requests")
+            try:
+                for attempt in (0, 1):
+                    slot = self.fish_account_slots.get(account.account_id)
+                    if slot is not None and not slot.acquire(timeout=self.cfg.queue_wait):
+                        raise Busy("server busy: too many pending speech requests")
+                    try:
+                        return self.client.fish_speech_with_timestamps(
+                            account,
+                            reference_id,
+                            text,
+                            lang,
+                            settings,
+                            dictionaries,
+                        )
+                    except FishAPIError as exc:
+                        if attempt or exc.status not in (401, 402, 403, 404):
+                            raise
+                        self.fish_drop(voice, account)
+                        target = self.fish_reference(voice, account.account_id)
+                        if not target or (target[0].account_id, target[1]) == (
+                            account.account_id,
+                            reference_id,
+                        ):
+                            raise
+                        account, reference_id = target
+                    finally:
+                        if slot is not None:
+                            slot.release()
+                raise FishAPIError(502)
+            finally:
+                self.slots.release()
         if self.official_voice_state(voice) == "not_official":
             raise SpeechInputError(
                 "with-timestamps 仅支持官方通道的音色：请使用 语音-官方 分组里的音色"
@@ -8228,6 +10446,7 @@ class Server:
         dictionary_ids: list[str] | None = None,
     ) -> dict:
         """Resolve an official WebSocket stream-input target and pooled key."""
+        self.require_elevenlabs_feature("流式 WebSocket 合成")
         model = MODEL_ALIASES.get((model_alias or "eleven-flash-v2.5").lower().strip())
         if model is None or model in MINIMAX_MODEL_IDS or model == CAPCUT_MODEL:
             raise SpeechInputError(
@@ -8267,14 +10486,22 @@ class Server:
     def official_dictionary_create(
         self, dictionary_id: str, name: str, rules: object
     ) -> dict:
+        if self.cfg.fish_ready and not self.cfg.official_keys:
+            # The site database owns the rules; Fish receives them inline with
+            # each speech request, so there is no upstream object to create.
+            return {"ok": True, "provider": "fish"}
         return self.client.official_dictionary_create(dictionary_id, name, rules)
 
     def official_dictionary_update(
         self, dictionary_id: str, name: str | None, rules: object
     ) -> dict:
+        if self.cfg.fish_ready and not self.cfg.official_keys:
+            return {"ok": True, "provider": "fish"}
         return self.client.official_dictionary_update(dictionary_id, name, rules)
 
     def official_dictionary_archive(self, dictionary_id: str) -> dict:
+        if self.cfg.fish_ready and not self.cfg.official_keys:
+            return {"ok": True, "provider": "fish"}
         return self.client.official_dictionary_archive(dictionary_id)
 
     # The curated community-voice pool lives on the account like a clone, so
@@ -8442,13 +10669,16 @@ class Handler(BaseHTTPRequestHandler):
         def one(name: str) -> str:
             return ((query.get(name) or [""])[0]).strip()
 
+        team = one("team")
         try:
+            if team and not OFFICIAL_TEAM_RE.fullmatch(team):
+                raise OfficialCloneError(400, "bad_request", "invalid team")
             if self.command in ("GET", "HEAD") and parts == ["quota"]:
                 # The gateway gates and stows on this answer, so it must
                 # describe the account a new clone would land on, not
                 # whichever account the round-robin happens to read.
                 self.send_json(
-                    200, self.app.official_clone_quota(self.app.official_clone_key())
+                    200, self.app.official_clone_quota(self.app.official_clone_key(team))
                 )
             elif self.command == "POST" and not parts:
                 try:
@@ -8476,6 +10706,7 @@ class Handler(BaseHTTPRequestHandler):
                             "gender": one("gender"),
                             "accent": one("accent"),
                         },
+                        team,
                     ),
                 )
             elif self.command == "POST" and parts == ["keep-all"]:
@@ -8520,7 +10751,7 @@ class Handler(BaseHTTPRequestHandler):
                         )
                 if parts[1] == "restore":
                     result = self.app.official_clone_restore(
-                        parts[0], payload.get("name") or ""
+                        parts[0], payload.get("name") or "", team
                     )
                 elif parts[1] == "keep":
                     result = self.app.official_clone_keep(
@@ -8768,6 +10999,10 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("request body must be a JSON object")
             if tail == "add":
                 self.send_json(200, self.app.official_account_add(payload))
+            elif tail == "claim":
+                self.send_json(200, self.app.official_account_claim(payload))
+            elif tail == "release":
+                self.send_json(200, self.app.official_account_release(payload))
             else:
                 self.send_json(200, self.app.official_account_update(tail, payload))
         except (ValueError, UnicodeDecodeError) as exc:
@@ -8775,10 +11010,72 @@ class Handler(BaseHTTPRequestHandler):
         except OfficialAPIError as exc:
             LOG.warning(
                 "official accounts %s failed: status=%s",
-                "update" if tail not in ("add", "sweep") else tail,
+                "update" if tail not in ("add", "sweep", "claim", "release") else tail,
                 exc.status or "transport",
             )
             self.send_error_json(exc.status if exc.status in (400, 404, 409) else exc.client_status, exc.detail or str(exc))
+        return True
+
+    def handle_voice_package_speech(self, route: str) -> bool:
+        """Internal Go-to-adapter call for a metered workbench package."""
+        if route != "/v1/internal/voice-package/speech":
+            return False
+        expected = getattr(self.app.cfg, "voice_package_internal_token", "")
+        supplied = self.headers.get("X-Voice-Package-Internal-Token") or ""
+        if not expected or not hmac.compare_digest(expected, supplied):
+            self.send_error_json(503, "voice package speech is not configured")
+            return True
+        if self.command != "POST":
+            self.send_error_json(404, "not found")
+            return True
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0 or length > MAX_BODY:
+                raise ValueError("invalid request body")
+            payload = json.loads(self.rfile.read(length))
+            if not isinstance(payload, dict):
+                raise ValueError("JSON object required")
+            team = str(payload.get("team") or "")
+            key_id = str(payload.get("key_id") or "")
+            member_id = payload.get("member_id")
+            if not isinstance(member_id, int) or member_id <= 0:
+                raise ValueError("invalid member")
+            if not isinstance(payload.get("request_id"), str) or not payload["request_id"]:
+                raise ValueError("invalid request id")
+            alias = str(payload.get("model") or "")
+            model = MODEL_ALIASES.get(alias.lower().strip())
+            if not model:
+                raise ValueError("unknown model")
+            voice = str(payload.get("voice") or "")
+            if not VOICE_ID_RE.fullmatch(voice):
+                raise ValueError("invalid voice")
+            text = str(payload.get("text") or "")
+            if not text.strip() or len(text) > MODEL_LIMITS.get(model, 10000):
+                raise ValueError("invalid text")
+            settings = payload.get("voice_settings")
+            if settings is not None and not isinstance(settings, dict):
+                raise ValueError("voice_settings must be an object")
+            settings = normalize_voice_settings(settings, "elevenlabs")
+            language = normalize_language(str(payload.get("language_code") or ""))
+            key = self.app.official_package_key(key_id, team)
+            audio = self.app.client.official_speech(
+                model, voice, text, settings, language, key=key, key_only=True
+            )
+        except (ValueError, UnicodeDecodeError) as exc:
+            self.send_error_json(400, str(exc), "speech_input_invalid")
+            return True
+        except OfficialVoiceAccountResting:
+            self.send_error_json(503, "The package account is temporarily unavailable")
+            return True
+        except OfficialAPIError as exc:
+            if exc.submit_unknown:
+                self.send_header("X-TTS-Submit-Unknown", "1")
+            self.send_error_json(
+                exc.client_status, exc.detail or str(exc), "speech_upstream_failed"
+            )
+            return True
+        self.send_header("X-Character-Count", str(len(text)))
+        self.send_bytes(200, "audio/mpeg", audio)
         return True
 
     def handle_official_mirror(self, route: str) -> bool:
@@ -8942,7 +11239,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(audio)
 
     def handle_official_media(self, route: str) -> None:
-        body = self.body_bytes(MAX_BODY)
+        limit = MAX_VOICE_DESIGN_BODY if route.startswith("/v1/text-to-voice") else MAX_BODY
+        body = self.body_bytes(limit)
         if body is None:
             self.send_error_json(400, "invalid request body")
             return
@@ -8980,9 +11278,15 @@ class Handler(BaseHTTPRequestHandler):
             elif route == "/v1/text-to-voice/design":
                 payload = self.app.voice_design_previews(
                     request.get("voice_description"),
-                    str(request.get("text") or ""),
+                    str(request.get("text") or request.get("reference_text") or ""),
                     request.get("guidance_scale"),
                     request.get("should_enhance"),
+                    request.get("language"),
+                    request.get("n"),
+                    request.get("speed"),
+                    request.get("num_step"),
+                    request.get("instruct_guidance_scale"),
+                    request.get("seed"),
                 )
                 self.send_json(200, payload)
                 detail = f"previews={len(payload['previews'])}"
@@ -9009,6 +11313,11 @@ class Handler(BaseHTTPRequestHandler):
                     request.get("voice_name"),
                     request.get("voice_description"),
                     request.get("generated_voice_id"),
+                    str(request.get("audio_base64") or ""),
+                    str(request.get("reference_text") or ""),
+                    str(request.get("language") or ""),
+                    str(request.get("design_signature") or ""),
+                    str(request.get("design_account_id") or ""),
                 )
                 self.send_json(200, payload)
                 detail = "voice-created"
@@ -9148,7 +11457,7 @@ class Handler(BaseHTTPRequestHandler):
         group = ""
         try:
             uri = "file:" + NEWAPI_DB_PATH + "?mode=ro"
-            with sqlite3.connect(uri, uri=True, timeout=1.0) as db:
+            with contextlib.closing(sqlite3.connect(uri, uri=True, timeout=1.0)) as db:
                 row = db.execute(
                     'SELECT t."group", u."group" FROM tokens t '
                     "LEFT JOIN users u ON u.id = t.user_id "
@@ -9299,11 +11608,27 @@ class Handler(BaseHTTPRequestHandler):
             def one(name: str) -> str:
                 return ((query.get(name) or [""])[0]).strip()
 
-            if one("source") != "capcut" or not self.valid_task_id(one("voice_id")):
+            source = one("source").lower()
+            voice_id = one("voice_id")
+            valid = source == "capcut" and self.valid_task_id(voice_id)
+            if source == "fish":
+                valid = len(voice_id) <= 64 and bool(
+                    re.fullmatch(r"[0-9a-fA-F]{32}", voice_id)
+                    or VOICE_ID_RE.fullmatch(voice_id)
+                )
+            if not valid:
                 self.send_error_json(400, "invalid preview request")
                 return
             try:
-                content_type, data = self.app.capcut_preview(one("voice_id"))
+                if source == "fish":
+                    content_type, data = self.app.fish_preview(
+                        voice_id, one("model")[:100], one("language")[:100]
+                    )
+                else:
+                    content_type, data = self.app.capcut_preview(voice_id)
+            except FishAPIError as exc:
+                self.send_error_json(exc.client_status, str(exc))
+                return
             except (RuntimeError, urllib.error.URLError) as exc:
                 self.send_error_json(502, str(exc))
                 return
@@ -9381,8 +11706,21 @@ class Handler(BaseHTTPRequestHandler):
     def do_HEAD(self) -> None:  # noqa: N802
         self.do_GET()
 
+    def paused_feature_label(self, route: str) -> str:
+        for name in self.app.cfg.paused_features:
+            prefix, label = OFFICIAL_PAUSABLE_FEATURES[name]
+            if route == prefix or route.startswith(prefix + "/"):
+                return label
+        return ""
+
     def do_POST(self) -> None:  # noqa: N802
         route = self.path.split("?")[0].rstrip("/")
+        paused = self.paused_feature_label(route)
+        if paused:
+            self.send_error_json(
+                503, f"{paused}功能暂时下架了，本次没有扣费", "feature_paused"
+            )
+            return
         if self.handle_owned_dubbing(route):
             return
         if self.handle_official_clone(route):
@@ -9394,6 +11732,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.handle_official_mirror(route):
             return
         if self.handle_official_accounts(route):
+            return
+        if self.handle_voice_package_speech(route):
             return
         if route == "/v1/voice-jobs/tts":
             body = self.body_bytes(MAX_BODY)
@@ -9540,6 +11880,13 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("invalid provider")
 
             provider_for_settings = provider_hint
+            if (
+                not provider_for_settings
+                and route_mode == "official"
+                and self.app.cfg.fish_ready
+                and not self.app.cfg.official_keys
+            ):
+                provider_for_settings = "fish"
             model_hint = str((metadata or {}).get("model") or "").strip()
             if not provider_for_settings and model_hint in MINIMAX_MODEL_IDS:
                 provider_for_settings = "minimax"
@@ -9649,6 +11996,33 @@ class Handler(BaseHTTPRequestHandler):
                 message = "所选音色不存在或当前不可用，请刷新音色列表后重新选择，不要反复重试同一个音色。"
             self.send_error_json(exc.client_status, message, code)
             return
+        except OfficialDictionaryUnknown as exc:
+            self.send_error_json(
+                404,
+                f"发音词典已经不存在（{exc}），请刷新音色工坊后重新选择。",
+                "speech_input_invalid",
+            )
+            return
+        except OfficialDictionaryKeyMissing:
+            self.send_error_json(
+                503,
+                "发音词典暂时不可用，请稍后再试；不需要重新新建词典。",
+                "speech_upstream_failed",
+            )
+            return
+        except FishVoiceUnavailable as exc:
+            LOG.info("official voice is not available on Fish; voice=%s", voice[:64])
+            self.send_error_json(400, str(exc), "speech_input_invalid")
+            return
+        except FishAPIError as exc:
+            LOG.warning(
+                "fish speech failed model=%s voice=%s status=%s",
+                model,
+                voice[:64],
+                exc.status or "transport",
+            )
+            self.send_error_json(exc.client_status, str(exc), "speech_upstream_failed")
+            return
         except TaskFailed as exc:
             # The voice id is what support needs to answer "voice not found":
             # the upstream message never says which voice it could not find.
@@ -9741,10 +12115,15 @@ class Handler(BaseHTTPRequestHandler):
         ).strip()
         try:
             voice_token, embedded = split_voice_param(str(req.get("voice") or ""))
-            settings = normalize_voice_settings(embedded.get("settings"), "elevenlabs")
-            settings.update(normalize_voice_settings(req.get("voice_settings"), "elevenlabs"))
+            settings_provider = (
+                "fish"
+                if self.app.cfg.fish_ready and not self.app.cfg.official_keys
+                else "elevenlabs"
+            )
+            settings = normalize_voice_settings(embedded.get("settings"), settings_provider)
+            settings.update(normalize_voice_settings(req.get("voice_settings"), settings_provider))
             if req.get("speed") is not None:
-                settings["speed"] = clamp_speed(req.get("speed"), "elevenlabs")
+                settings["speed"] = clamp_speed(req.get("speed"), settings_provider)
             language = normalize_language(
                 str(
                     embedded.get("language")
@@ -9798,6 +12177,21 @@ class Handler(BaseHTTPRequestHandler):
             elif exc.status in (400, 404) and is_voice_not_found_detail(exc.detail):
                 code = "speech_input_invalid"
             self.send_error_json(exc.client_status, message, code)
+            return
+        except FishVoiceUnavailable as exc:
+            # Same answer as buffered speech: the voice has no Fish route, so
+            # retrying it cannot help and the caller must pick another one.
+            LOG.info(
+                "official voice is not available on Fish; voice=%s",
+                str(req.get("voice") or "")[:64],
+            )
+            self.send_error_json(400, str(exc), "speech_input_invalid")
+            return
+        except FishAPIError as exc:
+            LOG.warning(
+                "fish timestamps failed status=%s", exc.status or "transport"
+            )
+            self.send_error_json(exc.client_status, str(exc), "speech_upstream_failed")
             return
         body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
         self.send_response(200)

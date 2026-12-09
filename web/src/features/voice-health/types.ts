@@ -38,6 +38,11 @@ export interface VoiceAccountPool {
  */
 export interface VoiceAccountCredit {
   key_id: string
+  /** Fish reports a shared pool account instead of an ElevenLabs key. */
+  account_id?: string
+  label?: string
+  state?: string
+  clones?: number
   available: boolean
   resting: boolean
   error: string
@@ -48,6 +53,9 @@ export interface VoiceAccountCredit {
 }
 
 export interface VoiceAccountReport {
+  provider?: string
+  clone_count?: number
+  official_error?: string
   checked_at: number
   health: VoiceAccountHealth
   pool: VoiceAccountPool

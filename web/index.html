@@ -5,6 +5,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="google" content="notranslate" />
 
+    <script>
+      if (/^\/(?:user\/)?reset\/?$/.test(window.location.pathname)) {
+        const referrerPolicy = document.createElement('meta')
+        referrerPolicy.name = 'referrer'
+        referrerPolicy.content = 'no-referrer'
+        document.head.append(referrerPolicy)
+      }
+    </script>
+
     <!-- Primary Meta Tags -->
     <title>New API</title>
     <meta name="title" content="New API" />

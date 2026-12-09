@@ -442,7 +442,7 @@ func IsAudioOnlyModel(name string, tags string) bool {
 	// to the site's hyphenated aliases (eleven-v3), and the aliases need not be
 	// in the catalog table, so match the vendor name with or without a suffix.
 	eleven := strings.HasPrefix(lowerName, "eleven")
-	return strings.Contains(lowerName, "tts") || eleven || strings.HasPrefix(lowerName, "speech-") || lowerName == "capcut"
+	return strings.Contains(lowerName, "tts") || eleven || strings.HasPrefix(lowerName, "speech-") || lowerName == "capcut" || lowerName == "drama-3"
 }
 
 // ModelConnection describes an enabled route independently of catalog visibility or price.

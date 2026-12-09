@@ -927,6 +927,7 @@ VIBI_REENABLE_KEY = "vibi_reenable"
 VIBI_REENABLE_CHANNEL = 71
 VIBI_REENABLE_STREAK = 2
 VIBI_REENABLE_TIMEOUT = 20.0
+VIBI_REENABLE_ENABLED = False
 
 
 def vibi_probe(timeout: float = VIBI_REENABLE_TIMEOUT) -> tuple[bool, str]:
@@ -1194,8 +1195,10 @@ def main() -> int:
     alerts = evaluate(metrics, thresholds)
     state = load_state()
     handle_orbitix(con, copy.deepcopy(state) if dry else state, dry=dry, test=test)
-    vibi_sent = handle_vibi_reenable(
-        con, copy.deepcopy(state) if dry else state, dry=dry
+    vibi_sent = (
+        handle_vibi_reenable(con, copy.deepcopy(state) if dry else state, dry=dry)
+        if VIBI_REENABLE_ENABLED
+        else 0
     )
     support_sent = handle_support_tickets(
         con, copy.deepcopy(state) if dry else state, dry=dry

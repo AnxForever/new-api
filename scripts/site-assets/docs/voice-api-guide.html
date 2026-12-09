@@ -99,7 +99,7 @@
 <body>
 <main>
   <header>
-    <div class="kicker">anxforever.shop · 语音合成</div>
+    <div class="kicker">11lab.cn · 语音合成</div>
     <h1>把本站语音接到第三方客户端</h1>
     <p class="lede">接口兼容 OpenAI 的 <code>/v1/audio/speech</code>。声音可以是站内预设音色，也可以是你自己在音色工坊克隆的声音。</p>
     <p class="muted" style="margin-top:10px">用 <strong>Operit</strong> 的话，直接看 <a href="/docs/operit-voice-guide.html">《让 Operit 用本站的声音说话》</a>，一步一步照着点就行。</p>
@@ -142,8 +142,8 @@
       <thead><tr><th>字段</th><th>填什么</th></tr></thead>
       <tbody>
         <tr><td>服务商</td><td>自定义 / OpenAI 兼容</td></tr>
-        <tr><td>地址（Base URL）</td><td><code>https://anxforever.shop/v1</code></td></tr>
-        <tr><td>完整 Endpoint（若客户端要求）</td><td><code>https://anxforever.shop/v1/audio/speech</code></td></tr>
+        <tr><td>地址（Base URL）</td><td><code>https://11lab.cn/v1</code></td></tr>
+        <tr><td>完整 Endpoint（若客户端要求）</td><td><code>https://11lab.cn/v1/audio/speech</code></td></tr>
         <tr><td>API Key</td><td>你的 <code>sk-</code> 令牌</td></tr>
         <tr><td>模型</td><td><code>tts-1</code>（默认），或见下表</td></tr>
         <tr><td>声音</td><td>写名字即可（<code>Nina</code>、<code>Sarah</code>、<code>alloy</code>…），也可以填 Voice ID 或 <code>my-clone</code></td></tr>
@@ -169,7 +169,7 @@
   <p class="muted">克隆音色在服务端会自动走 MiniMax 合成，模型名仍然填上面的名字即可，不用改。</p>
 
   <h2>三、先用 curl 验证</h2>
-  <pre><code>curl -X POST https://anxforever.shop/v1/audio/speech \
+  <pre><code>curl -X POST https://11lab.cn/v1/audio/speech \
   -H "Authorization: Bearer sk-你的令牌" \
   -H "Content-Type: application/json" \
   -d '{"model":"tts-1","voice":"Sarah","input":"你好，这是一次测试。","speed":1.0}' \
@@ -236,11 +236,11 @@
     <li>语音是「生成时」选的，换音色不用重新建令牌。</li>
     <li>克隆与合成的计费以工坊页面和价格页显示为准；先用一句短话试跑，再批量用。</li>
     <li>合成失败不扣额度（日志里计费为 0）——所以配置填错时放心重试，先看报错再改。</li>
-    <li>想知道自己的令牌能用哪些模型：<code>curl https://anxforever.shop/v1/models -H "Authorization: Bearer sk-你的令牌"</code>。</li>
-    <li>客户端只支持 ElevenLabs 协议时：地址填 <code>https://anxforever.shop</code>，Key 仍用本站令牌（支持 <code>Authorization: Bearer</code> 或 <code>xi-api-key</code>），Voice 填站内 Voice ID，<code>model_id</code> 要用下划线写法（<code>eleven_v3</code>、<code>eleven_v4</code>、<code>eleven_turbo_v2_5</code>、<code>eleven_flash_v2_5</code>）；HTTP 路径同时支持：
+    <li>想知道自己的令牌能用哪些模型：<code>curl https://11lab.cn/v1/models -H "Authorization: Bearer sk-你的令牌"</code>。</li>
+    <li>客户端只支持 ElevenLabs 协议时：地址填 <code>https://11lab.cn</code>，Key 仍用本站令牌（支持 <code>Authorization: Bearer</code> 或 <code>xi-api-key</code>），Voice 填站内 Voice ID，<code>model_id</code> 要用下划线写法（<code>eleven_v3</code>、<code>eleven_v4</code>、<code>eleven_turbo_v2_5</code>、<code>eleven_flash_v2_5</code>）；HTTP 路径同时支持：
       <ul>
         <li><code>POST /v1/text-to-speech/{voice_id}/with-timestamps</code>：返回带字符级时间轴的 JSON（<code>audio_base64</code> + <code>alignment</code>），做字幕、卡拉 OK、Digital Human 口型同步直接用。</li>
-        <li><code>wss://anxforever.shop/v1/text-to-speech/{voice_id}/stream-input</code>：ElevenLabs WebSocket 流式合成（支持 BOS、逐句推送、<code>flush</code>、<code>isFinal</code> 与实时时间轴）。</li>
+        <li><code>wss://11lab.cn/v1/text-to-speech/{voice_id}/stream-input</code>：ElevenLabs WebSocket 流式合成（支持 BOS、逐句推送、<code>flush</code>、<code>isFinal</code> 与实时时间轴）。</li>
         <li><code>POST /v1/sound-generation</code> &amp; <code>POST /v1/audio-isolation</code>：生成环境音效 / 剥离人声背景噪音，按官方统一标准计费。</li>
       </ul>
     </li>

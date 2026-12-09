@@ -96,6 +96,10 @@ export function SidebarModulesSection({
         title: t('Voice Studio'),
         description: t('Clone custom voices and turn text into speech.'),
       },
+      music: {
+        title: t('Music Studio'),
+        description: t('Generate music'),
+      },
       chat: {
         title: t('Chat'),
         description: t('Access previous conversations and start new ones.'),

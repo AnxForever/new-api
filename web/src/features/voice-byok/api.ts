@@ -79,7 +79,7 @@ export interface BYOKSpeechInput {
  * The upstream error arrives as a JSON body because the request asks for audio.
  * Pull the sentence the server already translated for the user.
  */
-async function readAudioError(blob: Blob): Promise<Error> {
+export async function readAudioError(blob: Blob): Promise<Error> {
   try {
     const parsed = JSON.parse(await blob.text()) as { message?: string }
     return new Error(parsed.message || '语音生成失败，请稍后再试')

@@ -1,4 +1,6 @@
 {
+  "Needs verification": "Needs verification",
+  "The official provider requires this voice to be verified before it can speak. Only the voice owner can complete it on elevenlabs.io.": "The official provider requires this voice to be verified before it can speak. Only the voice owner can complete it on elevenlabs.io.",
   "「语音-第三方」分组不能使用官方音色，请切到「语音-智能」或「语音-官方」": "The third-party group cannot use official voices. Switch to the smart or official group.",
   "「语音-第三方」分组不支持 [标签]，请切到「语音-智能」或「语音-官方」分组": "The third-party group does not support [tags]. Switch to the smart or official group.",
   "① Pick a voice · ② Type your text · ③ Click Generate speech. Then download the MP3 or share a link.": "① Pick a voice · ② Type your text · ③ Click Generate speech. Then download the MP3 or share a link.",
@@ -405,7 +407,7 @@
   "Paste exactly what is said in the clip": "Paste exactly what is said in the clip",
   "Paste your ElevenLabs API key first.": "Paste your ElevenLabs API key first.",
   "Paying users": "Paying users",
-  "Per user: {{clones}} clones, {{ops}} creates/restores per 30 days; idle {{days}} days puts a clone away.": "Per user: {{clones}} clones, {{ops}} creates/restores per 30 days; idle {{days}} days puts a clone away.",
+  "Per user: {{clones}} clones ({{legacy}} for accounts registered before {{cutoff}}); {{ops}} creates/restores per 30 days; idle {{days}} days puts a clone away.": "Per user: {{clones}} clones ({{legacy}} for accounts registered before {{cutoff}}); {{ops}} creates/restores per 30 days; idle {{days}} days puts a clone away.",
   "Pick one of your official voices": "Pick one of your official voices",
   "Pick one of your official voices and describe how it should change. The original stays as it is.": "Pick one of your official voices and describe how it should change. The original stays as it is.",
   "Pick one to save": "Pick one to save",
@@ -615,7 +617,6 @@
   "This recording is only {{length}}. A clone needs at least 10 seconds.": "This recording is only {{length}}. A clone needs at least 10 seconds.",
   "This task has no audio to play.": "This task has no audio to play.",
   "This voice will be public after it is created.": "This voice will be public after it is created.",
-  "Thousands of voices shared on ElevenLabs. They play on the official engine at the same price as other official voices; voices whose author charges extra are hidden.": "Thousands of voices shared on ElevenLabs. They play on the official engine at the same price as other official voices; voices whose author charges extra are hidden.",
   "Tickets": "Tickets",
   "Too many requests. Try again in {{minutes}} minutes.": "Too many requests. Try again in {{minutes}} minutes.",
   "Too many requests. Try again in {{seconds}} seconds.": "Too many requests. Try again in {{seconds}} seconds.",

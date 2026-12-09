@@ -37,6 +37,11 @@ import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { VoiceLibraryDialog } from '@/features/playground/components/voice/voice-library-dialog'
+import { useOfficialVoiceCapabilities } from '@/features/playground/hooks/use-official-voice-capabilities'
+import { OFFICIAL_VOICE_GROUP } from '@/features/playground/lib/voice/voice-model-options'
+import { RealtimeTranscribePanel } from '@/features/voice-byok/realtime-panel'
+import { useStatus } from '@/hooks/use-status'
+import { isSidebarModuleEnabledFromStatus } from '@/lib/nav-modules'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -55,8 +60,8 @@ import {
   completeDubbingUpload,
   voiceTaskFileUrl,
 } from './api'
-import { RealtimeTranscribePanel } from '@/features/voice-byok/realtime-panel'
 import { LibraryPoolPanel } from './library-pool'
+import { OfficialAccountsPanel } from './official-accounts'
 import { OfficialClonesPanel } from './official-clones'
 import {
   OfficialAudioIsolationPanel,
@@ -74,6 +79,7 @@ import {
   type VoiceTask,
   type VoiceTaskKind,
 } from './types'
+import { VoicePackageTeamsPanel } from './voice-package-teams'
 
 const PAGE_SIZE = 20
 const PROVIDERS = ['minimax', 'elevenlabs', 'capcut'] as const
@@ -1031,6 +1037,18 @@ function ModelsPanel() {
 
 function SharedAccountVoiceTools() {
   const { t } = useTranslation()
+  const { status } = useStatus()
+  const musicEnabled = isSidebarModuleEnabledFromStatus(
+    status as Record<string, unknown> | null,
+    'chat',
+    'music',
+    false
+  )
+  const libraryModel = useVoiceLibraryModel('elevenlabs')
+  const official = useOfficialVoiceCapabilities(
+    libraryModel,
+    OFFICIAL_VOICE_GROUP
+  )
   return (
     <div className='mx-auto w-full max-w-6xl space-y-4 p-4'>
       <div>
@@ -1046,31 +1064,59 @@ function SharedAccountVoiceTools() {
       <Tabs defaultValue='history'>
         <TabsList>
           <TabsTrigger value='history'>{t('Task history')}</TabsTrigger>
-          <TabsTrigger value='library'>{t('Shared voice pool')}</TabsTrigger>
+          {!official.isFish ? (
+            <TabsTrigger value='library'>{t('Shared voice pool')}</TabsTrigger>
+          ) : null}
           <TabsTrigger value='official-clones'>
             {t('Official clones')}
           </TabsTrigger>
+          <TabsTrigger value='official-accounts'>
+            {t('Official accounts')}
+          </TabsTrigger>
+          <TabsTrigger value='voice-package-teams'>
+            {t('Voice package teams')}
+          </TabsTrigger>
           <TabsTrigger value='stt'>{t('Speech to text')}</TabsTrigger>
           <TabsTrigger value='dubbing'>{t('AI dubbing')}</TabsTrigger>
-          <TabsTrigger value='changer'>{t('Voice changer')}</TabsTrigger>
+          {official.supports('voice_changer') ? (
+            <TabsTrigger value='changer'>{t('Voice changer')}</TabsTrigger>
+          ) : null}
           <TabsTrigger value='dialogue'>{t('Dialogue')}</TabsTrigger>
-          <TabsTrigger value='sfx'>{t('Sound effects')}</TabsTrigger>
-          <TabsTrigger value='music'>{t('Music')}</TabsTrigger>
-          <TabsTrigger value='voice-design'>{t('Voice Design')}</TabsTrigger>
-          <TabsTrigger value='isolation'>{t('Audio isolation')}</TabsTrigger>
+          {official.supports('sound_generation') ? (
+            <TabsTrigger value='sfx'>{t('Sound effects')}</TabsTrigger>
+          ) : null}
+          {musicEnabled && official.supports('music') ? (
+            <TabsTrigger value='music'>{t('Music')}</TabsTrigger>
+          ) : null}
+          {official.supports('voice_design') ? (
+            <TabsTrigger value='voice-design'>{t('Voice Design')}</TabsTrigger>
+          ) : null}
+          {official.supports('audio_isolation') ? (
+            <TabsTrigger value='isolation'>{t('Audio isolation')}</TabsTrigger>
+          ) : null}
           <TabsTrigger value='alignment'>{t('Forced alignment')}</TabsTrigger>
           <TabsTrigger value='watermark'>{t('Watermark check')}</TabsTrigger>
-          <TabsTrigger value='live-stt'>{t('Live transcription')}</TabsTrigger>
+          {official.supports('realtime_stt') ? (
+            <TabsTrigger value='live-stt'>
+              {t('Live transcription')}
+            </TabsTrigger>
+          ) : null}
           <TabsTrigger value='models'>{t('Models')}</TabsTrigger>
         </TabsList>
         <TabsContent value='history'>
           <HistoryPanel />
         </TabsContent>
         <TabsContent value='library'>
-          <LibraryPoolPanel />
+          {!official.isFish ? <LibraryPoolPanel /> : null}
         </TabsContent>
         <TabsContent value='official-clones'>
-          <OfficialClonesPanel />
+          <OfficialClonesPanel fish={official.isFish} />
+        </TabsContent>
+        <TabsContent value='official-accounts'>
+          <OfficialAccountsPanel />
+        </TabsContent>
+        <TabsContent value='voice-package-teams'>
+          <VoicePackageTeamsPanel />
         </TabsContent>
         <TabsContent value='stt'>
           <TranscribePanel />
@@ -1079,22 +1125,30 @@ function SharedAccountVoiceTools() {
           <DubbingPanel />
         </TabsContent>
         <TabsContent value='changer'>
-          <VoiceChangerPanel />
+          {official.supports('voice_changer') ? <VoiceChangerPanel /> : null}
         </TabsContent>
         <TabsContent value='dialogue'>
           <DialoguePanel />
         </TabsContent>
         <TabsContent value='sfx'>
-          <OfficialSoundEffectPanel />
+          {official.supports('sound_generation') ? (
+            <OfficialSoundEffectPanel />
+          ) : null}
         </TabsContent>
         <TabsContent value='music'>
-          <OfficialMusicPanel />
+          {musicEnabled && official.supports('music') ? (
+            <OfficialMusicPanel />
+          ) : null}
         </TabsContent>
         <TabsContent value='voice-design'>
-          <OfficialVoiceDesignPanel />
+          {official.supports('voice_design') ? (
+            <OfficialVoiceDesignPanel />
+          ) : null}
         </TabsContent>
         <TabsContent value='isolation'>
-          <OfficialAudioIsolationPanel />
+          {official.supports('audio_isolation') ? (
+            <OfficialAudioIsolationPanel />
+          ) : null}
         </TabsContent>
         <TabsContent value='alignment'>
           <OfficialForcedAlignmentPanel />
@@ -1103,7 +1157,9 @@ function SharedAccountVoiceTools() {
           <OfficialWatermarkPanel />
         </TabsContent>
         <TabsContent value='live-stt'>
-          <RealtimeTranscribePanel variant='shared' />
+          {official.supports('realtime_stt') ? (
+            <RealtimeTranscribePanel variant='shared' />
+          ) : null}
         </TabsContent>
         <TabsContent value='models'>
           <ModelsPanel />

@@ -277,10 +277,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}
 
 	useChannel := c.GetStringSlice("use_channel")
-	if len(useChannel) > 1 {
-		retryLogStr := common.LogText("retry: %s", strings.Trim(strings.Join(strings.Fields(fmt.Sprint(useChannel)), "->"), "[]"))
-		logger.LogInfo(c, retryLogStr)
-	}
+	service.LogRetrySummary(c, useChannel, retryParam.GetRetry()+1, newAPIError)
 }
 
 func writeRelayStreamError(c *gin.Context, format types.RelayFormat, apiError *types.NewAPIError) {

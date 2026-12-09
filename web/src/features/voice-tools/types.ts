@@ -210,3 +210,85 @@ export interface VoiceLibraryPool {
   quota: VoiceLibraryQuota | null
   max_items: number
 }
+
+// ---- official account registry ------------------------------------------
+
+export type OfficialAccountState =
+  | 'spare'
+  | 'active'
+  | 'draining'
+  | 'retired'
+  | 'dead'
+
+export const OFFICIAL_ACCOUNT_STATE_LABELS: Record<
+  OfficialAccountState,
+  string
+> = {
+  spare: 'Held for packages',
+  active: 'Serving',
+  draining: 'Moving voices off',
+  retired: 'Retired',
+  dead: 'Not working',
+}
+
+export interface OfficialAccountHealth {
+  checked_unix?: number
+  tier?: string
+  status?: string
+  voice_limit?: number
+  character_limit?: number
+  lapse_unix?: number
+  strikes?: number
+  error?: string
+}
+
+export interface OfficialAccount {
+  key_id: string
+  label: string
+  state: OfficialAccountState
+  effective?: string
+  expires: number | null
+  team: string
+  note: string
+  health?: OfficialAccountHealth | null
+  voices: number
+  exclusive: number
+  rescue: string[]
+  lost: string[]
+  slots: { used: number; limit: number } | null
+  remaining?: number | null
+}
+
+export interface OfficialAccountInput {
+  label?: string
+  note?: string
+  expires?: string
+  state?: OfficialAccountState
+}
+
+// ---- voice package teams ------------------------------------------------
+
+export interface AdminVoiceTeam {
+  team: {
+    id: number
+    plan_id: number
+    size: number
+    leader_id: number
+    invite_code: string
+    status: string
+    share_quota: number
+    key_id: string
+    form_deadline: number
+    start_time: number
+    end_time: number
+    settled_at: number
+    created_at: number
+  }
+  members: {
+    id: number
+    user_id: number
+    paid_quota: number
+    joined_at: number
+    refunded_at: number
+  }[]
+}

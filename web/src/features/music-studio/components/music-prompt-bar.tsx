@@ -24,7 +24,7 @@ import {
   SlidersHorizontal,
   Sparkles,
 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type Ref } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -51,6 +51,7 @@ import {
   createMusicPlan,
   type MusicCompositionPlan,
 } from '@/features/voice-tools/api'
+import { isCreatorStudio } from '@/lib/creator-studio'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 import { getServerErrorMessage } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
@@ -74,14 +75,33 @@ interface MusicPromptBarProps {
   pricePerSecond: number | null
   draft?: MusicPromptInput | null
   draftVersion?: number
+  plan: MusicCompositionPlan | null
+  planning: boolean
+  planButtonRef?: Ref<HTMLButtonElement>
+  respectSectionsDurations: boolean
+  onPlanChange: (plan: MusicCompositionPlan | null) => void
+  onPlanningChange: (planning: boolean) => void
+  onRespectSectionsDurationsChange: (checked: boolean) => void
   onSubmit: (input: MusicPromptInput) => void
 }
 
 const PILL_CLASS =
   'flex h-9 items-center gap-1.5 rounded-full border bg-background px-3 text-sm'
+const CREATOR_OPTION_CLASS =
+  'h-8 shrink-0 gap-1.5 px-2 text-xs sm:h-9 sm:px-2.5 sm:text-sm'
 
 export function MusicPromptBar(props: MusicPromptBarProps) {
   const { t } = useTranslation()
+  const {
+    draft,
+    draftVersion,
+    onPlanChange,
+    onPlanningChange,
+    onRespectSectionsDurationsChange,
+    plan,
+    planning,
+    respectSectionsDurations,
+  } = props
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const [prompt, setPrompt] = useState('')
   const [lengthMS, setLengthMS] = useState<number>(30000)
@@ -91,9 +111,6 @@ export function MusicPromptBar(props: MusicPromptBarProps) {
   const [seedText, setSeedText] = useState('')
   const [storeForInpainting, setStoreForInpainting] = useState(false)
   const [signWithC2PA, setSignWithC2PA] = useState(false)
-  const [respectSectionsDurations, setRespectSectionsDurations] = useState(true)
-  const [plan, setPlan] = useState<MusicCompositionPlan | null>(null)
-  const [planning, setPlanning] = useState(false)
 
   const grow = (element: HTMLTextAreaElement) => {
     element.style.height = 'auto'
@@ -101,17 +118,17 @@ export function MusicPromptBar(props: MusicPromptBarProps) {
   }
 
   useEffect(() => {
-    if (!props.draft) return
-    setPrompt(props.draft.prompt)
-    setLengthMS(props.draft.lengthMS)
-    setModelID(props.draft.modelID)
-    setInstrumental(props.draft.instrumental)
-    setOutputFormat(props.draft.outputFormat || 'mp3_44100_128')
-    setSeedText(props.draft.seed != null ? String(props.draft.seed) : '')
-    setStoreForInpainting(props.draft.storeForInpainting === true)
-    setSignWithC2PA(props.draft.signWithC2PA === true)
-    setRespectSectionsDurations(props.draft.respectSectionsDurations !== false)
-    setPlan(props.draft.compositionPlan ?? null)
+    if (!draft) return
+    setPrompt(draft.prompt)
+    setLengthMS(draft.lengthMS)
+    setModelID(draft.modelID)
+    setInstrumental(draft.instrumental)
+    setOutputFormat(draft.outputFormat || 'mp3_44100_128')
+    setSeedText(draft.seed != null ? String(draft.seed) : '')
+    setStoreForInpainting(draft.storeForInpainting === true)
+    setSignWithC2PA(draft.signWithC2PA === true)
+    onRespectSectionsDurationsChange(draft.respectSectionsDurations !== false)
+    onPlanChange(draft.compositionPlan ?? null)
     const element = textareaRef.current
     if (element) {
       // Wait for React to commit the new value before measuring scrollHeight.
@@ -120,7 +137,7 @@ export function MusicPromptBar(props: MusicPromptBarProps) {
         element.focus()
       })
     }
-  }, [props.draft, props.draftVersion])
+  }, [draft, draftVersion, onPlanChange, onRespectSectionsDurationsChange])
 
   const effectiveLengthMS = plan ? sumPlanDurationMS(plan) : lengthMS
   const runeCount = [...prompt.trim()].length
@@ -144,7 +161,7 @@ export function MusicPromptBar(props: MusicPromptBarProps) {
       toast.error(t('The music description cannot exceed 2000 characters'))
       return
     }
-    setPlanning(true)
+    onPlanningChange(true)
     try {
       const generated = await createMusicPlan({
         prompt: trimmed,
@@ -152,12 +169,12 @@ export function MusicPromptBar(props: MusicPromptBarProps) {
         model_id: modelID,
         source_composition_plan: plan ?? undefined,
       })
-      setPlan(generated)
+      onPlanChange(generated)
       toast.success(t('Composition plan ready'))
     } catch (error) {
       toast.error(getServerErrorMessage(error, t('Failed to generate plan')))
     } finally {
-      setPlanning(false)
+      onPlanningChange(false)
     }
   }
 
@@ -253,7 +270,8 @@ export function MusicPromptBar(props: MusicPromptBarProps) {
     storeForInpainting ||
     signWithC2PA
   const canSubmit = Boolean(plan || prompt.trim()) && !props.busy && !planning
-
+  const optionClass = isCreatorStudio ? CREATOR_OPTION_CLASS : PILL_CLASS
+  const optionVariant = isCreatorStudio ? 'ghost' : 'outline'
   return (
     <form
       onSubmit={(event) => {
@@ -261,54 +279,87 @@ export function MusicPromptBar(props: MusicPromptBarProps) {
         submit()
       }}
     >
-      {plan ? (
+      {!isCreatorStudio && plan && (
         <CompositionPlanEditor
           disabled={props.busy || planning}
-          onChange={setPlan}
-          onClear={() => setPlan(null)}
-          onRespectSectionsDurationsChange={setRespectSectionsDurations}
+          onChange={onPlanChange}
+          onClear={() => onPlanChange(null)}
+          onRespectSectionsDurationsChange={onRespectSectionsDurationsChange}
           plan={plan}
           respectSectionsDurations={respectSectionsDurations}
         />
-      ) : null}
-      <div className='berry-panel border-border/80 bg-card/85 focus-within:border-primary/60 focus-within:ring-ring/25 rounded-3xl border p-2.5 shadow-sm backdrop-blur transition-[border-color,box-shadow] focus-within:ring-3'>
+      )}
+      <div
+        className={cn(
+          'border-border/80 focus-within:border-primary/60 focus-within:ring-ring/25 border p-2.5 shadow-sm transition-[border-color,box-shadow] focus-within:ring-3',
+          isCreatorStudio
+            ? 'bg-background rounded-2xl'
+            : 'berry-panel bg-card/85 rounded-3xl backdrop-blur'
+        )}
+      >
         <Textarea
+          aria-label={isCreatorStudio ? t('Prompt') : undefined}
           ref={textareaRef}
           value={prompt}
           disabled={props.busy || planning}
           placeholder={
             plan
-              ? t('Describe how to refine the plan, or generate from the plan above...')
+              ? t(
+                  'Describe how to refine the plan, or generate from the plan above...'
+                )
               : t('Describe the music you want to create...')
           }
           rows={1}
-          className='max-h-40 min-h-12 resize-none overflow-y-auto border-0 bg-transparent px-3 pt-2.5 text-sm shadow-none focus-visible:ring-0'
+          className={cn(
+            'resize-none overflow-y-auto border-0 bg-transparent px-3 text-sm shadow-none focus-visible:ring-0',
+            isCreatorStudio
+              ? 'max-h-[min(7rem,22svh)] min-h-10 py-2'
+              : 'max-h-40 min-h-12 pt-2.5'
+          )}
           onChange={(event) => {
             setPrompt(event.target.value)
             grow(event.target)
           }}
           onKeyDown={handleKeyDown}
         />
-        <div className='mt-1.5 flex flex-wrap items-center justify-between gap-2 px-1'>
-          <div className='flex flex-wrap items-center gap-1.5'>
+        <div
+          className={cn(
+            'mt-1.5 flex flex-wrap items-center px-1',
+            isCreatorStudio ? 'gap-x-1.5 gap-y-1' : 'justify-between gap-2'
+          )}
+        >
+          <div
+            className={
+              isCreatorStudio
+                ? 'contents'
+                : 'flex flex-wrap items-center gap-1.5'
+            }
+          >
             {!plan ? (
               <DropdownMenu>
                 <DropdownMenuTrigger
                   render={
                     <Button
-                      className={cn(PILL_CLASS, 'px-3')}
+                      aria-label={
+                        isCreatorStudio
+                          ? `${t('Length')} ${formatMusicLength(lengthMS)}`
+                          : undefined
+                      }
+                      className={optionClass}
                       size='sm'
                       type='button'
-                      variant='outline'
+                      variant={optionVariant}
                     />
                   }
                 >
-                  <Clock4 className='size-4 text-muted-foreground' />
+                  <Clock4 className='text-muted-foreground size-4' />
                   {formatMusicLength(lengthMS)}
                 </DropdownMenuTrigger>
                 <DropdownMenuContent>
                   <DropdownMenuGroup>
-                    <DropdownMenuLabel>{t('Duration')}</DropdownMenuLabel>
+                    <DropdownMenuLabel>
+                      {isCreatorStudio ? t('Length') : t('Duration')}
+                    </DropdownMenuLabel>
                     <DropdownMenuSeparator />
                     <DropdownMenuRadioGroup
                       value={String(lengthMS)}
@@ -328,14 +379,14 @@ export function MusicPromptBar(props: MusicPromptBarProps) {
               <DropdownMenuTrigger
                 render={
                   <Button
-                    className={cn(PILL_CLASS, 'px-3')}
+                    className={optionClass}
                     size='sm'
                     type='button'
-                    variant='outline'
+                    variant={optionVariant}
                   />
                 }
               >
-                <AudioLines className='size-4 text-muted-foreground' />
+                <AudioLines className='text-muted-foreground size-4' />
                 {MUSIC_MODEL_OPTIONS.find((m) => m.id === modelID)?.label}
               </DropdownMenuTrigger>
               <DropdownMenuContent>
@@ -356,7 +407,13 @@ export function MusicPromptBar(props: MusicPromptBarProps) {
               </DropdownMenuContent>
             </DropdownMenu>
             {!plan ? (
-              <div className={PILL_CLASS}>
+              <div
+                className={
+                  isCreatorStudio
+                    ? cn('flex items-center', CREATOR_OPTION_CLASS)
+                    : PILL_CLASS
+                }
+              >
                 <label
                   className='cursor-pointer select-none'
                   htmlFor='music-studio-instrumental'
@@ -366,22 +423,28 @@ export function MusicPromptBar(props: MusicPromptBarProps) {
                 <Switch
                   checked={instrumental}
                   id='music-studio-instrumental'
-                  onCheckedChange={(checked) => setInstrumental(checked === true)}
+                  onCheckedChange={(checked) =>
+                    setInstrumental(checked === true)
+                  }
                 />
               </div>
             ) : null}
             <Button
-              className={cn(PILL_CLASS, 'px-3')}
+              ref={props.planButtonRef}
+              className={optionClass}
               disabled={!prompt.trim() || props.busy || planning}
               onClick={() => void handleGeneratePlan()}
               size='sm'
               type='button'
-              variant='outline'
+              variant={optionVariant}
             >
               {planning ? (
                 <Loader2 className='size-4 animate-spin' aria-hidden='true' />
               ) : (
-                <Sparkles className='text-muted-foreground size-4' aria-hidden='true' />
+                <Sparkles
+                  className='text-muted-foreground size-4'
+                  aria-hidden='true'
+                />
               )}
               {plan ? t('Refine plan') : t('Plan')}
             </Button>
@@ -391,24 +454,34 @@ export function MusicPromptBar(props: MusicPromptBarProps) {
                   <Button
                     aria-label={t('Advanced options')}
                     className={cn(
-                      PILL_CLASS,
-                      'px-3',
-                      hasAdvanced && 'border-primary/50 text-primary'
+                      optionClass,
+                      hasAdvanced &&
+                        (isCreatorStudio
+                          ? 'bg-muted'
+                          : 'border-primary/50 text-primary')
                     )}
                     size='sm'
+                    title={isCreatorStudio ? t('Advanced options') : undefined}
                     type='button'
-                    variant='outline'
+                    variant={optionVariant}
                   />
                 }
               >
                 <SlidersHorizontal className='size-4' aria-hidden='true' />
               </PopoverTrigger>
-              <PopoverContent align='start' className='w-72 space-y-3 p-3' side='top'>
+              <PopoverContent
+                align='start'
+                className='w-72 space-y-3 p-3'
+                side='top'
+              >
                 <div className='space-y-1.5'>
-                  <span className='text-xs font-medium'>{t('Output format')}</span>
+                  <span className='text-xs font-medium'>
+                    {t('Output format')}
+                  </span>
                   <div className='grid grid-cols-2 gap-1.5'>
                     {MUSIC_OUTPUT_FORMAT_OPTIONS.map((option) => (
                       <Button
+                        aria-pressed={outputFormat === option.id}
                         key={option.id}
                         onClick={() => setOutputFormat(option.id)}
                         size='xs'
@@ -433,7 +506,7 @@ export function MusicPromptBar(props: MusicPromptBarProps) {
                 </label>
                 <div className='flex items-center justify-between gap-2'>
                   <label
-                    className='cursor-pointer select-none text-xs font-medium'
+                    className='cursor-pointer text-xs font-medium select-none'
                     htmlFor='music-studio-inpainting'
                   >
                     {t('Store for inpainting')}
@@ -448,7 +521,7 @@ export function MusicPromptBar(props: MusicPromptBarProps) {
                 </div>
                 <div className='flex items-center justify-between gap-2'>
                   <label
-                    className='cursor-pointer select-none text-xs font-medium'
+                    className='cursor-pointer text-xs font-medium select-none'
                     htmlFor='music-studio-c2pa'
                   >
                     {t('Sign with C2PA')}
@@ -464,11 +537,15 @@ export function MusicPromptBar(props: MusicPromptBarProps) {
               </PopoverContent>
             </Popover>
           </div>
-          <div className='flex items-center gap-2 pr-1'>
+          <div
+            className={cn(
+              'flex items-center gap-2 pr-1',
+              isCreatorStudio && 'ml-auto'
+            )}
+          >
             {estimate != null ? (
               <span className='text-muted-foreground text-xs tabular-nums'>
-                {t('Estimate')} ≈{' '}
-                {formatBillingCurrencyFromUSD(estimate)}
+                {t('Estimate')} ≈ {formatBillingCurrencyFromUSD(estimate)}
               </span>
             ) : null}
             {runeCount > MUSIC_PROMPT_LIMIT_RUNES - 200 ? (

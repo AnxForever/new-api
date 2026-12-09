@@ -63,7 +63,7 @@ function getAnnouncementKey(item: Record<string, unknown>): string {
  * Hook to manage notifications (Notice + Announcements)
  * Provides unread counts and read status management
  */
-export function useNotifications() {
+export function useNotifications(popupAnnouncementId?: string) {
   const [popoverOpen, setPopoverOpen] = useState(false)
   const [activeTab, setActiveTab] = useState<'notice' | 'announcements'>(
     'notice'
@@ -83,13 +83,13 @@ export function useNotifications() {
   // Fetch Announcements from status
   const { status, loading: statusLoading } = useStatus()
   const announcementsEnabled = status?.announcements_enabled ?? false
+  const publishedAnnouncements = status?.announcements as
+    | Record<string, unknown>[]
+    | undefined
   const announcements = useMemo<Record<string, unknown>[]>(() => {
     if (!announcementsEnabled) return []
-    return ((status?.announcements || []) as Record<string, unknown>[]).slice(
-      0,
-      20
-    )
-  }, [announcementsEnabled, status?.announcements])
+    return publishedAnnouncements?.slice(0, 20) ?? []
+  }, [announcementsEnabled, publishedAnnouncements])
 
   // Notification store
   const {
@@ -130,16 +130,27 @@ export function useNotifications() {
     }
   }
 
-  // The announcement a console page should open as a blocking dialog: only the
-  // newest one, and only while it is unread. Older unread entries stay in the
-  // bell instead of popping one after another on every refresh.
+  // Homepage visitors see the configured announcement. The console opens the
+  // newest one, so older unread entries stay in the bell.
   const popupAnnouncement = useMemo<Record<string, unknown> | null>(() => {
-    const newest = announcements[0]
-    if (!newest) return null
-    return readAnnouncementKeys.includes(getAnnouncementKey(newest))
+    if (!announcementsEnabled) return null
+    const candidate =
+      popupAnnouncementId === undefined
+        ? announcements[0]
+        : publishedAnnouncements?.find(
+            (item) => getAnnouncementKey(item) === `id:${popupAnnouncementId}`
+          )
+    if (!candidate) return null
+    return readAnnouncementKeys.includes(getAnnouncementKey(candidate))
       ? null
-      : newest
-  }, [announcements, readAnnouncementKeys])
+      : candidate
+  }, [
+    announcements,
+    announcementsEnabled,
+    popupAnnouncementId,
+    publishedAnnouncements,
+    readAnnouncementKeys,
+  ])
 
   const dismissAnnouncement = (item: Record<string, unknown>) => {
     markAnnouncementsRead([getAnnouncementKey(item)])

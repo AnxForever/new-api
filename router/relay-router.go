@@ -76,6 +76,14 @@ func SetRelayRouter(router *gin.Engine) {
 	vibiPlaygroundRouter.Use(middleware.RouteTag("relay"), middleware.SystemPerformanceCheck(), middleware.UserAuth(), middleware.ModelRequestRateLimit())
 	vibiPlaygroundRouter.GET("/*path", middleware.VibiPlaygroundSession(defaultPluginDispatcher.dispatch))
 	vibiPlaygroundRouter.POST("/*path", middleware.SessionCookieOriginGuard(), middleware.VibiPlaygroundSession(defaultPluginDispatcher.dispatch))
+	// Workbench package keys have their own public edge. They never pass
+	// through TokenAuth, channel distribution, relay groups, or wallet billing.
+	voicePackageRouter := router.Group("/v1/voice-package")
+	voicePackageRouter.Use(middleware.RouteTag("voice-package"), middleware.VoicePackageWorkbench(), middleware.VoicePackageKeyAuth())
+	{
+		voicePackageRouter.POST("/audio/speech", controller.CreateVoicePackageSpeech)
+	}
+
 	relayV1Router := router.Group("/v1")
 	relayV1Router.Use(middleware.RouteTag("relay"))
 	relayV1Router.Use(middleware.SystemPerformanceCheck())

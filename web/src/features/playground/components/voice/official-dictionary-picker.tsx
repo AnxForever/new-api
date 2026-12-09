@@ -32,6 +32,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { toastSpeechError } from '@/features/playground/lib/speech-error-toast'
 
 import {
   deletePronunciationDictionary,
@@ -82,9 +83,7 @@ function toDraft(dictionary: PronunciationDictionary): Draft {
       word: rule.string_to_replace ?? '',
       type: rule.type === 'phoneme' ? 'phoneme' : 'alias',
       value:
-        rule.type === 'phoneme'
-          ? (rule.phoneme ?? '')
-          : (rule.alias ?? ''),
+        rule.type === 'phoneme' ? (rule.phoneme ?? '') : (rule.alias ?? ''),
     })),
   }
 }
@@ -122,9 +121,8 @@ export function OfficialDictionaryPicker({
   const [error, setError] = useState('')
   const [draft, setDraft] = useState<Draft | null>(null)
   const [saving, setSaving] = useState(false)
-  const [pendingDelete, setPendingDelete] = useState<PronunciationDictionary | null>(
-    null
-  )
+  const [pendingDelete, setPendingDelete] =
+    useState<PronunciationDictionary | null>(null)
   const [deleting, setDeleting] = useState(false)
 
   // The parent passes inline callbacks; keep them out of the fetch dependency
@@ -140,7 +138,10 @@ export function OfficialDictionaryPicker({
       const list = await listPronunciationDictionaries(model, group)
       setItems(list)
       setError('')
-      if (selectedRef.current && !list.some((item) => item.dict_id === selectedRef.current)) {
+      if (
+        selectedRef.current &&
+        !list.some((item) => item.dict_id === selectedRef.current)
+      ) {
         onChangeRef.current(undefined)
       }
     } catch (err) {
@@ -171,9 +172,9 @@ export function OfficialDictionaryPicker({
 
   const draftUsable = Boolean(
     draft &&
-      draft.name.trim() &&
-      draft.rules.length > 0 &&
-      draft.rules.every((rule) => rule.word.trim() && rule.value.trim())
+    draft.name.trim() &&
+    draft.rules.length > 0 &&
+    draft.rules.every((rule) => rule.word.trim() && rule.value.trim())
   )
 
   const save = async () => {
@@ -185,14 +186,12 @@ export function OfficialDictionaryPicker({
         name: draft.name.trim(),
         rules: toRules(draft.rules),
       })
-      toast.success(
-        draft.id ? t('Dictionary saved') : t('Dictionary created')
-      )
+      toast.success(draft.id ? t('Dictionary saved') : t('Dictionary created'))
       setDraft(null)
       await load()
       if (saved?.dict_id) onChangeRef.current(saved.dict_id)
     } catch (err) {
-      toast.error(await describeSpeechError(err))
+      await toastSpeechError(err)
     } finally {
       setSaving(false)
     }
@@ -208,7 +207,7 @@ export function OfficialDictionaryPicker({
       setPendingDelete(null)
       await load()
     } catch (err) {
-      toast.error(await describeSpeechError(err))
+      await toastSpeechError(err)
     } finally {
       setDeleting(false)
     }
@@ -246,9 +245,7 @@ export function OfficialDictionaryPicker({
         </Button>
       </div>
 
-      {error ? (
-        <p className='text-destructive text-xs'>{error}</p>
-      ) : null}
+      {error ? <p className='text-destructive text-xs'>{error}</p> : null}
 
       {loading ? (
         <p className='text-muted-foreground flex items-center gap-2 text-xs'>
@@ -261,7 +258,9 @@ export function OfficialDictionaryPicker({
             items={selectItems}
             value={value ?? '__none__'}
             onValueChange={(next) =>
-              onChangeRef.current(!next || next === '__none__' ? undefined : next)
+              onChangeRef.current(
+                !next || next === '__none__' ? undefined : next
+              )
             }
           >
             <SelectTrigger size='sm' className='min-w-40 flex-1'>
@@ -318,7 +317,10 @@ export function OfficialDictionaryPicker({
             <Button variant='outline' onClick={() => setDraft(null)}>
               {t('Cancel')}
             </Button>
-            <Button disabled={!draftUsable || saving} onClick={() => void save()}>
+            <Button
+              disabled={!draftUsable || saving}
+              onClick={() => void save()}
+            >
               {saving ? <Loader2 className='size-4 animate-spin' /> : null}
               {t('Save')}
             </Button>
@@ -370,7 +372,9 @@ export function OfficialDictionaryPicker({
                 </SelectContent>
               </Select>
               <Input
-                aria-label={rule.type === 'phoneme' ? t('IPA') : t('Say instead')}
+                aria-label={
+                  rule.type === 'phoneme' ? t('IPA') : t('Say instead')
+                }
                 className='h-8 min-w-28 flex-1'
                 maxLength={200}
                 placeholder={
@@ -391,7 +395,9 @@ export function OfficialDictionaryPicker({
                     current
                       ? {
                           ...current,
-                          rules: current.rules.filter((item) => item.id !== rule.id),
+                          rules: current.rules.filter(
+                            (item) => item.id !== rule.id
+                          ),
                         }
                       : current
                   )

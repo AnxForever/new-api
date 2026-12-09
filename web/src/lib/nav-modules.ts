@@ -199,18 +199,20 @@ export async function getModuleAccessForGuard(
 /**
  * Whether an admin sidebar entry is enabled by `SidebarModulesAdmin`.
  *
- * Fails open: an absent, blank, or unparsable configuration keeps every module
- * visible, so a status read that has not landed yet cannot blank the sidebar.
+ * Defaults to failing open so a status read that has not landed yet cannot
+ * blank the sidebar. Callers guarding a disabled-by-default feature pass
+ * `fallback = false` to keep it unavailable until explicitly enabled.
  */
-export function isSidebarModuleEnabled(
+export function isSidebarModuleEnabledFromStatus(
+  status: Record<string, unknown> | null,
   section: string,
-  module: string
+  module: string,
+  fallback = true
 ): boolean {
-  const status = readCachedStatus()
-  if (!status) return true
+  if (!status) return fallback
 
   const raw = status.SidebarModulesAdmin
-  if (!raw || String(raw).trim() === '') return true
+  if (!raw || String(raw).trim() === '') return fallback
 
   try {
     const parsed = JSON.parse(String(raw)) as Record<
@@ -218,11 +220,25 @@ export function isSidebarModuleEnabled(
       Record<string, boolean>
     >
     const sectionConfig = parsed[section]
-    if (!sectionConfig) return true
+    if (!sectionConfig) return fallback
     if (sectionConfig.enabled === false) return false
     if (sectionConfig[module] === false) return false
-    return true
+    if (sectionConfig[module] === true) return true
+    return fallback
   } catch {
-    return true
+    return fallback
   }
+}
+
+export function isSidebarModuleEnabled(
+  section: string,
+  module: string,
+  fallback = true
+): boolean {
+  return isSidebarModuleEnabledFromStatus(
+    readCachedStatus(),
+    section,
+    module,
+    fallback
+  )
 }

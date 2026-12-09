@@ -121,8 +121,50 @@ function AccountRow(props: { account: VoiceAccountCredit; reserve: number }) {
 export function VoiceAccountsTable(props: {
   accounts: VoiceAccountCredit[]
   reserve: number
+  provider?: string
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const isFish = props.provider === 'fish'
+
+  if (isFish) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle>{t('Fish shared pool accounts')}</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{t('Account')}</TableHead>
+                <TableHead>{t('Provider')}</TableHead>
+                <TableHead>{t('State')}</TableHead>
+                <TableHead>{t('Clones')}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {props.accounts.map((account, index) => (
+                <TableRow key={account.account_id || account.key_id || index}>
+                  <TableCell>
+                    <div className='font-medium'>{account.label || '-'}</div>
+                    <div className='text-muted-foreground font-mono text-xs'>
+                      {account.account_id || account.key_id || '-'}
+                    </div>
+                  </TableCell>
+                  <TableCell>Fish</TableCell>
+                  <TableCell>{account.state || t('Unknown')}</TableCell>
+                  <TableCell className='tabular-nums'>
+                    {formatNumber(account.clones ?? 0, locale)}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+    )
+  }
 
   return (
     <Card>

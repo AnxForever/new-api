@@ -45,10 +45,10 @@ describe('preferredSpeechGroup', () => {
     expect(preferredSpeechGroup(groups)).toBe(OFFICIAL_VOICE_GROUP)
   })
 
-  test('falls back to the third-party group when the official one is absent', () => {
+  test('never falls back to the disabled third-party group', () => {
     const groups = [{ value: '对话' }, { value: THIRD_PARTY_VOICE_GROUP }]
 
-    expect(preferredSpeechGroup(groups)).toBe(THIRD_PARTY_VOICE_GROUP)
+    expect(preferredSpeechGroup(groups)).toBe('对话')
   })
 
   test('falls back to the first group when neither speech group is offered', () => {

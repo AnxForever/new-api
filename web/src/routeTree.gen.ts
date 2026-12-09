@@ -60,10 +60,15 @@ import { Route as AuthenticatedUsageLogsIndexRouteImport } from './routes/_authe
 import { Route as AuthenticatedUsageLogsSectionRouteImport } from './routes/_authenticated/usage-logs/$section'
 import { Route as AuthenticatedUsageLogsAuditRouteImport } from './routes/_authenticated/usage-logs/audit'
 import { Route as AuthenticatedUsersIndexRouteImport } from './routes/_authenticated/users/index'
+import { Route as AuthenticatedVoiceAgentIndexRouteImport } from './routes/_authenticated/voice-agent/index'
 import { Route as AuthenticatedVoiceByokIndexRouteImport } from './routes/_authenticated/voice-byok/index'
 import { Route as AuthenticatedVoiceHealthIndexRouteImport } from './routes/_authenticated/voice-health/index'
 import { Route as AuthenticatedVoiceStudioIndexRouteImport } from './routes/_authenticated/voice-studio/index'
 import { Route as AuthenticatedVoiceStudioCloneRouteImport } from './routes/_authenticated/voice-studio/clone'
+import { Route as AuthenticatedVoiceStudioCreateRouteImport } from './routes/_authenticated/voice-studio/create'
+import { Route as AuthenticatedVoiceStudioDesignRouteImport } from './routes/_authenticated/voice-studio/design'
+import { Route as AuthenticatedVoiceStudioStudioRouteImport } from './routes/_authenticated/voice-studio/studio'
+import { Route as AuthenticatedVoiceStudioVoicesRouteImport } from './routes/_authenticated/voice-studio/voices'
 import { Route as AuthenticatedVoiceToolsIndexRouteImport } from './routes/_authenticated/voice-tools/index'
 import { Route as AuthenticatedWalletIndexRouteImport } from './routes/_authenticated/wallet/index'
 import { Route as PricingModelIdIndexRouteImport } from './routes/pricing/$modelId/index'
@@ -83,7 +88,9 @@ import { Route as AuthenticatedSystemSettingsSecurityIndexRouteImport } from './
 import { Route as AuthenticatedSystemSettingsSecuritySectionRouteImport } from './routes/_authenticated/system-settings/security/$section'
 import { Route as AuthenticatedSystemSettingsSiteIndexRouteImport } from './routes/_authenticated/system-settings/site/index'
 import { Route as AuthenticatedSystemSettingsSiteSectionRouteImport } from './routes/_authenticated/system-settings/site/$section'
+import { Route as AuthenticatedVoiceStudioPackageIndexRouteImport } from './routes/_authenticated/voice-studio/package/index'
 import { Route as AuthenticatedOauthPluginKeyCallbackRouteImport } from './routes/_authenticated/oauth/plugin/$key/callback'
+import { Route as AuthenticatedVoiceStudioPackageJoinCodeRouteImport } from './routes/_authenticated/voice-studio/package/join.$code'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -361,6 +368,12 @@ const AuthenticatedUsersIndexRoute = AuthenticatedUsersIndexRouteImport.update({
   path: '/users/',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedVoiceAgentIndexRoute =
+  AuthenticatedVoiceAgentIndexRouteImport.update({
+    id: '/voice-agent/',
+    path: '/voice-agent/',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedVoiceByokIndexRoute =
   AuthenticatedVoiceByokIndexRouteImport.update({
     id: '/voice-byok/',
@@ -383,6 +396,30 @@ const AuthenticatedVoiceStudioCloneRoute =
   AuthenticatedVoiceStudioCloneRouteImport.update({
     id: '/voice-studio/clone',
     path: '/voice-studio/clone',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedVoiceStudioCreateRoute =
+  AuthenticatedVoiceStudioCreateRouteImport.update({
+    id: '/voice-studio/create',
+    path: '/voice-studio/create',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedVoiceStudioDesignRoute =
+  AuthenticatedVoiceStudioDesignRouteImport.update({
+    id: '/voice-studio/design',
+    path: '/voice-studio/design',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedVoiceStudioStudioRoute =
+  AuthenticatedVoiceStudioStudioRouteImport.update({
+    id: '/voice-studio/studio',
+    path: '/voice-studio/studio',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedVoiceStudioVoicesRoute =
+  AuthenticatedVoiceStudioVoicesRouteImport.update({
+    id: '/voice-studio/voices',
+    path: '/voice-studio/voices',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
 const AuthenticatedVoiceToolsIndexRoute =
@@ -498,10 +535,22 @@ const AuthenticatedSystemSettingsSiteSectionRoute =
     path: '/site/$section',
     getParentRoute: () => AuthenticatedSystemSettingsRouteRoute,
   } as any)
+const AuthenticatedVoiceStudioPackageIndexRoute =
+  AuthenticatedVoiceStudioPackageIndexRouteImport.update({
+    id: '/voice-studio/package/',
+    path: '/voice-studio/package/',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedOauthPluginKeyCallbackRoute =
   AuthenticatedOauthPluginKeyCallbackRouteImport.update({
     id: '/oauth/plugin/$key/callback',
     path: '/oauth/plugin/$key/callback',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedVoiceStudioPackageJoinCodeRoute =
+  AuthenticatedVoiceStudioPackageJoinCodeRouteImport.update({
+    id: '/voice-studio/package/join/$code',
+    path: '/voice-studio/package/join/$code',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
 
@@ -537,6 +586,10 @@ export interface FileRoutesByFullPath {
   '/usage-logs/$section': typeof AuthenticatedUsageLogsSectionRoute
   '/usage-logs/audit': typeof AuthenticatedUsageLogsAuditRoute
   '/voice-studio/clone': typeof AuthenticatedVoiceStudioCloneRoute
+  '/voice-studio/create': typeof AuthenticatedVoiceStudioCreateRoute
+  '/voice-studio/design': typeof AuthenticatedVoiceStudioDesignRoute
+  '/voice-studio/studio': typeof AuthenticatedVoiceStudioStudioRoute
+  '/voice-studio/voices': typeof AuthenticatedVoiceStudioVoicesRoute
   '/channels/': typeof AuthenticatedChannelsIndexRoute
   '/dashboard/': typeof AuthenticatedDashboardIndexRoute
   '/gallery/': typeof AuthenticatedGalleryIndexRoute
@@ -556,6 +609,7 @@ export interface FileRoutesByFullPath {
   '/upstream-health/': typeof AuthenticatedUpstreamHealthIndexRoute
   '/usage-logs/': typeof AuthenticatedUsageLogsIndexRoute
   '/users/': typeof AuthenticatedUsersIndexRoute
+  '/voice-agent/': typeof AuthenticatedVoiceAgentIndexRoute
   '/voice-byok/': typeof AuthenticatedVoiceByokIndexRoute
   '/voice-health/': typeof AuthenticatedVoiceHealthIndexRoute
   '/voice-studio/': typeof AuthenticatedVoiceStudioIndexRoute
@@ -578,7 +632,9 @@ export interface FileRoutesByFullPath {
   '/system-settings/request-policies/': typeof AuthenticatedSystemSettingsRequestPoliciesIndexRoute
   '/system-settings/security/': typeof AuthenticatedSystemSettingsSecurityIndexRoute
   '/system-settings/site/': typeof AuthenticatedSystemSettingsSiteIndexRoute
+  '/voice-studio/package/': typeof AuthenticatedVoiceStudioPackageIndexRoute
   '/oauth/plugin/$key/callback': typeof AuthenticatedOauthPluginKeyCallbackRoute
+  '/voice-studio/package/join/$code': typeof AuthenticatedVoiceStudioPackageJoinCodeRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -611,6 +667,10 @@ export interface FileRoutesByTo {
   '/usage-logs/$section': typeof AuthenticatedUsageLogsSectionRoute
   '/usage-logs/audit': typeof AuthenticatedUsageLogsAuditRoute
   '/voice-studio/clone': typeof AuthenticatedVoiceStudioCloneRoute
+  '/voice-studio/create': typeof AuthenticatedVoiceStudioCreateRoute
+  '/voice-studio/design': typeof AuthenticatedVoiceStudioDesignRoute
+  '/voice-studio/studio': typeof AuthenticatedVoiceStudioStudioRoute
+  '/voice-studio/voices': typeof AuthenticatedVoiceStudioVoicesRoute
   '/channels': typeof AuthenticatedChannelsIndexRoute
   '/dashboard': typeof AuthenticatedDashboardIndexRoute
   '/gallery': typeof AuthenticatedGalleryIndexRoute
@@ -630,6 +690,7 @@ export interface FileRoutesByTo {
   '/upstream-health': typeof AuthenticatedUpstreamHealthIndexRoute
   '/usage-logs': typeof AuthenticatedUsageLogsIndexRoute
   '/users': typeof AuthenticatedUsersIndexRoute
+  '/voice-agent': typeof AuthenticatedVoiceAgentIndexRoute
   '/voice-byok': typeof AuthenticatedVoiceByokIndexRoute
   '/voice-health': typeof AuthenticatedVoiceHealthIndexRoute
   '/voice-studio': typeof AuthenticatedVoiceStudioIndexRoute
@@ -652,7 +713,9 @@ export interface FileRoutesByTo {
   '/system-settings/request-policies': typeof AuthenticatedSystemSettingsRequestPoliciesIndexRoute
   '/system-settings/security': typeof AuthenticatedSystemSettingsSecurityIndexRoute
   '/system-settings/site': typeof AuthenticatedSystemSettingsSiteIndexRoute
+  '/voice-studio/package': typeof AuthenticatedVoiceStudioPackageIndexRoute
   '/oauth/plugin/$key/callback': typeof AuthenticatedOauthPluginKeyCallbackRoute
+  '/voice-studio/package/join/$code': typeof AuthenticatedVoiceStudioPackageJoinCodeRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -689,6 +752,10 @@ export interface FileRoutesById {
   '/_authenticated/usage-logs/$section': typeof AuthenticatedUsageLogsSectionRoute
   '/_authenticated/usage-logs/audit': typeof AuthenticatedUsageLogsAuditRoute
   '/_authenticated/voice-studio/clone': typeof AuthenticatedVoiceStudioCloneRoute
+  '/_authenticated/voice-studio/create': typeof AuthenticatedVoiceStudioCreateRoute
+  '/_authenticated/voice-studio/design': typeof AuthenticatedVoiceStudioDesignRoute
+  '/_authenticated/voice-studio/studio': typeof AuthenticatedVoiceStudioStudioRoute
+  '/_authenticated/voice-studio/voices': typeof AuthenticatedVoiceStudioVoicesRoute
   '/_authenticated/channels/': typeof AuthenticatedChannelsIndexRoute
   '/_authenticated/dashboard/': typeof AuthenticatedDashboardIndexRoute
   '/_authenticated/gallery/': typeof AuthenticatedGalleryIndexRoute
@@ -708,6 +775,7 @@ export interface FileRoutesById {
   '/_authenticated/upstream-health/': typeof AuthenticatedUpstreamHealthIndexRoute
   '/_authenticated/usage-logs/': typeof AuthenticatedUsageLogsIndexRoute
   '/_authenticated/users/': typeof AuthenticatedUsersIndexRoute
+  '/_authenticated/voice-agent/': typeof AuthenticatedVoiceAgentIndexRoute
   '/_authenticated/voice-byok/': typeof AuthenticatedVoiceByokIndexRoute
   '/_authenticated/voice-health/': typeof AuthenticatedVoiceHealthIndexRoute
   '/_authenticated/voice-studio/': typeof AuthenticatedVoiceStudioIndexRoute
@@ -730,7 +798,9 @@ export interface FileRoutesById {
   '/_authenticated/system-settings/request-policies/': typeof AuthenticatedSystemSettingsRequestPoliciesIndexRoute
   '/_authenticated/system-settings/security/': typeof AuthenticatedSystemSettingsSecurityIndexRoute
   '/_authenticated/system-settings/site/': typeof AuthenticatedSystemSettingsSiteIndexRoute
+  '/_authenticated/voice-studio/package/': typeof AuthenticatedVoiceStudioPackageIndexRoute
   '/_authenticated/oauth/plugin/$key/callback': typeof AuthenticatedOauthPluginKeyCallbackRoute
+  '/_authenticated/voice-studio/package/join/$code': typeof AuthenticatedVoiceStudioPackageJoinCodeRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -766,6 +836,10 @@ export interface FileRouteTypes {
     | '/usage-logs/$section'
     | '/usage-logs/audit'
     | '/voice-studio/clone'
+    | '/voice-studio/create'
+    | '/voice-studio/design'
+    | '/voice-studio/studio'
+    | '/voice-studio/voices'
     | '/channels/'
     | '/dashboard/'
     | '/gallery/'
@@ -785,6 +859,7 @@ export interface FileRouteTypes {
     | '/upstream-health/'
     | '/usage-logs/'
     | '/users/'
+    | '/voice-agent/'
     | '/voice-byok/'
     | '/voice-health/'
     | '/voice-studio/'
@@ -807,7 +882,9 @@ export interface FileRouteTypes {
     | '/system-settings/request-policies/'
     | '/system-settings/security/'
     | '/system-settings/site/'
+    | '/voice-studio/package/'
     | '/oauth/plugin/$key/callback'
+    | '/voice-studio/package/join/$code'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -840,6 +917,10 @@ export interface FileRouteTypes {
     | '/usage-logs/$section'
     | '/usage-logs/audit'
     | '/voice-studio/clone'
+    | '/voice-studio/create'
+    | '/voice-studio/design'
+    | '/voice-studio/studio'
+    | '/voice-studio/voices'
     | '/channels'
     | '/dashboard'
     | '/gallery'
@@ -859,6 +940,7 @@ export interface FileRouteTypes {
     | '/upstream-health'
     | '/usage-logs'
     | '/users'
+    | '/voice-agent'
     | '/voice-byok'
     | '/voice-health'
     | '/voice-studio'
@@ -881,7 +963,9 @@ export interface FileRouteTypes {
     | '/system-settings/request-policies'
     | '/system-settings/security'
     | '/system-settings/site'
+    | '/voice-studio/package'
     | '/oauth/plugin/$key/callback'
+    | '/voice-studio/package/join/$code'
   id:
     | '__root__'
     | '/'
@@ -917,6 +1001,10 @@ export interface FileRouteTypes {
     | '/_authenticated/usage-logs/$section'
     | '/_authenticated/usage-logs/audit'
     | '/_authenticated/voice-studio/clone'
+    | '/_authenticated/voice-studio/create'
+    | '/_authenticated/voice-studio/design'
+    | '/_authenticated/voice-studio/studio'
+    | '/_authenticated/voice-studio/voices'
     | '/_authenticated/channels/'
     | '/_authenticated/dashboard/'
     | '/_authenticated/gallery/'
@@ -936,6 +1024,7 @@ export interface FileRouteTypes {
     | '/_authenticated/upstream-health/'
     | '/_authenticated/usage-logs/'
     | '/_authenticated/users/'
+    | '/_authenticated/voice-agent/'
     | '/_authenticated/voice-byok/'
     | '/_authenticated/voice-health/'
     | '/_authenticated/voice-studio/'
@@ -958,7 +1047,9 @@ export interface FileRouteTypes {
     | '/_authenticated/system-settings/request-policies/'
     | '/_authenticated/system-settings/security/'
     | '/_authenticated/system-settings/site/'
+    | '/_authenticated/voice-studio/package/'
     | '/_authenticated/oauth/plugin/$key/callback'
+    | '/_authenticated/voice-studio/package/join/$code'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -1339,6 +1430,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedUsersIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/voice-agent/': {
+      id: '/_authenticated/voice-agent/'
+      path: '/voice-agent'
+      fullPath: '/voice-agent/'
+      preLoaderRoute: typeof AuthenticatedVoiceAgentIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/voice-byok/': {
       id: '/_authenticated/voice-byok/'
       path: '/voice-byok'
@@ -1365,6 +1463,34 @@ declare module '@tanstack/react-router' {
       path: '/voice-studio/clone'
       fullPath: '/voice-studio/clone'
       preLoaderRoute: typeof AuthenticatedVoiceStudioCloneRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/voice-studio/create': {
+      id: '/_authenticated/voice-studio/create'
+      path: '/voice-studio/create'
+      fullPath: '/voice-studio/create'
+      preLoaderRoute: typeof AuthenticatedVoiceStudioCreateRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/voice-studio/design': {
+      id: '/_authenticated/voice-studio/design'
+      path: '/voice-studio/design'
+      fullPath: '/voice-studio/design'
+      preLoaderRoute: typeof AuthenticatedVoiceStudioDesignRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/voice-studio/studio': {
+      id: '/_authenticated/voice-studio/studio'
+      path: '/voice-studio/studio'
+      fullPath: '/voice-studio/studio'
+      preLoaderRoute: typeof AuthenticatedVoiceStudioStudioRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/voice-studio/voices': {
+      id: '/_authenticated/voice-studio/voices'
+      path: '/voice-studio/voices'
+      fullPath: '/voice-studio/voices'
+      preLoaderRoute: typeof AuthenticatedVoiceStudioVoicesRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/voice-tools/': {
@@ -1500,11 +1626,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedSystemSettingsSiteSectionRouteImport
       parentRoute: typeof AuthenticatedSystemSettingsRouteRoute
     }
+    '/_authenticated/voice-studio/package/': {
+      id: '/_authenticated/voice-studio/package/'
+      path: '/voice-studio/package'
+      fullPath: '/voice-studio/package/'
+      preLoaderRoute: typeof AuthenticatedVoiceStudioPackageIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/oauth/plugin/$key/callback': {
       id: '/_authenticated/oauth/plugin/$key/callback'
       path: '/oauth/plugin/$key/callback'
       fullPath: '/oauth/plugin/$key/callback'
       preLoaderRoute: typeof AuthenticatedOauthPluginKeyCallbackRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/voice-studio/package/join/$code': {
+      id: '/_authenticated/voice-studio/package/join/$code'
+      path: '/voice-studio/package/join/$code'
+      fullPath: '/voice-studio/package/join/$code'
+      preLoaderRoute: typeof AuthenticatedVoiceStudioPackageJoinCodeRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
   }
@@ -1611,6 +1751,10 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedUsageLogsSectionRoute: typeof AuthenticatedUsageLogsSectionRoute
   AuthenticatedUsageLogsAuditRoute: typeof AuthenticatedUsageLogsAuditRoute
   AuthenticatedVoiceStudioCloneRoute: typeof AuthenticatedVoiceStudioCloneRoute
+  AuthenticatedVoiceStudioCreateRoute: typeof AuthenticatedVoiceStudioCreateRoute
+  AuthenticatedVoiceStudioDesignRoute: typeof AuthenticatedVoiceStudioDesignRoute
+  AuthenticatedVoiceStudioStudioRoute: typeof AuthenticatedVoiceStudioStudioRoute
+  AuthenticatedVoiceStudioVoicesRoute: typeof AuthenticatedVoiceStudioVoicesRoute
   AuthenticatedChannelsIndexRoute: typeof AuthenticatedChannelsIndexRoute
   AuthenticatedDashboardIndexRoute: typeof AuthenticatedDashboardIndexRoute
   AuthenticatedGalleryIndexRoute: typeof AuthenticatedGalleryIndexRoute
@@ -1629,12 +1773,15 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedUpstreamHealthIndexRoute: typeof AuthenticatedUpstreamHealthIndexRoute
   AuthenticatedUsageLogsIndexRoute: typeof AuthenticatedUsageLogsIndexRoute
   AuthenticatedUsersIndexRoute: typeof AuthenticatedUsersIndexRoute
+  AuthenticatedVoiceAgentIndexRoute: typeof AuthenticatedVoiceAgentIndexRoute
   AuthenticatedVoiceByokIndexRoute: typeof AuthenticatedVoiceByokIndexRoute
   AuthenticatedVoiceHealthIndexRoute: typeof AuthenticatedVoiceHealthIndexRoute
   AuthenticatedVoiceStudioIndexRoute: typeof AuthenticatedVoiceStudioIndexRoute
   AuthenticatedVoiceToolsIndexRoute: typeof AuthenticatedVoiceToolsIndexRoute
   AuthenticatedWalletIndexRoute: typeof AuthenticatedWalletIndexRoute
+  AuthenticatedVoiceStudioPackageIndexRoute: typeof AuthenticatedVoiceStudioPackageIndexRoute
   AuthenticatedOauthPluginKeyCallbackRoute: typeof AuthenticatedOauthPluginKeyCallbackRoute
+  AuthenticatedVoiceStudioPackageJoinCodeRoute: typeof AuthenticatedVoiceStudioPackageJoinCodeRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
@@ -1648,6 +1795,10 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedUsageLogsSectionRoute: AuthenticatedUsageLogsSectionRoute,
   AuthenticatedUsageLogsAuditRoute: AuthenticatedUsageLogsAuditRoute,
   AuthenticatedVoiceStudioCloneRoute: AuthenticatedVoiceStudioCloneRoute,
+  AuthenticatedVoiceStudioCreateRoute: AuthenticatedVoiceStudioCreateRoute,
+  AuthenticatedVoiceStudioDesignRoute: AuthenticatedVoiceStudioDesignRoute,
+  AuthenticatedVoiceStudioStudioRoute: AuthenticatedVoiceStudioStudioRoute,
+  AuthenticatedVoiceStudioVoicesRoute: AuthenticatedVoiceStudioVoicesRoute,
   AuthenticatedChannelsIndexRoute: AuthenticatedChannelsIndexRoute,
   AuthenticatedDashboardIndexRoute: AuthenticatedDashboardIndexRoute,
   AuthenticatedGalleryIndexRoute: AuthenticatedGalleryIndexRoute,
@@ -1667,13 +1818,18 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedUpstreamHealthIndexRoute: AuthenticatedUpstreamHealthIndexRoute,
   AuthenticatedUsageLogsIndexRoute: AuthenticatedUsageLogsIndexRoute,
   AuthenticatedUsersIndexRoute: AuthenticatedUsersIndexRoute,
+  AuthenticatedVoiceAgentIndexRoute: AuthenticatedVoiceAgentIndexRoute,
   AuthenticatedVoiceByokIndexRoute: AuthenticatedVoiceByokIndexRoute,
   AuthenticatedVoiceHealthIndexRoute: AuthenticatedVoiceHealthIndexRoute,
   AuthenticatedVoiceStudioIndexRoute: AuthenticatedVoiceStudioIndexRoute,
   AuthenticatedVoiceToolsIndexRoute: AuthenticatedVoiceToolsIndexRoute,
   AuthenticatedWalletIndexRoute: AuthenticatedWalletIndexRoute,
+  AuthenticatedVoiceStudioPackageIndexRoute:
+    AuthenticatedVoiceStudioPackageIndexRoute,
   AuthenticatedOauthPluginKeyCallbackRoute:
     AuthenticatedOauthPluginKeyCallbackRoute,
+  AuthenticatedVoiceStudioPackageJoinCodeRoute:
+    AuthenticatedVoiceStudioPackageJoinCodeRoute,
 }
 
 const AuthenticatedRouteRouteWithChildren =

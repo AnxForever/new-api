@@ -103,7 +103,10 @@ export const i18nReady = i18n
   .use(localesBackend)
   .use(initReactI18next)
   .init({
-    fallbackLng: 'en',
+    // Locale keys are the English source strings, so a missing translation
+    // already falls back to readable English without downloading the full
+    // English bundle alongside every visitor's selected language.
+    fallbackLng: false,
     supportedLngs: SUPPORTED,
     load: 'currentOnly',
     nsSeparator: false, // Allow literal colons in keys (e.g., URLs, labels)

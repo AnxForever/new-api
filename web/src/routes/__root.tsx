@@ -31,7 +31,7 @@ import { GroupContactDialog } from '@/components/group-contact-dialog'
 import { NavigationProgress } from '@/components/navigation-progress'
 import { Toaster } from '@/components/ui/sonner'
 import { ThemeCustomizationProvider } from '@/context/theme-customization-provider'
-import { AssistantLauncher } from '@/features/assistant/components/assistant-launcher'
+import { AssistantLauncherProvider } from '@/features/assistant/components/assistant-launcher'
 import { saveAffiliateCode } from '@/features/auth/lib/storage'
 import { GeneralError } from '@/features/errors/general-error'
 import { NotFoundError } from '@/features/errors/not-found-error'
@@ -43,6 +43,7 @@ import {
   clearAuthentication,
 } from '@/lib/auth-session'
 import { subscribeAuthSessionEvents } from '@/lib/auth-session-sync'
+import { isCreatorStudio } from '@/lib/creator-studio'
 import { resolveLegacyRoute } from '@/lib/legacy-route'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -97,10 +98,11 @@ function RootComponent() {
   return (
     <ThemeCustomizationProvider>
       <NavigationProgress />
-      <Outlet />
+      <AssistantLauncherProvider>
+        <Outlet />
+      </AssistantLauncherProvider>
       <Toaster closeButton duration={5000} position='top-center' richColors />
-      <AssistantLauncher />
-      <GroupContactDialog />
+      {!isCreatorStudio && <GroupContactDialog />}
       {import.meta.env.MODE === 'development' && (
         <>
           <ReactQueryDevtools buttonPosition='bottom-left' />
@@ -125,6 +127,9 @@ export const Route = createRootRouteWithContext<{
     }
 
     const pathname = location?.pathname || ''
+    if (isCreatorStudio && /^\/dashboard\/?$/.test(pathname)) {
+      throw redirect({ to: '/voice-studio', replace: true })
+    }
     const needsSetupCheck =
       !setupStatusChecked && !pathname.startsWith('/setup')
     const authBootstrap = bootstrapAuthentication()

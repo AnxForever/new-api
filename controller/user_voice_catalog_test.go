@@ -128,14 +128,17 @@ func TestFilterCatalogForGroupKeepsOnlySpeakableVoices(t *testing.T) {
 		{VoiceId: "nina", Name: "Nina · 甜系少女", Source: "preset", Official: false},
 		{VoiceId: "sarah", Name: "Sarah · 女声", Source: "preset", Official: true},
 		{VoiceId: "studio-clone", Source: "cloned", Official: false},
-	}}
+	}, DefaultVoiceId: "nina"}
 
 	official := filterCatalogForGroup(catalog, model.OfficialCloneGroup)
 	require.Len(t, official.Voices, 1, "the official group must not advertise third-party presets")
 	assert.Equal(t, "sarah", official.Voices[0].VoiceId)
+	assert.Empty(t, official.DefaultVoiceId, "a filtered-out default must not point at an unusable voice")
 
 	thirdParty := filterCatalogForGroup(catalog, model.ThirdPartyCloneGroup)
-	assert.Len(t, thirdParty.Voices, 3, "the third-party route speaks the whole library")
+	assert.Len(t, thirdParty.Voices, 1, "the retired third-party group now uses the official route")
+	assert.Empty(t, thirdParty.DefaultVoiceId)
+	assert.Equal(t, "sarah", thirdParty.Voices[0].VoiceId)
 
 	// A membership/other group is served by the official channel, so it gets
 	// the same list as the official group.
@@ -147,6 +150,38 @@ func TestFilterCatalogForGroupKeepsOnlySpeakableVoices(t *testing.T) {
 	// the studio and internal callers keeps the full catalog.
 	unfiltered := filterCatalogForGroup(catalog, "")
 	assert.Len(t, unfiltered.Voices, 3)
+}
+
+func TestFilterLibraryForGroupKeepsOnlySpeakableOfficialVoices(t *testing.T) {
+	library := map[string]any{
+		"voices": []any{
+			map[string]any{
+				"voice_id": "D0xduROytBDuuCSH3aQy",
+				"name":     "Lambda - Narrator",
+				"official": false,
+			},
+			map[string]any{
+				"voice_id":   "official-shared",
+				"name":       "Official shared",
+				"official":   true,
+				"commercial": "paid",
+			},
+		},
+		"page": 0,
+	}
+
+	official := filterLibraryForGroup(library, model.OfficialCloneGroup)
+	voices, ok := official["voices"].([]any)
+	require.True(t, ok)
+	require.Len(t, voices, 1)
+	item, ok := voices[0].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "official-shared", item["voice_id"])
+	assert.Equal(t, "paid", item["commercial"], "filtering must preserve library metadata")
+	assert.Equal(t, 0, official["page"])
+
+	thirdParty := filterLibraryForGroup(library, model.ThirdPartyCloneGroup)
+	assert.Len(t, thirdParty["voices"], 1, "the retired third-party group keeps the official library")
 }
 
 func TestNormalizeCatalogItemsMarksMissingIDs(t *testing.T) {

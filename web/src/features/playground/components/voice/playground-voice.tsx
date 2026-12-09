@@ -25,15 +25,23 @@ import {
   Copy,
   Download,
   Globe,
+  HeartCrack,
+  History,
+  Laugh,
   LibraryBig,
   Link2Off,
   ListChecks,
   Loader2,
   Lock,
+  Megaphone,
   Mic,
+  Moon,
+  Paperclip,
   Pencil,
+  Phone,
   Play,
   Plus,
+  RotateCcw,
   Search,
   Share2,
   SlidersHorizontal,
@@ -43,14 +51,32 @@ import {
   Volume2,
   X,
 } from 'lucide-react'
-import { Fragment, useMemo, useRef, useState } from 'react'
+import {
+  Fragment,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { CreatorAudioPlayer } from '@/components/elevenlabs/creator-audio-player'
+import {
+  VoicePicker,
+  type VoicePickerGroup,
+} from '@/components/elevenlabs/voice-picker'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible'
+import { FilePicker } from '@/components/ui/file-picker'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -62,21 +88,48 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import {
+  Sheet,
+  SheetClose,
+  SheetContent,
+  SheetTitle,
+  SheetTrigger,
+} from '@/components/ui/sheet'
+import { ShimmeringText } from '@/components/ui/shimmering-text'
 import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
+import {
+  MAX_IMPORT_BYTES,
+  readTextImport,
+  TextImportError,
+  TEXT_IMPORT_ACCEPT,
+} from '@/features/voice-byok/text-import'
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { toIntlLocale } from '@/i18n/languages'
+import { isCreatorStudio } from '@/lib/creator-studio'
+import { formatBillingCurrencyFromUSD } from '@/lib/currency'
+import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import { getAudioEffectsCatalog, getOfficialCloneQuota } from '../../api'
 import type { usePlaygroundVoice } from '../../hooks/use-playground-voice'
+import {
+  estimateSpeechCostUSD,
+  useSpeechPricing,
+} from '../../lib/voice/speech-cost'
 import {
   isSpeechSegmentationMode,
   SEGMENT_CHAR_OPTIONS,
   segmentSpeechText,
 } from '../../lib/voice/speech-segments'
 import { isSpeechFilter } from '../../lib/voice/speech-text'
-import { translateVoiceAccent } from '../../lib/voice/voice-library-labels'
+import {
+  translateVoiceAccent,
+  VOICE_LABEL_ACCENTS,
+  VOICE_LABEL_LANGUAGES,
+} from '../../lib/voice/voice-library-labels'
 import {
   getVoiceModelCapabilities,
   modelSupportsOfficialTags,
@@ -107,52 +160,13 @@ import { VoiceCloneDialog } from './voice-clone-dialog'
 import { VoiceDesignDialog } from './voice-design-dialog'
 import { VoiceLibraryDialog } from './voice-library-dialog'
 
-// Voice-card labels are display metadata only: they never reach the TTS
-// request. They are set after cloning, the way the provider's own console
-// works.
-const LABEL_LANGUAGES = [
-  'Chinese',
-  'English',
-  'Japanese',
-  'Korean',
-  'Vietnamese',
-  'Spanish',
-  'French',
-  'German',
-  'Portuguese',
-  'Russian',
-]
-const LABEL_ACCENTS = [
-  'mandarin',
-  'cantonese',
-  'standard',
-  'beijing',
-  'taiwanese',
-  'sichuan',
-  'northeastern',
-  'american',
-  'british',
-  'australian',
-  'canadian',
-  'indian',
-  'irish',
-  'scottish',
-  'new_zealand',
-  'south_african',
-  'transatlantic',
-  'european',
-  'italian',
-  'german',
-  'french',
-  'spanish',
-  'russian',
-]
-
 interface PlaygroundVoiceProps {
   voice: ReturnType<typeof usePlaygroundVoice>
   groups: GroupOption[]
   group: string
   onGroupChange: (group: string) => void
+  savedVoiceTools?: ReactNode
+  initialDraft?: string
 }
 
 interface GenerationPlayIconProps {
@@ -164,6 +178,7 @@ interface SelectableVoice {
   value: string
   label: string
   disabled?: boolean
+  group?: string
 }
 
 function GenerationPlayIcon({ loading, speaking }: GenerationPlayIconProps) {
@@ -231,15 +246,35 @@ function TuningSlider({
   format,
   onChange,
 }: TuningSliderProps) {
+  const labelId = useId()
   return (
     <div className={cn('space-y-1.5', disabled && 'opacity-50')}>
-      <div className='flex items-center justify-between text-xs'>
-        <span className='font-medium'>{label}</span>
-        <span className='text-muted-foreground tabular-nums'>
-          {format(value)}
+      <div
+        className={cn(
+          'flex items-center justify-between',
+          isCreatorStudio ? 'text-sm' : 'text-xs'
+        )}
+      >
+        <span id={labelId} className='font-medium'>
+          {label}
         </span>
+        {!isCreatorStudio && (
+          <span className='text-muted-foreground tabular-nums'>
+            {format(value)}
+          </span>
+        )}
       </div>
+      {isCreatorStudio && (
+        <div
+          className='text-muted-foreground flex justify-between text-xs tabular-nums'
+          aria-hidden='true'
+        >
+          <span>{format(min)}</span>
+          <span>{format(max)}</span>
+        </div>
+      )}
       <Slider
+        aria-labelledby={labelId}
         disabled={disabled}
         max={max}
         min={min}
@@ -462,21 +497,37 @@ const EMOTION_TAGS = [
   '清嗓子',
 ] as const
 
+const SPEECH_DRAFT_LIMIT = 10000
+
+type EditorDraft = { text: string; fileName?: string }
+
 export function PlaygroundVoice({
   voice,
   groups,
   group,
   onGroupChange,
+  savedVoiceTools,
+  initialDraft,
 }: PlaygroundVoiceProps) {
   const { t, i18n } = useTranslation()
   const intlLocale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
-  const [text, setText] = useState('')
+  const [text, setText] = useState(
+    () => initialDraft?.slice(0, SPEECH_DRAFT_LIMIT) ?? ''
+  )
   const textRef = useRef<HTMLTextAreaElement>(null)
+  const scriptFileId = useId()
+  const draftRequest = useRef(0)
+  const [pendingDraft, setPendingDraft] = useState<EditorDraft | null>(null)
   const [cloneOpen, setCloneOpen] = useState(false)
   const [designOpen, setDesignOpen] = useState(false)
   const [remixVoiceId, setRemixVoiceId] = useState('')
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [creatorTab, setCreatorTab] = useState<'settings' | 'history'>(
+    'settings'
+  )
+  const showInlineSettings = useMediaQuery('(min-width: 64rem)')
+  const reduceMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
   const [pendingDelete, setPendingDelete] = useState<VoiceOption | null>(null)
   const [pendingPublic, setPendingPublic] = useState<VoiceOption | null>(null)
   const [restoringVoiceId, setRestoringVoiceId] = useState<string | null>(null)
@@ -527,7 +578,6 @@ export function PlaygroundVoice({
     deleteGenerations,
     stopAudio,
     removeVoice,
-    cloneVoice,
     cloneOfficialVoice,
     adoptDesignVoice,
     promoteVoice,
@@ -620,21 +670,28 @@ export function PlaygroundVoice({
   const promoteQuota = promoteQuotaQuery.data
   let promoteQuotaLine = ''
   if (promoteQuota) {
-    promoteQuotaLine = t(
-      'This uses 1 of the {{slots}} official slots ({{slotsLeft}} left) and 1 of the {{edits}} creates or enables this month ({{editsLeft}} left).',
-      {
-        slots: promoteQuota.account.slot_limit,
-        slotsLeft: Math.max(
-          0,
-          promoteQuota.account.slot_limit - promoteQuota.account.slots_used
-        ),
-        edits: promoteQuota.account.edit_limit,
-        editsLeft: Math.max(
-          0,
-          promoteQuota.account.edit_limit - promoteQuota.account.edits_used
-        ),
-      }
-    )
+    promoteQuotaLine =
+      promoteQuota.provider === 'fish'
+        ? t(
+            'Fish does not publish fixed account slot or monthly edit limits. Your personal voice and 30-day operation limits still apply.'
+          )
+        : t(
+            'This uses 1 of the {{slots}} official slots ({{slotsLeft}} left) and 1 of the {{edits}} creates or enables this month ({{editsLeft}} left).',
+            {
+              slots: promoteQuota.account.slot_limit,
+              slotsLeft: Math.max(
+                0,
+                promoteQuota.account.slot_limit -
+                  promoteQuota.account.slots_used
+              ),
+              edits: promoteQuota.account.edit_limit,
+              editsLeft: Math.max(
+                0,
+                promoteQuota.account.edit_limit -
+                  promoteQuota.account.edits_used
+              ),
+            }
+          )
   } else if (promoteQuotaQuery.isError) {
     // 读不到名额不代表这一步一定失败，别直接拦住；说清楚慢在哪就够了。
     promoteQuotaLine = t(
@@ -650,7 +707,7 @@ export function PlaygroundVoice({
   }
 
   const latest = generations[0]
-  const historyClips = generations.slice(1)
+  const historyClips = isCreatorStudio ? generations : generations.slice(1)
   const selectedHistoryClips = historyClips.filter((item) =>
     selectedHistoryKeys.has(item.key)
   )
@@ -661,6 +718,15 @@ export function PlaygroundVoice({
     () => segmentSpeechText(text, config.segmentChars, config.segmentationMode),
     [text, config.segmentChars, config.segmentationMode]
   )
+  const speechPricing = useSpeechPricing()
+  const speechCost = text.trim()
+    ? estimateSpeechCostUSD(speechPricing, {
+        model: config.model,
+        group,
+        text: segments.length > 1 ? segments.join('') : text,
+        requests: segments.length,
+      })
+    : null
   const segmentCharItems = useMemo(
     () =>
       SEGMENT_CHAR_OPTIONS.map((value) => ({
@@ -704,6 +770,8 @@ export function PlaygroundVoice({
     setCloneOpen(true)
   }
   const openRemixDialog = (voiceId: string) => {
+    if (officialCapabilities?.voice_design === false) return
+    if (voice.catalog.official_provider === 'fish') return
     setRemixVoiceId(voiceId)
     setDesignOpen(true)
   }
@@ -718,8 +786,20 @@ export function PlaygroundVoice({
   // so the tuning panel follows the model family rather than the clone itself.
   const usesMiniMaxSettings = selectedVoiceProvider === 'minimax'
   const usesCapCutSettings = selectedVoiceProvider === 'capcut'
-  const caps = getVoiceModelCapabilities(config.model)
-  const speedRange = getVoiceSpeedRange(selectedProvider)
+  const officialCapabilities =
+    group === OFFICIAL_VOICE_GROUP
+      ? voice.catalog.official_capabilities
+      : undefined
+  const caps = officialCapabilities
+    ? {
+        style: officialCapabilities.style,
+        speed: officialCapabilities.speed,
+        latencyFirst: false,
+      }
+    : getVoiceModelCapabilities(config.model)
+  const speedRange = officialCapabilities
+    ? { min: 0.5, max: 2 }
+    : getVoiceSpeedRange(selectedProvider)
   const supportedSpeed = Math.min(
     speedRange.max,
     Math.max(speedRange.min, config.settings.speed)
@@ -805,6 +885,7 @@ export function PlaygroundVoice({
         value: selectedLibraryVoice.voice_id,
         label: libraryVoiceLabel,
         disabled: unavailableLibraryVoice,
+        group: t('From library'),
       })
     }
     for (const item of selectableMyCloned) {
@@ -815,19 +896,24 @@ export function PlaygroundVoice({
         value: item.voice_id,
         label: suffix ? `${item.name} · ${suffix}` : item.name,
         disabled: isUnusableVoice(item),
+        group: t('My cloned voices'),
       })
     }
-    for (const item of selectablePresets) {
-      let badge = ''
-      if (item.verification_required) {
-        badge = t('Needs verification')
-      } else if (item.official) {
-        badge = t('Official')
+    for (const presetGroup of presetSections) {
+      const label = t(PRESET_SECTION_LABELS[presetGroup.section])
+      for (const item of presetGroup.items) {
+        let badge = ''
+        if (item.verification_required) {
+          badge = t('Needs verification')
+        } else if (item.official) {
+          badge = t('Official')
+        }
+        items.push({
+          value: item.voice_id,
+          label: badge ? `${item.name} · ${badge}` : item.name,
+          group: label,
+        })
       }
-      items.push({
-        value: item.voice_id,
-        label: badge ? `${item.name} · ${badge}` : item.name,
-      })
     }
     for (const item of selectableSharedCloned) {
       const status = voiceStatusLabel(item, t)
@@ -835,6 +921,7 @@ export function PlaygroundVoice({
         value: item.voice_id,
         label: status ? `${item.name} · ${status}` : item.name,
         disabled: isUnusableVoice(item),
+        group: t('Cloned voices'),
       })
     }
     // Keep a label for a voice that is no longer in the catalog (for example
@@ -864,7 +951,7 @@ export function PlaygroundVoice({
     currentVoice?.name,
     isCatalogLoading,
     selectableMyCloned,
-    selectablePresets,
+    presetSections,
     selectableSharedCloned,
     selectedLibraryVoice,
     showLibraryVoice,
@@ -873,6 +960,41 @@ export function PlaygroundVoice({
     voiceProviderMismatch,
     t,
   ])
+  const voicePickerGroups = new Map<string, VoicePickerGroup>()
+  if (isCreatorStudio) {
+    const catalogById = new Map(
+      [
+        ...selectableMyCloned,
+        ...selectablePresets,
+        ...selectableSharedCloned,
+      ].map((voice) => [voice.voice_id, voice])
+    )
+    for (const item of voiceItems) {
+      if (!item.group) continue
+      const voice = catalogById.get(item.value)
+      const labels = voice?.labels ?? selectedLibraryVoice?.labels
+      const option = {
+        value: item.value,
+        label: item.label,
+        disabled: item.disabled,
+        keywords: [
+          labels?.language ?? '',
+          labels?.accent ?? '',
+          labels?.gender ?? '',
+          ...(voice?.aliases ?? []),
+        ],
+      }
+      const group = voicePickerGroups.get(item.group)
+      if (group) {
+        group.items.push(option)
+      } else {
+        voicePickerGroups.set(item.group, {
+          label: item.group,
+          items: [option],
+        })
+      }
+    }
+  }
   // 通过 API 合成时 voice 要填这个 ID，放到卡片上方便用户直接复制。
   const copyVoiceId = async (voiceId: string) => {
     try {
@@ -1005,7 +1127,7 @@ export function PlaygroundVoice({
     const end = element?.selectionEnd ?? text.length
     const next = (text.slice(0, start) + insertion + text.slice(end)).slice(
       0,
-      10000
+      SPEECH_DRAFT_LIMIT
     )
     setText(next)
     requestAnimationFrame(() => {
@@ -1035,770 +1157,1012 @@ export function PlaygroundVoice({
     void setVoiceVisibility(item.voice_id, 'private')
   }
 
-  return (
-    <div className='mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col gap-4 overflow-y-auto px-3 py-4 sm:gap-5 sm:px-4 sm:py-6 md:px-8'>
-      <div className='space-y-1'>
-        <h2 className='flex items-center gap-2 text-lg font-semibold'>
-          <Volume2 className='size-5' />
-          {t('Voice studio')}
-        </h2>
-        <p className='text-muted-foreground text-sm'>
-          {t(
-            'Turn text into speech with a preset voice, or clone your own voice from a short recording.'
-          )}
-        </p>
-        <p className='text-muted-foreground text-xs'>
-          {t(
-            '① Pick a voice · ② Type your text · ③ Click Generate speech. Then download the MP3 or share a link.'
-          )}
-        </p>
-      </div>
+  const applyDraft = (draft: EditorDraft) => {
+    setText(draft.text)
+    setPendingDraft(null)
+    if (draft.fileName) {
+      toast.success(t('Imported {{name}}', { name: draft.fileName }))
+    }
+  }
 
-      {models.length === 0 ? (
-        <div className='text-muted-foreground flex flex-col items-center gap-3 rounded-xl border border-dashed p-8 text-center text-sm'>
-          <span>{t('No speech model is available in this group yet.')}</span>
-          {/* The toolbar that holds the group picker is hidden while the list
-              is empty, so offer the same switch here instead of a dead end. */}
-          {groups.length > 1 ? (
-            <Select
-              items={groupItems}
-              value={group}
-              onValueChange={(value) => value && onGroupChange(value)}
-            >
-              <SelectTrigger size='sm' className='w-40'>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {groups.map((item) => (
-                  <SelectItem key={item.value} value={item.value}>
-                    {item.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          ) : null}
-        </div>
-      ) : (
-        /* Keep the literal `p-4` class: berry-cream.css keys its frame
-           styling off `.rounded-2xl.border.p-4`, so replacing it with a
-           responsive variant silently drops the theme card. */
-        <div className='bg-background/95 rounded-2xl border p-4 shadow-[0_18px_60px_-32px_rgba(0,0,0,0.45)] max-sm:p-3'>
-          <Textarea
-            ref={textRef}
-            className='min-h-48 resize-none border-0 bg-transparent px-1 text-base shadow-none focus-visible:ring-0 md:min-h-60 md:text-base'
-            maxLength={10000}
-            placeholder={t('Enter the text you want to hear...')}
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-          />
+  const editDraft = (draft: EditorDraft) => {
+    draftRequest.current++
+    const current = textRef.current?.value
+    if (current?.trim() && current !== draft.text) {
+      setPendingDraft(draft)
+      return
+    }
+    applyDraft(draft)
+  }
 
-          {showEmotionTags ? (
-            <div className='mt-2 flex flex-wrap items-center gap-1.5 text-xs'>
-              <span className='text-muted-foreground w-full sm:w-auto'>
-                {t('Add emotion (click to insert):')}
-              </span>
-              {EMOTION_TAGS.map((tag) => (
-                <button
-                  key={tag}
-                  type='button'
-                  className='hover:bg-muted rounded-full border px-2.5 py-0.5 transition-colors'
-                  onClick={() => insertEmotionTag(tag)}
-                >
-                  [{tag}]
-                </button>
-              ))}
-            </div>
-          ) : null}
-
-          {showSegmentControls ? (
-            <div className='mt-2 flex flex-wrap items-center gap-2 text-xs'>
-              <span className='text-muted-foreground w-full sm:w-auto'>
-                {t('Long text segments')}
-              </span>
-              <Select
-                items={segmentCharItems}
-                value={String(config.segmentChars)}
-                onValueChange={(value) => {
-                  const parsed = Number(value)
-                  if (Number.isFinite(parsed)) {
-                    updateConfig('segmentChars', parsed)
-                  }
-                }}
-              >
-                <SelectTrigger
-                  size='sm'
-                  className='min-w-0 flex-1 sm:w-32 sm:flex-none'
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {SEGMENT_CHAR_OPTIONS.map((value) => (
-                    <SelectItem key={value} value={String(value)}>
-                      {t('{{value}} characters', {
-                        value: value.toLocaleString(),
-                      })}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Select
-                items={segmentationModeItems}
-                value={config.segmentationMode}
-                onValueChange={(value) => {
-                  if (value && isSpeechSegmentationMode(value)) {
-                    updateConfig('segmentationMode', value)
-                  }
-                }}
-              >
-                <SelectTrigger
-                  size='sm'
-                  className='min-w-0 flex-1 sm:w-40 sm:flex-none'
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {segmentationModeItems.map((item) => (
-                    <SelectItem key={item.value} value={item.value}>
-                      {item.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <span className='text-muted-foreground tabular-nums'>
-                {t('Segments')}: {segments.length}
-              </span>
-              {segments.length > 1 ? (
-                <span className='text-muted-foreground'>
-                  {t('Each segment becomes a separate audio clip.')}
-                </span>
-              ) : null}
-            </div>
-          ) : null}
-
-          <div className='mt-3 flex flex-wrap items-center gap-2 border-t pt-3'>
-            {groups.length > 1 && (
-              <Select
-                items={groupItems}
-                value={group}
-                onValueChange={(value) => value && onGroupChange(value)}
-              >
-                <SelectTrigger
-                  size='sm'
-                  className='min-w-0 flex-1 sm:w-28 sm:flex-none'
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {groups.map((item) => (
-                    <SelectItem key={item.value} value={item.value}>
-                      {item.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
-
-            {providerItems.length > 0 ? (
-              <Select
-                disabled={providerItems.length < 2}
-                items={providerItems}
-                value={selectedProvider}
-                onValueChange={(value) => {
-                  const next = providerItems.find(
-                    (item) => item.value === value
-                  )
-                  if (next) changeProvider(next.value)
-                }}
-              >
-                <SelectTrigger
-                  aria-label={t('Speech provider')}
-                  size='sm'
-                  className='min-w-0 flex-1 sm:w-32 sm:flex-none'
-                >
-                  <SelectValue placeholder={t('Provider')} />
-                </SelectTrigger>
-                <SelectContent>
-                  {providerItems.map((item) => (
-                    <SelectItem key={item.value} value={item.value}>
-                      {item.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            ) : null}
-
-            <Select
-              items={modelItems}
-              value={config.model}
-              onValueChange={(value) => value && updateConfig('model', value)}
-            >
-              <SelectTrigger size='sm' className='w-full sm:w-60'>
-                <SelectValue placeholder={t('Speech model')} />
-              </SelectTrigger>
-              <SelectContent className='min-w-80'>
-                {displayModelGroups.map((group) => (
-                  <SelectGroup key={group.tier}>
-                    <SelectLabel>{tierLabels[group.tier]}</SelectLabel>
-                    {group.items.map((item) => (
-                      <SelectItem
-                        className='items-start py-2'
-                        disabled={
-                          !models.some((model) => model.value === item.value)
-                        }
-                        key={item.value}
-                        value={item.value}
-                      >
-                        <span className='flex min-w-0 flex-col gap-0.5 whitespace-normal'>
-                          <span className='text-sm font-medium'>
-                            {item.label}
-                          </span>
-                          {item.description ? (
-                            <span className='text-muted-foreground text-xs leading-snug font-normal'>
-                              {t(item.description)}
-                            </span>
-                          ) : null}
-                        </span>
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                ))}
-              </SelectContent>
-            </Select>
-
-            <Select
-              items={voiceItems}
-              value={config.voiceId}
-              onValueChange={(value) => {
-                if (!value) return
-                updateConfig('voiceId', value)
-                // A voice may carry the take its owner approved; selecting it
-                // must play that take, not the panel defaults.
-                const pinned = catalog.voices.find(
-                  (item) => item.voice_id === value
-                )?.default_settings
-                if (!pinned) return
-                const patch: {
-                  stability?: number
-                  similarityBoost?: number
-                } = {}
-                if (typeof pinned.stability === 'number') {
-                  patch.stability = pinned.stability
-                }
-                if (typeof pinned.similarity_boost === 'number') {
-                  patch.similarityBoost = pinned.similarity_boost
-                }
-                if (Object.keys(patch).length > 0) updateSettings(patch)
-              }}
-            >
-              <SelectTrigger size='sm' className='w-full sm:w-72'>
-                <SelectValue placeholder={t('Voice')} />
-              </SelectTrigger>
-              <SelectContent>
-                {selectedLibraryVoice && showLibraryVoice ? (
-                  <SelectGroup>
-                    <SelectLabel>{t('From library')}</SelectLabel>
-                    <SelectItem
-                      value={selectedLibraryVoice.voice_id}
-                      disabled={unavailableLibraryVoice}
-                    >
-                      {libraryVoiceLabel}
-                    </SelectItem>
-                  </SelectGroup>
-                ) : null}
-                {selectableMyCloned.length > 0 && (
-                  <SelectGroup>
-                    <SelectLabel>{t('My cloned voices')}</SelectLabel>
-                    {selectableMyCloned.map((item) => (
-                      <SelectItem
-                        key={item.voice_id}
-                        value={item.voice_id}
-                        disabled={isUnusableVoice(item)}
-                      >
-                        {item.name}
-                        {voiceStatusLabel(item, t)
-                          ? ` · ${voiceStatusLabel(item, t)}`
-                          : ''}
-                        {item.visibility === 'private'
-                          ? ` · ${t('Private')}`
-                          : ''}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                )}
-                {presetSections.map(({ section, items }) => (
-                  <SelectGroup key={section}>
-                    <SelectLabel>
-                      {t(PRESET_SECTION_LABELS[section])}
-                    </SelectLabel>
-                    {items.map((item) => (
-                      <SelectItem key={item.voice_id} value={item.voice_id}>
-                        {item.official
-                          ? `${item.name} · ${t('Official')}`
-                          : item.name}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                ))}
-                {selectableSharedCloned.length > 0 && (
-                  <SelectGroup>
-                    <SelectLabel>{t('Cloned voices')}</SelectLabel>
-                    {selectableSharedCloned.map((item) => (
-                      <SelectItem
-                        key={item.voice_id}
-                        value={item.voice_id}
-                        disabled={isUnusableVoice(item)}
-                      >
-                        {item.name}
-                        {voiceStatusLabel(item, t)
-                          ? ` · ${voiceStatusLabel(item, t)}`
-                          : ''}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                )}
-              </SelectContent>
-            </Select>
-
+  const starterScripts = isCreatorStudio &&
+    showInlineSettings &&
+    !text.trim() && (
+      <section
+        aria-label={t('Get started')}
+        className='shrink-0 space-y-2 pb-2'
+      >
+        <p className='text-muted-foreground text-xs'>{t('Get started')}</p>
+        <div className='flex max-w-[42rem] flex-wrap gap-2'>
+          {[
+            {
+              Icon: Megaphone,
+              label: t('Command the room'),
+              script: t(
+                'Everyone, eyes up here. We have one shot at this, and I need each of you ready when I give the signal.'
+              ),
+            },
+            {
+              Icon: HeartCrack,
+              label: t('Feel the betrayal'),
+              script: t(
+                'I trusted you with the one thing I could not afford to lose. And you knew exactly what it meant to me.'
+              ),
+            },
+            {
+              Icon: Laugh,
+              label: t('Laugh uncontrollably'),
+              script: t(
+                "Wait, wait. You mean he wore the dinosaur costume to the actual meeting? Stop, I can't breathe!"
+              ),
+            },
+            {
+              Icon: Phone,
+              label: t('Direct a predicament'),
+              script: t(
+                'The lights are out and the doors are locked. Stay beside me. We can still get out through the service stairs.'
+              ),
+            },
+            {
+              Icon: Moon,
+              label: t('Narrate a mystery'),
+              script: t(
+                'At midnight, the clock struck thirteen. Then a letter slipped under the door, addressed to someone who had been missing for twenty years.'
+              ),
+            },
+          ].map(({ Icon, label, script }) => (
             <Button
+              key={label}
+              type='button'
               size='sm'
               variant='outline'
+              className='h-8 gap-1.5 rounded-lg'
               onClick={() => {
-                // Same silent-dead-button trap as the clone entry: heal a
-                // stale saved model before opening the library.
-                if (!modelAvailable && firstAvailableModel) {
-                  updateConfig('model', firstAvailableModel)
-                }
-                setLibraryOpen(true)
+                editDraft({ text: script })
+                textRef.current?.focus()
               }}
             >
-              <LibraryBig className='size-4' />
-              {t('Browse library')}
+              <Icon aria-hidden='true' />
+              {label}
             </Button>
-
-            {promotableVoice ? (
-              <Button
-                size='sm'
-                variant='outline'
-                onClick={() => setPromoteOpen(true)}
-                disabled={promoting}
-              >
-                {promoting ? (
-                  <Loader2 className='size-4 animate-spin' />
-                ) : (
-                  <Cloud className='size-4' />
-                )}
-                {t('Move to official')}
-              </Button>
-            ) : null}
-
-            {isCatalogLoading && (
-              <Loader2 className='text-muted-foreground size-4 animate-spin' />
-            )}
-
-            <span className='text-muted-foreground ml-auto text-xs tabular-nums'>
-              {text.length.toLocaleString()} / 10,000
-            </span>
-
-            {speakingKey ? (
-              <Button size='sm' variant='outline' onClick={stopAudio}>
-                <Square className='size-4' />
-                {t('Stop')}
-              </Button>
-            ) : null}
-
-            {batchProgress ? (
-              <span className='text-muted-foreground text-xs tabular-nums'>
-                {t('Generating segment {{done}} / {{total}}', batchProgress)}
-              </span>
-            ) : null}
-
-            {batchProgress ? (
-              <Button size='sm' variant='outline' onClick={cancelBatch}>
-                <Square className='size-4' />
-                {t('Cancel batch')}
-              </Button>
-            ) : null}
-
-            <Button
-              size='sm'
-              disabled={!canGenerate}
-              className='w-full sm:w-auto'
-              onClick={() => {
-                if (segments.length > 1) void generateBatch(segments)
-                else void generate(text)
-              }}
-            >
-              {isGenerating ? (
-                <Loader2 className='size-4 animate-spin' />
-              ) : (
-                <Play className='size-4' />
-              )}
-              {segments.length > 1
-                ? t('Generate all segments ({{count}})', {
-                    count: segments.length,
-                  })
-                : t('Generate speech')}
-            </Button>
-          </div>
-
-          {!voice.modelAvailable && config.model ? (
-            <p role='status' className='text-destructive mt-2 text-sm'>
-              {t('Saved model unavailable: {{model}}', {
-                model: config.model,
-              })}
-            </p>
-          ) : null}
-          {voice.providerMismatch ? (
-            <p role='status' className='text-destructive mt-2 text-sm'>
-              {t(
-                'The selected voice belongs to {{voiceProvider}}, but the selected model uses {{modelProvider}}. Choose a matching voice to continue.',
-                {
-                  voiceProvider:
-                    VOICE_PROVIDER_OPTIONS.find(
-                      (item) => item.value === selectedVoiceProvider
-                    )?.label ?? t('unknown provider'),
-                  modelProvider:
-                    VOICE_PROVIDER_OPTIONS.find(
-                      (item) => item.value === selectedProvider
-                    )?.label ?? t('unknown provider'),
-                }
-              )}
-            </p>
-          ) : null}
-
-          {!hasVoices && !isCatalogLoading ? (
-            <div className='text-muted-foreground mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-dashed px-3 py-2 text-xs'>
-              {t('No voices available for this model.')}
-              <Button
-                className='h-6 px-2'
-                size='sm'
-                variant='ghost'
-                onClick={() => void reloadCatalog()}
-              >
-                {t('Retry')}
-              </Button>
-            </div>
-          ) : null}
-
-          <div className='mt-3 rounded-xl border'>
-            <button
-              className='flex min-h-10 w-full items-center gap-2 px-3 py-2 text-left text-sm font-medium sm:min-h-0'
-              type='button'
-              onClick={() => setSettingsOpen((open) => !open)}
-            >
-              <SlidersHorizontal className='size-4' />
-              {t('Voice tuning')}
-              <ChevronDown
-                className={cn(
-                  'ml-auto size-4 transition-transform',
-                  settingsOpen && 'rotate-180'
-                )}
-              />
-            </button>
-            {settingsOpen ? (
-              <div className='space-y-4 border-t px-3 py-3'>
-                <div className='flex flex-wrap items-center justify-between gap-2'>
-                  <div>
-                    <p className='text-xs font-medium'>{t('Speech scope')}</p>
-                    <p className='text-muted-foreground text-[11px]'>
-                      {t('Applies to chat read-aloud only.')}
-                    </p>
-                  </div>
-                  <Select
-                    items={speechFilterItems}
-                    value={config.speechFilter}
-                    onValueChange={(value) => {
-                      if (value && isSpeechFilter(value)) {
-                        updateConfig('speechFilter', value)
-                      }
-                    }}
-                  >
-                    <SelectTrigger size='sm' className='w-44'>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {speechFilterItems.map((item) => (
-                        <SelectItem key={item.value} value={item.value}>
-                          {item.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-3'>
-                  {usesMiniMaxSettings || usesCapCutSettings ? (
-                    <>
-                      <TuningSlider
-                        format={(value) => `${value.toFixed(2)}x`}
-                        label={t('Speed')}
-                        max={speedRange.max}
-                        min={speedRange.min}
-                        step={0.05}
-                        value={supportedSpeed}
-                        onChange={(value) => updateSettings({ speed: value })}
-                      />
-                      <TuningSlider
-                        format={(value) =>
-                          value > 0 ? `+${value}` : `${value}`
-                        }
-                        label={t('Pitch')}
-                        max={12}
-                        min={-12}
-                        step={1}
-                        value={tuning.pitch}
-                        onChange={(value) => updateSettings({ pitch: value })}
-                      />
-                      {usesMiniMaxSettings ? (
-                        <TuningSlider
-                          format={(value) => `${value.toFixed(2)}x`}
-                          label={t('Volume')}
-                          max={2}
-                          min={0.1}
-                          step={0.05}
-                          value={tuning.vol}
-                          onChange={(value) => updateSettings({ vol: value })}
-                        />
-                      ) : null}
-                    </>
-                  ) : (
-                    <>
-                      <TuningSlider
-                        format={(value) => `${Math.round(value * 100)}%`}
-                        label={t('Stability')}
-                        max={1}
-                        min={0}
-                        step={0.05}
-                        value={tuning.stability}
-                        onChange={(value) =>
-                          updateSettings({ stability: value })
-                        }
-                      />
-                      <TuningSlider
-                        format={(value) => `${Math.round(value * 100)}%`}
-                        label={t('Similarity')}
-                        max={1}
-                        min={0}
-                        step={0.05}
-                        value={tuning.similarityBoost}
-                        onChange={(value) =>
-                          updateSettings({ similarityBoost: value })
-                        }
-                      />
-                      <TuningSlider
-                        disabled={!caps.style}
-                        format={(value) => `${Math.round(value * 100)}%`}
-                        label={t('Style')}
-                        max={1}
-                        min={0}
-                        step={0.05}
-                        value={tuning.style}
-                        onChange={(value) => updateSettings({ style: value })}
-                      />
-                      <TuningSlider
-                        disabled={!caps.speed}
-                        format={(value) => `${value.toFixed(2)}x`}
-                        label={t('Speed')}
-                        max={1.2}
-                        min={0.7}
-                        step={0.05}
-                        value={tuning.speed}
-                        onChange={(value) => updateSettings({ speed: value })}
-                      />
-                      <div className='space-y-1.5'>
-                        <div className='flex items-center justify-between text-xs'>
-                          <span className='font-medium'>
-                            {t('Speaker boost')}
-                          </span>
-                          <Switch
-                            checked={tuning.useSpeakerBoost}
-                            size='sm'
-                            onCheckedChange={(checked) =>
-                              updateSettings({ useSpeakerBoost: checked })
-                            }
-                          />
-                        </div>
-                      </div>
-                      {selectedVoiceIsOfficial ? (
-                        <TuningSlider
-                          format={(value) => `${Math.round(value * 100)}%`}
-                          label={t('Clone strength')}
-                          max={1}
-                          min={0}
-                          step={0.05}
-                          value={tuning.cloneStrength ?? 0.5}
-                          onChange={(value) =>
-                            updateSettings({ cloneStrength: value })
-                          }
-                        />
-                      ) : null}
-                    </>
-                  )}
-                </div>
-                <p className='text-muted-foreground text-xs'>
-                  {tuningNote}
-                  {supportedSpeed === tuning.speed
-                    ? ''
-                    : ` ${t('The saved speed will be clamped for this provider.')}`}
-                  {officialVoiceNames.length > 0
-                    ? ` ${t('Voices marked “Official” accept square-bracket tags such as [whispers] and [laughs].')}`
-                    : ''}
-                  {selectedVoiceIsOfficial
-                    ? ` ${t('Clone strength only affects professional voice clones on eleven-v4.')}`
-                    : ''}
-                  {group === OFFICIAL_VOICE_GROUP && !selectedVoiceIsOfficial
-                    ? ` ${t('This group only synthesizes official voices, so the current voice will be refused. Switch the group above, or pick a voice marked “Official”.')}`
-                    : ''}
-                </p>
-                <PronunciationEditor
-                  rules={config.pronunciations}
-                  onChange={(rules) => updateConfig('pronunciations', rules)}
-                />
-                {group === OFFICIAL_VOICE_GROUP &&
-                !usesMiniMaxSettings &&
-                !usesCapCutSettings ? (
-                  <AudioEffectsSection
-                    value={config.audioEffects}
-                    onChange={(next) => updateConfig('audioEffects', next)}
-                  />
-                ) : null}
-                {group === OFFICIAL_VOICE_GROUP ? (
-                  <OfficialDictionaryPicker
-                    model={config.model}
-                    group={group}
-                    value={config.officialDictionaryId}
-                    onChange={(dictId) =>
-                      updateConfig('officialDictionaryId', dictId)
-                    }
-                  />
-                ) : null}
-                <div className='flex justify-end'>
-                  <Button
-                    size='sm'
-                    variant='ghost'
-                    onClick={() =>
-                      updateSettings({
-                        stability: 0.5,
-                        similarityBoost: 0.75,
-                        style: 0,
-                        useSpeakerBoost: true,
-                        speed: 1,
-                        pitch: 0,
-                        vol: 1,
-                        cloneStrength: undefined,
-                      })
-                    }
-                  >
-                    {t('Reset')}
-                  </Button>
-                </div>
-              </div>
-            ) : null}
-          </div>
-
-          {currentVoice?.labels?.language ? (
-            <p className='text-muted-foreground mt-2 text-xs'>
-              {t('Voice language')}: {currentVoice.labels.language}
-              {currentVoice.labels.gender
-                ? ` · ${currentVoice.labels.gender}`
-                : ''}
-            </p>
-          ) : null}
+          ))}
         </div>
+      </section>
+    )
+
+  const importScript = async (file: File) => {
+    const request = ++draftRequest.current
+    try {
+      const draft = await readTextImport(file)
+      if (request !== draftRequest.current || !textRef.current) return
+      if (draft.length > SPEECH_DRAFT_LIMIT) {
+        throw new TextImportError('too_long')
+      }
+      editDraft({ text: draft, fileName: file.name })
+    } catch (error) {
+      if (request !== draftRequest.current || !textRef.current) return
+      const code = error instanceof TextImportError ? error.code : 'read_failed'
+      switch (code) {
+        case 'unsupported_type':
+          toast.error(t('Only .txt and .md files can be imported.'))
+          break
+        case 'too_large':
+          toast.error(
+            t('The file is larger than {{size}}.', {
+              size: `${MAX_IMPORT_BYTES / 1024 / 1024} MiB`,
+            })
+          )
+          break
+        case 'too_long':
+          toast.error(
+            t('The file has more than {{max}} characters.', {
+              max: SPEECH_DRAFT_LIMIT,
+            })
+          )
+          break
+        case 'empty':
+          toast.error(t('The file is empty.'))
+          break
+        case 'binary':
+          toast.error(t('That file does not look like plain text.'))
+          break
+        case 'decode_failed':
+          toast.error(t('The file is not valid UTF-8 or UTF-16 text.'))
+          break
+        default:
+          toast.error(t('The file could not be read.'))
+      }
+    }
+  }
+
+  const scriptInput = (
+    <Textarea
+      ref={textRef}
+      aria-label={t('Text')}
+      className={cn(
+        'resize-none border-0 bg-transparent text-base shadow-none focus-visible:ring-0 md:text-base',
+        isCreatorStudio
+          ? 'field-sizing-fixed min-h-28 flex-1 max-h-none px-0 leading-relaxed'
+          : 'min-h-48 px-1 md:min-h-60'
+      )}
+      maxLength={SPEECH_DRAFT_LIMIT}
+      placeholder={t('Enter the text you want to hear...')}
+      value={text}
+      onChange={(event) => setText(event.target.value)}
+    />
+  )
+
+  const editor = (
+    <>
+      {isCreatorStudio && (
+        <ConfirmDialog
+          open={pendingDraft !== null}
+          onOpenChange={(open) => {
+            if (!open) setPendingDraft(null)
+          }}
+          title={t('Replace text')}
+          desc={t('This will replace your current text.')}
+          confirmText={t('Replace')}
+          handleConfirm={() => {
+            if (pendingDraft) applyDraft(pendingDraft)
+          }}
+        />
       )}
 
-      {latest ? (
-        <div className='bg-muted/20 rounded-2xl border p-4'>
-          <div className='mb-2 flex flex-wrap items-center justify-between gap-2'>
-            <p className='truncate text-sm font-medium'>
-              {latest.voiceName}
-              {latest.segmentIndex
-                ? ` · ${latest.segmentIndex}/${latest.segmentTotal}`
-                : ''}
-            </p>
-            <div className='flex flex-wrap items-center justify-end gap-1'>
-              <Button
-                size='sm'
-                variant='outline'
-                onClick={() => void downloadGeneration(latest)}
-              >
-                <Download className='size-4' />
-                {t('Download MP3')}
-              </Button>
-              <Button
-                size='icon'
-                variant='ghost'
-                aria-label={t('Copy share link')}
-                disabled={!latest.id}
-                onClick={() => void shareGeneration(latest)}
-              >
-                <Share2 className='size-4' />
-              </Button>
-              {latest.shareToken ? (
-                <Button
-                  size='icon'
-                  variant='ghost'
-                  aria-label={t('Stop sharing')}
-                  onClick={() => void unshareGeneration(latest)}
-                >
-                  <Link2Off className='size-4' />
-                </Button>
-              ) : null}
-              <Button
-                size='icon'
-                variant='ghost'
-                aria-label={t('Play')}
-                onClick={() => void playGeneration(latest)}
-              >
-                <GenerationPlayIcon
-                  loading={loadingGenerationKey === latest.key}
-                  speaking={speakingKey === latest.key}
-                />
-              </Button>
-              <Button
-                size='icon'
-                variant='ghost'
-                aria-label={t('Delete')}
-                onClick={() => setPendingGeneration(latest)}
-              >
-                <Trash2 className='size-4' />
-              </Button>
-            </div>
-          </div>
-          <p className='text-muted-foreground mb-2 line-clamp-2 text-sm'>
-            {latest.text}
-          </p>
-          {latest.url ? (
-            /* `metadata` keeps a phone from pulling the whole clip before the
-               user asks to hear it. */
-            <audio
-              className='w-full'
-              controls
-              preload='metadata'
-              src={latest.url}
-            />
-          ) : (
-            <Button
-              size='sm'
-              variant='outline'
-              onClick={() => void playGeneration(latest)}
+      {showEmotionTags ? (
+        <div className='mt-2 flex flex-wrap items-center gap-1.5 text-xs'>
+          <span className='text-muted-foreground w-full sm:w-auto'>
+            {t('Add emotion (click to insert):')}
+          </span>
+          {EMOTION_TAGS.map((tag) => (
+            <button
+              key={tag}
+              type='button'
+              className='hover:bg-muted rounded-full border px-2.5 py-0.5 transition-colors'
+              onClick={() => insertEmotionTag(tag)}
             >
-              {loadingGenerationKey === latest.key ? (
-                <Loader2 className='size-4 animate-spin' />
-              ) : (
-                <Play className='size-4' />
-              )}
-              {t('Load audio')}
-            </Button>
-          )}
+              [{tag}]
+            </button>
+          ))}
         </div>
       ) : null}
 
-      {generations.length > 1 ? (
+      {showSegmentControls ? (
+        <div className='mt-2 flex flex-wrap items-center gap-2 text-xs'>
+          <span className='text-muted-foreground w-full sm:w-auto'>
+            {t('Long text segments')}
+          </span>
+          <Select
+            items={segmentCharItems}
+            value={String(config.segmentChars)}
+            onValueChange={(value) => {
+              const parsed = Number(value)
+              if (Number.isFinite(parsed)) {
+                updateConfig('segmentChars', parsed)
+              }
+            }}
+          >
+            <SelectTrigger
+              size='sm'
+              className='min-w-0 flex-1 sm:w-32 sm:flex-none'
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {SEGMENT_CHAR_OPTIONS.map((value) => (
+                <SelectItem key={value} value={String(value)}>
+                  {t('{{value}} characters', {
+                    value: value.toLocaleString(),
+                  })}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select
+            items={segmentationModeItems}
+            value={config.segmentationMode}
+            onValueChange={(value) => {
+              if (value && isSpeechSegmentationMode(value)) {
+                updateConfig('segmentationMode', value)
+              }
+            }}
+          >
+            <SelectTrigger
+              size='sm'
+              className='min-w-0 flex-1 sm:w-40 sm:flex-none'
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {segmentationModeItems.map((item) => (
+                <SelectItem key={item.value} value={item.value}>
+                  {item.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <span className='text-muted-foreground tabular-nums'>
+            {t('Segments')}: {segments.length}
+          </span>
+          {segments.length > 1 ? (
+            <span className='text-muted-foreground'>
+              {t('Each segment becomes a separate audio clip.')}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+    </>
+  )
+
+  const selectVoice = (value: string | null) => {
+    if (!value) return
+    updateConfig('voiceId', value)
+    // A voice may carry the take its owner approved.
+    const pinned = catalog.voices.find(
+      (item) => item.voice_id === value
+    )?.default_settings
+    if (!pinned) return
+    const patch: { stability?: number; similarityBoost?: number } = {}
+    if (typeof pinned.stability === 'number') {
+      patch.stability = pinned.stability
+    }
+    if (typeof pinned.similarity_boost === 'number') {
+      patch.similarityBoost = pinned.similarity_boost
+    }
+    if (Object.keys(patch).length > 0) updateSettings(patch)
+  }
+
+  const openVoiceLibrary = () => {
+    // A saved model can be missing when the account switches groups.
+    if (!modelAvailable && firstAvailableModel) {
+      updateConfig('model', firstAvailableModel)
+    }
+    setLibraryOpen(true)
+  }
+
+  const routingControls = (
+    <>
+      {groups.length > 1 && (
+        <Select
+          items={groupItems}
+          value={group}
+          onValueChange={(value) => value && onGroupChange(value)}
+        >
+          <SelectTrigger
+            aria-label={t('Group')}
+            size='sm'
+            className={
+              isCreatorStudio ? 'w-full' : 'min-w-0 flex-1 sm:w-28 sm:flex-none'
+            }
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {groups.map((item) => (
+              <SelectItem key={item.value} value={item.value}>
+                {item.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
+
+      {providerItems.length > 0 ? (
+        <Select
+          disabled={providerItems.length < 2}
+          items={providerItems}
+          value={selectedProvider}
+          onValueChange={(value) => {
+            const next = providerItems.find((item) => item.value === value)
+            if (next) changeProvider(next.value)
+          }}
+        >
+          <SelectTrigger
+            aria-label={t('Speech provider')}
+            size='sm'
+            className={
+              isCreatorStudio ? 'w-full' : 'min-w-0 flex-1 sm:w-32 sm:flex-none'
+            }
+          >
+            <SelectValue placeholder={t('Provider')} />
+          </SelectTrigger>
+          <SelectContent>
+            {providerItems.map((item) => (
+              <SelectItem key={item.value} value={item.value}>
+                {item.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      ) : null}
+    </>
+  )
+
+  const modelControl = (
+    <Select
+      items={modelItems}
+      value={config.model}
+      onValueChange={(value) => value && updateConfig('model', value)}
+    >
+      <SelectTrigger
+        aria-label={t('Speech model')}
+        size='sm'
+        className={
+          isCreatorStudio
+            ? 'w-full data-[size=sm]:h-10 data-[size=sm]:rounded-lg'
+            : 'w-full sm:w-60'
+        }
+      >
+        <SelectValue placeholder={t('Speech model')} />
+      </SelectTrigger>
+      <SelectContent className='min-w-80'>
+        {displayModelGroups.map((group) => (
+          <SelectGroup key={group.tier}>
+            <SelectLabel>{tierLabels[group.tier]}</SelectLabel>
+            {group.items.map((item) => (
+              <SelectItem
+                className='items-start py-2'
+                disabled={!models.some((model) => model.value === item.value)}
+                key={item.value}
+                value={item.value}
+              >
+                <span className='flex min-w-0 flex-col gap-0.5 whitespace-normal'>
+                  <span className='text-sm font-medium'>{item.label}</span>
+                  {item.description ? (
+                    <span className='text-muted-foreground text-xs leading-snug font-normal'>
+                      {t(item.description)}
+                    </span>
+                  ) : null}
+                </span>
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+
+  const voiceControl = isCreatorStudio ? (
+    <VoicePicker
+      groups={[...voicePickerGroups.values()]}
+      value={config.voiceId}
+      selectedLabel={
+        voiceItems.find((item) => item.value === config.voiceId)?.label
+      }
+      className='h-10 rounded-lg'
+      onValueChange={selectVoice}
+    />
+  ) : (
+    <Select
+      items={voiceItems}
+      value={config.voiceId}
+      onValueChange={selectVoice}
+    >
+      <SelectTrigger
+        aria-label={t('Voice')}
+        size='sm'
+        className='w-full sm:w-72'
+      >
+        <SelectValue placeholder={t('Voice')} />
+      </SelectTrigger>
+      <SelectContent>
+        {selectedLibraryVoice && showLibraryVoice ? (
+          <SelectGroup>
+            <SelectLabel>{t('From library')}</SelectLabel>
+            <SelectItem
+              value={selectedLibraryVoice.voice_id}
+              disabled={unavailableLibraryVoice}
+            >
+              {libraryVoiceLabel}
+            </SelectItem>
+          </SelectGroup>
+        ) : null}
+        {selectableMyCloned.length > 0 && (
+          <SelectGroup>
+            <SelectLabel>{t('My cloned voices')}</SelectLabel>
+            {selectableMyCloned.map((item) => (
+              <SelectItem
+                key={item.voice_id}
+                value={item.voice_id}
+                disabled={isUnusableVoice(item)}
+              >
+                {item.name}
+                {voiceStatusLabel(item, t)
+                  ? ` · ${voiceStatusLabel(item, t)}`
+                  : ''}
+                {item.visibility === 'private' ? ` · ${t('Private')}` : ''}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        )}
+        {presetSections.map(({ section, items }) => (
+          <SelectGroup key={section}>
+            <SelectLabel>{t(PRESET_SECTION_LABELS[section])}</SelectLabel>
+            {items.map((item) => (
+              <SelectItem key={item.voice_id} value={item.voice_id}>
+                {item.official ? `${item.name} · ${t('Official')}` : item.name}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        ))}
+        {selectableSharedCloned.length > 0 && (
+          <SelectGroup>
+            <SelectLabel>{t('Cloned voices')}</SelectLabel>
+            {selectableSharedCloned.map((item) => (
+              <SelectItem
+                key={item.voice_id}
+                value={item.voice_id}
+                disabled={isUnusableVoice(item)}
+              >
+                {item.name}
+                {voiceStatusLabel(item, t)
+                  ? ` · ${voiceStatusLabel(item, t)}`
+                  : ''}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        )}
+      </SelectContent>
+    </Select>
+  )
+
+  const voiceActions = (
+    <>
+      <Button size='sm' variant='outline' onClick={openVoiceLibrary}>
+        <LibraryBig className='size-4' />
+        {t('Browse library')}
+      </Button>
+
+      {promotableVoice ? (
+        <Button
+          size='sm'
+          variant='outline'
+          onClick={() => setPromoteOpen(true)}
+          disabled={promoting}
+        >
+          {promoting ? (
+            <Loader2 className='size-4 animate-spin' />
+          ) : (
+            <Cloud className='size-4' />
+          )}
+          {t('Move to official')}
+        </Button>
+      ) : null}
+
+      {isCatalogLoading && (
+        <Loader2 className='text-muted-foreground size-4 animate-spin' />
+      )}
+    </>
+  )
+
+  const picker = (
+    <>
+      {routingControls}
+      {modelControl}
+      {voiceControl}
+      {voiceActions}
+    </>
+  )
+
+  const characterCount = (
+    <span className='text-muted-foreground ms-auto text-xs tabular-nums'>
+      {isCreatorStudio
+        ? t('{{value}} characters', {
+            value: `${formatNumber(text.length, intlLocale)} / ${formatNumber(SPEECH_DRAFT_LIMIT, intlLocale)}`,
+          })
+        : `${text.length.toLocaleString()} / 10,000`}
+      {speechCost != null && (
+        <span
+          title={t(
+            'Estimated from current pricing; Usage Logs show the final charge.'
+          )}
+        >
+          {' · '}
+          {speechCost === 0
+            ? t('Free in this group')
+            : t('About {{price}}', {
+                price: formatBillingCurrencyFromUSD(speechCost),
+              })}
+        </span>
+      )}
+    </span>
+  )
+
+  const batchProgressText = batchProgress
+    ? t('Generating segment {{done}} / {{total}}', batchProgress)
+    : null
+  let generateLabel = t('Generate speech')
+  if (isCreatorStudio && isGenerating) {
+    generateLabel = t('Generating...')
+  } else if (segments.length > 1) {
+    generateLabel = t('Generate all segments ({{count}})', {
+      count: segments.length,
+    })
+  }
+  const showGenerationShimmer = isCreatorStudio && isGenerating && !reduceMotion
+
+  const generateControls = (
+    <>
+      {speakingKey ? (
+        <Button size='sm' variant='outline' onClick={stopAudio}>
+          <Square className='size-4' />
+          {t('Stop')}
+        </Button>
+      ) : null}
+
+      {batchProgressText ? (
+        <span
+          className='text-muted-foreground text-xs tabular-nums'
+          role={isCreatorStudio ? 'status' : undefined}
+        >
+          {isCreatorStudio && !reduceMotion ? (
+            <ShimmeringText text={batchProgressText} startOnView={false} />
+          ) : (
+            batchProgressText
+          )}
+        </span>
+      ) : null}
+
+      {batchProgress ? (
+        <Button size='sm' variant='outline' onClick={cancelBatch}>
+          <Square className='size-4' />
+          {t('Cancel batch')}
+        </Button>
+      ) : null}
+
+      <Button
+        size={isCreatorStudio ? 'lg' : 'sm'}
+        aria-busy={isCreatorStudio && isGenerating ? true : undefined}
+        disabled={!canGenerate}
+        className={
+          isCreatorStudio
+            ? 'w-full rounded-xl px-4 lg:w-auto lg:rounded-full'
+            : 'w-full sm:w-auto'
+        }
+        onClick={() => {
+          if (segments.length > 1) void generateBatch(segments)
+          else void generate(text)
+        }}
+      >
+        {isGenerating && !showGenerationShimmer && (
+          <Loader2
+            aria-hidden='true'
+            className='size-4 animate-spin motion-reduce:animate-none'
+          />
+        )}
+        {!isGenerating && !isCreatorStudio && <Play className='size-4' />}
+        {showGenerationShimmer ? (
+          <ShimmeringText
+            text={generateLabel}
+            startOnView={false}
+            color='var(--primary-foreground)'
+            shimmerColor='var(--border)'
+          />
+        ) : (
+          generateLabel
+        )}
+      </Button>
+    </>
+  )
+
+  const generationWarnings = (
+    <>
+      {!voice.modelAvailable && config.model ? (
+        <p role='status' className='text-destructive mt-2 text-sm'>
+          {t('Saved model unavailable: {{model}}', {
+            model: config.model,
+          })}
+        </p>
+      ) : null}
+      {voice.providerMismatch ? (
+        <p role='status' className='text-destructive mt-2 text-sm'>
+          {t(
+            'The selected voice belongs to {{voiceProvider}}, but the selected model uses {{modelProvider}}. Choose a matching voice to continue.',
+            {
+              voiceProvider:
+                VOICE_PROVIDER_OPTIONS.find(
+                  (item) => item.value === selectedVoiceProvider
+                )?.label ?? t('unknown provider'),
+              modelProvider:
+                VOICE_PROVIDER_OPTIONS.find(
+                  (item) => item.value === selectedProvider
+                )?.label ?? t('unknown provider'),
+            }
+          )}
+        </p>
+      ) : null}
+
+      {!hasVoices && !isCatalogLoading ? (
+        <div className='text-muted-foreground mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-dashed px-3 py-2 text-xs'>
+          {t('No voices available for this model.')}
+          <Button
+            className='h-6 px-2'
+            size='sm'
+            variant='ghost'
+            onClick={() => void reloadCatalog()}
+          >
+            {t('Retry')}
+          </Button>
+        </div>
+      ) : null}
+    </>
+  )
+
+  const speechScope = (
+    <div className='flex flex-wrap items-center justify-between gap-2'>
+      <div>
+        <p className='text-xs font-medium'>{t('Speech scope')}</p>
+        <p className='text-muted-foreground text-[11px]'>
+          {t('Applies to chat read-aloud only.')}
+        </p>
+      </div>
+      <Select
+        items={speechFilterItems}
+        value={config.speechFilter}
+        onValueChange={(value) => {
+          if (value && isSpeechFilter(value)) {
+            updateConfig('speechFilter', value)
+          }
+        }}
+      >
+        <SelectTrigger size='sm' className='w-44'>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {speechFilterItems.map((item) => (
+            <SelectItem key={item.value} value={item.value}>
+              {item.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  )
+
+  const speedField = (
+    <TuningSlider
+      disabled={!caps.speed}
+      format={(value) => `${value.toFixed(2)}x`}
+      label={t('Speed')}
+      max={speedRange.max}
+      min={speedRange.min}
+      step={0.05}
+      value={tuning.speed}
+      onChange={(value) => updateSettings({ speed: value })}
+    />
+  )
+  const speakerBoost =
+    !usesMiniMaxSettings && !usesCapCutSettings ? (
+      <div
+        className={cn(
+          'flex items-center text-xs',
+          isCreatorStudio
+            ? 'flex-row-reverse justify-end gap-2'
+            : 'justify-between'
+        )}
+      >
+        <span className='font-medium'>{t('Speaker boost')}</span>
+        <Switch
+          aria-label={t('Speaker boost')}
+          checked={tuning.useSpeakerBoost}
+          size='sm'
+          onCheckedChange={(checked) =>
+            updateSettings({ useSpeakerBoost: checked })
+          }
+        />
+      </div>
+    ) : null
+
+  const tuningSliders = (
+    <div
+      className={cn(
+        'grid gap-4',
+        !isCreatorStudio && 'sm:grid-cols-2 lg:grid-cols-3'
+      )}
+    >
+      {usesMiniMaxSettings || usesCapCutSettings ? (
+        <>
+          <TuningSlider
+            format={(value) => `${value.toFixed(2)}x`}
+            label={t('Speed')}
+            max={speedRange.max}
+            min={speedRange.min}
+            step={0.05}
+            value={supportedSpeed}
+            onChange={(value) => updateSettings({ speed: value })}
+          />
+          <TuningSlider
+            format={(value) => (value > 0 ? `+${value}` : `${value}`)}
+            label={t('Pitch')}
+            max={12}
+            min={-12}
+            step={1}
+            value={tuning.pitch}
+            onChange={(value) => updateSettings({ pitch: value })}
+          />
+          {usesMiniMaxSettings ? (
+            <TuningSlider
+              format={(value) => `${value.toFixed(2)}x`}
+              label={t('Volume')}
+              max={2}
+              min={0.1}
+              step={0.05}
+              value={tuning.vol}
+              onChange={(value) => updateSettings({ vol: value })}
+            />
+          ) : null}
+        </>
+      ) : (
+        <>
+          {isCreatorStudio && caps.speed && speedField}
+          {(!officialCapabilities || officialCapabilities.stability) && (
+            <TuningSlider
+              format={(value) => `${Math.round(value * 100)}%`}
+              label={t('Stability')}
+              max={1}
+              min={0}
+              step={0.05}
+              value={tuning.stability}
+              onChange={(value) => updateSettings({ stability: value })}
+            />
+          )}
+          {(!officialCapabilities || officialCapabilities.similarity_boost) && (
+            <TuningSlider
+              format={(value) => `${Math.round(value * 100)}%`}
+              label={t('Similarity')}
+              max={1}
+              min={0}
+              step={0.05}
+              value={tuning.similarityBoost}
+              onChange={(value) => updateSettings({ similarityBoost: value })}
+            />
+          )}
+          {(!officialCapabilities || officialCapabilities.style !== false) &&
+            (!isCreatorStudio || caps.style) && (
+              <TuningSlider
+                disabled={!caps.style}
+                format={(value) => `${Math.round(value * 100)}%`}
+                label={t('Style')}
+                max={1}
+                min={0}
+                step={0.05}
+                value={tuning.style}
+                onChange={(value) => updateSettings({ style: value })}
+              />
+            )}
+          {!isCreatorStudio && speedField}
+          {!isCreatorStudio &&
+            (!officialCapabilities || officialCapabilities.speaker_boost) &&
+            speakerBoost}
+          {selectedVoiceIsOfficial &&
+          !officialCapabilities &&
+          (!isCreatorStudio ||
+            (currentVoice && isOfficialClone(currentVoice))) ? (
+            <TuningSlider
+              format={(value) => `${Math.round(value * 100)}%`}
+              label={t('Clone strength')}
+              max={1}
+              min={0}
+              step={0.05}
+              value={tuning.cloneStrength ?? 0.5}
+              onChange={(value) => updateSettings({ cloneStrength: value })}
+            />
+          ) : null}
+        </>
+      )}
+    </div>
+  )
+
+  const tuningDetails = (
+    <>
+      <p className='text-muted-foreground text-xs'>
+        {tuningNote}
+        {supportedSpeed === tuning.speed
+          ? ''
+          : ` ${t('The saved speed will be clamped for this provider.')}`}
+        {officialVoiceNames.length > 0
+          ? ` ${t('Voices marked “Official” accept square-bracket tags such as [whispers] and [laughs].')}`
+          : ''}
+        {selectedVoiceIsOfficial && !officialCapabilities
+          ? ` ${t('Clone strength only affects professional voice clones on eleven-v4.')}`
+          : ''}
+        {group === OFFICIAL_VOICE_GROUP && !selectedVoiceIsOfficial
+          ? ` ${t('This group only synthesizes official voices, so the current voice will be refused. Switch the group above, or pick a voice marked “Official”.')}`
+          : ''}
+      </p>
+      <PronunciationEditor
+        rules={config.pronunciations}
+        onChange={(rules) => updateConfig('pronunciations', rules)}
+      />
+      {group === OFFICIAL_VOICE_GROUP &&
+      !usesMiniMaxSettings &&
+      !usesCapCutSettings &&
+      (!officialCapabilities || officialCapabilities.audio_effects) ? (
+        <AudioEffectsSection
+          value={config.audioEffects}
+          onChange={(next) => updateConfig('audioEffects', next)}
+        />
+      ) : null}
+      {group === OFFICIAL_VOICE_GROUP ? (
+        <OfficialDictionaryPicker
+          model={config.model}
+          group={group}
+          value={config.officialDictionaryId}
+          onChange={(dictId) => updateConfig('officialDictionaryId', dictId)}
+        />
+      ) : null}
+    </>
+  )
+
+  const resetTuning = (
+    <Button
+      size='sm'
+      variant='ghost'
+      onClick={() =>
+        updateSettings({
+          stability: 0.5,
+          similarityBoost: 0.75,
+          style: 0,
+          useSpeakerBoost: true,
+          speed: 1,
+          pitch: 0,
+          vol: 1,
+          cloneStrength: undefined,
+        })
+      }
+    >
+      {isCreatorStudio && <RotateCcw aria-hidden='true' />}
+      {t('Reset')}
+    </Button>
+  )
+
+  const tuningFields = (
+    <div className='space-y-4 border-t px-3 py-3'>
+      {speechScope}
+      {tuningSliders}
+      {tuningDetails}
+      <div className='flex justify-end'>{resetTuning}</div>
+    </div>
+  )
+
+  const selectedVoiceDetails = currentVoice?.labels?.language ? (
+    <p className='text-muted-foreground mt-2 text-xs'>
+      {t('Voice language')}: {currentVoice.labels.language}
+      {currentVoice.labels.gender ? ` · ${currentVoice.labels.gender}` : ''}
+    </p>
+  ) : null
+
+  const useCreatorPlayer =
+    isCreatorStudio && !isGenerating && !batchProgress && !!latest?.url
+  let latestPlayer: ReactNode = null
+  if (latest?.url && useCreatorPlayer) {
+    latestPlayer = (
+      <div onPlayCapture={stopAudio}>
+        <CreatorAudioPlayer
+          key={latest.key}
+          src={latest.url}
+          title={latest.voiceName}
+          className='border-0 p-0'
+        />
+      </div>
+    )
+  } else if (latest?.url) {
+    latestPlayer = (
+      // Fetch metadata rather than the whole clip before playback.
+      <audio className='w-full' controls preload='metadata' src={latest.url} />
+    )
+  } else if (latest) {
+    latestPlayer = (
+      <Button
+        size='sm'
+        variant='outline'
+        onClick={() => void playGeneration(latest)}
+      >
+        {loadingGenerationKey === latest.key ? (
+          <Loader2 className='size-4 animate-spin' />
+        ) : (
+          <Play className='size-4' />
+        )}
+        {t('Load audio')}
+      </Button>
+    )
+  }
+  const latestResult = latest ? (
+    <div
+      className={cn(
+        isCreatorStudio
+          ? 'border-t px-4 py-2 sm:px-6'
+          : 'bg-muted/20 rounded-2xl border p-4'
+      )}
+    >
+      <div className='mb-2 flex flex-wrap items-center justify-between gap-2'>
+        <p className='truncate text-sm font-medium'>
+          {latest.voiceName}
+          {latest.segmentIndex
+            ? ` · ${latest.segmentIndex}/${latest.segmentTotal}`
+            : ''}
+        </p>
+        <div className='flex flex-wrap items-center justify-end gap-1'>
+          {(!isCreatorStudio || models.length === 0) && (
+            <Button
+              size='sm'
+              variant='outline'
+              onClick={() => void downloadGeneration(latest)}
+            >
+              <Download className='size-4' />
+              {t('Download MP3')}
+            </Button>
+          )}
+          <Button
+            size='icon'
+            variant='ghost'
+            aria-label={t('Copy share link')}
+            disabled={!latest.id}
+            onClick={() => void shareGeneration(latest)}
+          >
+            <Share2 className='size-4' />
+          </Button>
+          {latest.shareToken ? (
+            <Button
+              size='icon'
+              variant='ghost'
+              aria-label={t('Stop sharing')}
+              onClick={() => void unshareGeneration(latest)}
+            >
+              <Link2Off className='size-4' />
+            </Button>
+          ) : null}
+          {!useCreatorPlayer && (
+            <Button
+              size='icon'
+              variant='ghost'
+              aria-label={t('Play')}
+              onClick={() => void playGeneration(latest)}
+            >
+              <GenerationPlayIcon
+                loading={loadingGenerationKey === latest.key}
+                speaking={speakingKey === latest.key}
+              />
+            </Button>
+          )}
+          <Button
+            size='icon'
+            variant='ghost'
+            aria-label={t('Delete')}
+            onClick={() => setPendingGeneration(latest)}
+          >
+            <Trash2 className='size-4' />
+          </Button>
+        </div>
+      </div>
+      <p className='text-muted-foreground mb-2 line-clamp-2 text-sm'>
+        {latest.text}
+      </p>
+      {latestPlayer}
+    </div>
+  ) : null
+
+  const history = (
+    <>
+      {historyClips.length > 0 ? (
         <div className='space-y-2'>
           <div className='flex flex-wrap items-center gap-2'>
-            <Cloud className='text-muted-foreground size-4' />
-            <p className='text-sm font-medium'>{t('History')}</p>
+            {!isCreatorStudio && (
+              <>
+                <Cloud className='text-muted-foreground size-4' />
+                <p className='text-sm font-medium'>{t('History')}</p>
+              </>
+            )}
             {isHistoryLoading ? (
               <Loader2 className='text-muted-foreground size-3 animate-spin' />
             ) : null}
@@ -1920,10 +2284,24 @@ export function PlaygroundVoice({
                     </p>
                   </div>
                   {/* Five 40px touch targets would leave no room for the clip
-                    text on a phone, so they take their own right-aligned row
-                    below `sm` and collapse back into the row above it. */}
+                  text on a phone, so they take their own right-aligned row
+                  below `sm` and collapse back into the row above it. */}
                   {historySelectMode ? null : (
                     <div className='flex w-full items-center justify-end gap-1 sm:contents'>
+                      {isCreatorStudio &&
+                        item.text.length <= SPEECH_DRAFT_LIMIT &&
+                        item.text.trim() && (
+                          <Button
+                            size='icon'
+                            variant='ghost'
+                            className='size-7 shrink-0'
+                            aria-label={t('Edit in speech editor')}
+                            title={t('Edit in speech editor')}
+                            onClick={() => editDraft({ text: item.text })}
+                          >
+                            <Pencil className='size-4' />
+                          </Button>
+                        )}
                       <Button
                         size='icon'
                         variant='ghost'
@@ -1978,326 +2356,714 @@ export function PlaygroundVoice({
           {t('No saved clips yet. Generate speech to start your history.')}
         </div>
       ) : null}
+    </>
+  )
 
-      <div className='space-y-3'>
-        <div className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
-          <div>
-            <p className='text-sm font-medium'>{t('Custom voices')}</p>
-            <p className='text-muted-foreground text-xs'>
-              {t(
-                'Public clones are shared with every user of this site; private clones are only visible to you. Both are billed like preset voices.'
-              )}
-            </p>
-          </div>
-          <div className='flex flex-col items-stretch gap-1 sm:items-end'>
-            <div className='flex flex-col gap-1 sm:flex-row sm:justify-end'>
+  const customVoices = (
+    <div className='space-y-3'>
+      <div
+        className={cn(
+          'flex flex-col gap-2',
+          !isCreatorStudio && 'sm:flex-row sm:items-center sm:justify-between'
+        )}
+      >
+        <div>
+          <p className='text-sm font-medium'>{t('Custom voices')}</p>
+          <p className='text-muted-foreground text-xs'>
+            {t(
+              'Public clones are shared with every user of this site; private clones are only visible to you. Both are billed like preset voices.'
+            )}
+          </p>
+        </div>
+        <div
+          className={cn(
+            'flex flex-col items-stretch gap-1',
+            !isCreatorStudio && 'sm:items-end'
+          )}
+        >
+          <div
+            className={cn(
+              'flex gap-1',
+              isCreatorStudio
+                ? 'flex-wrap'
+                : 'flex-col sm:flex-row sm:justify-end'
+            )}
+          >
+            {(!officialCapabilities ||
+              officialCapabilities.voice_design !== false) && (
               <Button
                 size='sm'
                 variant='outline'
-                className='w-full sm:w-auto'
+                className={cn(!isCreatorStudio && 'w-full sm:w-auto')}
                 onClick={() => setDesignOpen(true)}
               >
                 <Sparkles className='size-4' />
                 {t('Describe a voice')}
               </Button>
-              <Button
-                size='sm'
-                variant='outline'
-                className='w-full sm:w-auto'
-                onClick={openCloneDialog}
-              >
-                <Plus className='size-4' />
-                {t('Clone a voice')}
-              </Button>
-            </div>
-            <span className='text-muted-foreground text-xs sm:text-right'>
-              {canCloneVoice
-                ? t(
-                    'Upload a recording, generate from a description, or remix a voice you own.'
-                  )
-                : t('No speech model is available for this account yet.')}
-            </span>
-          </div>
-        </div>
-
-        {catalog.cloned_error ? (
-          <p className='text-muted-foreground rounded-lg border border-dashed p-3 text-xs'>
-            {t('Cloned voices are temporarily unavailable:')}{' '}
-            {catalog.cloned_error}
-          </p>
-        ) : null}
-
-        {cloned.length === 0 ? (
-          <button
-            type='button'
-            onClick={openCloneDialog}
-            className='text-muted-foreground hover:border-foreground/30 hover:text-foreground w-full rounded-xl border border-dashed p-6 text-center text-sm transition-colors'
-          >
-            <Mic className='mx-auto mb-2 size-5' />
-            {t(
-              'No custom voice yet. Upload a recording, or describe the voice you want.'
             )}
-          </button>
-        ) : (
-          <div className='space-y-3'>
-            {cloned.length > SHARED_VOICE_PREVIEW ? (
-              <div className='relative'>
-                <Search
-                  className='text-muted-foreground pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2'
-                  aria-hidden='true'
-                />
-                <Input
-                  value={voiceQuery}
-                  onChange={(event) => setVoiceQuery(event.target.value)}
-                  placeholder={t(
-                    'Search custom voices by name, language or gender'
-                  )}
-                  aria-label={t(
-                    'Search custom voices by name, language or gender'
-                  )}
-                  className='px-9'
-                />
-                {voiceQuery ? (
-                  <Button
-                    size='icon'
-                    variant='ghost'
-                    className='absolute end-1 top-1/2 size-7 -translate-y-1/2'
-                    aria-label={t('Clear search')}
-                    onClick={() => setVoiceQuery('')}
-                  >
-                    <X className='size-4' />
-                  </Button>
-                ) : null}
-              </div>
-            ) : null}
+            <Button
+              size='sm'
+              variant='outline'
+              className={cn(!isCreatorStudio && 'w-full sm:w-auto')}
+              onClick={openCloneDialog}
+            >
+              <Plus className='size-4' />
+              {t('Clone a voice')}
+            </Button>
+          </div>
+          <span
+            className={cn(
+              'text-muted-foreground text-xs',
+              !isCreatorStudio && 'sm:text-right'
+            )}
+          >
+            {canCloneVoice
+              ? t(
+                  'Upload a recording, generate from a description, or remix a voice you own.'
+                )
+              : t('No speech model is available for this account yet.')}
+          </span>
+        </div>
+      </div>
 
-            {customVoicesEmpty ? (
-              <p className='text-muted-foreground rounded-lg border border-dashed p-3 text-xs'>
-                {t('No custom voice matches your search.')}
-              </p>
-            ) : (
-              <div className='space-y-3'>
-                <div className='grid gap-2 sm:grid-cols-2 xl:grid-cols-3'>
-                  {customVoiceGroups.map((voiceGroup) => (
-                    <Fragment key={voiceGroup.key}>
-                      <div className='col-span-full flex items-center gap-2 pt-1'>
-                        <p className='text-muted-foreground text-xs font-medium'>
-                          {voiceGroup.label}
-                        </p>
-                        <Badge variant='secondary'>
-                          {voiceGroup.items.length}
-                        </Badge>
-                      </div>
-                      {voiceGroup.items.map((item) => {
-                        const status = voiceStatusLabel(item, t)
-                        return (
-                          <div
-                            className='flex flex-wrap items-center gap-2 rounded-xl border p-3 sm:gap-3'
-                            key={item.voice_id}
-                          >
-                            <div className='bg-muted flex size-9 shrink-0 items-center justify-center rounded-full'>
-                              <Mic className='size-4' />
-                            </div>
-                            <div className='min-w-0 flex-1'>
-                              <p className='flex items-center gap-1.5 text-sm font-medium'>
-                                <span className='truncate'>{item.name}</span>
-                                {isOfficialClone(item) ? (
-                                  <span className='shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300'>
-                                    {t('Official')}
-                                  </span>
-                                ) : null}
-                              </p>
-                              <p className='text-muted-foreground truncate text-xs'>
-                                {item.labels?.language || t('Unknown language')}
-                                {item.labels?.gender
-                                  ? ` · ${item.labels.gender}`
-                                  : ''}
-                                {item.labels?.accent
-                                  ? ` · ${translateVoiceAccent(item.labels.accent, t)}`
-                                  : ''}
-                                {status ? ` · ${status}` : ''}
-                                {item.owned_by_me
-                                  ? ` · ${
-                                      item.visibility === 'private'
-                                        ? t('Private')
-                                        : t('Public')
-                                    }`
-                                  : ''}
-                              </p>
-                              {item.status === 'processing' ? (
-                                <p className='text-muted-foreground mt-1 text-xs'>
-                                  {t(
-                                    'Still processing. This usually takes a few minutes and carries on if you leave the page.'
-                                  )}
-                                </p>
+      {savedVoiceTools}
+
+      {catalog.cloned_error ? (
+        <p className='text-muted-foreground rounded-lg border border-dashed p-3 text-xs'>
+          {t('Cloned voices are temporarily unavailable:')}{' '}
+          {catalog.cloned_error}
+        </p>
+      ) : null}
+
+      {cloned.length === 0 ? (
+        <button
+          type='button'
+          onClick={openCloneDialog}
+          className='text-muted-foreground hover:border-foreground/30 hover:text-foreground w-full rounded-xl border border-dashed p-6 text-center text-sm transition-colors'
+        >
+          <Mic className='mx-auto mb-2 size-5' />
+          {t(
+            'No custom voice yet. Upload a recording, or describe the voice you want.'
+          )}
+        </button>
+      ) : (
+        <div className='space-y-3'>
+          {cloned.length > SHARED_VOICE_PREVIEW ? (
+            <div className='relative'>
+              <Search
+                className='text-muted-foreground pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2'
+                aria-hidden='true'
+              />
+              <Input
+                value={voiceQuery}
+                onChange={(event) => setVoiceQuery(event.target.value)}
+                placeholder={t(
+                  'Search custom voices by name, language or gender'
+                )}
+                aria-label={t(
+                  'Search custom voices by name, language or gender'
+                )}
+                className='px-9'
+              />
+              {voiceQuery ? (
+                <Button
+                  size='icon'
+                  variant='ghost'
+                  className='absolute end-1 top-1/2 size-7 -translate-y-1/2'
+                  aria-label={t('Clear search')}
+                  onClick={() => setVoiceQuery('')}
+                >
+                  <X className='size-4' />
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+
+          {customVoicesEmpty ? (
+            <p className='text-muted-foreground rounded-lg border border-dashed p-3 text-xs'>
+              {t('No custom voice matches your search.')}
+            </p>
+          ) : (
+            <div className='space-y-3'>
+              <div
+                className={cn(
+                  'grid gap-2',
+                  !isCreatorStudio && 'sm:grid-cols-2 xl:grid-cols-3'
+                )}
+              >
+                {customVoiceGroups.map((voiceGroup) => (
+                  <Fragment key={voiceGroup.key}>
+                    <div className='col-span-full flex items-center gap-2 pt-1'>
+                      <p className='text-muted-foreground text-xs font-medium'>
+                        {voiceGroup.label}
+                      </p>
+                      <Badge variant='secondary'>
+                        {voiceGroup.items.length}
+                      </Badge>
+                    </div>
+                    {voiceGroup.items.map((item) => {
+                      const status = voiceStatusLabel(item, t)
+                      return (
+                        <div
+                          className='flex flex-wrap items-center gap-2 rounded-xl border p-3 sm:gap-3'
+                          key={item.voice_id}
+                        >
+                          <div className='bg-muted flex size-9 shrink-0 items-center justify-center rounded-full'>
+                            <Mic className='size-4' />
+                          </div>
+                          <div className='min-w-0 flex-1'>
+                            <p className='flex items-center gap-1.5 text-sm font-medium'>
+                              <span className='truncate'>{item.name}</span>
+                              {isOfficialClone(item) ? (
+                                <span className='shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300'>
+                                  {t('Official')}
+                                </span>
                               ) : null}
-                              {item.status === 'failed' ? (
-                                <p className='text-destructive mt-1 text-xs'>
-                                  {t(
-                                    'This clone did not finish. Delete it and upload a cleaner recording: one speaker, no background noise, 30 seconds or more.'
-                                  )}
-                                </p>
-                              ) : null}
-                            </div>
+                            </p>
+                            <p className='text-muted-foreground truncate text-xs'>
+                              {item.labels?.language || t('Unknown language')}
+                              {item.labels?.gender
+                                ? ` · ${item.labels.gender}`
+                                : ''}
+                              {item.labels?.accent
+                                ? ` · ${translateVoiceAccent(item.labels.accent, t)}`
+                                : ''}
+                              {status ? ` · ${status}` : ''}
+                              {item.owned_by_me
+                                ? ` · ${
+                                    item.visibility === 'private'
+                                      ? t('Private')
+                                      : t('Public')
+                                  }`
+                                : ''}
+                            </p>
                             {item.status === 'processing' ? (
-                              <Loader2 className='text-muted-foreground size-4 animate-spin' />
+                              <p className='text-muted-foreground mt-1 text-xs'>
+                                {t(
+                                  'Still processing. This usually takes a few minutes and carries on if you leave the page.'
+                                )}
+                              </p>
                             ) : null}
-                            {/* Same trade as the history rows: keep the name and its
-                      labels readable and give the buttons their own line. */}
-                            <div className='flex w-full items-center justify-end gap-1 sm:contents'>
-                              {item.status === 'stowed' &&
-                              (item.owned_by_me || item.can_delete) ? (
-                                <Button
-                                  size='sm'
-                                  variant='outline'
-                                  className='h-7 shrink-0 px-2'
-                                  disabled={restoringVoiceId !== null}
-                                  title={t(
-                                    'Rebuild this voice from its saved recording. It takes about 10 seconds.'
-                                  )}
-                                  onClick={() =>
-                                    void handleRestore(item.voice_id)
-                                  }
-                                >
-                                  {restoringVoiceId === item.voice_id ? (
-                                    <Loader2 className='size-4 animate-spin' />
-                                  ) : null}
-                                  {restoringVoiceId === item.voice_id
-                                    ? t('Enabling...')
-                                    : t('Enable')}
-                                </Button>
-                              ) : null}
-                              {item.owned_by_me &&
-                              isOfficialClone(item) &&
-                              item.status === 'done' ? (
-                                <>
-                                  <Button
-                                    size='icon'
-                                    variant='ghost'
-                                    className='size-7 shrink-0'
-                                    aria-label={t('Rename')}
-                                    title={t(
-                                      'Change the name shown here. The recording stays the same.'
-                                    )}
-                                    onClick={() => openRename(item)}
-                                  >
-                                    <Pencil className='size-4' />
-                                  </Button>
-                                  {group === OFFICIAL_VOICE_GROUP ? (
-                                    <Button
-                                      size='icon'
-                                      variant='ghost'
-                                      className='size-7 shrink-0'
-                                      aria-label={t('Remix this voice')}
-                                      title={t(
-                                        'Make a new voice from this one by describing the change.'
-                                      )}
-                                      onClick={() =>
-                                        openRemixDialog(item.voice_id)
-                                      }
-                                    >
-                                      <Sparkles className='size-4' />
-                                    </Button>
-                                  ) : null}
-                                  <Button
-                                    size='icon'
-                                    variant='ghost'
-                                    className='size-7 shrink-0'
-                                    aria-label={t('Put away')}
-                                    title={t(
-                                      'Put away. It no longer uses a slot; click Enable to bring it back whenever you like.'
-                                    )}
-                                    onClick={() => setPendingStow(item)}
-                                  >
-                                    <Archive className='size-4' />
-                                  </Button>
-                                </>
-                              ) : null}
+                            {item.status === 'failed' ? (
+                              <p className='text-destructive mt-1 text-xs'>
+                                {t(
+                                  'This clone did not finish. Delete it and upload a cleaner recording: one speaker, no background noise, 30 seconds or more.'
+                                )}
+                              </p>
+                            ) : null}
+                          </div>
+                          {item.status === 'processing' ? (
+                            <Loader2 className='text-muted-foreground size-4 animate-spin' />
+                          ) : null}
+                          {/* Same trade as the history rows: keep the name and its
+                    labels readable and give the buttons their own line. */}
+                          <div
+                            className={cn(
+                              'flex w-full items-center justify-end gap-1',
+                              isCreatorStudio ? 'flex-wrap' : 'sm:contents'
+                            )}
+                          >
+                            {item.status === 'stowed' &&
+                            (item.owned_by_me || item.can_delete) ? (
                               <Button
-                                size='icon'
-                                variant='ghost'
-                                className='size-7 shrink-0'
-                                aria-label={t('Copy voice ID')}
-                                title={t('Copy voice ID for API calls')}
-                                onClick={() => void copyVoiceId(item.voice_id)}
+                                size='sm'
+                                variant='outline'
+                                className='h-7 shrink-0 px-2'
+                                disabled={restoringVoiceId !== null}
+                                title={t(
+                                  'Rebuild this voice from its saved recording. It takes about 10 seconds.'
+                                )}
+                                onClick={() =>
+                                  void handleRestore(item.voice_id)
+                                }
                               >
-                                <Copy className='size-4' />
+                                {restoringVoiceId === item.voice_id ? (
+                                  <Loader2 className='size-4 animate-spin' />
+                                ) : null}
+                                {restoringVoiceId === item.voice_id
+                                  ? t('Enabling...')
+                                  : t('Enable')}
                               </Button>
-                              {item.owned_by_me ? (
+                            ) : null}
+                            {item.owned_by_me &&
+                            isOfficialClone(item) &&
+                            item.status === 'done' ? (
+                              <>
                                 <Button
                                   size='icon'
                                   variant='ghost'
                                   className='size-7 shrink-0'
-                                  aria-label={
-                                    item.visibility === 'private'
-                                      ? t('Make public')
-                                      : t('Make private')
-                                  }
-                                  title={
-                                    item.visibility === 'private'
-                                      ? t('Make public')
-                                      : t('Make private')
-                                  }
-                                  onClick={() => toggleVisibility(item)}
-                                >
-                                  {item.visibility === 'private' ? (
-                                    <Lock className='size-4' />
-                                  ) : (
-                                    <Globe className='size-4' />
+                                  aria-label={t('Rename')}
+                                  title={t(
+                                    'Change the name shown here. The recording stays the same.'
                                   )}
+                                  onClick={() => openRename(item)}
+                                >
+                                  <Pencil className='size-4' />
                                 </Button>
-                              ) : null}
-                              {item.can_delete ? (
+                                {group === OFFICIAL_VOICE_GROUP &&
+                                voice.catalog.official_provider !== 'fish' &&
+                                (!officialCapabilities ||
+                                  officialCapabilities.voice_design !==
+                                    false) ? (
+                                  <Button
+                                    size='icon'
+                                    variant='ghost'
+                                    className='size-7 shrink-0'
+                                    aria-label={t('Remix this voice')}
+                                    title={t(
+                                      'Make a new voice from this one by describing the change.'
+                                    )}
+                                    onClick={() =>
+                                      openRemixDialog(item.voice_id)
+                                    }
+                                  >
+                                    <Sparkles className='size-4' />
+                                  </Button>
+                                ) : null}
                                 <Button
                                   size='icon'
                                   variant='ghost'
-                                  aria-label={t('Delete voice')}
-                                  onClick={() => setPendingDelete(item)}
+                                  className='size-7 shrink-0'
+                                  aria-label={t('Put away')}
+                                  title={t(
+                                    'Put away. It no longer uses a slot; click Enable to bring it back whenever you like.'
+                                  )}
+                                  onClick={() => setPendingStow(item)}
                                 >
-                                  <Trash2 className='size-4' />
+                                  <Archive className='size-4' />
                                 </Button>
-                              ) : null}
-                            </div>
+                              </>
+                            ) : null}
+                            <Button
+                              size='icon'
+                              variant='ghost'
+                              className='size-7 shrink-0'
+                              aria-label={t('Copy voice ID')}
+                              title={t('Copy voice ID for API calls')}
+                              onClick={() => void copyVoiceId(item.voice_id)}
+                            >
+                              <Copy className='size-4' />
+                            </Button>
+                            {item.owned_by_me ? (
+                              <Button
+                                size='icon'
+                                variant='ghost'
+                                className='size-7 shrink-0'
+                                aria-label={
+                                  item.visibility === 'private'
+                                    ? t('Make public')
+                                    : t('Make private')
+                                }
+                                title={
+                                  item.visibility === 'private'
+                                    ? t('Make public')
+                                    : t('Make private')
+                                }
+                                onClick={() => toggleVisibility(item)}
+                              >
+                                {item.visibility === 'private' ? (
+                                  <Lock className='size-4' />
+                                ) : (
+                                  <Globe className='size-4' />
+                                )}
+                              </Button>
+                            ) : null}
+                            {item.can_delete ? (
+                              <Button
+                                size='icon'
+                                variant='ghost'
+                                aria-label={t('Delete voice')}
+                                onClick={() => setPendingDelete(item)}
+                              >
+                                <Trash2 className='size-4' />
+                              </Button>
+                            ) : null}
                           </div>
-                        )
-                      })}
-                    </Fragment>
-                  ))}
-                </div>
-                {!normalizedVoiceQuery &&
-                filteredSharedCloned.length > SHARED_VOICE_PREVIEW ? (
-                  <Button
-                    size='sm'
-                    variant='outline'
-                    className='w-full'
-                    aria-expanded={sharedVoicesExpanded}
-                    onClick={() => setSharedVoicesExpanded((open) => !open)}
-                  >
-                    {sharedVoicesExpanded ? (
-                      <ChevronUp className='size-4' />
-                    ) : (
-                      <ChevronDown className='size-4' />
-                    )}
-                    {sharedVoicesExpanded
-                      ? t('Show fewer shared voices')
-                      : t('Show all {{count}} shared voices', {
-                          count: filteredSharedCloned.length,
-                        })}
-                  </Button>
-                ) : null}
+                        </div>
+                      )
+                    })}
+                  </Fragment>
+                ))}
               </div>
+              {!normalizedVoiceQuery &&
+              filteredSharedCloned.length > SHARED_VOICE_PREVIEW ? (
+                <Button
+                  size='sm'
+                  variant='outline'
+                  className='w-full'
+                  aria-expanded={sharedVoicesExpanded}
+                  onClick={() => setSharedVoicesExpanded((open) => !open)}
+                >
+                  {sharedVoicesExpanded ? (
+                    <ChevronUp className='size-4' />
+                  ) : (
+                    <ChevronDown className='size-4' />
+                  )}
+                  {sharedVoicesExpanded
+                    ? t('Show fewer shared voices')
+                    : t('Show all {{count}} shared voices', {
+                        count: filteredSharedCloned.length,
+                      })}
+                </Button>
+              ) : null}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+
+  const settingsTabs = isCreatorStudio && (
+    <Tabs
+      value={creatorTab}
+      onValueChange={(tab) =>
+        setCreatorTab(tab === 'history' ? 'history' : 'settings')
+      }
+      className='min-h-0 flex-1 gap-0'
+    >
+      <TabsList
+        variant='line'
+        className='w-full shrink-0 justify-start gap-3.5 border-b px-5 group-data-horizontal/tabs:h-13'
+      >
+        <TabsTrigger value='settings' className='flex-none rounded-none px-0'>
+          {t('Settings')}
+        </TabsTrigger>
+        <TabsTrigger value='history' className='flex-none rounded-none px-0'>
+          {t('History')}
+        </TabsTrigger>
+      </TabsList>
+      <TabsContent
+        value='settings'
+        keepMounted
+        className='min-h-0 space-y-5 overflow-y-auto px-5 py-5'
+      >
+        <div className='space-y-2'>
+          <div className='flex min-h-7 flex-wrap items-center justify-between gap-1'>
+            <p className='font-medium'>{t('Voice')}</p>
+            <div className='flex flex-wrap items-center justify-end gap-1'>
+              {voiceActions}
+            </div>
+          </div>
+          {voiceControl}
+        </div>
+        <div className='space-y-2'>
+          <p className='font-medium'>{t('Model')}</p>
+          {modelControl}
+        </div>
+        {tuningSliders}
+        <div className='flex flex-wrap items-center justify-between gap-2'>
+          {caps.style &&
+            (!officialCapabilities || officialCapabilities.speaker_boost) &&
+            speakerBoost}
+          <div className='ms-auto'>{resetTuning}</div>
+        </div>
+        <div className='divide-y'>
+          {[
+            {
+              title: t('Advanced settings'),
+              content: (
+                <>
+                  {routingControls}
+                  {!caps.style &&
+                    (!officialCapabilities ||
+                      officialCapabilities.speaker_boost) &&
+                    speakerBoost}
+                  {selectedVoiceDetails}
+                  {speechScope}
+                  {tuningDetails}
+                </>
+              ),
+            },
+            { title: t('Your voices'), content: customVoices },
+          ].map(({ title, content }) => (
+            <Collapsible key={title}>
+              <CollapsibleTrigger className='group/voice-settings hover:bg-muted/50 flex min-h-11 w-full items-center justify-between gap-2 rounded-md py-2 text-left text-sm font-medium transition-colors'>
+                {title}
+                <ChevronDown
+                  aria-hidden='true'
+                  className='text-muted-foreground size-4 transition-transform group-data-[panel-open]/voice-settings:rotate-180 motion-reduce:transition-none'
+                />
+              </CollapsibleTrigger>
+              <CollapsibleContent keepMounted className='space-y-3 pb-3'>
+                {content}
+              </CollapsibleContent>
+            </Collapsible>
+          ))}
+        </div>
+      </TabsContent>
+      <TabsContent value='history' className='min-h-0 overflow-y-auto p-5'>
+        {history}
+      </TabsContent>
+    </Tabs>
+  )
+
+  const editorVoiceChip = (
+    <Button
+      type='button'
+      size='sm'
+      variant='outline'
+      className={cn(
+        'min-w-0 justify-start',
+        showInlineSettings
+          ? 'max-w-full self-start rounded-full'
+          : 'h-10 flex-1 rounded-xl px-3'
+      )}
+      onClick={openVoiceLibrary}
+    >
+      <Mic aria-hidden='true' />
+      <span className='truncate'>{currentVoice?.name || t('Voice')}</span>
+    </Button>
+  )
+
+  const downloadLatest = latest && (
+    <Button
+      type='button'
+      size='icon'
+      variant='outline'
+      aria-label={t('Download MP3')}
+      title={t('Download MP3')}
+      onClick={() => void downloadGeneration(latest)}
+    >
+      <Download aria-hidden='true' />
+    </Button>
+  )
+
+  return (
+    <div
+      className={cn(
+        'flex min-h-0 w-full flex-1 flex-col overflow-y-auto',
+        !isCreatorStudio &&
+          'mx-auto max-w-7xl gap-4 px-3 py-4 sm:gap-5 sm:px-4 sm:py-6 md:px-8'
+      )}
+    >
+      {isCreatorStudio ? (
+        <h1 className='sr-only'>{t('Text to speech')}</h1>
+      ) : (
+        <div className='space-y-1'>
+          <h2 className='flex items-center gap-2 text-lg font-semibold'>
+            <Volume2 className='size-5' />
+            {t('Voice studio')}
+          </h2>
+          <p className='text-muted-foreground text-sm'>
+            {t(
+              'Turn text into speech with a preset voice, or clone your own voice from a short recording.'
+            )}
+          </p>
+          <p className='text-muted-foreground text-xs'>
+            {t(
+              '① Pick a voice · ② Type your text · ③ Click Generate speech. Then download the MP3 or share a link.'
+            )}
+          </p>
+        </div>
+      )}
+
+      {models.length === 0 && (
+        <div
+          className={cn(
+            'text-muted-foreground flex flex-col items-center gap-3 rounded-xl border border-dashed p-8 text-center text-sm',
+            isCreatorStudio && 'm-4'
+          )}
+        >
+          <span>{t('No speech model is available in this group yet.')}</span>
+          {/* The toolbar that holds the group picker is hidden while the list
+              is empty, so offer the same switch here instead of a dead end. */}
+          {groups.length > 1 ? (
+            <Select
+              items={groupItems}
+              value={group}
+              onValueChange={(value) => value && onGroupChange(value)}
+            >
+              <SelectTrigger size='sm' className='w-40'>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {groups.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : null}
+        </div>
+      )}
+      {models.length > 0 && isCreatorStudio && (
+        <Sheet>
+          <div className='bg-background grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] lg:grid-cols-[minmax(0,1fr)_clamp(19rem,32vw,31.25rem)]'>
+            <div className='flex min-h-0 min-w-0 flex-col overflow-y-auto overscroll-y-contain'>
+              <FilePicker
+                inputId={scriptFileId}
+                accept={TEXT_IMPORT_ACCEPT}
+                label={t('Text file')}
+                onSelect={(file) => void importScript(file)}
+                className='mx-auto flex w-full max-w-[55.5rem] flex-1 flex-col gap-2 px-4 pt-3 pb-4 sm:px-6 lg:pt-[clamp(2rem,8dvh,5rem)]'
+                activeClassName='ring-ring ring-2 ring-inset'
+              >
+                {({ open, isDragActive }) => {
+                  const importFile = (
+                    <Button
+                      type='button'
+                      size='sm'
+                      variant='ghost'
+                      onClick={open}
+                    >
+                      <Paperclip aria-hidden='true' />
+                      {t('Import file')}
+                    </Button>
+                  )
+
+                  return (
+                    <>
+                      {showInlineSettings && editorVoiceChip}
+                      {isDragActive && (
+                        <p className='bg-primary/10 text-primary rounded-md px-2 py-1.5 text-xs'>
+                          {t('Drop to import the text file')}
+                        </p>
+                      )}
+                      {scriptInput}
+                      {editor}
+                      {generationWarnings}
+                      {starterScripts}
+                      {!showInlineSettings && (
+                        <div className='flex shrink-0 items-center gap-2'>
+                          {editorVoiceChip}
+                          <SheetTrigger
+                            render={
+                              <Button
+                                variant='outline'
+                                size='icon'
+                                className='size-10 rounded-xl'
+                              />
+                            }
+                            aria-label={t('Settings')}
+                            onClick={() => setCreatorTab('settings')}
+                          >
+                            <SlidersHorizontal aria-hidden='true' />
+                          </SheetTrigger>
+                          <SheetTrigger
+                            render={
+                              <Button
+                                variant='outline'
+                                size='icon'
+                                className='size-10 rounded-xl'
+                              />
+                            }
+                            aria-label={t('History')}
+                            onClick={() => setCreatorTab('history')}
+                          >
+                            <History aria-hidden='true' />
+                          </SheetTrigger>
+                        </div>
+                      )}
+                      <div
+                        className={cn(
+                          'flex shrink-0 flex-wrap items-center gap-2',
+                          showInlineSettings ? 'pt-2' : 'pt-1'
+                        )}
+                      >
+                        {showInlineSettings && (
+                          <>
+                            {importFile}
+                            {characterCount}
+                            {downloadLatest}
+                          </>
+                        )}
+                        {generateControls}
+                        {!showInlineSettings && (
+                          <div className='flex w-full flex-wrap items-center gap-2'>
+                            {importFile}
+                            {downloadLatest}
+                            {characterCount}
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  )
+                }}
+              </FilePicker>
+            </div>
+            {showInlineSettings ? (
+              <aside className='flex min-h-0 min-w-0 flex-col border-s'>
+                {settingsTabs}
+              </aside>
+            ) : (
+              <SheetContent
+                side='bottom'
+                showCloseButton={false}
+                className='h-[min(36rem,80dvh)] max-h-dvh gap-0 rounded-t-2xl'
+              >
+                <SheetTitle className='sr-only'>
+                  {t('Text to speech')}
+                </SheetTitle>
+                <SheetClose
+                  render={
+                    <Button
+                      variant='ghost'
+                      size='icon-sm'
+                      className='absolute end-3 top-3 z-10'
+                    />
+                  }
+                  aria-label={t('Close')}
+                >
+                  <X aria-hidden='true' />
+                </SheetClose>
+                {settingsTabs}
+              </SheetContent>
+            )}
+            {latestResult && (
+              <div className='min-w-0 lg:col-span-full'>{latestResult}</div>
             )}
           </div>
-        )}
-      </div>
+        </Sheet>
+      )}
+      {models.length > 0 && !isCreatorStudio && (
+        /* berry-cream.css applies its frame to the literal rounded-2xl, border and p-4 classes. */
+        <div className='bg-background/95 rounded-2xl border p-4 shadow-[0_18px_60px_-32px_rgba(0,0,0,0.45)] max-sm:p-3'>
+          {scriptInput}
+          {editor}
+          <div className='mt-3 flex flex-wrap items-center gap-2 border-t pt-3'>
+            {picker}
+            {characterCount}
+            {generateControls}
+          </div>
+          {generationWarnings}
+          <div className='mt-3 rounded-xl border'>
+            <button
+              className='flex min-h-10 w-full items-center gap-2 px-3 py-2 text-left text-sm font-medium sm:min-h-0'
+              type='button'
+              aria-expanded={settingsOpen}
+              onClick={() => setSettingsOpen((open) => !open)}
+            >
+              <SlidersHorizontal className='size-4' />
+              {t('Voice tuning')}
+              <ChevronDown
+                className={cn(
+                  'ml-auto size-4 transition-transform',
+                  settingsOpen && 'rotate-180'
+                )}
+              />
+            </button>
+            {settingsOpen ? tuningFields : null}
+          </div>
+          {selectedVoiceDetails}
+        </div>
+      )}
+
+      {(!isCreatorStudio || models.length === 0) && (
+        <>
+          {latestResult}
+          {history}
+        </>
+      )}
+
+      {(!isCreatorStudio || models.length === 0) && customVoices}
 
       <VoiceCloneDialog
         open={cloneOpen}
         model={config.model}
         group={group}
-        onSwitchGroup={onGroupChange}
         onOpenChange={setCloneOpen}
-        onClone={cloneVoice}
         onCloneOfficial={cloneOfficialVoice}
       />
 
@@ -2305,6 +3071,7 @@ export function PlaygroundVoice({
         open={designOpen}
         model={config.model}
         group={group}
+        provider={voice.catalog.official_provider}
         voices={remixableVoices}
         remixVoiceId={remixVoiceId}
         onSwitchGroup={onGroupChange}
@@ -2456,7 +3223,10 @@ export function PlaygroundVoice({
             <Select
               items={[
                 { value: '', label: t('Not set') },
-                ...LABEL_LANGUAGES.map((value) => ({ value, label: value })),
+                ...VOICE_LABEL_LANGUAGES.map((value) => ({
+                  value,
+                  label: value,
+                })),
               ]}
               value={labelLanguage}
               onValueChange={(value) => setLabelLanguage(value ?? '')}
@@ -2466,7 +3236,7 @@ export function PlaygroundVoice({
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value=''>{t('Not set')}</SelectItem>
-                {LABEL_LANGUAGES.map((value) => (
+                {VOICE_LABEL_LANGUAGES.map((value) => (
                   <SelectItem key={value} value={value}>
                     {value}
                   </SelectItem>
@@ -2500,7 +3270,7 @@ export function PlaygroundVoice({
             <Select
               items={[
                 { value: '', label: t('Not set') },
-                ...LABEL_ACCENTS.map((value) => ({
+                ...VOICE_LABEL_ACCENTS.map((value) => ({
                   value,
                   label: translateVoiceAccent(value, t),
                 })),
@@ -2513,7 +3283,7 @@ export function PlaygroundVoice({
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value=''>{t('Not set')}</SelectItem>
-                {LABEL_ACCENTS.map((value) => (
+                {VOICE_LABEL_ACCENTS.map((value) => (
                   <SelectItem key={value} value={value}>
                     {translateVoiceAccent(value, t)}
                   </SelectItem>

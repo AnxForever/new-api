@@ -62,6 +62,29 @@ func validateCheckinOption(key, value string) error {
 	return candidate.Validate()
 }
 
+func validateVoicePackageOption(key, value string) error {
+	candidate := *operation_setting.GetVoicePackageSetting()
+	number, err := strconv.Atoi(value)
+	if err != nil {
+		return fmt.Errorf("语音套餐设置必须为整数: %w", err)
+	}
+	switch key {
+	case "voice_package_setting.plan_id":
+		candidate.PlanId = number
+	case "voice_package_setting.clone_slots":
+		candidate.CloneSlots = number
+	case "voice_package_setting.chars":
+		candidate.Chars = number
+	case "voice_package_setting.max_ops":
+		candidate.MaxOps = number
+	case "voice_package_setting.form_hours":
+		candidate.FormHours = number
+	default:
+		return fmt.Errorf("未知的语音套餐设置项")
+	}
+	return candidate.Validate()
+}
+
 func collectModelNamesFromOptionValue(raw string, modelNames map[string]struct{}) {
 	if strings.TrimSpace(raw) == "" {
 		return
@@ -247,6 +270,12 @@ func UpdateOption(c *gin.Context) {
 	}
 	if strings.HasPrefix(option.Key, "checkin_setting.") {
 		if err := validateCheckinOption(option.Key, option.Value.(string)); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	}
+	if strings.HasPrefix(option.Key, "voice_package_setting.") {
+		if err := validateVoicePackageOption(option.Key, option.Value.(string)); err != nil {
 			common.ApiError(c, err)
 			return
 		}

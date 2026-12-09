@@ -20,6 +20,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { toastSpeechError } from '@/features/playground/lib/speech-error-toast'
 import { useAudioPlayback } from '@/hooks/use-audio-playback'
 
 import {
@@ -27,7 +28,6 @@ import {
   cloneUserVoice,
   deleteUserVoice,
   deleteVoiceGeneration,
-  describeSpeechError,
   getVoiceGenerationAudio,
   getUserModels,
   getUserVoices,
@@ -656,7 +656,7 @@ export function usePlaygroundVoice({
         return updated
       })
     } catch (error) {
-      toast.error(await describeSpeechError(error))
+      await toastSpeechError(error)
     } finally {
       setIsCatalogLoading(false)
     }
@@ -869,7 +869,7 @@ export function usePlaygroundVoice({
           effects
         )
       } catch (error) {
-        toast.error(await describeSpeechError(error))
+        await toastSpeechError(error)
         return null
       }
     },
@@ -1220,7 +1220,7 @@ export function usePlaygroundVoice({
         await loadCatalog()
         return true
       } catch (error) {
-        toast.error(await describeSpeechError(error))
+        await toastSpeechError(error)
         return false
       }
     },
@@ -1275,7 +1275,7 @@ export function usePlaygroundVoice({
         })
         return true
       } catch (error) {
-        toast.error(await describeSpeechError(error))
+        await toastSpeechError(error)
         return false
       }
     },
@@ -1296,7 +1296,7 @@ export function usePlaygroundVoice({
         })
         return true
       } catch (error) {
-        toast.error(await describeSpeechError(error))
+        await toastSpeechError(error)
         return false
       }
     },
@@ -1337,7 +1337,7 @@ export function usePlaygroundVoice({
         })
         return true
       } catch (error) {
-        toast.error(await describeSpeechError(error))
+        await toastSpeechError(error)
         return false
       }
     },
@@ -1353,7 +1353,7 @@ export function usePlaygroundVoice({
         await loadCatalog()
         return true
       } catch (error) {
-        toast.error(await describeSpeechError(error))
+        await toastSpeechError(error)
         return false
       }
     },
@@ -1373,7 +1373,7 @@ export function usePlaygroundVoice({
         toast.success(t('Voice updated'))
         return true
       } catch (error) {
-        toast.error(await describeSpeechError(error))
+        await toastSpeechError(error)
         return false
       }
     },
@@ -1393,7 +1393,7 @@ export function usePlaygroundVoice({
         )
         return true
       } catch (error) {
-        toast.error(await describeSpeechError(error))
+        await toastSpeechError(error)
         return false
       }
     },
@@ -1421,7 +1421,7 @@ export function usePlaygroundVoice({
         )
         return true
       } catch (error) {
-        toast.error(await describeSpeechError(error))
+        await toastSpeechError(error)
         return false
       }
     },

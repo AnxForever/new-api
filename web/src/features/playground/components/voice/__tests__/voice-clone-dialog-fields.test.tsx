@@ -58,10 +58,21 @@ function mockQuota() {
   })
 }
 
+function mockFishQuota() {
+  return vi.spyOn(apiModule, 'getOfficialCloneQuota').mockResolvedValue({
+    provider: 'fish',
+    account: {
+      slots_used: 121,
+      slot_limit: -1,
+      edits_used: 0,
+      edit_limit: -1,
+      reset_unix: 0,
+    },
+    user: { clones: 0, max_clones: 2, ops_30d: 0, max_ops: 5 },
+  })
+}
+
 function renderDialog(group: string) {
-  const onClone = vi.fn(
-    async (_form: FormData, _visibility: 'public' | 'private') => true
-  )
   const onCloneOfficial = vi.fn(async (_form: FormData) => true)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -73,12 +84,11 @@ function renderDialog(group: string) {
         model='eleven-v4'
         group={group}
         onOpenChange={vi.fn()}
-        onClone={onClone}
         onCloneOfficial={onCloneOfficial}
       />
     </QueryClientProvider>
   )
-  return { onClone, onCloneOfficial, queryClient }
+  return { onCloneOfficial, queryClient }
 }
 
 async function fillAndSubmit() {
@@ -96,11 +106,26 @@ async function fillAndSubmit() {
 }
 
 describe('clone dialog fields', () => {
-  test('official clone sends only the sample, name and visibility', async () => {
+  test('Fish quota does not present unknown account limits as zero', async () => {
+    mockFishQuota()
+    const { onCloneOfficial, queryClient } = renderDialog('语音-官方')
+
+    expect(await screen.findByText(/Fish does not publish/)).toBeInTheDocument()
+    expect(screen.queryByText(/Slots left:/)).toBeNull()
+    expect(
+      screen.queryByText(/Official clones are used up this month/)
+    ).toBeNull()
+    await fillAndSubmit()
+    await waitFor(() => expect(onCloneOfficial).toHaveBeenCalledTimes(1))
+
+    queryClient.clear()
+  })
+
+  test('official clone sends the sample, name, labels and visibility', async () => {
     mockQuota()
     const { onCloneOfficial, queryClient } = renderDialog('语音-官方')
 
-    expect(screen.queryByRole('combobox', { name: 'Accent' })).toBeNull()
+    expect(screen.getByRole('combobox', { name: 'Accent' })).toBeInTheDocument()
     expect(screen.queryByText('Purify sample with Audio Isolation')).toBeNull()
 
     await fillAndSubmit()
@@ -109,24 +134,48 @@ describe('clone dialog fields', () => {
     const form = onCloneOfficial.mock.calls[0][0] as FormData
     expect(form.get('name')).toBe('my voice')
     expect(form.get('visibility')).toBe('private')
-    expect(form.get('language_tag')).toBeNull()
-    expect(form.get('gender')).toBeNull()
+    expect(form.get('language_tag')).toBe('Chinese')
+    expect(form.get('gender')).toBe('Female')
     expect(form.get('accent')).toBeNull()
 
     queryClient.clear()
   })
 
-  test('standard clone keeps the provider noise reduction on', async () => {
+  test('selected language, gender and accent are forwarded to the clone', async () => {
     mockQuota()
-    const { onClone, queryClient } = renderDialog('语音-第三方')
+    const { onCloneOfficial, queryClient } = renderDialog('语音-官方')
+    const user = userEvent.setup()
+
+    await user.click(screen.getByRole('combobox', { name: 'Language' }))
+    await user.click(await screen.findByRole('option', { name: 'English' }))
+    await user.click(screen.getByRole('combobox', { name: 'Gender' }))
+    await user.click(await screen.findByRole('option', { name: 'Male' }))
+    await user.click(screen.getByRole('combobox', { name: 'Accent' }))
+    await user.click(
+      await screen.findByRole('option', { name: 'American accent' })
+    )
+    await fillAndSubmit()
+
+    await waitFor(() => expect(onCloneOfficial).toHaveBeenCalledTimes(1))
+    const form = onCloneOfficial.mock.calls[0][0] as FormData
+    expect(form.get('language_tag')).toBe('English')
+    expect(form.get('gender')).toBe('Male')
+    expect(form.get('accent')).toBe('american')
+
+    queryClient.clear()
+  })
+
+  test('retired third-party group still creates an official clone with labels', async () => {
+    mockQuota()
+    const { onCloneOfficial, queryClient } = renderDialog('语音-第三方')
 
     await fillAndSubmit()
 
-    await waitFor(() => expect(onClone).toHaveBeenCalledTimes(1))
-    const form = onClone.mock.calls[0][0] as FormData
-    expect(form.get('need_noise_reduction')).toBe('true')
-    expect(form.get('language_tag')).toBeNull()
-    expect(form.get('gender')).toBeNull()
+    await waitFor(() => expect(onCloneOfficial).toHaveBeenCalledTimes(1))
+    const form = onCloneOfficial.mock.calls[0][0] as FormData
+    expect(form.get('need_noise_reduction')).toBeNull()
+    expect(form.get('language_tag')).toBe('Chinese')
+    expect(form.get('gender')).toBe('Female')
 
     queryClient.clear()
   })

@@ -23,15 +23,27 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
 import { STATUS_QUERY_KEY } from '@/lib/status-query'
 import { useAuthStore } from '@/stores/auth-store'
 
-import { AssistantLauncher } from '../components/assistant-launcher'
+import {
+  AssistantHeaderSlot,
+  AssistantLauncherProvider,
+} from '../components/assistant-launcher'
 
 const originalAdapter = api.defaults.adapter
 const originalInnerWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth')
@@ -60,19 +72,34 @@ afterEach(() => {
   }
 })
 
-function AssistantPage() {
+function AssistantPage(props: { withHeader?: boolean }) {
+  const [otherHeader, setOtherHeader] = useState(false)
   return (
-    <>
-      <button type='button'>Background action</button>
-      <AssistantLauncher />
-    </>
+    <AssistantLauncherProvider>
+      {props.withHeader && (
+        <header
+          aria-label='App header'
+          key={otherHeader ? 'home' : 'workspace'}
+        >
+          <AssistantHeaderSlot />
+        </header>
+      )}
+      <button type='button' onClick={() => setOtherHeader(true)}>
+        Background action
+      </button>
+    </AssistantLauncherProvider>
   )
 }
 
-async function renderLauncher(status: Record<string, unknown>) {
+async function renderLauncher(
+  status: Record<string, unknown>,
+  withHeader = false
+) {
   client.setQueryData(STATUS_QUERY_KEY, status)
   const router = createRouter({
-    routeTree: createRootRoute({ component: AssistantPage }),
+    routeTree: createRootRoute({
+      component: () => <AssistantPage withHeader={withHeader} />,
+    }),
     history: createMemoryHistory({ initialEntries: ['/'] }),
   })
   await router.load()
@@ -84,6 +111,63 @@ async function renderLauncher(status: Record<string, unknown>) {
 }
 
 describe('assistant panel lifecycle', () => {
+  it('keeps one inline header entry on mobile and restores focus to it when the panel closes', async () => {
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      value: 390,
+    })
+    useAuthStore.getState().auth.setUser({ id: 1, username: 'alice', role: 1 })
+    const user = userEvent.setup()
+    await renderLauncher({ assistant_enabled: true }, true)
+
+    const header = screen.getByRole('banner', { name: 'App header' })
+    const launcher = within(header).getByRole('button', {
+      name: 'AI Assistant',
+    })
+    expect(screen.getAllByRole('button', { name: 'AI Assistant' })).toEqual([
+      launcher,
+    ])
+    expect(launcher).not.toHaveClass('fixed')
+    expect(launcher).toHaveAttribute('aria-expanded', 'false')
+
+    launcher.focus()
+    await user.keyboard('{Enter}')
+    const panel = await screen.findByRole('dialog', { name: 'AI Assistant' })
+    expect(header).not.toContainElement(panel)
+    expect(launcher).toHaveAttribute('aria-expanded', 'true')
+
+    await user.click(within(panel).getByRole('button', { name: 'Close panel' }))
+    expect(panel).not.toBeInTheDocument()
+    expect(launcher).toHaveAttribute('aria-expanded', 'false')
+    expect(launcher).toHaveFocus()
+  })
+
+  it('preserves the open desktop conversation when the header is replaced', async () => {
+    useAuthStore.getState().auth.setUser({ id: 1, username: 'alice', role: 1 })
+    const user = userEvent.setup()
+    await renderLauncher({ assistant_enabled: true }, true)
+    const launcher = screen.getByRole('button', { name: 'AI Assistant' })
+    await user.click(launcher)
+    const composer = await screen.findByRole('textbox', {
+      name: 'Ask the assistant',
+    })
+    await user.type(composer, 'Where are my generated tracks?')
+
+    await user.click(screen.getByRole('button', { name: 'Background action' }))
+
+    const header = screen.getByRole('banner', { name: 'App header' })
+    const nextLauncher = within(header).getByRole('button', {
+      name: 'AI Assistant',
+    })
+    expect(launcher).not.toBeInTheDocument()
+    expect(nextLauncher).toHaveAttribute('aria-expanded', 'true')
+    expect(composer).toHaveValue('Where are my generated tracks?')
+    expect(composer).toBeVisible()
+
+    await user.keyboard('{Escape}')
+    expect(nextLauncher).toHaveFocus()
+  })
+
   it('keeps the launcher below application dialogs while the open chat retains its own foreground layer', async () => {
     await renderLauncher({ assistant_enabled: true })
     const launcher = screen.getByRole('button', { name: 'AI Assistant' })
@@ -117,9 +201,14 @@ describe('assistant panel lifecycle', () => {
     })
     api.defaults.adapter = adapter
     const openXHR = vi.spyOn(XMLHttpRequest.prototype, 'open')
-    await renderLauncher({ assistant_enabled: true })
+    await renderLauncher({ assistant_enabled: true }, true)
 
-    await userEvent.click(screen.getByRole('button', { name: 'AI Assistant' }))
+    const launcher = screen.getByRole('button', { name: 'AI Assistant' })
+    expect(
+      screen.getByRole('banner', { name: 'App header' })
+    ).not.toContainElement(launcher)
+    expect(launcher).toHaveClass('fixed')
+    await userEvent.click(launcher)
     // The first open imports the real Markdown stack. Allow its cold module
     // transform under concurrent suites without changing the UI contract.
     const panel = await screen.findByRole(
@@ -228,7 +317,9 @@ describe('assistant panel lifecycle', () => {
         .getState()
         .auth.setUser({ id: 1, username: 'alice', role: 1 })
       await renderLauncher({ assistant_enabled: true })
-      await userEvent.click(screen.getByRole('button', { name: 'AI Assistant' }))
+      await userEvent.click(
+        screen.getByRole('button', { name: 'AI Assistant' })
+      )
       const panel = await screen.findByRole('dialog', { name: 'AI Assistant' })
       await waitFor(() =>
         expect(panel).toHaveStyle({ height: '420px', top: '30px' })
@@ -264,7 +355,8 @@ describe('assistant panel lifecycle', () => {
     ).toBeEnabled()
   })
 
-  it('keeps keyboard focus inside the mobile dialog instead of the background page', async () => {    Object.defineProperty(window, 'innerWidth', {
+  it('keeps keyboard focus inside the mobile dialog instead of the background page', async () => {
+    Object.defineProperty(window, 'innerWidth', {
       configurable: true,
       value: 390,
     })
@@ -322,7 +414,11 @@ describe('assistant panel lifecycle', () => {
       clientX: 1200,
       clientY: 700,
     })
-    fireEvent.pointerMove(launcher, { pointerId: 1, clientX: 400, clientY: 300 })
+    fireEvent.pointerMove(launcher, {
+      pointerId: 1,
+      clientX: 400,
+      clientY: 300,
+    })
     fireEvent.pointerUp(launcher, { pointerId: 1, clientX: 400, clientY: 300 })
 
     // The pointer grabbed the icon 4px inside its edge, so the drop point is
@@ -330,7 +426,8 @@ describe('assistant panel lifecycle', () => {
     expect(launcher).toHaveStyle({ transform: 'translate3d(408px, 296px, 0)' })
     expect(
       JSON.parse(
-        window.localStorage.getItem('floating-window:assistant-launcher') ?? '{}'
+        window.localStorage.getItem('floating-window:assistant-launcher') ??
+          '{}'
       )
     ).toEqual({ x: 408, y: 296 })
     // Releasing after a drag must not count as clicking the entry.

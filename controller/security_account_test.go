@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"bytes"
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -10,11 +12,13 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
+	"html"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/textproto"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -23,6 +27,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/oauth"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -245,8 +250,9 @@ func TestSecurityAccountDeletionConcurrentRequestsHaveOneWinner(t *testing.T) {
 }
 
 type securityMailbox struct {
-	mutex sync.Mutex
-	mail  map[string][]string
+	mutex     sync.Mutex
+	mail      map[string][]string
+	quitReply string
 }
 
 // Use a real local SMTP boundary so delivery, failure and code handling are
@@ -262,6 +268,10 @@ func newSecurityMailbox(t *testing.T) *securityMailbox {
 	common.SMTPServer, common.SMTPPort = "127.0.0.1", listener.Addr().(*net.TCPAddr).Port
 	common.SMTPAccount, common.SMTPFrom, common.SMTPToken = "", "sender@example.com", ""
 	common.SMTPSSLEnabled, common.SMTPStartTLSEnabled = false, false
+	common.OptionMapRWMutex.Lock()
+	previousOptions := common.OptionMap
+	common.OptionMap = map[string]string{"EmailProvider": "smtp"}
+	common.OptionMapRWMutex.Unlock()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -279,6 +289,9 @@ func newSecurityMailbox(t *testing.T) *securityMailbox {
 		common.SMTPServer, common.SMTPPort = previousServer, previousPort
 		common.SMTPAccount, common.SMTPFrom, common.SMTPToken = previousAccount, previousFrom, previousToken
 		common.SMTPSSLEnabled, common.SMTPStartTLSEnabled = previousSSL, previousTLS
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap = previousOptions
+		common.OptionMapRWMutex.Unlock()
 	})
 	return mailbox
 }
@@ -311,7 +324,13 @@ func (mailbox *securityMailbox) receive(connection net.Conn) {
 			mailbox.mail[receiver] = append(mailbox.mail[receiver], string(message))
 			mailbox.mutex.Unlock()
 		case line == "QUIT":
-			_ = client.PrintfLine("221 Goodbye")
+			mailbox.mutex.Lock()
+			reply := mailbox.quitReply
+			mailbox.mutex.Unlock()
+			if reply == "" {
+				reply = "221 Goodbye"
+			}
+			_ = client.PrintfLine("%s", reply)
 			return
 		}
 		if client.PrintfLine("250 OK") != nil {
@@ -592,6 +611,213 @@ func TestSecurityAccountEncryptedLongPasswordLogin(t *testing.T) {
 	}
 	_, err = common.DecryptPassword(encrypted, "wrong-key-id")
 	assert.ErrorIs(t, err, common.ErrPasswordEncryptionInvalid)
+}
+
+func TestSecurityAccountPasswordRecovery(t *testing.T) {
+	t.Setenv("ACCOUNT_PASSWORD_HASH_ALGORITHM", "argon2id")
+	user, identity := setupSecurityEnrollmentTest(t)
+	mailbox := newSecurityMailbox(t)
+	previousAddress := system_setting.ServerAddress
+	previousMinutes := common.VerificationValidMinutes
+	t.Cleanup(func() {
+		system_setting.ServerAddress = previousAddress
+		common.VerificationValidMinutes = previousMinutes
+	})
+	system_setting.ServerAddress = "https://accounts.example.com"
+	const email = "reset+tag@example.com"
+	const nonexistent = "missing@example.com"
+	const newPassword = "Long recovery passphrase for the sample account!"
+	t.Cleanup(func() { common.DeleteKey(email, common.PasswordResetPurpose) })
+	require.NoError(t, model.DB.Model(user).Update("email", email).Error)
+	require.NoError(t, model.DB.Create(&model.TwoFA{UserId: user.Id, Secret: "JBSWY3DPEHPK3PXP", IsEnabled: true}).Error)
+	other := &model.User{Username: "recovery-other", Email: "other@example.com", AffCode: "reset-other", Group: "default", Password: user.Password, Role: common.RoleCommonUser, Status: common.UserStatusEnabled, AuthVersion: 1}
+	require.NoError(t, model.DB.Create(other).Error)
+	otherSession, err := service.CreateLoginSession(other.Id, "password", "127.0.0.1", "other-account")
+	require.NoError(t, err)
+	otherIdentity, err := service.ParseAccessToken(otherSession.AccessToken)
+	require.NoError(t, err)
+	targetSession, err := service.CreateLoginSession(user.Id, "password", "127.0.0.1", "another-target-session")
+	require.NoError(t, err)
+	targetIdentity, err := service.ParseAccessToken(targetSession.AccessToken)
+	require.NoError(t, err)
+
+	routes := gin.New()
+	routes.GET("/api/reset_password", middleware.DisableCache(), SendPasswordResetEmail)
+	routes.POST("/api/user/reset", middleware.DisableCache(), ResetPassword)
+	sent := httptest.NewRecorder()
+	routes.ServeHTTP(sent, httptest.NewRequest(http.MethodGet, "/api/reset_password?email="+url.QueryEscape("Reset+tag@Example.com"), nil))
+	unknown := httptest.NewRecorder()
+	routes.ServeHTTP(unknown, httptest.NewRequest(http.MethodGet, "/api/reset_password?email="+url.QueryEscape(nonexistent), nil))
+	repeated := httptest.NewRecorder()
+	routes.ServeHTTP(repeated, httptest.NewRequest(http.MethodGet, "/api/reset_password?email="+url.QueryEscape(email), nil))
+	require.Equal(t, http.StatusOK, sent.Code)
+	assert.Contains(t, sent.Header().Get("Cache-Control"), "no-store")
+	assert.JSONEq(t, `{"success":true,"message":""}`, sent.Body.String())
+	assert.Equal(t, sent.Body.String(), unknown.Body.String())
+	assert.Equal(t, sent.Body.String(), repeated.Body.String())
+	// Complete the asynchronous local deliveries before restoring shared test
+	// mail and database settings, including when an assertion fails.
+	t.Cleanup(func() {
+		assert.Eventually(t, func() bool { return len(passwordResetEmailSlots) == 0 }, 3*time.Second, time.Millisecond)
+	})
+	require.Eventually(t, func() bool { return len(passwordResetEmailSlots) == 0 }, 3*time.Second, time.Millisecond)
+	mailbox.mutex.Lock()
+	emails := mailbox.mail[email]
+	nonexistentEmails := len(mailbox.mail[nonexistent])
+	mailbox.mutex.Unlock()
+	require.Len(t, emails, 1)
+	assert.Zero(t, nonexistentEmails)
+	link := regexp.MustCompile(`href='([^']+)'`).FindStringSubmatch(emails[0])
+	require.Len(t, link, 2)
+	parsed, err := url.Parse(html.UnescapeString(link[1]))
+	require.NoError(t, err)
+	assert.Equal(t, "https", parsed.Scheme)
+	assert.Equal(t, "accounts.example.com", parsed.Host)
+	assert.Equal(t, "/user/reset", parsed.Path)
+	assert.Empty(t, parsed.RawQuery)
+	credentials, err := url.ParseQuery(parsed.EscapedFragment())
+	require.NoError(t, err)
+	assert.Equal(t, email, credentials.Get("email"))
+	token := credentials.Get("token")
+	require.NotEmpty(t, token)
+
+	const invalidLink = "Password reset link is invalid or has expired"
+	for _, reset := range []PasswordResetRequest{
+		{Email: email, Password: newPassword},
+		{Email: email, Token: "wrong", Password: newPassword},
+		{Email: other.Email, Token: token, Password: newPassword},
+	} {
+		response := securityRecoveryRequest(t, routes, reset)
+		assert.Equal(t, invalidLink, response["message"])
+		assert.Equal(t, false, response["success"])
+	}
+	common.VerificationValidMinutes = 0
+	response := securityRecoveryRequest(t, routes, PasswordResetRequest{Email: email, Token: token, Password: newPassword})
+	common.VerificationValidMinutes = previousMinutes
+	assert.Equal(t, invalidLink, response["message"])
+	weak := securityRecoveryRequest(t, routes, PasswordResetRequest{Email: email, Token: token, Password: "password123"})
+	assert.Equal(t, common.ErrCommonRecoveryPassword.Error(), weak["message"])
+	assert.Equal(t, false, weak["success"])
+
+	start := make(chan struct{})
+	results := make(chan *httptest.ResponseRecorder, 2)
+	body, err := common.Marshal(PasswordResetRequest{Email: "Reset+Tag@Example.Com", Token: token, Password: newPassword})
+	require.NoError(t, err)
+	for range 2 {
+		go func() {
+			<-start
+			response := httptest.NewRecorder()
+			routes.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/user/reset", strings.NewReader(string(body))))
+			results <- response
+		}()
+	}
+	close(start)
+	succeeded := 0
+	for range 2 {
+		response := <-results
+		require.Equal(t, http.StatusOK, response.Code)
+		assert.Contains(t, response.Header().Get("Cache-Control"), "no-store")
+		assert.Empty(t, response.Header().Get("Set-Cookie"))
+		var result securityEnrollmentResponse
+		require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+		if result.Success {
+			succeeded++
+			assert.JSONEq(t, `{"success":true,"message":""}`, response.Body.String())
+		} else {
+			assert.Equal(t, invalidLink, result.Message)
+		}
+	}
+	require.Equal(t, 1, succeeded)
+	stored, err := model.GetUserById(user.Id, true)
+	require.NoError(t, err)
+	assert.True(t, common.ValidatePasswordAndHash(newPassword, stored.Password))
+	assert.False(t, common.ValidatePasswordAndHash("enrollment-password", stored.Password))
+	assert.Equal(t, user.AuthVersion+1, stored.AuthVersion)
+	_, _, err = service.ValidateLoginSession(identity)
+	assert.Error(t, err)
+	_, _, err = service.RefreshLoginSession(targetSession.RefreshToken, targetIdentity.SessionID, "127.0.0.1", "another-target-session")
+	assert.Error(t, err)
+	_, _, err = service.ValidateLoginSession(otherIdentity)
+	assert.NoError(t, err)
+	var twoFA model.TwoFA
+	require.NoError(t, model.DB.Where("user_id = ?", user.Id).First(&twoFA).Error)
+	assert.True(t, twoFA.IsEnabled)
+	mailbox.mutex.Lock()
+	emails = mailbox.mail[email]
+	mailbox.quitReply = "421 Temporary test provider error"
+	mailbox.mutex.Unlock()
+	require.Len(t, emails, 2)
+	assert.NotContains(t, emails[1], token)
+	assert.NotContains(t, emails[1], newPassword)
+
+	var deliveryLog bytes.Buffer
+	common.LogWriterMu.Lock()
+	previousLogWriter := gin.DefaultErrorWriter
+	gin.DefaultErrorWriter = &deliveryLog
+	common.LogWriterMu.Unlock()
+	t.Cleanup(func() {
+		common.LogWriterMu.Lock()
+		gin.DefaultErrorWriter = previousLogWriter
+		common.LogWriterMu.Unlock()
+	})
+	deliverPasswordResetEmail(context.Background(), system_setting.ServerAddress, email, "en")
+	assert.Contains(t, deliveryLog.String(), "Password recovery email delivery failed")
+	assert.NotContains(t, deliveryLog.String(), "Temporary test provider error")
+	assert.NotContains(t, deliveryLog.String(), email)
+	assert.NotContains(t, deliveryLog.String(), "token=")
+}
+
+func TestSecurityAccountPasswordRecoveryRequiresEncryptionWhenEnabled(t *testing.T) {
+	user, _ := setupSecurityEnrollmentTest(t)
+	newSecurityMailbox(t)
+	const email = "encrypted-recovery@example.com"
+	const token = "test-recovery-token"
+	const password = "Isolated encrypted reset passphrase!"
+	require.NoError(t, model.DB.Model(user).Update("email", email).Error)
+	common.RegisterVerificationCodeWithKey(email, token, common.PasswordResetPurpose)
+	t.Cleanup(func() { common.DeleteKey(email, common.PasswordResetPurpose) })
+	keyID, publicPEM := common.PasswordEncryptionPublicKey()
+	if keyID == "" {
+		privatePEM, err := common.GeneratePasswordEncryptionPrivateKey()
+		require.NoError(t, err)
+		require.NoError(t, common.LoadPasswordEncryptionPrivateKey(privatePEM))
+		keyID, publicPEM = common.PasswordEncryptionPublicKey()
+	}
+	block, _ := pem.Decode([]byte(publicPEM))
+	require.NotNil(t, block)
+	parsed, err := x509.ParsePKIXPublicKey(block.Bytes)
+	require.NoError(t, err)
+	publicKey, ok := parsed.(*rsa.PublicKey)
+	require.True(t, ok)
+	encrypted, err := rsa.EncryptOAEP(sha256.New(), rand.Reader, publicKey, []byte(password), nil)
+	require.NoError(t, err)
+	common.PasswordLoginEncryptionEnabled = true
+
+	routes := gin.New()
+	routes.POST("/api/user/reset", middleware.DisableCache(), ResetPassword)
+	request := PasswordResetRequest{Email: email, Token: token, Password: password}
+	assert.Equal(t, false, securityRecoveryRequest(t, routes, request)["success"])
+	request.Password = ""
+	request.PasswordEncrypted = base64.StdEncoding.EncodeToString(encrypted)
+	request.EncryptionKeyID = "unknown-key"
+	assert.Equal(t, false, securityRecoveryRequest(t, routes, request)["success"])
+	request.EncryptionKeyID = keyID
+	assert.Equal(t, map[string]any{"success": true, "message": ""}, securityRecoveryRequest(t, routes, request))
+	stored, err := model.GetUserById(user.Id, true)
+	require.NoError(t, err)
+	assert.True(t, common.ValidatePasswordAndHash(password, stored.Password))
+}
+
+func securityRecoveryRequest(t *testing.T, routes http.Handler, reset PasswordResetRequest) map[string]any {
+	t.Helper()
+	body, err := common.Marshal(reset)
+	require.NoError(t, err)
+	response := httptest.NewRecorder()
+	routes.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/user/reset", strings.NewReader(string(body))))
+	assert.Contains(t, response.Header().Get("Cache-Control"), "no-store")
+	var result map[string]any
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+	return result
 }
 
 func TestSecurityAccountEmailConfirmationAndAudit(t *testing.T) {

@@ -31,7 +31,10 @@ For commercial licensing, please contact support@quantumnous.com
 @import './theme-presets.css';
 @import './berry-cream.css';
 @import './voice-studio.css';
+@import './creator-studio.css';
 @import './voice-byok.css';
+
+@source '../../node_modules/streamdown/dist';
 
 @layer base {
   :root {

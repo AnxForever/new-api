@@ -2,11 +2,14 @@ package common
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
+	_ "embed"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -20,13 +23,21 @@ const (
 	accountPasswordTime      = 2
 	accountPasswordSaltBytes = 16
 	accountPasswordKeyBytes  = 32
+	bcryptPasswordMaxBytes   = 72
 )
 
 var (
-	ErrAccountPasswordLength = errors.New("Password must contain between 8 and 128 characters.")
-	ErrAccountPasswordSame   = errors.New("New password must be different from current password")
-	ErrPasswordLegacyLimit   = errors.New("Long passwords are unavailable until the password storage upgrade is complete.")
+	ErrAccountPasswordLength  = errors.New("Password must contain between 8 and 128 characters.")
+	ErrAccountPasswordSame    = errors.New("New password must be different from current password")
+	ErrPasswordLegacyLimit    = errors.New("Long passwords are unavailable until the password storage upgrade is complete.")
+	ErrCommonRecoveryPassword = errors.New("Choose a less common password.")
 )
+
+// Sorted SHA-256 digests of the first 3,000 eligible distinct entries in the
+// zxcvbn v4.4.2 ranked list. See THIRD-PARTY-LICENSES.md for provenance.
+//
+//go:embed recovery_password_digests.bin
+var recoveryPasswordDigests string
 
 // ValidateNewAccountPassword applies only when a user chooses a new password.
 // Authentication must continue to accept historical passwords without applying
@@ -34,6 +45,31 @@ var (
 func ValidateNewAccountPassword(password string) error {
 	if !utf8.ValidString(password) || utf8.RuneCountInString(password) < MinAccountPasswordLength || utf8.RuneCountInString(password) > MaxAccountPasswordLength {
 		return ErrAccountPasswordLength
+	}
+	return nil
+}
+
+// ValidateRecoveryAccountPassword validates a user-chosen recovery password
+// before its one-time reset token is consumed. Case folding is only used for
+// the offline common-password check. Hashing and authentication use the exact input.
+func ValidateRecoveryAccountPassword(password string) error {
+	if err := ValidateNewAccountPassword(password); err != nil {
+		return err
+	}
+	if os.Getenv("ACCOUNT_PASSWORD_HASH_ALGORITHM") == "bcrypt" && len(password) > bcryptPasswordMaxBytes {
+		return ErrPasswordLegacyLimit
+	}
+
+	digestBytes := sha256.Sum256([]byte(strings.ToLower(password)))
+	digest := string(digestBytes[:])
+	count := len(recoveryPasswordDigests) / sha256.Size
+	position := sort.Search(count, func(i int) bool {
+		offset := i * sha256.Size
+		return recoveryPasswordDigests[offset:offset+sha256.Size] >= digest
+	})
+	offset := position * sha256.Size
+	if position < count && recoveryPasswordDigests[offset:offset+sha256.Size] == digest {
+		return ErrCommonRecoveryPassword
 	}
 	return nil
 }
@@ -47,7 +83,7 @@ func HashAccountPassword(password string) (string, error) {
 	}
 	switch os.Getenv("ACCOUNT_PASSWORD_HASH_ALGORITHM") {
 	case "bcrypt":
-		if len(password) > 72 {
+		if len(password) > bcryptPasswordMaxBytes {
 			return "", ErrPasswordLegacyLimit
 		}
 		return Password2Hash(password)

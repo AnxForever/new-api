@@ -22,6 +22,7 @@ import { StrictMode } from 'react'
 import ReactDOM from 'react-dom/client'
 
 import { installBuildMetadata } from '@/lib/build-metadata'
+import { creatorStudioName, isCreatorStudio } from '@/lib/creator-studio'
 import { applyFaviconToDom } from '@/lib/dom-utils'
 import '@/lib/dayjs'
 import { initializeFrontendCache } from '@/lib/frontend-cache'
@@ -37,6 +38,12 @@ import { routeTree } from './routeTree.gen'
 
 // Styles
 import './styles/index.css'
+
+if (isCreatorStudio) {
+  document.body.dataset.creatorStudio = ''
+  document.body.dataset.themePreset = 'default'
+  document.title = creatorStudioName
+}
 
 // Ensure VChart theme is initialized before any chart mounts (prevents white default theme flash)
 // VChart theme is driven by our ThemeProvider (html.light/html.dark) via per-chart `theme` prop.
@@ -72,11 +79,12 @@ if (!rootElement) {
   try {
     if (typeof window === 'undefined' || typeof document === 'undefined') return
     const apply = (name: string) => {
-      document.title = name
+      const title = isCreatorStudio ? creatorStudioName : name
+      document.title = title
       const metaTitle = document.querySelector(
         'meta[name="title"]'
       ) as HTMLMetaElement | null
-      if (metaTitle) metaTitle.setAttribute('content', name)
+      if (metaTitle) metaTitle.setAttribute('content', title)
     }
     // Cache-first
     const cached = readCachedStatus()

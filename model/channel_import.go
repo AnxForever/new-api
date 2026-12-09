@@ -46,6 +46,7 @@ func ensureChannelImportIDUniqueIndex(db *gorm.DB) error {
 		if count > 0 {
 			return nil
 		}
+		return db.Exec("CREATE UNIQUE INDEX idx_channels_import_id ON channels (import_id)").Error
 	}
 	return db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_channels_import_id ON channels (import_id)").Error
 }

@@ -17,6 +17,7 @@ func TestIsAudioOnlyModelRecognizesBothSpeechSpellings(t *testing.T) {
 		// The bare vendor name is an alias on the speech channels too.
 		"eleven",
 		"tts-1", "gpt-4o-mini-tts", "speech-hd", "capcut", "vibi-tts-async",
+		"drama-3",
 	} {
 		t.Run(name, func(t *testing.T) {
 			assert.True(t, IsAudioOnlyModel(name, ""))

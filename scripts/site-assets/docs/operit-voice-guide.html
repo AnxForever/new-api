@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Operit 接入本站语音</title>
-<meta name="description" content="在 Operit 里把文本转语音换成 anxforever.shop 的声音，从填哪个格子到报错怎么办。">
+<meta name="description" content="在 Operit 里把文本转语音换成 11lab.cn 的声音，从填哪个格子到报错怎么办。">
 <style>
   :root {
     --bg: #fbfaf8;
@@ -117,7 +117,7 @@
 <body>
 <main>
   <header>
-    <div class="kicker">anxforever.shop · 客户端教程</div>
+    <div class="kicker">11lab.cn · 客户端教程</div>
     <h1>让 Operit 用本站的声音说话</h1>
     <p class="lede">Operit 能接「兼容 OpenAI」的语音接口，本站正好提供。照着填五个格子就能出声。</p>
   </header>
@@ -130,8 +130,8 @@
   <div class="card">
     <h3>懒得自己看？让 AI 带着你做</h3>
     <p>复制下面这段话，发给你常用的 AI（Operit 里的助手、ChatGPT、豆包、Kimi 都行）。它会读本站专门给 AI 写的说明书，一步一步告诉你点哪里。</p>
-    <div class="copyrow"><code>请先读 https://anxforever.shop/llms.txt ，然后一步步带我在手机上的 Operit 里把这个网站的语音配好。每一步只告诉我点哪里、填什么，等我做完再说下一步。</code><button class="copy" data-copy-text="请先读 https://anxforever.shop/llms.txt ，然后一步步带我在手机上的 Operit 里把这个网站的语音配好。每一步只告诉我点哪里、填什么，等我做完再说下一步。">复制这段话</button></div>
-    <p class="muted">只想要文档链接：<code>https://anxforever.shop/llms.txt</code>。令牌（sk- 开头那串）不用发给 AI，到了填密钥那一步自己粘贴进 Operit 就行。</p>
+    <div class="copyrow"><code>请先读 https://11lab.cn/llms.txt ，然后一步步带我在手机上的 Operit 里把这个网站的语音配好。每一步只告诉我点哪里、填什么，等我做完再说下一步。</code><button class="copy" data-copy-text="请先读 https://11lab.cn/llms.txt ，然后一步步带我在手机上的 Operit 里把这个网站的语音配好。每一步只告诉我点哪里、填什么，等我做完再说下一步。">复制这段话</button></div>
+    <p class="muted">只想要文档链接：<code>https://11lab.cn/llms.txt</code>。令牌（sk- 开头那串）不用发给 AI，到了填密钥那一步自己粘贴进 Operit 就行。</p>
   </div>
 
   <h2>一、先准备两样东西</h2>
@@ -140,7 +140,7 @@
     <div class="n">1</div>
     <div>
       <h3>令牌（API 密钥）</h3>
-      <p>在浏览器打开 <code>anxforever.shop</code>，登录后点左边「令牌」 → 「新建令牌」。<strong>分组保持默认的「语音-官方」就行</strong>，不用改。建好后点开那条令牌，复制 <code>sk-</code> 开头的一整串。</p>
+      <p>在浏览器打开 <code>11lab.cn</code>，登录后点左边「令牌」 → 「新建令牌」。<strong>分组保持默认的「语音-官方」就行</strong>，不用改。建好后点开那条令牌，复制 <code>sk-</code> 开头的一整串。</p>
       <p class="muted">自己克隆的音色两个分组都能用（标准引擎克隆的在「语音-官方」第一次用时会自动搬到官方，多等半分钟）；想用第三方专属的中文音色（Lulu、星河、阿曼等），把这条令牌的分组改成「语音-第三方」——清仓阶段免费。<strong>「会员」是账号身份不是分组</strong>：消费满 ¥10 自动获得，语音自动 9 折，建令牌时仍然选「语音-官方」或「语音-第三方」。</p>
     </div>
   </div>
@@ -187,14 +187,14 @@
         <table>
           <thead><tr><th>格子</th><th>填什么</th></tr></thead>
           <tbody>
-            <tr><td>Endpoint</td><td><code>https://anxforever.shop/v1/audio/speech</code></td></tr>
+            <tr><td>Endpoint</td><td><code>https://11lab.cn/v1/audio/speech</code></td></tr>
             <tr><td>API Key</td><td>你的 <code>sk-</code> 令牌（整串复制，别带空格），令牌分组选「语音-官方」</td></tr>
             <tr><td>Voice</td><td><strong>必须填音色 ID</strong>，例如 <code>YOK9QFirtmUQEuuQg31a</code>（音色工坊里点「复制音色 ID」，或在 <code>/v1/voices</code> 里找）；<strong>不能留空</strong></td></tr>
             <tr><td>模型</td><td>下拉选「自定义…」，填 <code>eleven-v4</code>（想更快用 <code>eleven-flash-v2.5</code>；<code>tts-1</code> 等价 Turbo 档）</td></tr>
           </tbody>
         </table>
       </div>
-      <p class="muted">URL 必须写到 <code>/audio/speech</code> 为止。只填 <code>https://anxforever.shop</code> 或只填 <code>https://anxforever.shop/v1</code>，Operit 不会自己补全，会直接报错——这是 Operit 上最常见的失败原因。</p>
+      <p class="muted">URL 必须写到 <code>/audio/speech</code> 为止。只填 <code>https://11lab.cn</code> 或只填 <code>https://11lab.cn/v1</code>，Operit 不会自己补全，会直接报错——这是 Operit 上最常见的失败原因。</p>
       <p class="muted">刷新出来的列表会按令牌分组过滤，并且包含<strong>你自己克隆的音色</strong>（私有克隆只出现在创建者自己的列表里）。换过令牌或分组之后，一定要重新点一次「刷新音色列表」，否则 Operit 还会用缓存里的旧列表。</p>
     </div>
   </div>

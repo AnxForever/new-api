@@ -421,12 +421,36 @@ func TestDistributeHidesTaskPluginDetailsButLogsDiagnostics(t *testing.T) {
 
 func TestNoAvailableChannelMessageWithoutPlugin(t *testing.T) {
 	require.NoError(t, i18n.Init())
-	plain, _ := gin.CreateTestContext(nil)
-	plain.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
-	plain.Request.Header.Set("Accept-Language", "en")
-	generic := noAvailableChannelMessage(plain, "default", "gpt-4o")
-	assert.NotContains(t, generic, "task plugin")
-	assert.Contains(t, generic, "gpt-4o")
+	for _, tc := range []struct {
+		path, language string
+		wantModelField bool
+		wantVoiceHint  bool
+	}{
+		{"/v1/chat/completions", "en", true, false},
+		{"/v1/audio/speech", "en", true, true},
+		{"/pg/audio/speech", "zh-CN", true, true},
+		{"/v1/audio/speech", "zh-TW", true, true},
+	} {
+		t.Run(tc.path+"/"+tc.language, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(nil)
+			c.Request = httptest.NewRequest(http.MethodPost, tc.path, nil)
+			c.Request.Header.Set("Accept-Language", tc.language)
+
+			message := noAvailableChannelMessage(c, "default", "eleven-v4-r7GmaqpyvzkAXubH47Zh")
+
+			assert.NotContains(t, message, "task plugin")
+			assert.Contains(t, message, "eleven-v4-r7GmaqpyvzkAXubH47Zh")
+			if tc.wantModelField {
+				assert.Contains(t, message, "model")
+				assert.Contains(t, message, "/v1/models")
+			}
+			if tc.wantVoiceHint {
+				assert.Contains(t, message, "voice")
+			} else {
+				assert.NotContains(t, message, "voice")
+			}
+		})
+	}
 }
 
 func TestDistributeRejectsImageOnlyChatBeforeChannelSelection(t *testing.T) {

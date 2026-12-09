@@ -18,7 +18,13 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
@@ -72,10 +78,12 @@ function spyOnLibrary() {
 
 function LibraryHarness({
   provider,
+  officialProvider,
   onSelect,
   catalogVoices,
 }: {
   provider?: VoiceProvider
+  officialProvider?: 'fish' | string
   onSelect?: (voice: VoiceLibraryItem) => void
   catalogVoices?: VoiceOption[]
 }) {
@@ -91,6 +99,7 @@ function LibraryHarness({
         model='eleven-v4-turbo'
         group='default'
         provider={provider}
+        officialProvider={officialProvider}
         catalogVoices={catalogVoices}
         onSelect={onSelect ?? vi.fn()}
       />
@@ -391,6 +400,71 @@ describe('voice library loading', () => {
     ).toBe(true)
   })
 
+  test('Fish mode separates site presets from licensed public voices without ElevenLabs paste copy', async () => {
+    const onSelect = vi.fn()
+    const preset: VoiceLibraryItem = {
+      voice_id: 'fish-site',
+      name: 'Fish site voice',
+      official: true,
+      provider: 'fish',
+      source: 'fish',
+      licensed: true,
+      preview_proxied: true,
+    }
+    const publicVoice: VoiceLibraryItem = {
+      ...preset,
+      voice_id: 'fish-public',
+      name: 'Fish public voice',
+      official: false,
+    }
+    getLibrary.mockImplementation(async (params) => ({
+      voices:
+        params.source === 'default'
+          ? [preset]
+          : [
+              publicVoice,
+              {
+                ...publicVoice,
+                voice_id: 'unlicensed',
+                name: 'Unlicensed',
+                licensed: false,
+              },
+            ],
+      page: params.page ?? 0,
+      has_more: false,
+      source: params.source,
+      provider: 'fish',
+    }))
+    render(<LibraryHarness onSelect={onSelect} />)
+
+    expect(await screen.findByText('Fish site voice')).toBeVisible()
+    expect(screen.queryByText('Fish public voice')).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Fish Audio site voices' })
+    ).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Fish Audio public voice library' })
+    )
+    expect(await screen.findByText('Fish public voice')).toBeVisible()
+    expect(screen.queryByText('Unlicensed')).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('textbox', {
+        name: 'Paste a voice ID from elevenlabs.io',
+      })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(/same price as other official voices/)
+    ).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Use' }))
+    expect(onSelect).toHaveBeenCalledWith(
+      expect.objectContaining({
+        voice_id: 'fish-public',
+        provider: 'fish',
+        official: true,
+      })
+    )
+  })
+
   test('a commercial library voice shows its extra price and keeps its model on use', async () => {
     const onSelect = vi.fn()
     const commercial: VoiceLibraryItem = {
@@ -435,5 +509,128 @@ describe('voice library loading', () => {
         official: true,
       })
     )
+  })
+})
+
+function GalleryHarness() {
+  return (
+    <QueryClientProvider client={client}>
+      <VoiceLibraryDialog
+        presentation='workspace'
+        model='eleven-v4-turbo'
+        group='default'
+        onSelect={vi.fn()}
+      />
+    </QueryClientProvider>
+  )
+}
+
+async function openCommunityLibrary() {
+  render(<GalleryHarness />)
+  await screen.findByText('Official 1')
+  fireEvent.click(
+    screen.getByRole('button', { name: 'ElevenLabs community library' })
+  )
+  await screen.findByText('Alpha')
+}
+
+describe('voice gallery category chips', () => {
+  test('the Female chip asks the community library for female voices and shows as pressed', async () => {
+    await openCommunityLibrary()
+    const genderChips = screen.getByRole('group', { name: 'Gender' })
+
+    fireEvent.click(within(genderChips).getByRole('button', { name: 'Female' }))
+
+    await waitFor(() =>
+      expect(getLibrary.mock.calls.at(-1)?.[0]).toMatchObject({
+        source: 'shared',
+        gender: 'female',
+      })
+    )
+    expect(
+      within(genderChips).getByRole('button', { name: 'Female' })
+    ).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    )
+  })
+
+  test('a style chip searches the community library by its keyword and toggles off on a second click', async () => {
+    await openCommunityLibrary()
+    const gentle = within(
+      screen.getByRole('group', { name: 'Voice style' })
+    ).getByRole('button', { name: 'Gentle' })
+
+    fireEvent.click(gentle)
+    await waitFor(() =>
+      expect(getLibrary.mock.calls.at(-1)?.[0]).toMatchObject({
+        source: 'shared',
+        search: 'soft',
+      })
+    )
+
+    fireEvent.click(gentle)
+    expect(gentle).toHaveAttribute('aria-pressed', 'false')
+    expect(await screen.findByText('Alpha')).toBeVisible()
+  })
+
+  test('a style chip narrows a browser-held tab by its curated Chinese names', async () => {
+    getLibrary.mockImplementation(async (params) => ({
+      voices: [
+        { voice_id: 'tingting', name: '婷婷 · 温柔甜美', official: true },
+        { voice_id: 'jason', name: 'Jason · 低沉磁性', official: true },
+      ],
+      page: params.page ?? 0,
+      has_more: false,
+      source: params.source,
+    }))
+    render(<GalleryHarness />)
+    await screen.findByRole('group', { name: 'Jason · 低沉磁性' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Gentle' }))
+
+    expect(
+      screen.getByRole('group', { name: '婷婷 · 温柔甜美' })
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('group', { name: 'Jason · 低沉磁性' })
+    ).not.toBeInTheDocument()
+    // The official tab is filtered in the browser, never by a server search.
+    expect(getLibrary.mock.calls.every((call) => !call[0].search)).toBe(true)
+  })
+
+  test('Clear all filters on an empty result releases every chip', async () => {
+    getLibrary.mockImplementation(async (params) => {
+      let voices: VoiceLibraryItem[] = [alpha, beta]
+      if (params.source === 'default') voices = officialVoices
+      if (params.search) voices = []
+      return {
+        voices,
+        page: params.page ?? 0,
+        has_more: false,
+        source: params.source,
+      }
+    })
+    await openCommunityLibrary()
+    fireEvent.click(screen.getByRole('button', { name: 'Female' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Bedtime stories' }))
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Clear all filters' })
+    )
+
+    expect(screen.getByRole('button', { name: 'Female' })).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    )
+    expect(
+      screen.getByRole('button', { name: 'Bedtime stories' })
+    ).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    expect(await screen.findByText('Alpha')).toBeVisible()
   })
 })

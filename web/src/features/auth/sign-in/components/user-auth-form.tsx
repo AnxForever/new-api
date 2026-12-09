@@ -63,6 +63,7 @@ import { cn } from '@/lib/utils'
 export function UserAuthForm({
   className,
   redirectTo,
+  initialUsername,
   ...props
 }: AuthFormProps) {
   const { t } = useTranslation()
@@ -140,7 +141,7 @@ export function UserAuthForm({
   const form = useForm<z.infer<typeof loginFormSchema>>({
     resolver: zodResolver(loginFormSchema),
     defaultValues: {
-      username: '',
+      username: initialUsername ?? '',
       password: '',
     },
   })
@@ -363,6 +364,7 @@ export function UserAuthForm({
                   <FormControl>
                     <Input
                       placeholder={t('Enter your username or email')}
+                      autoComplete='username'
                       {...field}
                     />
                   </FormControl>
@@ -381,6 +383,7 @@ export function UserAuthForm({
                   <FormControl>
                     <PasswordInput
                       placeholder={t('Enter password')}
+                      autoComplete='current-password'
                       {...field}
                     />
                   </FormControl>
@@ -389,7 +392,7 @@ export function UserAuthForm({
                   <div className='-mt-1 flex justify-end'>
                     <Link
                       to='/forgot-password'
-                      className='text-muted-foreground inline-flex min-h-8 items-center text-xs hover:opacity-75'
+                      className='text-primary inline-flex min-h-9 items-center text-sm font-medium underline-offset-4 hover:underline'
                     >
                       {t('Forgot password?')}
                     </Link>

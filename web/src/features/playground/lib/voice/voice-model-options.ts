@@ -32,6 +32,53 @@ export type VoiceModelTier =
 export const VOICE_PROVIDERS = ['elevenlabs', 'minimax', 'capcut'] as const
 export type VoiceProvider = (typeof VOICE_PROVIDERS)[number]
 
+/** Synthesis routes. The official route can be served by different upstreams. */
+export type VoiceRouteFamily = 'official' | 'minimax' | 'capcut'
+export type VoiceUpstreamProvider = 'fish' | 'elevenlabs'
+
+export function getVoiceRouteFamily(
+  provider: string | undefined
+): VoiceRouteFamily | undefined {
+  switch (provider?.trim().toLowerCase()) {
+    case 'official':
+    case 'fish':
+    case 'elevenlabs':
+      return 'official'
+    case 'minimax':
+      return 'minimax'
+    case 'capcut':
+      return 'capcut'
+    default:
+      return undefined
+  }
+}
+
+/** Upstream identity is independent from the route used to submit a job. */
+export function getVoiceUpstreamProvider(
+  provider: string | undefined
+): VoiceUpstreamProvider | undefined {
+  switch (provider?.trim().toLowerCase()) {
+    case 'fish':
+      return 'fish'
+    case 'elevenlabs':
+      return 'elevenlabs'
+    default:
+      return undefined
+  }
+}
+
+/** Both known identities must belong to the same route family; missing or unknown values do not match. */
+export function voiceProvidersMatch(
+  routeProvider: string | undefined,
+  voiceProvider: string | undefined
+): boolean {
+  if (!routeProvider || !voiceProvider) return false
+  const routeFamily = getVoiceRouteFamily(routeProvider)
+  const voiceFamily = getVoiceRouteFamily(voiceProvider)
+  if (routeFamily && voiceFamily) return routeFamily === voiceFamily
+  return routeProvider === voiceProvider
+}
+
 /** Library tabs. `official` browses the paid official account; it is a
  * separate tab because selecting one switches synthesis to that channel. */
 export const LIBRARY_SOURCES = [
@@ -97,8 +144,7 @@ export function preferredSpeechGroup(
 ): string | undefined {
   return (
     groups.find((group) => group.value === OFFICIAL_VOICE_GROUP)?.value ??
-    groups.find((group) => group.value === THIRD_PARTY_VOICE_GROUP)?.value ??
-    groups[0]?.value
+    groups.find((group) => group.value !== THIRD_PARTY_VOICE_GROUP)?.value
   )
 }
 
@@ -241,8 +287,9 @@ export function getVoiceProviderForVoice(
   fallback?: VoiceProvider
 ): VoiceProvider | undefined {
   if (!voice) return fallback
-  if (VOICE_PROVIDERS.some((provider) => provider === voice.provider)) {
-    return voice.provider as VoiceProvider
+  const routeFamily = getVoiceRouteFamily(voice.provider)
+  if (routeFamily) {
+    return routeFamily === 'official' ? 'elevenlabs' : routeFamily
   }
   // Clone ids are opaque UUIDs minted by whichever adapter served the clone,
   // so the id shape says nothing about the provider. The channel that is
@@ -426,12 +473,9 @@ export function providerForVoice(
   fallback?: VoiceProvider
 ): VoiceProvider | undefined {
   if (!voice) return fallback
-  if (
-    voice.provider === 'elevenlabs' ||
-    voice.provider === 'minimax' ||
-    voice.provider === 'capcut'
-  ) {
-    return voice.provider
+  const routeFamily = getVoiceRouteFamily(voice.provider)
+  if (routeFamily) {
+    return routeFamily === 'official' ? 'elevenlabs' : routeFamily
   }
   if (
     voice.source === 'cloned' ||

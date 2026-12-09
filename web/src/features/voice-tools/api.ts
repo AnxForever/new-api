@@ -20,7 +20,10 @@ import { api } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
 import type {
+  AdminVoiceTeam,
   DialogueSpeaker,
+  OfficialAccount,
+  OfficialAccountInput,
   OfficialCloneOverview,
   SharedVoiceCandidate,
   UserVoiceArtifact,
@@ -121,6 +124,90 @@ export async function getOfficialCloneOverview(): Promise<OfficialCloneOverview>
   }
 }
 
+export interface FishOfficialAccount {
+  account_id: string
+  label?: string
+  state: string
+  clones: number
+}
+
+export interface OfficialAccountReport {
+  provider?: string
+  accounts: Array<OfficialAccount | FishOfficialAccount>
+  clone_count?: number
+  official_error?: string
+}
+
+export async function getOfficialAccountReport(): Promise<OfficialAccountReport> {
+  const res = await api.get(`${BASE}/official-accounts`)
+  const body = requireServerSuccess(res.data)
+  const data = body?.data as
+    | (Partial<OfficialAccountReport> & {
+        accounts?: OfficialAccountReport['accounts']
+      })
+    | undefined
+  return {
+    provider: data?.provider,
+    accounts: Array.isArray(data?.accounts) ? data.accounts : [],
+    clone_count: data?.clone_count,
+    official_error: data?.official_error,
+  }
+}
+
+// ---- official account registry ------------------------------------------
+
+export async function getOfficialAccounts(): Promise<OfficialAccount[]> {
+  const res = await api.get(`${BASE}/official-accounts`)
+  const body = requireServerSuccess(res.data)
+  const data = body?.data as { accounts?: OfficialAccount[] } | undefined
+  return Array.isArray(data?.accounts) ? data.accounts : []
+}
+
+/** The key goes to the adapter once and is never sent back. */
+export async function addOfficialAccount(
+  input: OfficialAccountInput & { key: string }
+): Promise<void> {
+  const res = await api.post(`${BASE}/official-accounts`, input)
+  requireServerSuccess(res.data)
+}
+
+export async function updateOfficialAccount(
+  keyId: string,
+  input: OfficialAccountInput
+): Promise<void> {
+  const res = await api.post(`${BASE}/official-accounts/${keyId}`, input)
+  requireServerSuccess(res.data)
+}
+
+export async function sweepOfficialAccounts(): Promise<{ busy: boolean }> {
+  const res = await api.post(`${BASE}/official-accounts/sweep`)
+  const body = requireServerSuccess(res.data)
+  const data = body?.data as { busy?: boolean } | undefined
+  return { busy: Boolean(data?.busy) }
+}
+
+export async function getVoicePackageTeams(params: {
+  status: string
+  page: number
+  pageSize: number
+}): Promise<{ items: AdminVoiceTeam[]; total: number }> {
+  const res = await api.get(`${BASE}/voice-package/teams`, {
+    params: {
+      status: params.status,
+      p: params.page,
+      page_size: params.pageSize,
+    },
+  })
+  const body = requireServerSuccess(res.data)
+  const data = body?.data as
+    | { items?: AdminVoiceTeam[]; total?: number }
+    | undefined
+  return {
+    items: Array.isArray(data?.items) ? data.items : [],
+    total: data?.total ?? 0,
+  }
+}
+
 export async function addVoiceLibraryItem(
   voice: SharedVoiceCandidate
 ): Promise<void> {
@@ -154,7 +241,9 @@ export async function createSoundEffect(
   scope: 'admin' | 'user' = 'admin'
 ): Promise<Blob> {
   const url =
-    scope === 'user' ? '/api/user/voices/sound-effects' : `${BASE}/sound-effects`
+    scope === 'user'
+      ? '/api/user/voices/sound-effects'
+      : `${BASE}/sound-effects`
   const res = await api.post(url, params, {
     responseType: 'blob',
   })
@@ -199,8 +288,7 @@ export async function createMusicWithMeta(
   scope: 'admin' | 'user' = 'admin'
 ): Promise<CreateMusicResult> {
   const { output_format, ...body } = params
-  const url =
-    scope === 'user' ? '/api/user/voices/music' : `${BASE}/music`
+  const url = scope === 'user' ? '/api/user/voices/music' : `${BASE}/music`
   const res = await api.post(url, body, {
     params: output_format ? { output_format } : undefined,
     // Upstream allows ten-minute tracks and the gateway client waits up to
@@ -350,7 +438,10 @@ export async function checkWatermark(
   })
   requireServerSuccess(res.data)
   const data = (res.data?.data ?? {}) as WatermarkCheckResult
-  return { is_detected: data.is_detected === true, details: data.details ?? null }
+  return {
+    is_detected: data.is_detected === true,
+    details: data.details ?? null,
+  }
 }
 
 export async function listVoiceTasks(

@@ -12,10 +12,13 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
+	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/golang-jwt/jwt/v5"
@@ -419,6 +422,40 @@ func TestTokenAuthRejectsKeysOfDeletedUser(t *testing.T) {
 	}
 }
 
+func TestTokenAuthRoutesRetiredThirdPartyGroupToOfficial(t *testing.T) {
+	setupDashboardAuthMiddlewareTest(t)
+	gin.SetMode(gin.TestMode)
+	savedUsable := setting.UserUsableGroups2JSONString()
+	savedRatios := ratio_setting.GroupRatio2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(savedUsable))
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(savedRatios))
+	})
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(
+		`{"语音-官方":"官方通道","语音-第三方":"已停用"}`))
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(
+		`{"语音-官方":0.36,"语音-第三方":0}`))
+	require.NoError(t, model.DB.AutoMigrate(&model.Token{}))
+	require.NoError(t, model.InitLogDB())
+	user := createMiddlewarePATUser(t, "third-party-token-owner", "third-party-token-owner-pat")
+	require.NoError(t, model.DB.Model(user).Update("group", model.ThirdPartyCloneGroup).Error)
+	key := "thirdpartykey0123456789abcdefghijklmnopqrstuvwx"
+	require.NoError(t, model.DB.Create(&model.Token{
+		UserId: user.Id, Key: key, Name: "retired group key", Status: common.TokenStatusEnabled,
+		ExpiredTime: -1, UnlimitedQuota: true, Group: model.ThirdPartyCloneGroup,
+	}).Error)
+
+	router := gin.New()
+	router.GET("/v1/audio/speech", TokenAuth(), func(c *gin.Context) {
+		assert.Equal(t, model.OfficialCloneGroup, common.GetContextKeyString(c, constant.ContextKeyUsingGroup))
+		assert.Equal(t, model.OfficialCloneGroup, common.GetContextKeyString(c, constant.ContextKeyTokenGroup))
+		assert.Equal(t, model.OfficialCloneGroup, common.GetContextKeyString(c, constant.ContextKeyUserGroup))
+		c.Status(http.StatusOK)
+	})
+	response := middlewareBearerRequest(router, "/v1/audio/speech", key)
+	assert.Equal(t, http.StatusOK, response.Code, response.Body.String())
+}
+
 func createMiddlewareScopedToken(t *testing.T, userID int, expiresAt int64, scopes ...string) (string, *model.UserAccessToken) {
 	t.Helper()
 	suffix, err := common.GenerateRandomCharsKey(43)
@@ -679,7 +716,7 @@ func TestApplyElevenLabsKeyAuthorizationIsVoiceOnly(t *testing.T) {
 		for name, value := range headers {
 			header.Set(name, value)
 		}
-		applyElevenLabsKeyAuthorization(header, path)
+		applyElevenLabsKeyAuthorization(header, "", path)
 		return header
 	}
 

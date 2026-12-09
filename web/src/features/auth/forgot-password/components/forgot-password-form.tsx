@@ -21,10 +21,10 @@ import { ArrowRight, Loader2 } from 'lucide-react'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 import type { z } from 'zod'
 
 import { Turnstile } from '@/components/turnstile'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   Form,
@@ -53,6 +53,8 @@ export function ForgotPasswordForm({
 }: React.HTMLAttributes<HTMLFormElement>) {
   const { t } = useTranslation()
   const [isLoading, setIsLoading] = useState(false)
+  const [hasRequested, setHasRequested] = useState(false)
+  const [turnstileWidgetKey, setTurnstileWidgetKey] = useState(0)
 
   const {
     isTurnstileEnabled,
@@ -80,9 +82,8 @@ export function ForgotPasswordForm({
     try {
       const res = await sendPasswordResetEmail(data.email, turnstileToken)
       if (res?.success) {
-        form.reset()
+        setHasRequested(true)
         startCountdown()
-        toast.success(t('Reset email sent, please check your inbox'))
       } else {
         handleServerError(
           createServerError(res, t('Failed to send reset email'))
@@ -94,6 +95,10 @@ export function ForgotPasswordForm({
       )
     } finally {
       setIsLoading(false)
+      if (isTurnstileEnabled) {
+        setTurnstileToken('')
+        setTurnstileWidgetKey((key) => key + 1)
+      }
     }
   }
 
@@ -109,9 +114,14 @@ export function ForgotPasswordForm({
           name='email'
           render={({ field }) => (
             <FormItem>
-              <FormLabel>Email</FormLabel>
+              <FormLabel>{t('Email')}</FormLabel>
               <FormControl>
-                <Input placeholder='name@example.com' {...field} />
+                <Input
+                  type='email'
+                  autoComplete='email'
+                  placeholder='name@example.com'
+                  {...field}
+                />
               </FormControl>
               <FormMessage />
             </FormItem>
@@ -129,11 +139,23 @@ export function ForgotPasswordForm({
           {isLoading ? <Loader2 className='animate-spin' /> : <ArrowRight />}
         </Button>
 
+        {hasRequested && (
+          <Alert role='status' className='mt-2'>
+            <AlertDescription>
+              {t(
+                'If the email is registered, we will send a reset link. Check your inbox and spam folder. If it does not arrive, check the address and request another link.'
+              )}
+            </AlertDescription>
+          </Alert>
+        )}
+
         {isTurnstileEnabled && (
           <div className='mt-2'>
             <Turnstile
+              key={turnstileWidgetKey}
               siteKey={turnstileSiteKey}
               onVerify={setTurnstileToken}
+              onExpire={() => setTurnstileToken('')}
             />
           </div>
         )}

@@ -28,6 +28,7 @@ import type { VoiceAccountReport } from './types'
 export function VoiceHealthSummary(props: { report: VoiceAccountReport }) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const isFish = props.report.provider === 'fish'
 
   return (
     <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
@@ -36,6 +37,11 @@ export function VoiceHealthSummary(props: { report: VoiceAccountReport }) {
           <CardTitle className='text-muted-foreground text-sm'>
             {t('Official reachability')}
           </CardTitle>
+          {props.report.provider ? (
+            <p className='text-muted-foreground text-xs'>
+              {t('Provider')}: {props.report.provider}
+            </p>
+          ) : null}
         </CardHeader>
         <CardContent className='space-y-1'>
           <StatusBadge
@@ -54,7 +60,7 @@ export function VoiceHealthSummary(props: { report: VoiceAccountReport }) {
       <Card>
         <CardHeader>
           <CardTitle className='text-muted-foreground text-sm'>
-            {t('Key pool')}
+            {isFish ? t('Fish shared pool') : t('Key pool')}
           </CardTitle>
         </CardHeader>
         <CardContent className='space-y-1'>
@@ -70,17 +76,21 @@ export function VoiceHealthSummary(props: { report: VoiceAccountReport }) {
       <Card>
         <CardHeader>
           <CardTitle className='text-muted-foreground text-sm'>
-            {t('Safety reserve')}
+            {isFish ? t('Official clones') : t('Safety reserve')}
           </CardTitle>
         </CardHeader>
         <CardContent className='space-y-1'>
           <p className='text-2xl font-semibold tabular-nums'>
-            {formatNumber(props.report.reserve, locale)}
+            {isFish
+              ? formatNumber(props.report.clone_count ?? 0, locale)
+              : formatNumber(props.report.reserve, locale)}
           </p>
           <p className='text-muted-foreground text-xs'>
-            {t(
-              'Characters held back from every credit check so routine calls cannot drain the official account.'
-            )}
+            {isFish
+              ? t('Clones active in the Fish shared pool.')
+              : t(
+                  'Characters held back from every credit check so routine calls cannot drain the official account.'
+                )}
           </p>
         </CardContent>
       </Card>

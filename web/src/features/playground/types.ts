@@ -197,8 +197,9 @@ export interface VoiceOption {
   }
 }
 
-/** Site-wide ElevenLabs slots plus the caller's own official clone limits. */
+/** Provider account quota plus the caller's own official clone limits. */
 export interface OfficialCloneQuota {
+  provider?: 'fish'
   account: {
     slots_used: number
     slot_limit: number
@@ -214,10 +215,32 @@ export interface OfficialCloneQuota {
   }
 }
 
+export interface OfficialVoiceCapabilities {
+  streaming: boolean
+  timestamps: boolean
+  audio_tags: boolean
+  pronunciation_dictionaries: boolean
+  audio_effects: boolean
+  speed: boolean
+  stability: boolean
+  similarity_boost: boolean
+  style: boolean
+  speaker_boost?: boolean
+  /** Fish-backed official catalogs explicitly disable these features. */
+  voice_design?: boolean
+  music?: boolean
+  sound_generation?: boolean
+  audio_isolation?: boolean
+  voice_changer?: boolean
+  realtime_stt?: boolean
+}
+
 export interface VoiceCatalog {
   voices: VoiceOption[]
   default_voice_id?: string
   cloned_error?: string
+  official_provider?: 'fish' | string
+  official_capabilities?: OfficialVoiceCapabilities
 }
 
 /** One take from the one-sentence voice design feature. */
@@ -227,6 +250,9 @@ export interface DesignVoicePreview {
   media_type?: string
   duration_secs?: number
   language?: string
+  text?: string
+  signature?: string
+  account_id?: string
 }
 
 export interface DesignVoicePreviewResponse {
@@ -256,6 +282,9 @@ export interface VoiceLibraryItem {
   provider?: string
   /** Preview must go through the authenticated proxy instead of a CDN URL. */
   preview_proxied?: boolean
+  /** Public Fish voices must carry an explicit upstream commercial license
+   * grant before this commercial site may offer or preview them. */
+  licensed?: boolean
   /** Served by the official speech channel; selecting it routes synthesis to
    * the official group instead of the shared third-party upstream. */
   official?: boolean
@@ -275,6 +304,7 @@ export interface VoiceLibraryPage {
   page: number
   has_more: boolean
   source: string
+  provider?: string
 }
 
 export interface VoiceSettings {

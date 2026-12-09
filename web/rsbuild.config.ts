@@ -85,11 +85,28 @@ export default defineConfig(({ envMode }) => {
           priority: 0,
           enforce: true,
         },
+        // The calendar is only needed by dashboard and settings filters. Keep
+        // it out of the shared vendor chunk loaded by the creator workbench.
+        'vendor-date-picker': {
+          test: /node_modules[\\/]react-day-picker[\\/]/,
+          name: 'vendor-date-picker',
+          chunks: 'all',
+          priority: 0,
+          enforce: true,
+        },
       },
     },
     source: {
       entry: {
         index: './src/main.tsx',
+      },
+      define: {
+        'import.meta.env.VITE_ANX_CREATOR_STUDIO': JSON.stringify(
+          env.rawPublicVars.VITE_ANX_CREATOR_STUDIO ?? ''
+        ),
+        'import.meta.env.VITE_HOME_ANNOUNCEMENT_ID': JSON.stringify(
+          env.rawPublicVars.VITE_HOME_ANNOUNCEMENT_ID ?? ''
+        ),
       },
     },
     resolve: {

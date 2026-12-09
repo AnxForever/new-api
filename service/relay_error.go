@@ -1,7 +1,9 @@
 package service
 
 import (
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -94,7 +96,11 @@ func ProcessChannelError(c *gin.Context, channelError types.ChannelError, err *t
 		return
 	}
 	upstreamURLs := common.UpstreamAddresses(c)
-	logger.LogError(c, common.LogText("channel error (channel #%d, status code: %d): %s", channelError.ChannelId, err.StatusCode, common.LocalLogPreview(err.MaskSensitiveErrorWithStatusCode(upstreamURLs...))))
+	attempt := 1
+	if relayInfo != nil {
+		attempt = relayInfo.RetryIndex + 1
+	}
+	logger.LogError(c, common.LogText("channel error (channel #%d, attempt: %d, status code: %d): %s", channelError.ChannelId, attempt, err.StatusCode, common.LocalLogPreview(err.MaskSensitiveErrorWithStatusCode(upstreamURLs...))))
 	if ShouldDisableChannel(err) && channelError.AutoBan {
 		reason := err.MaskSensitiveErrorWithStatusCode(upstreamURLs...)
 		gopool.Go(func() {
@@ -103,6 +109,26 @@ func ProcessChannelError(c *gin.Context, channelError types.ChannelError, err *t
 	}
 
 	RecordRelayErrorLog(c, channelError.ChannelId, err, relayInfo)
+}
+
+// LogRetrySummary records the complete channel path after a relay finishes.
+// A repeated channel still deserves a summary: it distinguishes one failed
+// request from a retry loop without changing the retry policy.
+func LogRetrySummary(c *gin.Context, useChannel []string, attempts int, err *types.NewAPIError) {
+	if len(useChannel) == 0 || (attempts <= 1 && len(useChannel) <= 1) {
+		return
+	}
+	channelPath := strings.Join(slices.Compact(strings.Fields(strings.Trim(fmt.Sprint(useChannel), "[]"))), "->")
+	status := http.StatusOK
+	code := "success"
+	if err != nil {
+		status = err.StatusCode
+		code = string(err.GetErrorCode())
+	}
+	logger.LogInfo(c, common.LogText(
+		"retry: channel #%s, attempts=%d, final_status=%d, error_code=%s",
+		channelPath, attempts, status, code,
+	))
 }
 
 // RecordRelayErrorLog writes the error log of a failed relay request when
@@ -123,6 +149,9 @@ func RecordRelayErrorLog(c *gin.Context, channelId int, err *types.NewAPIError, 
 	other.SetPublic("error_type", err.GetErrorType())
 	other.SetPublic("error_code", err.GetErrorCode())
 	other.SetPublic("status_code", err.StatusCode)
+	if relayInfo != nil {
+		other.SetPublic("retry_index", relayInfo.RetryIndex)
+	}
 	AppendRelayLogAdminInfo(c, relayInfo, other)
 	appendRequestPluginRecord(relayInfo, other)
 	AppendResponseModelLogInfo(relayInfo, other)

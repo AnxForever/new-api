@@ -114,9 +114,7 @@ function useGeneratedAudio() {
   return [audio, setAudio] as const
 }
 
-export function OfficialSoundEffectPanel(props?: {
-  scope?: 'admin' | 'user'
-}) {
+export function OfficialSoundEffectPanel(props?: { scope?: 'admin' | 'user' }) {
   const scope = props?.scope ?? 'admin'
   const { t } = useTranslation()
   const [text, setText] = useState('')
@@ -135,7 +133,9 @@ export function OfficialSoundEffectPanel(props?: {
           text: text.trim(),
           prompt_influence: influence,
           loop,
-          ...(duration === 'auto' ? {} : { duration_seconds: Number(duration) }),
+          ...(duration === 'auto'
+            ? {}
+            : { duration_seconds: Number(duration) }),
         },
         scope
       )
@@ -828,7 +828,9 @@ export function OfficialWatermarkPanel() {
                 {rows.map((field) => (
                   <div key={field.key} className='flex gap-2'>
                     <dt className='text-muted-foreground'>{t(field.label)}:</dt>
-                    <dd className='min-w-0 break-all'>{details?.[field.key]}</dd>
+                    <dd className='min-w-0 break-all'>
+                      {details?.[field.key]}
+                    </dd>
                   </div>
                 ))}
               </dl>

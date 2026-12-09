@@ -49,12 +49,19 @@ export function VoiceHealth() {
         description={error instanceof Error ? error.message : String(error)}
       />
     )
-  } else if (data?.accounts.length) {
+  } else if (data && (data.accounts.length || data.provider === 'fish')) {
     content = (
       <>
         <VoiceHealthSummary report={data} />
-        <VoiceAccountsTable accounts={data.accounts} reserve={data.reserve} />
-        <VoiceMirrorsPanel />
+        <VoiceAccountsTable
+          accounts={data.accounts}
+          reserve={data.reserve}
+          provider={data.provider}
+        />
+        {data.provider !== 'fish' ? <VoiceMirrorsPanel /> : null}
+        {data.official_error ? (
+          <p className='text-destructive text-sm'>{data.official_error}</p>
+        ) : null}
       </>
     )
   } else if (data) {
@@ -75,15 +82,19 @@ export function VoiceHealth() {
         <h1 className='text-lg font-semibold'>{t('Voice Account Health')}</h1>
         <p className='text-muted-foreground text-sm'>
           {t(
-            'Official credits and key-pool state reported by the voice adapter. The panel refreshes every minute and never changes routing or billing.'
+            'Official provider reachability, shared-pool state and clone status reported by the voice adapter. The panel refreshes every minute and never changes routing or billing.'
           )}
         </p>
       </div>
       {content}
       <p className='text-muted-foreground text-sm'>
-        {t(
-          'Clone slots and monthly create/edit allowances live in the shared account operations page.'
-        )}{' '}
+        {data?.provider === 'fish'
+          ? t(
+              'Fish clone capacity and pool state are reported by the shared voice adapter.'
+            )
+          : t(
+              'Clone slots and monthly create/edit allowances live in the shared account operations page.'
+            )}{' '}
         <Link
           className='text-foreground underline underline-offset-4'
           to='/voice-tools'

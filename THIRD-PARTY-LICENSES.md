@@ -170,6 +170,131 @@ Transitive dependencies should be audited before a final external release.
 | electron | development | npm       | `electron`                                              | `41.10.6`                            | MIT                     |
 | electron | development | npm       | `electron-builder`                                      | `26.15.3`                            | MIT                     |
 
+## Embedded Password Recovery Data
+
+`common/recovery_password_digests.bin` derives from the ranked password list
+in [zxcvbn v4.4.2](https://github.com/dropbox/zxcvbn/tree/f0735425180b130d6c57efbc044a47c0c8f1fd65).
+Read the first token on each line in source order, as zxcvbn's
+`data-scripts/build_frequency_lists.py` does. Keep valid UTF-8 entries of 8 to
+128 Unicode code points, lowercase with Go's `strings.ToLower`, and take the
+first 3,000 distinct entries. Concatenate their SHA-256 digests in binary sort
+order. The source file SHA-256 is
+`6313cc5ef683a0461416318ee3b16f3d771a3cd10ea2aae54571d27ff95d951f` and the
+embedded file SHA-256 is
+`57e6fd37520a71d4eaf6b30cce723bd9c1e5793c5d7ac5146b588ca2885463bb`.
+
+```text
+Copyright (c) 2012-2016 Dan Wheeler and Dropbox, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+## ElevenLabs UI Audio Player
+
+The creator workbench's audio player is derived from the MIT-licensed
+[ElevenLabs UI Audio Player](https://github.com/elevenlabs/ui/blob/1909af6b522dc97f2ec8f49230be2e9a1a7f6e7e/apps/www/registry/elevenlabs-ui/ui/audio-player.tsx)
+at commit `1909af6b522dc97f2ec8f49230be2e9a1a7f6e7e`. The original source
+SHA-256 is `bdc5fbf1931f978f318a60c806921bd2f2ceb27b39e98b41cd2ddd588eacd619`.
+The workbench uses its provider and controls with the project's Base UI
+primitives, localized labels, and lifecycle handling for generated audio.
+The original demo track URLs are unused.
+
+## ElevenLabs UI Voice Picker
+
+The Creator Studio voice picker is adapted from the
+[ElevenLabs UI Voice Picker](https://github.com/elevenlabs/ui/blob/1909af6b522dc97f2ec8f49230be2e9a1a7f6e7e/apps/www/registry/elevenlabs-ui/ui/voice-picker.tsx)
+at commit `1909af6b522dc97f2ec8f49230be2e9a1a7f6e7e`. The original source
+SHA-256 is `a42f5fe785986295885d099194e2ea23658911189f39e43b8c448bf6c4f9ca7d`.
+
+## ElevenLabs UI Voice Button
+
+`web/src/components/elevenlabs/voice-button.tsx` is adapted from the
+[ElevenLabs UI Voice Button](https://github.com/elevenlabs/ui/blob/1909af6b522dc97f2ec8f49230be2e9a1a7f6e7e/apps/www/registry/elevenlabs-ui/ui/voice-button.tsx)
+at commit `1909af6b522dc97f2ec8f49230be2e9a1a7f6e7e`. Its live waveform uses
+the microphone stream supplied by Anx Studio's recorder. The original source
+is MIT licensed.
+
+## Additional ElevenLabs UI workbench components
+
+The workbench uses source from the
+[ElevenLabs UI registry at `1909af6b522dc97f2ec8f49230be2e9a1a7f6e7e`](https://github.com/elevenlabs/ui/tree/1909af6b522dc97f2ec8f49230be2e9a1a7f6e7e/apps/www/registry/elevenlabs-ui).
+The table records the original upstream files and their SHA-256 digests.
+
+| Upstream file | SHA-256 |
+| --- | --- |
+| `ui/waveform.tsx` | `e5e0c314a66d545f851e012420a9f87474aef8673cbeedae46d021389fd847f8` |
+| `ui/shimmering-text.tsx` | `c746b3a1d29d9c666bd01681d512b88aeb4a3ff6f589e4055870580ced4eea5b` |
+| `ui/bar-visualizer.tsx` | `6244d6f95996385c359dbf12968f5980ecabe5155eaea694a753217b86c3f685` |
+| `ui/live-waveform.tsx` | `ca011f6594bb105afe56362eef5f9032c008623b507b16320216121951939170` |
+| `ui/mic-selector.tsx` | `ed606c8003fe54f470a7e192570ee8ce529188e5e7caefd573f5c04e0e589538` |
+| `ui/matrix.tsx` | `f074f26d5d9060b53c794893993c2ab8b7c13d6de0c1a4135cad069d0ecf0141` |
+| `ui/orb.tsx` | `16fdb804e37c495806091d34712e689f89c02b4638bb173ab5bef5e5eac52b91` |
+| `ui/conversation.tsx` | `34009c4515b2b3c0cc8454c75c993e40509bf06f9ba5afd11eb1d15005b3d54d` |
+| `ui/message.tsx` | `bf8a16fb7b9a1a8046caa062f591a41a5d9921622e24575c8a4281d19731fdaf` |
+| `ui/response.tsx` | `129a7e7acd1344af1ee0406e555d378c3c2c85b626ac52b350dad0fb3698a09b` |
+| `ui/conversation-bar.tsx` (text composer) | `c4fdb932330751911ec442185dcf1d1b4d2323eb04048d23079058919c91a28b` |
+| `ui/speech-input.tsx` | `98ba18ad3c6258623cbac2ada8caca6676fad153d40300fb0aacbc2575360d95` |
+| `ui/transcript-viewer.tsx` | `8e9079ada047846a075839a1e7af011260493c97e6b7853c594522c6d31cff38` |
+| `hooks/use-transcript-viewer.ts` | `0f867002dabaec3026ccd93e2c4c7091b178d10dc4eb20ad58602d6774b5de6d` |
+| `ui/scrub-bar.tsx` | `aa2f0dbcbf94ef0010efe7ef0bc8a10697b3018aa94630154eb902ce9b161816` |
+
+The music workbench also uses the MIT-licensed layouts from
+[Music Player 01](https://github.com/elevenlabs/ui/blob/1909af6b522dc97f2ec8f49230be2e9a1a7f6e7e/apps/www/registry/elevenlabs-ui/blocks/music-player-01/page.tsx)
+and [Music Player 02](https://github.com/elevenlabs/ui/blob/1909af6b522dc97f2ec8f49230be2e9a1a7f6e7e/apps/www/registry/elevenlabs-ui/blocks/music-player-02/page.tsx).
+The Response component uses [Streamdown 1.6.10](https://www.npmjs.com/package/streamdown/v/1.6.10), licensed under Apache 2.0.
+
+## ElevenLabs UI MIT License
+
+The components above use the
+[ElevenLabs UI MIT license](https://github.com/elevenlabs/ui/blob/1909af6b522dc97f2ec8f49230be2e9a1a7f6e7e/LICENSE.md).
+
+```text
+MIT License
+
+Copyright (c) 2025 Eleven Labs Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Anx Studio Sign-in Artwork
+
+[`web/public/creator-auth-art.webp`](web/public/creator-auth-art.webp) is a WebP
+edition of [Abstract metallic waves against a black background](https://unsplash.com/photos/abstract-metallic-waves-against-a-black-background-WA3ONNC9mp0)
+by Veli Batuhan Aytaç, used under the [Unsplash License](https://unsplash.com/license).
+
 ## License Texts
 
 ### Apache-2.0
@@ -339,6 +464,12 @@ https://openfontlicense.org/open-font-license-official-text/
 
 When distributing font files, preserve the OFL license text, copyright notices,
 and reserved font name restrictions supplied by the upstream font project.
+
+The Creator workbench also bundles a Latin subset of
+[Inter 4.1](https://github.com/rsms/inter/tree/v4.1). The original font and SIL
+Open Font License are distributed together in
+`web/src/assets/fonts/inter-v4.1.woff2` and `web/public/fonts/inter-v4.1-OFL.txt`;
+the derived subset is `web/src/assets/fonts/inter-latin.woff2`.
 
 ### Unlicense
 

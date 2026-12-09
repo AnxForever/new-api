@@ -32,7 +32,11 @@ const MIRRORS_ENDPOINT = '/api/user/voice-tools/official-voices/mirrors'
 
 function normalizeCredit(raw: Partial<VoiceAccountCredit>): VoiceAccountCredit {
   return {
-    key_id: raw.key_id ?? '',
+    key_id: raw.key_id ?? raw.account_id ?? '',
+    account_id: raw.account_id,
+    label: raw.label,
+    state: raw.state,
+    clones: raw.clones,
     available: raw.available === true,
     resting: raw.resting === true,
     error: raw.error ?? '',
@@ -48,6 +52,13 @@ export async function getVoiceAccountHealth(): Promise<VoiceAccountReport> {
   const body = requireServerSuccess(res.data)
   const data = (body?.data ?? body) as Partial<VoiceAccountReport> | undefined
   return {
+    ...(data?.provider ? { provider: data.provider } : {}),
+    ...(typeof data?.clone_count === 'number'
+      ? { clone_count: data.clone_count }
+      : {}),
+    ...(typeof data?.official_error === 'string'
+      ? { official_error: data.official_error }
+      : {}),
     checked_at: data?.checked_at ?? 0,
     health: {
       ok: data?.health?.ok === true,

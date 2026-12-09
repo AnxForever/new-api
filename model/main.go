@@ -387,6 +387,12 @@ func migrateDB() error {
 		&VoiceLibraryItem{},
 		&VoiceCloneOp{},
 		&VoiceGeneration{},
+		&VoiceTeam{},
+		&VoiceTeamMember{},
+		&VoiceTeamCharUsage{},
+		&VoicePackageSpeechRequest{},
+		&VoicePackageKey{},
+		&UserVoiceEntitlement{},
 	)
 	if err != nil {
 		return err

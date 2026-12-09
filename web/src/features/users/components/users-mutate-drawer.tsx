@@ -19,8 +19,8 @@ For commercial licensing, please contact support@quantumnous.com
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQuery } from '@tanstack/react-query'
 import { Pencil } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
-import { useForm } from 'react-hook-form'
+import { useEffect, useState } from 'react'
+import { useForm, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -99,6 +99,7 @@ import {
 } from '../lib'
 import type { User } from '../types'
 import { UserQuotaDialog } from './user-quota-dialog'
+import { UserVoiceEntitlementForm } from './user-voice-entitlement'
 import { useUsers } from './users-provider'
 
 type UsersMutateDrawerProps = {
@@ -120,7 +121,9 @@ export function UsersMutateDrawer({
   const [quotaDialogOpen, setQuotaDialogOpen] = useState(false)
   // Matrix as loaded from the server; an unchanged matrix is not resubmitted so
   // routine edits of an administrator do not require step-up verification.
-  const loadedPermissions = useRef<AdminPermissionMatrix | undefined>(undefined)
+  const [loadedPermissions, setLoadedPermissions] = useState<
+    AdminPermissionMatrix | undefined
+  >(undefined)
 
   // Fetch groups
   const { data: groupsData } = useQuery({
@@ -150,7 +153,7 @@ export function UsersMutateDrawer({
       getUser(currentRow.id)
         .then((result) => {
           if (result.success && result.data) {
-            loadedPermissions.current = result.data.admin_permissions
+            setLoadedPermissions(result.data.admin_permissions)
             form.reset(transformUserToFormDefaults(result.data))
           } else {
             handleServerError(result, t('Failed to load'))
@@ -167,8 +170,11 @@ export function UsersMutateDrawer({
   const currencyLabel = getCurrencyLabel()
   const tokensOnly = currencyMeta.kind === 'tokens'
 
-  const currentQuotaRaw = form.watch('quota_dollars') || 0
-  const selectedRole = form.watch('role')
+  const currentQuotaRaw = useWatch({
+    control: form.control,
+    name: 'quota_dollars',
+  })
+  const selectedRole = useWatch({ control: form.control, name: 'role' })
   const canEditAdminPermissions = currentUser?.role === ROLE.SUPER_ADMIN
   const targetIsAdmin = (selectedRole ?? currentRow?.role ?? 0) >= ROLE.ADMIN
 
@@ -195,10 +201,7 @@ export function UsersMutateDrawer({
         payload.admin_permissions &&
         JSON.stringify(payload.admin_permissions) ===
           JSON.stringify(
-            normalizeAdminPermissions(
-              loadedPermissions.current,
-              permissionCatalog
-            )
+            normalizeAdminPermissions(loadedPermissions, permissionCatalog)
           )
       ) {
         delete payload.admin_permissions
@@ -265,7 +268,7 @@ export function UsersMutateDrawer({
     try {
       const result = requireServerSuccess(await getUser(currentRow.id))
       if (result.success && result.data) {
-        loadedPermissions.current = result.data.admin_permissions
+        setLoadedPermissions(result.data.admin_permissions)
         form.reset(transformUserToFormDefaults(result.data))
       }
       triggerRefresh()
@@ -512,6 +515,10 @@ export function UsersMutateDrawer({
                   />
                 </SideDrawerSection>
               )}
+
+              {isUpdate && currentRow ? (
+                <UserVoiceEntitlementForm userId={currentRow.id} />
+              ) : null}
 
               {canEditAdminPermissions &&
                 targetIsAdmin &&

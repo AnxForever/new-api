@@ -37,12 +37,13 @@ function fakeRecording(bytes = 64): File {
   } as unknown as File
 }
 
-function renderDialog(options: { remixVoiceId?: string } = {}) {
+function renderDialog(options: { remixVoiceId?: string; provider?: string } = {}) {
   return render(
     <VoiceDesignDialog
       open
       model='eleven-v3'
       group={officialGroup}
+      provider={options.provider}
       voices={[{ voice_id: 'voice-1', name: '我的音色' }]}
       remixVoiceId={options.remixVoiceId}
       onOpenChange={vi.fn()}
@@ -154,5 +155,51 @@ describe('one-sentence voice design options', () => {
     const options = spy.mock.calls[0][3] ?? {}
     expect(options.model_id).toBe('eleven_ttv_v3')
     expect(options.quality).toBeUndefined()
+  })
+
+  test('Fish uses its design model, preview text, and candidate audio when saving', async () => {
+    const previewSpy = vi.spyOn(voiceApi, 'previewDesignVoice')
+    previewSpy.mockResolvedValue({
+      previews: [
+        {
+          audio_base_64: 'AAA',
+          generated_voice_id: 'fish-candidate-1',
+          language: 'zh',
+          text: '你好，这是我的新音色。',
+          signature: 'v1:fish-signature',
+          account_id: 'f12345678',
+        },
+      ],
+      description: '温柔的中文男声',
+      model_id: 'voice-design-1',
+      previews_left: 2,
+    })
+    const createSpy = vi
+      .spyOn(voiceApi, 'createDesignVoice')
+      .mockResolvedValue({ id: 'fish-designed' })
+    renderDialog({ provider: 'fish' })
+    await typeDescription('温柔清晰的中文男声')
+    expect(
+      screen.queryByRole('button', { name: 'Remix my voice' })
+    ).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Generate previews' }))
+
+    await waitFor(() => expect(previewSpy).toHaveBeenCalledTimes(1))
+    expect(previewSpy.mock.calls[0][3]).toEqual({
+      model_id: 'voice-design-1',
+      reference_text: '你好，这是我的新音色。',
+      language: 'zh',
+      n: 3,
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save this voice' }))
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1))
+    expect(createSpy.mock.calls[0][2]).toMatchObject({
+      generated_voice_id: 'fish-candidate-1',
+      language: 'zh',
+      audio_base_64: 'AAA',
+      reference_text: '你好，这是我的新音色。',
+      design_signature: 'v1:fish-signature',
+      design_account_id: 'f12345678',
+    })
   })
 })

@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { Copy01Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
+import { useMatches } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -66,6 +67,13 @@ function shouldOpen(): boolean {
 }
 
 export function GroupContactDialog() {
+  const isAuthRoute = useMatches({
+    select: (matches) => matches.some((match) => match.routeId === '/(auth)'),
+  })
+  return isAuthRoute ? null : <GroupContactPrompt />
+}
+
+function GroupContactPrompt() {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
 

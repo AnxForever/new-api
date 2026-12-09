@@ -18,14 +18,36 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
 import type { TFunction } from 'i18next'
-import { Copy, Loader2, Play, RotateCcw, Search, Square } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import {
+  Copy,
+  Loader2,
+  Play,
+  RotateCcw,
+  Search,
+  SlidersHorizontal,
+  Square,
+  X,
+} from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { Dialog } from '@/components/dialog'
+import { EmptyState } from '@/components/empty-state'
+import { ErrorState } from '@/components/error-state'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from '@/components/ui/input-group'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
 import {
   Select,
   SelectContent,
@@ -33,12 +55,21 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { Toggle } from '@/components/ui/toggle'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { useAudioPlayback } from '@/hooks/use-audio-playback'
+import { getAvatarColorClass } from '@/lib/colors'
 import { copyToClipboard } from '@/lib/copy-to-clipboard'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { describeSpeechError, getUserVoiceLibrary } from '../../api'
+import {
+  matchesVoiceCategory,
+  VOICE_STYLE_CATEGORIES,
+  VOICE_USE_CASE_CATEGORIES,
+  voiceSearchText,
+} from '../../lib/voice/voice-categories'
 import {
   formatVoiceLabels,
   shortVoiceName,
@@ -52,7 +83,7 @@ import {
   type LibrarySource,
   type VoiceProvider,
 } from '../../lib/voice/voice-model-options'
-import type { VoiceLibraryItem, VoiceOption } from '../../types'
+import type { VoiceCatalog, VoiceLibraryItem, VoiceOption } from '../../types'
 
 const PAGE_SIZE = 30
 const DEBOUNCE_MS = 350
@@ -124,6 +155,10 @@ const CAPCUT_GENDER_ITEMS = [
   { value: 'Male', labelKey: 'Male' },
 ] as const
 
+// Quiet neutral chips: outlined at rest, inverted when chosen.
+const CATEGORY_CHIP_CLASS =
+  'bg-background text-muted-foreground hover:text-foreground aria-pressed:border-foreground aria-pressed:bg-foreground aria-pressed:text-background aria-pressed:hover:bg-foreground/90 aria-pressed:hover:text-background h-8 shrink-0 rounded-full border px-3.5'
+
 const LIBRARY_STALE_MS = 60 * 60 * 1000
 const LIBRARY_GC_MS = 4 * 60 * 60 * 1000
 
@@ -181,15 +216,30 @@ function fetchLibraryPage(
   )
 }
 
-interface VoiceLibraryDialogProps {
-  open: boolean
-  onOpenChange: (open: boolean) => void
+interface VoiceLibraryContentProps {
   model: string
   group: string
   provider?: VoiceProvider
+  officialProvider?: VoiceCatalog['official_provider']
   catalogVoices?: VoiceOption[]
   onSelect: (voice: VoiceLibraryItem) => void
 }
+
+type VoiceLibraryDialogProps = VoiceLibraryContentProps &
+  (
+    | {
+        presentation?: 'dialog'
+        open: boolean
+        onOpenChange: (open: boolean) => void
+      }
+    | {
+        presentation: 'workspace'
+        ownerOnly?: boolean
+        catalogLoading?: boolean
+        catalogError?: boolean
+        onRetryCatalog?: () => void
+      }
+  )
 
 function labelLine(item: VoiceLibraryItem, t: TFunction): string {
   return formatVoiceLabels(item.labels, t)
@@ -236,21 +286,29 @@ function catalogLibraryItem(voice: VoiceOption): VoiceLibraryItem {
   }
 }
 
-export function VoiceLibraryDialog({
-  open,
-  onOpenChange,
-  model,
-  group,
-  provider = 'elevenlabs',
-  catalogVoices = [],
-  onSelect,
-}: VoiceLibraryDialogProps) {
+export function VoiceLibraryDialog(props: VoiceLibraryDialogProps) {
+  const {
+    model,
+    group,
+    provider = 'elevenlabs',
+    catalogVoices = [],
+    onSelect,
+  } = props
+  const workspace = props.presentation === 'workspace'
+  const [fishDetected, setFishDetected] = useState(
+    props.officialProvider === 'fish'
+  )
+  const fishMode = fishDetected || props.officialProvider === 'fish'
+  const open = workspace || props.open
+  const onOpenChange = workspace ? undefined : props.onOpenChange
+  const ownerOnly = workspace && props.ownerOnly === true
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const sessionId = useAuthStore(
     (state) => state.auth.session?.sid ?? 'anonymous'
   )
   const availableSources = useMemo(() => {
+    if (ownerOnly) return ['catalog'] satisfies LibrarySource[]
     const sources = librarySourcesForProvider(provider)
     // Show only what the selected group can actually synthesize. The official
     // route accepts account voices; the third-party route accepts the Vibi
@@ -264,21 +322,26 @@ export function VoiceLibraryDialog({
       )
     }
     return sources
-  }, [group, provider])
+  }, [group, ownerOnly, provider])
   const defaultSource = availableSources[0] ?? 'default'
   const [source, setSource] = useState<LibrarySource>(() => defaultSource)
   const [search, setSearch] = useState('')
   const [query, setQuery] = useState('')
   const [gender, setGender] = useState<string>(ANY)
   const [language, setLanguage] = useState<string>(ANY)
+  const [style, setStyle] = useState<string>(ANY)
+  const [useCase, setUseCase] = useState<string>(ANY)
   const [error, setError] = useState('')
   const [pastedId, setPastedId] = useState('')
+  const searchInput = useRef<HTMLInputElement>(null)
   const { playback, play, stop: stopPreview } = useAudioPlayback()
 
   const sourceLabels: Record<LibrarySource, string> = {
-    official: 'Official voices',
-    shared: 'ElevenLabs community library',
-    default: 'ElevenLabs premade',
+    official: fishMode ? 'Fish Audio site voices' : 'Official voices',
+    shared: fishMode
+      ? 'Fish Audio public voice library'
+      : 'ElevenLabs community library',
+    default: fishMode ? 'Fish Audio site voices' : 'ElevenLabs premade',
     catalog: 'Site voices',
     minimax: 'MiniMax system voices',
     capcut: 'CapCut voices',
@@ -291,6 +354,8 @@ export function VoiceLibraryDialog({
     setQuery('')
     setGender(ANY)
     setLanguage(ANY)
+    setStyle(ANY)
+    setUseCase(ANY)
   }, [availableSources, defaultSource, source])
 
   useEffect(() => {
@@ -303,12 +368,23 @@ export function VoiceLibraryDialog({
   // MiniMax endpoints accept a server-side search.
   const localCatalog =
     source === 'default' || source === 'official' || source === 'catalog'
-  const librarySearch = localCatalog ? '' : query
+  const styleCategory = VOICE_STYLE_CATEGORIES.find((item) => item.id === style)
+  const useCaseCategory = VOICE_USE_CASE_CATEGORIES.find(
+    (item) => item.id === useCase
+  )
+  // The library API has no style or use-case filter, so a chosen category
+  // travels as a search keyword next to whatever the person typed.
+  const librarySearch = localCatalog
+    ? ''
+    : [query, styleCategory?.query, useCaseCategory?.query]
+        .filter(Boolean)
+        .join(' ')
   const libraryGender = !localCatalog && gender !== ANY ? gender : undefined
   const libraryLanguage =
     !localCatalog && language !== ANY ? language : undefined
-  // The official tab is one small list, so its filters run in the browser.
-  const localFilters = source === 'official'
+  // Lists held in the browser (official, premade and site voices) are small,
+  // so their filters run locally. The owner's own list has no filters.
+  const localFilters = localCatalog && !ownerOnly
   const queryKey = useMemo(
     () =>
       libraryQueryKey({
@@ -360,6 +436,16 @@ export function VoiceLibraryDialog({
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   })
+
+  useEffect(() => {
+    const firstPage = library.data?.pages[0]
+    if (!firstPage && props.officialProvider !== 'fish') return
+    setFishDetected(
+      props.officialProvider === 'fish' ||
+        firstPage?.provider === 'fish' ||
+        firstPage?.voices.some((voice) => voice.provider === 'fish') === true
+    )
+  }, [library.data, props.officialProvider])
 
   // Warm the official list as soon as the dialog opens instead of waiting for
   // the user to switch tabs.
@@ -446,12 +532,24 @@ export function VoiceLibraryDialog({
     const items =
       source === 'catalog'
         ? catalogVoices
-            .filter(
-              (voice) =>
+            .filter((voice) => {
+              if (
+                ownerOnly &&
+                (voice.source !== 'cloned' || !voice.owned_by_me)
+              ) {
+                return false
+              }
+              if (ownerOnly) {
+                return getVoiceProviderForVoice(voice, provider) === provider
+              }
+              return (
                 (getVoiceProviderForVoice(voice) ?? 'elevenlabs') === provider
-            )
+              )
+            })
             .map(catalogLibraryItem)
-        : (library.data?.pages.flatMap((page) => page.voices) ?? [])
+        : (library.data?.pages.flatMap((page) => page.voices) ?? []).filter(
+            (item) => item.provider !== 'fish' || item.licensed === true
+          )
     const unique = [
       ...new Map(items.map((item) => [item.voice_id, item])).values(),
     ]
@@ -459,7 +557,7 @@ export function VoiceLibraryDialog({
     let scoped = unique
     if (source === 'official') {
       scoped = unique.filter(isOfficialVoice)
-    } else if (source === 'catalog') {
+    } else if (source === 'catalog' && !ownerOnly) {
       scoped = unique.filter((item) => !isOfficialVoice(item))
     }
     if (localFilters && gender !== ANY) {
@@ -474,6 +572,13 @@ export function VoiceLibraryDialog({
           : (item.labels?.language ?? '').toLowerCase().startsWith(language)
       )
     }
+    if (localFilters && (styleCategory || useCaseCategory)) {
+      scoped = scoped.filter(
+        (item) =>
+          matchesVoiceCategory(item, styleCategory) &&
+          matchesVoiceCategory(item, useCaseCategory)
+      )
+    }
     if (localCatalog) {
       // Chinese voices first, curated names before raw account names: the
       // people browsing here are Chinese RP players.
@@ -484,13 +589,7 @@ export function VoiceLibraryDialog({
       )
     }
     if (!localCatalog || !term) return scoped
-    return scoped.filter((item) =>
-      [item.name, item.description, ...Object.values(item.labels ?? {})]
-        .filter(Boolean)
-        .join(' ')
-        .toLocaleLowerCase()
-        .includes(term)
-    )
+    return scoped.filter((item) => voiceSearchText(item).includes(term))
   }, [
     catalogVoices,
     gender,
@@ -498,15 +597,56 @@ export function VoiceLibraryDialog({
     library.data,
     localCatalog,
     localFilters,
+    ownerOnly,
     provider,
     source,
     search,
+    styleCategory,
+    useCaseCategory,
   ])
-  const loading = library.isFetching
+  const catalogLoading =
+    workspace && source === 'catalog' && props.catalogLoading
+  const catalogError = workspace && source === 'catalog' && props.catalogError
+  const searchPending = workspace && !localCatalog && query !== search.trim()
+  // The picker keeps its tinted notes; the full-page library reads calmer
+  // with quiet neutral ones that do not compete with the voice cards.
+  const bannerClass = workspace
+    ? 'bg-muted/50 text-muted-foreground rounded-xl border text-xs leading-relaxed'
+    : 'rounded-lg bg-emerald-50 text-xs leading-relaxed text-emerald-800 dark:bg-emerald-300/10 dark:text-emerald-200'
+  // Every voice in these tabs is official, so the per-card tag only repeats
+  // the banner above them.
+  const officialTab = source === 'official' || source === 'shared'
+  const gallery = workspace && !ownerOnly
+  const loading = library.isFetching || catalogLoading || searchPending
+  const visibleVoices = searchPending ? [] : voices
+  const canFilter = !localCatalog || localFilters
+  const hasFilters = canFilter && (gender !== ANY || language !== ANY)
+  const hasCategories = style !== ANY || useCase !== ANY
+  const hasCriteria = Boolean(search.trim()) || hasFilters || hasCategories
+  const showEmpty =
+    !loading &&
+    !error &&
+    !catalogError &&
+    !library.isError &&
+    visibleVoices.length === 0
+  const catalogById = ownerOnly
+    ? new Map(catalogVoices.map((voice) => [voice.voice_id, voice]))
+    : undefined
 
   useEffect(() => {
     stopPreview()
-  }, [open, model, group, source, search, gender, language, stopPreview])
+  }, [
+    open,
+    model,
+    group,
+    source,
+    search,
+    gender,
+    language,
+    style,
+    useCase,
+    stopPreview,
+  ])
 
   useEffect(() => {
     if (!open) return
@@ -533,9 +673,12 @@ export function VoiceLibraryDialog({
     const params = new URLSearchParams({
       model,
       group,
-      source: 'capcut',
+      source: item.source === 'capcut' ? 'capcut' : 'fish',
       voice_id: item.voice_id,
     })
+    if (params.get('source') === 'fish') {
+      if (item.labels?.language) params.set('language', item.labels.language)
+    }
     return `/api/user/voices/preview?${params.toString()}`
   }
 
@@ -565,7 +708,7 @@ export function VoiceLibraryDialog({
       official:
         isOfficialVoice(item) || source === 'official' || source === 'shared',
     })
-    onOpenChange(false)
+    onOpenChange?.(false)
   }
 
   const pastedVoiceId = pastedId.trim()
@@ -581,7 +724,7 @@ export function VoiceLibraryDialog({
       official: true,
     })
     setPastedId('')
-    onOpenChange(false)
+    onOpenChange?.(false)
   }
 
   const changeSource = (next: LibrarySource) => {
@@ -596,6 +739,24 @@ export function VoiceLibraryDialog({
     setSource(next)
   }
 
+  const clearSearch = () => {
+    setSearch('')
+    setQuery('')
+    searchInput.current?.focus()
+  }
+
+  const clearCategories = () => {
+    setGender(ANY)
+    setLanguage(ANY)
+    setStyle(ANY)
+    setUseCase(ANY)
+  }
+
+  const clearCriteria = () => {
+    clearSearch()
+    clearCategories()
+  }
+
   let languageItems:
     | typeof LANGUAGE_ITEMS
     | typeof MINIMAX_LANGUAGE_ITEMS
@@ -603,66 +764,292 @@ export function VoiceLibraryDialog({
   if (source === 'minimax') languageItems = MINIMAX_LANGUAGE_ITEMS
   else if (source === 'capcut') languageItems = CAPCUT_LANGUAGE_ITEMS
   const genderItems = source === 'capcut' ? CAPCUT_GENDER_ITEMS : GENDER_ITEMS
+  const chineseLanguage = source === 'minimax' ? 'Chinese (Mandarin)' : 'zh'
+  // Style and use-case keywords describe the ElevenLabs libraries and the
+  // curated site names; MiniMax and CapCut name their voices differently.
+  const showStyleChips = source !== 'minimax' && source !== 'capcut'
+  const categoryGroups = [
+    {
+      labelKey: 'Voice style',
+      items: VOICE_STYLE_CATEGORIES,
+      value: style,
+      onChange: setStyle,
+    },
+    {
+      labelKey: 'Use case',
+      items: VOICE_USE_CASE_CATEGORIES,
+      value: useCase,
+      onChange: setUseCase,
+    },
+  ]
 
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) stopPreview()
-        onOpenChange(next)
-      }}
-      title={t('Voice library')}
-      description={t(
-        'Preview official and site voices, then use one in the studio.'
-      )}
-      contentClassName='sm:max-w-2xl'
-      bodyClassName='space-y-3'
-      footer={
-        <Button variant='outline' onClick={() => onOpenChange(false)}>
-          {t('Close')}
-        </Button>
-      }
+  // One tap narrows the gallery without opening Filters. The chips write the
+  // same gender and language state the Filters panel reads, so each control
+  // shows the other's choice and "Clear all filters" resets both.
+  const categoryChips = gallery ? (
+    <div
+      role='group'
+      aria-label={t('Voice categories')}
+      className='no-scrollbar -mx-1 flex items-center gap-2 overflow-x-auto px-1 py-1 @3xl:flex-wrap @3xl:overflow-visible'
     >
-      <div className='flex flex-wrap items-center gap-2'>
-        {availableSources.length > 1 ? (
-          <div className='bg-muted/40 flex rounded-lg border p-0.5'>
-            {availableSources.map((value) => (
-              <button
-                aria-pressed={source === value}
-                className={cn(
-                  'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
-                  source === value
-                    ? 'bg-background text-foreground shadow-sm'
-                    : 'text-muted-foreground hover:text-foreground'
-                )}
-                key={value}
-                type='button'
-                onClick={() => changeSource(value)}
+      <Toggle
+        size='sm'
+        className={CATEGORY_CHIP_CLASS}
+        pressed={!hasCategories && gender === ANY && language === ANY}
+        onPressedChange={(pressed) => {
+          if (pressed) clearCategories()
+        }}
+      >
+        {t('All')}
+      </Toggle>
+      <ToggleGroup
+        aria-label={t('Gender')}
+        className='shrink-0'
+        size='sm'
+        spacing={1}
+        value={gender === ANY ? [] : [gender]}
+        onValueChange={(values) => setGender(values[0] ?? ANY)}
+      >
+        {genderItems
+          .filter((item) => item.value !== ANY)
+          .map((item) => (
+            <ToggleGroupItem
+              key={item.value}
+              value={item.value}
+              className={CATEGORY_CHIP_CLASS}
+            >
+              {t(item.labelKey)}
+            </ToggleGroupItem>
+          ))}
+      </ToggleGroup>
+      <ToggleGroup
+        aria-label={t('Language')}
+        className='shrink-0'
+        size='sm'
+        spacing={1}
+        value={language === chineseLanguage ? [chineseLanguage] : []}
+        onValueChange={(values) => setLanguage(values[0] ?? ANY)}
+      >
+        <ToggleGroupItem
+          value={chineseLanguage}
+          className={CATEGORY_CHIP_CLASS}
+        >
+          {t('Chinese')}
+        </ToggleGroupItem>
+      </ToggleGroup>
+      {showStyleChips
+        ? categoryGroups.map((category) => (
+            <div
+              key={category.labelKey}
+              className='flex shrink-0 items-center gap-2'
+            >
+              <span aria-hidden='true' className='bg-border h-4 w-px' />
+              <ToggleGroup
+                aria-label={t(category.labelKey)}
+                size='sm'
+                spacing={1}
+                value={category.value === ANY ? [] : [category.value]}
+                onValueChange={(values) => category.onChange(values[0] ?? ANY)}
               >
-                {t(sourceLabels[value])}
-              </button>
-            ))}
-          </div>
-        ) : (
-          <span className='text-muted-foreground px-2 py-1 text-xs'>
-            {t(sourceLabels[source])}
-          </span>
-        )}
-        <div className='relative min-w-48 flex-1'>
-          <Search className='text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2' />
-          <Input
-            aria-label={t('Search voices...')}
-            className='h-8 pl-8'
-            maxLength={100}
-            placeholder={t('Search voices...')}
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
+                {category.items.map((item) => (
+                  <ToggleGroupItem
+                    key={item.id}
+                    value={item.id}
+                    className={CATEGORY_CHIP_CLASS}
+                  >
+                    {t(item.labelKey)}
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+            </div>
+          ))
+        : null}
+    </div>
+  ) : null
+
+  const sourceControls = (
+    <>
+      {availableSources.length > 1 ? (
+        <div
+          className={cn(
+            'bg-muted/40 flex flex-wrap rounded-lg border p-0.5',
+            workspace && 'w-fit max-w-full gap-0.5'
+          )}
+        >
+          {availableSources.map((value) => (
+            <button
+              aria-pressed={source === value}
+              className={cn(
+                'focus-visible:ring-ring rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2',
+                workspace && 'min-h-8',
+                source === value
+                  ? 'bg-background text-foreground shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+              key={value}
+              type='button'
+              onClick={() => changeSource(value)}
+            >
+              {t(sourceLabels[value])}
+            </button>
+          ))}
         </div>
-      </div>
+      ) : null}
+      {availableSources.length === 1 && !ownerOnly ? (
+        <span className='text-muted-foreground px-2 py-1 text-xs'>
+          {t(sourceLabels[source])}
+        </span>
+      ) : null}
+    </>
+  )
+
+  const filterControls = canFilter ? (
+    <div
+      className={cn(
+        'flex flex-wrap items-center gap-2',
+        workspace && 'grid grid-cols-1 gap-2'
+      )}
+    >
+      <Select
+        items={genderItems.map((item) => ({
+          value: item.value,
+          label: t(item.labelKey),
+        }))}
+        value={gender}
+        onValueChange={(value) => value && setGender(value)}
+      >
+        <SelectTrigger
+          size='sm'
+          aria-label={t('Gender')}
+          className={workspace ? 'w-full' : 'w-36'}
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {genderItems.map((item) => (
+            <SelectItem key={item.value} value={item.value}>
+              {t(item.labelKey)}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <Select
+        items={languageItems.map((item) => ({
+          value: item.value,
+          label: t(item.labelKey),
+        }))}
+        value={language}
+        onValueChange={(value) => value && setLanguage(value)}
+      >
+        <SelectTrigger
+          size='sm'
+          aria-label={t('Language')}
+          className={workspace ? 'w-full' : 'w-40'}
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {languageItems.map((item) => (
+            <SelectItem key={item.value} value={item.value}>
+              {t(item.labelKey)}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  ) : null
+
+  const content = (
+    <>
+      {workspace ? (
+        <>
+          <div className='flex min-w-0 items-center gap-2'>
+            <InputGroup className='h-10 flex-1 rounded-xl'>
+              <InputGroupAddon>
+                <Search aria-hidden='true' />
+              </InputGroupAddon>
+              <InputGroupInput
+                ref={searchInput}
+                aria-label={t('Search voices...')}
+                maxLength={100}
+                placeholder={t('Search voices...')}
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+              {search ? (
+                <InputGroupAddon align='inline-end'>
+                  <InputGroupButton
+                    size='icon-sm'
+                    aria-label={t('Clear search')}
+                    onClick={clearSearch}
+                  >
+                    <X aria-hidden='true' />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              ) : null}
+            </InputGroup>
+            {filterControls ? (
+              <Popover>
+                <PopoverTrigger
+                  render={
+                    <Button
+                      variant='outline'
+                      className='h-10 shrink-0 rounded-xl'
+                    />
+                  }
+                >
+                  <SlidersHorizontal aria-hidden='true' />
+                  {t('Filters')}
+                  {hasFilters ? (
+                    <span
+                      aria-hidden='true'
+                      className='bg-primary size-1.5 rounded-full'
+                    />
+                  ) : null}
+                </PopoverTrigger>
+                <PopoverContent
+                  align='end'
+                  aria-label={t('Filters')}
+                  className='max-w-[calc(100vw-2rem)]'
+                >
+                  {filterControls}
+                  {hasFilters ? (
+                    <Button
+                      variant='ghost'
+                      size='sm'
+                      onClick={() => {
+                        setGender(ANY)
+                        setLanguage(ANY)
+                      }}
+                    >
+                      {t('Clear filters')}
+                    </Button>
+                  ) : null}
+                </PopoverContent>
+              </Popover>
+            ) : null}
+          </div>
+          {sourceControls}
+        </>
+      ) : (
+        <div className='flex flex-wrap items-center gap-2'>
+          {sourceControls}
+          <div className='relative min-w-48 flex-1'>
+            <Search className='text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2' />
+            <Input
+              aria-label={t('Search voices...')}
+              className='h-8 pl-8'
+              maxLength={100}
+              placeholder={t('Search voices...')}
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </div>
+        </div>
+      )}
 
       {source === 'official' ? (
-        <p className='rounded-lg bg-emerald-50 px-3 py-2 text-xs leading-relaxed text-emerald-800 dark:bg-emerald-300/10 dark:text-emerald-200'>
+        <p className={cn(bannerClass, 'px-3 py-2')}>
           {group === OFFICIAL_VOICE_GROUP
             ? t(
                 'Official voices are billed at the official rate and support tags such as [whispers] and [laughs].'
@@ -673,8 +1060,8 @@ export function VoiceLibraryDialog({
         </p>
       ) : null}
 
-      {source === 'shared' ? (
-        <div className='space-y-2 rounded-lg bg-emerald-50 px-3 py-2 text-xs leading-relaxed text-emerald-800 dark:bg-emerald-300/10 dark:text-emerald-200'>
+      {source === 'shared' && !fishMode ? (
+        <div className={cn(bannerClass, 'space-y-2 px-3 py-2')}>
           <p>
             {t(
               'Thousands of voices shared on ElevenLabs. They play on the official engine at the same price as other official voices; voices whose author charges extra show their markup and switch the model automatically.'
@@ -699,51 +1086,41 @@ export function VoiceLibraryDialog({
         </div>
       ) : null}
 
-      {!localCatalog || localFilters ? (
-        <div className='flex flex-wrap items-center gap-2'>
-          <Select
-            items={genderItems.map((item) => ({
-              value: item.value,
-              label: t(item.labelKey),
-            }))}
-            value={gender}
-            onValueChange={(value) => value && setGender(value)}
-          >
-            <SelectTrigger size='sm' className='w-36'>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {genderItems.map((item) => (
-                <SelectItem key={item.value} value={item.value}>
-                  {t(item.labelKey)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Select
-            items={languageItems.map((item) => ({
-              value: item.value,
-              label: t(item.labelKey),
-            }))}
-            value={language}
-            onValueChange={(value) => value && setLanguage(value)}
-          >
-            <SelectTrigger size='sm' className='w-40'>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {languageItems.map((item) => (
-                <SelectItem key={item.value} value={item.value}>
-                  {t(item.labelKey)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
+      {source === 'shared' && fishMode ? (
+        <p className={cn(bannerClass, 'px-3 py-2')}>
+          {t(
+            'Browse licensed public voices from Fish Audio. Previews are generated through our official channel at the official rate.'
+          )}
+        </p>
       ) : null}
 
-      <div aria-busy={loading} className='space-y-2'>
-        {voices.map((item) => {
+      {source === 'official' && fishMode ? (
+        <p className={cn(bannerClass, 'px-3 py-2')}>
+          {t(
+            'These site voices are ready on the Fish official channel. Public Fish voices are in the Fish Audio public voice library tab.'
+          )}
+        </p>
+      ) : null}
+
+      {!workspace ? filterControls : null}
+      {categoryChips}
+
+      <div
+        aria-busy={loading}
+        className={cn(
+          'space-y-2',
+          workspace && ownerOnly && 'space-y-0 divide-y rounded-xl border',
+          workspace &&
+            !ownerOnly &&
+            'grid gap-3 space-y-0 @2xl:grid-cols-2 @5xl:grid-cols-3'
+        )}
+      >
+        {visibleVoices.map((item) => {
+          const ownedVoice = catalogById?.get(item.voice_id)
+          let statusLabel: string | undefined
+          if (ownedVoice?.status === 'processing') statusLabel = t('Processing')
+          if (ownedVoice?.status === 'stowed') statusLabel = t('Stowed')
+          if (ownedVoice?.status === 'failed') statusLabel = t('Failed')
           const active =
             playback.key === item.voice_id &&
             (playback.status === 'loading' || playback.status === 'playing')
@@ -768,24 +1145,44 @@ export function VoiceLibraryDialog({
               aria-label={item.name}
               role='group'
               className={cn(
-                'flex items-start gap-3 rounded-xl border p-3 transition-colors',
+                'flex items-start gap-3 p-3 transition-colors',
+                (!workspace || !ownerOnly) && 'rounded-xl border',
+                workspace && 'flex-wrap items-center gap-2',
+                gallery &&
+                  'group/voice bg-card hover:border-foreground/20 min-h-24 items-center gap-3 rounded-2xl p-4 hover:shadow-sm',
                 active && 'border-primary/40 bg-primary/5'
               )}
               key={item.voice_id}
             >
-              <div className='min-w-0 flex-1'>
+              <div className={cn('min-w-0 flex-1', workspace && 'basis-24')}>
                 <p className='flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm font-medium'>
                   <span className='min-w-0 break-words' title={item.name}>
                     {shortVoiceName(item.name)}
                   </span>
-                  {isOfficialVoice(item) ||
-                  source === 'official' ||
-                  source === 'shared' ? (
-                    <span className='shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300'>
+                  {statusLabel ? (
+                    <span className='text-muted-foreground text-xs'>
+                      {statusLabel}
+                    </span>
+                  ) : null}
+                  {ownedVoice?.visibility === 'private' ? (
+                    <span className='text-muted-foreground text-xs'>
+                      {t('Private')}
+                    </span>
+                  ) : null}
+                  {(isOfficialVoice(item) || officialTab) &&
+                  !(workspace && officialTab) ? (
+                    <span
+                      className={cn(
+                        'shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium',
+                        workspace
+                          ? 'text-muted-foreground border'
+                          : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300'
+                      )}
+                    >
                       {t('Official · emotion tags')}
                     </span>
                   ) : null}
-                  {item.commercial ? (
+                  {item.commercial && item.provider !== 'fish' ? (
                     <span
                       title={t(
                         'This library voice charges {{rate}}× the normal price. Choosing it switches the model automatically.',
@@ -834,28 +1231,69 @@ export function VoiceLibraryDialog({
                   </p>
                 ) : null}
               </div>
-              <Button
-                aria-label={previewLabel}
-                aria-pressed={active}
-                disabled={!item.preview_url && !item.preview_proxied}
-                size='icon'
-                variant='ghost'
-                onClick={() => togglePreview(item)}
-              >
-                {previewIcon}
-              </Button>
-              {source === 'official' || source === 'shared' ? (
+              {gallery ? (
+                <Button
+                  aria-label={previewLabel}
+                  aria-pressed={active}
+                  disabled={!item.preview_url && !item.preview_proxied}
+                  variant='ghost'
+                  className={cn(
+                    'order-first size-12 shrink-0 rounded-full text-base font-semibold',
+                    getAvatarColorClass(item.name)
+                  )}
+                  onClick={() => togglePreview(item)}
+                >
+                  {active || failed ? (
+                    previewIcon
+                  ) : (
+                    <>
+                      <span
+                        aria-hidden='true'
+                        className='group-focus-within/voice:hidden group-hover/voice:hidden'
+                      >
+                        {[...item.name.trim()][0]?.toUpperCase() ?? '·'}
+                      </span>
+                      <Play
+                        aria-hidden='true'
+                        className='hidden size-4 group-focus-within/voice:block group-hover/voice:block'
+                      />
+                    </>
+                  )}
+                </Button>
+              ) : null}
+              {!workspace ? (
+                <Button
+                  aria-label={previewLabel}
+                  aria-pressed={active}
+                  disabled={!item.preview_url && !item.preview_proxied}
+                  size='icon'
+                  variant='ghost'
+                  onClick={() => togglePreview(item)}
+                >
+                  {previewIcon}
+                </Button>
+              ) : null}
+              {source === 'official' || source === 'shared' || ownerOnly ? (
                 <Button
                   aria-label={t('Copy voice ID')}
                   title={t('Copy voice ID for API calls')}
-                  size='icon'
+                  size={workspace ? 'icon-sm' : 'icon'}
                   variant='ghost'
                   onClick={() => void copyVoiceId(item)}
                 >
                   <Copy className='size-4' />
                 </Button>
               ) : null}
-              <Button size='sm' onClick={() => handleSelect(item)}>
+              <Button
+                size='sm'
+                variant={workspace ? 'outline' : 'default'}
+                className={workspace ? 'rounded-full px-4' : undefined}
+                disabled={
+                  workspace &&
+                  Boolean(statusLabel || item.verification_required)
+                }
+                onClick={() => handleSelect(item)}
+              >
                 {t('Use')}
               </Button>
             </div>
@@ -863,14 +1301,17 @@ export function VoiceLibraryDialog({
         })}
 
         {loading ? (
-          <div className='text-muted-foreground flex items-center justify-center gap-2 py-6 text-sm'>
-            <Loader2 className='size-4 animate-spin' />
+          <div
+            role={workspace ? 'status' : undefined}
+            className='text-muted-foreground col-span-full flex items-center justify-center gap-2 py-6 text-sm'
+          >
+            <Loader2 aria-hidden='true' className='size-4 animate-spin' />
             {t('Loading...')}
           </div>
         ) : null}
 
         {!loading && error ? (
-          <div className='text-muted-foreground flex flex-col items-center gap-2 rounded-xl border border-dashed p-6 text-center text-sm'>
+          <div className='text-muted-foreground col-span-full flex flex-col items-center gap-2 rounded-xl border border-dashed p-6 text-center text-sm'>
             <span>{error}</span>
             <Button
               size='sm'
@@ -885,14 +1326,42 @@ export function VoiceLibraryDialog({
           </div>
         ) : null}
 
-        {!loading && !error && voices.length === 0 ? (
-          <p className='text-muted-foreground rounded-xl border border-dashed p-6 text-center text-sm'>
+        {!loading && catalogError ? (
+          <div className='col-span-full'>
+            <ErrorState onRetry={props.onRetryCatalog} />
+          </div>
+        ) : null}
+
+        {showEmpty && workspace ? (
+          <div className='col-span-full'>
+            <EmptyState
+              icon={Search}
+              title={
+                hasCriteria
+                  ? t('No matching voices.')
+                  : t('No voices available for this model.')
+              }
+              bordered={!ownerOnly}
+              className='min-h-36'
+              action={
+                hasCriteria ? (
+                  <Button size='sm' variant='outline' onClick={clearCriteria}>
+                    {t('Clear all filters')}
+                  </Button>
+                ) : undefined
+              }
+            />
+          </div>
+        ) : null}
+
+        {showEmpty && !workspace ? (
+          <p className='text-muted-foreground col-span-full rounded-xl border border-dashed p-6 text-center text-sm'>
             {t('No matching voices.')}
           </p>
         ) : null}
 
         {!loading && !error && library.hasNextPage ? (
-          <div className='flex justify-center pt-1'>
+          <div className='col-span-full flex justify-center pt-1'>
             <Button
               size='sm'
               variant='outline'
@@ -903,6 +1372,33 @@ export function VoiceLibraryDialog({
           </div>
         ) : null}
       </div>
+    </>
+  )
+
+  if (props.presentation === 'workspace') {
+    return <div className='@container space-y-3'>{content}</div>
+  }
+
+  return (
+    <Dialog
+      open={props.open}
+      onOpenChange={(next) => {
+        if (!next) stopPreview()
+        props.onOpenChange(next)
+      }}
+      title={t('Voice library')}
+      description={t(
+        'Preview official and site voices, then use one in the studio.'
+      )}
+      contentClassName='sm:max-w-2xl'
+      bodyClassName='space-y-3'
+      footer={
+        <Button variant='outline' onClick={() => props.onOpenChange(false)}>
+          {t('Close')}
+        </Button>
+      }
+    >
+      {content}
     </Dialog>
   )
 }

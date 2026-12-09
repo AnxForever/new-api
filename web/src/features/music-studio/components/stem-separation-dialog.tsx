@@ -27,11 +27,17 @@ import {
   separateMusicStems,
   type MusicStemVariation,
 } from '@/features/voice-tools/api'
+import { isCreatorStudio } from '@/lib/creator-studio'
 import { getServerErrorMessage } from '@/lib/server-error-message'
+import { cn } from '@/lib/utils'
 
 const MAX_STEM_FILE_BYTES = 64 * 1024 * 1024
 
-function triggerZipDownload(blob: Blob, baseName: string, variation: MusicStemVariation) {
+function triggerZipDownload(
+  blob: Blob,
+  baseName: string,
+  variation: MusicStemVariation
+) {
   const cleanBase = baseName.replace(/\.[^.]+$/, '') || 'track'
   const suffix = variation === 'two_stems_v1' ? '2stems' : '6stems'
   const url = URL.createObjectURL(blob)
@@ -122,9 +128,17 @@ export function StemSeparationDialog() {
       open={open}
       title={t('Separate stems')}
       trigger={
-        <Button className='shrink-0' size='sm' type='button' variant='outline'>
+        <Button
+          aria-label={t('Separate stems')}
+          className={cn('shrink-0', isCreatorStudio && 'h-8 sm:h-7')}
+          size='sm'
+          type='button'
+          variant='outline'
+        >
           <Layers className='size-4' aria-hidden='true' />
-          <span className='hidden sm:inline'>{t('Separate stems')}</span>
+          <span className={isCreatorStudio ? undefined : 'hidden sm:inline'}>
+            {t('Separate stems')}
+          </span>
         </Button>
       }
     >
@@ -147,7 +161,10 @@ export function StemSeparationDialog() {
             type='button'
             variant='outline'
           >
-            <Upload className='text-muted-foreground size-4 shrink-0' aria-hidden='true' />
+            <Upload
+              className='text-muted-foreground size-4 shrink-0'
+              aria-hidden='true'
+            />
             <span className='truncate'>
               {file ? file.name : t('Choose an audio file...')}
             </span>

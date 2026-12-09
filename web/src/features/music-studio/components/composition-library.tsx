@@ -19,20 +19,22 @@ For commercial licensing, please contact support@quantumnous.com
 import { AlertCircle, AudioLines, Music4, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { useAudioPlayer } from '@/components/ui/audio-player'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { ShimmeringText } from '@/components/ui/shimmering-text'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
+import { isCreatorStudio } from '@/lib/creator-studio'
 import { cn } from '@/lib/utils'
 
 import { formatMusicLength } from '../constants'
 import type { MusicComposition } from '../types'
+import { CreatorMusicTrackRow } from './creator-music-blocks'
 
 interface CompositionLibraryProps {
   compositions: MusicComposition[]
   selectedId: string | null
+  playingId?: string | number
   autoplay: boolean
   onSelect: (id: string) => void
   onRemove: (id: string) => void
@@ -70,11 +72,11 @@ function CompositionStatusLine(props: { composition: MusicComposition }) {
 function CompositionLibraryList(props: {
   compositions: MusicComposition[]
   selectedId: string | null
+  playingId?: string | number
   onSelect: (id: string) => void
   onRemove: (id: string) => void
 }) {
   const { t } = useTranslation()
-  const { isItemActive, isPlaying } = useAudioPlayer()
   return (
     <ScrollArea className='min-h-0 flex-1'>
       {props.compositions.length === 0 ? (
@@ -83,9 +85,47 @@ function CompositionLibraryList(props: {
         </p>
       ) : null}
       <ul className='space-y-1 p-2'>
-        {props.compositions.map((composition) => {
+        {props.compositions.map((composition, index) => {
           const selected = composition.id === props.selectedId
-          const playingNow = isItemActive(composition.id) && isPlaying
+          const playingNow = props.playingId === composition.id
+          const status = <CompositionStatusLine composition={composition} />
+          const remove = (
+            <Button
+              aria-label={t('Remove from list')}
+              className={cn(
+                'berry-hover-action text-muted-foreground hover:text-destructive absolute right-1.5 size-7 rounded-full',
+                isCreatorStudio ? 'top-1/2 -translate-y-1/2' : 'top-2'
+              )}
+              disabled={composition.status === 'loading'}
+              onClick={(event) => {
+                event.stopPropagation()
+                props.onRemove(composition.id)
+              }}
+              size='icon-sm'
+              type='button'
+              variant='ghost'
+            >
+              <X className='size-3.5' />
+            </Button>
+          )
+          if (isCreatorStudio) {
+            return (
+              <li
+                className='group relative flex items-center pr-9'
+                key={composition.id}
+              >
+                <CreatorMusicTrackRow
+                  composition={composition}
+                  onSelect={() => props.onSelect(composition.id)}
+                  playing={playingNow}
+                  selected={selected}
+                  status={status}
+                  trackNumber={index + 1}
+                />
+                {remove}
+              </li>
+            )
+          }
           let badgeClass = 'bg-muted text-muted-foreground'
           if (composition.status === 'error') {
             badgeClass = 'bg-destructive/10 text-destructive'
@@ -125,23 +165,10 @@ function CompositionLibraryList(props: {
                   <span className='line-clamp-1 text-sm font-medium'>
                     {composition.prompt}
                   </span>
-                  <CompositionStatusLine composition={composition} />
+                  {status}
                 </span>
               </button>
-              <Button
-                aria-label={t('Remove from list')}
-                className='berry-hover-action text-muted-foreground hover:text-destructive absolute top-2 right-1.5 size-7 rounded-full'
-                disabled={composition.status === 'loading'}
-                onClick={(event) => {
-                  event.stopPropagation()
-                  props.onRemove(composition.id)
-                }}
-                size='icon-sm'
-                type='button'
-                variant='ghost'
-              >
-                <X className='size-3.5' />
-              </Button>
+              {remove}
             </li>
           )
         })}
@@ -151,14 +178,21 @@ function CompositionLibraryList(props: {
 }
 
 export function CompositionLibraryBody(
-  props: CompositionLibraryProps & { switchId?: string }
+  props: CompositionLibraryProps & { switchId?: string; hideHeading?: boolean }
 ) {
   const { t } = useTranslation()
   const switchId = props.switchId ?? 'music-studio-autoplay'
   return (
     <div className='flex min-h-0 flex-1 flex-col'>
-      <div className='flex items-center justify-between border-b px-3 py-2.5'>
-        <h2 className='text-sm font-semibold'>{t('Compositions')}</h2>
+      <div
+        className={cn(
+          'flex items-center border-b px-3 py-2.5',
+          props.hideHeading ? 'justify-end' : 'justify-between'
+        )}
+      >
+        {!props.hideHeading && (
+          <h2 className='text-sm font-semibold'>{t('Compositions')}</h2>
+        )}
         <div className='flex items-center gap-2'>
           <label className='text-muted-foreground text-xs' htmlFor={switchId}>
             {t('Autoplay')}
@@ -176,6 +210,7 @@ export function CompositionLibraryBody(
         compositions={props.compositions}
         onRemove={props.onRemove}
         onSelect={props.onSelect}
+        playingId={props.playingId}
         selectedId={props.selectedId}
       />
     </div>

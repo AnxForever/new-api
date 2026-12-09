@@ -45,6 +45,7 @@ import {
   type ModelPricingIssue,
 } from '@/features/system-settings/models/pricing-issues'
 import { api } from '@/lib/api'
+import { isSidebarModuleEnabledFromStatus } from '@/lib/nav-modules'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -199,6 +200,72 @@ describe('audit log sidebar entry', () => {
       .map((item) => item.title)
     expect(titles).not.toContain('Usage Logs')
     expect(titles).toContain('Audit Logs')
+  })
+})
+
+describe('music studio sidebar entry', () => {
+  it('hides Music Studio by default while keeping Voice Studio visible', () => {
+    const { result } = sidebarFor({
+      chat: { enabled: true, voice: true, playground: true, chat: true },
+    })
+    const titles = result.current
+      .flatMap((group) => group.items)
+      .map((item) => item.title)
+
+    expect(titles).not.toContain('Music Studio')
+    expect(titles).toContain('Voice Studio')
+  })
+
+  it('shows Music Studio when the independent module is enabled', () => {
+    const { result } = sidebarFor({
+      chat: { enabled: true, voice: true, music: true },
+    })
+
+    expect(
+      result.current
+        .flatMap((group) => group.items)
+        .some((item) => item.title === 'Music Studio')
+    ).toBe(true)
+  })
+
+  it('does not let a user preference override an admin music disablement', () => {
+    const { result } = sidebarFor(
+      { chat: { enabled: true, voice: true, music: false } },
+      { chat: { enabled: true, music: true } }
+    )
+
+    expect(
+      result.current
+        .flatMap((group) => group.items)
+        .some((item) => item.title === 'Music Studio')
+    ).toBe(false)
+  })
+})
+
+describe('music route capability fallback', () => {
+  it('denies access while status is missing or a legacy config omits music', () => {
+    expect(isSidebarModuleEnabledFromStatus(null, 'chat', 'music', false)).toBe(
+      false
+    )
+    expect(
+      isSidebarModuleEnabledFromStatus(
+        { SidebarModulesAdmin: '{"chat":{"enabled":true,"voice":true}}' },
+        'chat',
+        'music',
+        false
+      )
+    ).toBe(false)
+  })
+
+  it('allows access when music is explicitly enabled', () => {
+    expect(
+      isSidebarModuleEnabledFromStatus(
+        { SidebarModulesAdmin: '{"chat":{"enabled":true,"music":true}}' },
+        'chat',
+        'music',
+        false
+      )
+    ).toBe(true)
   })
 })
 

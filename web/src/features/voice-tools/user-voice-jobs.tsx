@@ -34,13 +34,16 @@ import {
 } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import {
-  describeSpeechError,
-  synthesizeSpeech,
-} from '@/features/playground/api'
+import { synthesizeSpeech } from '@/features/playground/api'
 import { VoiceLibraryDialog } from '@/features/playground/components/voice/voice-library-dialog'
+import { toastSpeechError } from '@/features/playground/lib/speech-error-toast'
+import {
+  getVoiceRouteFamily,
+  voiceProvidersMatch,
+} from '@/features/playground/lib/voice/voice-model-options'
 import type { VoiceLibraryItem } from '@/features/playground/types'
 import { toIntlLocale } from '@/i18n/languages'
+import { isCreatorStudio } from '@/lib/creator-studio'
 
 import {
   createUserVoiceJob,
@@ -51,6 +54,7 @@ import {
   retryUserVoiceJob,
   type UserVoiceCapabilities,
 } from './api'
+import { TranscriptionPreview } from './transcription-preview'
 import type { UserVoiceArtifact, UserVoiceJob, UserVoiceJobKind } from './types'
 import { useUserVoiceContext } from './use-user-voice-context'
 
@@ -98,14 +102,8 @@ function taskId(job: UserVoiceJob): string {
 }
 
 function providerFromVoice(voice: VoiceLibraryItem): Provider | undefined {
-  if (
-    voice.provider === 'elevenlabs' ||
-    voice.provider === 'minimax' ||
-    voice.provider === 'capcut'
-  ) {
-    return voice.provider
-  }
-  return undefined
+  const routeFamily = getVoiceRouteFamily(voice.provider)
+  return routeFamily === 'official' ? 'elevenlabs' : routeFamily
 }
 
 const VOICE_LANGUAGE_CODES: Array<[string, string]> = [
@@ -147,14 +145,8 @@ function providerForModel(
   const model = models.find(
     (candidate) => candidate.id === modelId && candidate.purpose === 'tts'
   )
-  if (
-    model?.provider === 'elevenlabs' ||
-    model?.provider === 'minimax' ||
-    model?.provider === 'capcut'
-  ) {
-    return model.provider
-  }
-  return undefined
+  const routeFamily = getVoiceRouteFamily(model?.provider)
+  return routeFamily === 'official' ? 'elevenlabs' : routeFamily
 }
 
 function upstreamModelId(
@@ -433,8 +425,9 @@ function useOwnedTaskSubmission() {
     kind: JobAction,
     payload: FormData | Record<string, unknown>
   ) => {
-    await createUserVoiceJob(kind, payload)
+    const job = await createUserVoiceJob(kind, payload)
     await queryClient.invalidateQueries({ queryKey: ['my-vibi-voice-tasks'] })
+    return job
   }
 }
 
@@ -612,7 +605,10 @@ function ProviderModelAndVoice(props: {
   const engineModels = ownedModels(props.models, engine)
   const voiceProvider = props.voice ? providerFromVoice(props.voice) : undefined
   const mismatchedVoice = Boolean(
-    props.voice && engine && voiceProvider && engine !== voiceProvider
+    props.voice &&
+    engine &&
+    voiceProvider &&
+    !voiceProvidersMatch(engine, voiceProvider)
   )
 
   return (
@@ -690,7 +686,12 @@ export function LongTtsForm(props: {
   }, [provider])
 
   const start = async () => {
-    if (!provider || !voice || voiceProvider !== provider || !text.trim()) {
+    if (
+      !provider ||
+      !voice ||
+      !voiceProvidersMatch(provider, voiceProvider) ||
+      !text.trim()
+    ) {
       return
     }
     setBusy(true)
@@ -710,7 +711,7 @@ export function LongTtsForm(props: {
       )
       setText('')
     } catch (error) {
-      toast.error(await describeSpeechError(error))
+      await toastSpeechError(error)
     } finally {
       setBusy(false)
     }
@@ -737,7 +738,7 @@ export function LongTtsForm(props: {
           onVoice={(value) => {
             setVoice(value)
             const actual = providerFromVoice(value)
-            if (actual !== provider) setModel('')
+            if (!voiceProvidersMatch(provider, actual)) setModel('')
             const voiceLanguage = languageFromVoice(
               value,
               provider ?? 'elevenlabs'
@@ -755,6 +756,7 @@ export function LongTtsForm(props: {
         <label className='space-y-1 text-sm'>
           <span>{t('Text to synthesize')}</span>
           <Textarea
+            aria-label={t('Text to synthesize')}
             rows={8}
             maxLength={maxCharactersForModel(model, props.models)}
             value={text}
@@ -782,7 +784,7 @@ export function LongTtsForm(props: {
             !text.trim() ||
             !model ||
             !voice ||
-            voiceProvider !== provider
+            !voiceProvidersMatch(provider, voiceProvider)
           }
           onClick={() => void start()}
         >
@@ -800,6 +802,7 @@ export function TranscriptionForm(props: {
   const { t } = useTranslation()
   const submit = useOwnedTaskSubmission()
   const [file, setFile] = useState<File>()
+  const [submitted, setSubmitted] = useState<{ file: File; id: string }>()
   const [language, setLanguage] = useState('zh')
   const [granularity, setGranularity] = useState('word')
   const [diarize, setDiarize] = useState(false)
@@ -810,6 +813,7 @@ export function TranscriptionForm(props: {
   const [transcriptEdit, setTranscriptEdit] = useState('')
   const [busy, setBusy] = useState(false)
   const limit = props.limits?.upload_bytes ?? 64 * 1024 * 1024
+  const previewFile = file ?? submitted?.file
 
   const start = async () => {
     if (!file || !language.trim() || file.size > limit) {
@@ -828,7 +832,9 @@ export function TranscriptionForm(props: {
       .filter(Boolean)
       .map((code) => code.trim().toLowerCase())
     if (secondaryCodes.some((code) => !/^[a-z]{2,3}$/.test(code))) {
-      toast.error(t('Secondary language codes must be ISO-639-1 or ISO-639-3 codes.'))
+      toast.error(
+        t('Secondary language codes must be ISO-639-1 or ISO-639-3 codes.')
+      )
       return
     }
     const form = new FormData()
@@ -855,13 +861,17 @@ export function TranscriptionForm(props: {
     }
     setBusy(true)
     try {
-      await submit('stt', form)
+      const job = await submit('stt', form)
+      const id = taskId(job)
+      setSubmitted(
+        isCreatorStudio && additional && id ? { file, id } : undefined
+      )
       toast.success(
         t('Transcription queued. Its transcript will appear in My tasks.')
       )
-      setFile(undefined)
+      setFile((current) => (current === file ? undefined : current))
     } catch (error) {
-      toast.error(await describeSpeechError(error))
+      await toastSpeechError(error)
     } finally {
       setBusy(false)
     }
@@ -882,8 +892,18 @@ export function TranscriptionForm(props: {
           accept='audio/*,video/*'
           file={file ?? null}
           label='Select audio or video'
-          onChange={(next) => setFile(next ?? undefined)}
+          onChange={(next) => {
+            setFile(next ?? undefined)
+            setSubmitted(undefined)
+          }}
         />
+        {isCreatorStudio && previewFile ? (
+          <TranscriptionPreview
+            file={previewFile}
+            taskId={file ? undefined : submitted?.id}
+            resolveArtifactUrl={sameOriginArtifactUrl}
+          />
+        ) : null}
         <p className='text-muted-foreground text-xs'>
           {t('Maximum file size on this service: {{size}} MB.', {
             size: Math.floor(limit / (1024 * 1024)),
@@ -1072,7 +1092,7 @@ export function MediaTaskForm(props: {
     if (
       !file ||
       !voice ||
-      voiceProvider !== effectiveProvider ||
+      !voiceProvidersMatch(effectiveProvider, voiceProvider) ||
       !voiceLibraryModel ||
       file.size > maxBytes
     ) {
@@ -1100,7 +1120,7 @@ export function MediaTaskForm(props: {
       )
       setFile(undefined)
     } catch (error) {
-      toast.error(await describeSpeechError(error))
+      await toastSpeechError(error)
     } finally {
       setBusy(false)
     }
@@ -1223,7 +1243,7 @@ export function MediaTaskForm(props: {
             label='Voice library'
             onSelect={(selected) => {
               const actual = providerFromVoice(selected)
-              if (actual !== effectiveProvider) {
+              if (!voiceProvidersMatch(effectiveProvider, actual)) {
                 toast.error(
                   t('Choose a voice from the selected speech engine.')
                 )
@@ -1249,7 +1269,7 @@ export function MediaTaskForm(props: {
             !file ||
             !voice ||
             !voiceLibraryModel ||
-            voiceProvider !== effectiveProvider ||
+            !voiceProvidersMatch(effectiveProvider, voiceProvider) ||
             file.size > maxBytes ||
             (props.kind === 'dubbing' &&
               (!sourceLanguage.trim() ||
@@ -1422,7 +1442,7 @@ export function DialogueForm(props: {
         url,
       }))
     } catch (error) {
-      toast.error(await describeSpeechError(error))
+      await toastSpeechError(error)
     } finally {
       setPreviewing(null)
     }
@@ -1485,7 +1505,7 @@ export function DialogueForm(props: {
       toast.success(t('Dialogue queued. You can follow it under My tasks.'))
       setScript('')
     } catch (error) {
-      toast.error(await describeSpeechError(error))
+      await toastSpeechError(error)
     } finally {
       setBusy(false)
     }
@@ -1659,7 +1679,10 @@ export function DialogueForm(props: {
                     label='Choose voice'
                     onSelect={(voice) => {
                       const provider = providerFromVoice(voice)
-                      if (provider !== current.provider) {
+                      if (
+                        !provider ||
+                        !voiceProvidersMatch(current.provider, provider)
+                      ) {
                         toast.error(
                           t(
                             'Choose a voice matching the selected speech engine.'
@@ -1797,7 +1820,7 @@ export function OwnedTaskList(props: {
       setSelected(undefined)
       await invalidate()
     } catch (error) {
-      toast.error(await describeSpeechError(error))
+      await toastSpeechError(error)
     } finally {
       setBusy(false)
     }

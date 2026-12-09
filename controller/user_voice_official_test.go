@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/textproto"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -25,24 +27,25 @@ import (
 
 // fakeOfficialAdapter stands in for the speech adapter's official-clone API.
 type fakeOfficialAdapter struct {
-	mu           sync.Mutex
-	quota        officialCloneQuota
-	calls        []string
-	createBody   []byte
-	createType   string
-	restoreName  string
-	restoreReply string
-	restoreCode  int
-	designBody   []byte
-	designReply  string
-	nextId       int
-	speechRoute  string
-	speechVoice  string
-	accountCode  int
-	accountReply string
-	mirrorCode   int
-	mirrorReply  string
-	mirrorBody   []byte
+	mu               sync.Mutex
+	quota            officialCloneQuota
+	calls            []string
+	createBody       []byte
+	createType       string
+	restoreName      string
+	restoreReply     string
+	restoreCode      int
+	designBody       []byte
+	designCreateBody []byte
+	designReply      string
+	nextId           int
+	speechRoute      string
+	speechVoice      string
+	accountCode      int
+	accountReply     string
+	mirrorCode       int
+	mirrorReply      string
+	mirrorBody       []byte
 }
 
 func (f *fakeOfficialAdapter) serve(w http.ResponseWriter, r *http.Request) {
@@ -114,6 +117,7 @@ func (f *fakeOfficialAdapter) serve(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	case r.Method == http.MethodPost && path == "/v1/text-to-voice":
 		// One-sentence voice design: saving a preview creates an account voice.
+		f.designCreateBody = body
 		f.quota.SlotsUsed++
 		f.quota.EditsUsed++
 		_, _ = w.Write([]byte(`{"voice_id":"designed-voice"}`))
@@ -154,12 +158,12 @@ type officialCloneNotice struct {
 func setupOfficialCloneTest(t *testing.T, quota officialCloneQuota) (*gorm.DB, *fakeOfficialAdapter, *model.Channel, *[]officialCloneNotice) {
 	t.Helper()
 	db := setupVoiceCatalogDB(t)
-	require.NoError(t, db.AutoMigrate(&model.VoiceCloneOp{}))
+	require.NoError(t, db.AutoMigrate(&model.VoiceCloneOp{}, &model.VoiceTeam{}, &model.VoiceTeamMember{}))
 	adapter := &fakeOfficialAdapter{quota: quota}
 	server := httptest.NewServer(http.HandlerFunc(adapter.serve))
 	t.Cleanup(server.Close)
 	baseURL := server.URL
-	channel := &model.Channel{Key: "adapter-key", BaseURL: &baseURL}
+	channel := &model.Channel{Key: "adapter-key", BaseURL: &baseURL, Group: model.OfficialCloneGroup}
 
 	var mu sync.Mutex
 	notices := &[]officialCloneNotice{}
@@ -213,7 +217,7 @@ func TestCreateOfficialCloneStowsTheLongestIdleVoice(t *testing.T) {
 
 	assert.Equal(t, model.VoiceEngineOfficial, record.Engine)
 	assert.Equal(t, record.VoiceId, record.UpstreamVoiceId)
-	ops, err := model.CountVoiceCloneOpsSince(4, 0)
+	ops, err := model.CountVoiceCloneOpsSince(4, model.OfficialCloneGroup, 0)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), ops)
 }
@@ -249,6 +253,33 @@ func TestCreateOfficialCloneRefusesWhenNothingIsIdle(t *testing.T) {
 	assert.Equal(t, officialCloneSlotsFullMessage, err.Error())
 	assert.Empty(t, adapter.callsWith("POST "), "nothing is stowed or created")
 	assert.Empty(t, *notices)
+}
+
+func TestCreateOfficialCloneFishQuotaSkipsAccountCaps(t *testing.T) {
+	_, adapter, channel, _ := setupOfficialCloneTest(t, officialCloneQuota{
+		Provider: "fish", SlotsUsed: 121, SlotLimit: -1, EditsUsed: 0, EditLimit: -1,
+	})
+
+	record, err := createOfficialClone(context.Background(), channel, 4, false, testUpload())
+
+	require.NoError(t, err)
+	assert.NotEmpty(t, record.VoiceId)
+	assert.Len(t, adapter.callsWith("POST /v1/official-clones?"), 1)
+}
+
+func TestCreateOfficialCloneFishQuotaKeepsPerUserCloneLimit(t *testing.T) {
+	db, adapter, channel, _ := setupOfficialCloneTest(t, officialCloneQuota{
+		Provider: "fish", SlotsUsed: 121, SlotLimit: -1, EditsUsed: 0, EditLimit: -1,
+	})
+	require.NoError(t, db.AutoMigrate(&model.User{}))
+	require.NoError(t, db.Create(&model.User{Id: 7, Username: "fish-user", AffCode: "aff-fish", CreatedAt: model.OfficialCloneLegacyCutoff}).Error)
+	require.NoError(t, db.Create(&model.UserVoice{UserId: 7, VoiceId: "owned", Engine: model.VoiceEngineOfficial, Status: model.VoiceStatusDone}).Error)
+
+	_, err := createOfficialClone(context.Background(), channel, 7, false, testUpload())
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "每人最多")
+	assert.Empty(t, adapter.callsWith("POST "))
 }
 
 func TestCreateOfficialCloneRefusesWhenEditsAreExhausted(t *testing.T) {
@@ -315,7 +346,7 @@ func TestRestoreOfficialClone(t *testing.T) {
 	assert.Equal(t, "restored-upstream", stored.UpstreamVoiceId)
 	assert.NotZero(t, stored.LastUsedAt)
 	assert.Zero(t, stored.StowedAt)
-	ops, err := model.CountVoiceCloneOpsSince(7, 0)
+	ops, err := model.CountVoiceCloneOpsSince(7, model.OfficialCloneGroup, 0)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), ops)
 	require.Len(t, *notices, 1)
@@ -325,6 +356,24 @@ func TestRestoreOfficialClone(t *testing.T) {
 	_, err = restoreOfficialClone(context.Background(), channel, "live", false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "已经启用")
+
+	require.NoError(t, db.Create(&model.UserVoice{
+		UserId: 7, VoiceId: "package-site", VoiceName: "套餐音色", Engine: model.VoiceEngineOfficial,
+		Group: model.ElevenLabsCloneGroup, Status: model.VoiceStatusStowed,
+	}).Error)
+	callsBefore := len(adapter.calls)
+	_, err = restoreOfficialClone(context.Background(), channel, "package-site", false)
+	require.Error(t, err, "a package voice must never restore through the public account route")
+	assert.Len(t, adapter.calls, callsBefore, "a cross-group restore is refused before the adapter")
+
+	require.NoError(t, db.Create(&model.UserVoice{
+		UserId: 7, VoiceId: "legacy-site", VoiceName: "旧版音色", Engine: model.VoiceEngineOfficial,
+		Status: model.VoiceStatusStowed,
+	}).Error)
+	channel.Group = model.ElevenLabsCloneGroup
+	_, err = restoreOfficialClone(context.Background(), channel, "legacy-site", false)
+	require.Error(t, err, "legacy empty-group voices belong to the ordinary route")
+	assert.Len(t, adapter.calls, callsBefore, "a legacy voice cannot enter the package account route")
 }
 
 func TestRestoreOfficialCloneSampleMissing(t *testing.T) {
@@ -414,6 +463,61 @@ func TestOfficialCloneUploadConsentAndName(t *testing.T) {
 	assert.Equal(t, model.VoiceVisibilityPrivate, upload.Visibility)
 }
 
+func TestOfficialCloneRawUpload(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/user/voices/official?name=WZ&visibility=private&language_tag=Chinese&gender=Male&filename=wz-ele_v4.mp3", strings.NewReader("RIFF-sample"))
+	c.Request.Header.Set("Content-Type", "audio/wav")
+
+	upload, err := readOfficialCloneUpload(c)
+	require.NoError(t, err)
+	assert.Equal(t, "WZ", upload.Name)
+	assert.Equal(t, "wz-ele_v4.mp3", upload.Filename)
+	assert.Equal(t, "audio/wav", upload.ContentType)
+	assert.Equal(t, "Chinese", upload.LanguageTag)
+	assert.Equal(t, "Male", upload.Gender)
+	assert.Equal(t, model.VoiceVisibilityPrivate, upload.Visibility)
+	assert.Equal(t, []byte("RIFF-sample"), upload.Audio)
+}
+
+func TestOfficialCloneRawUploadNeedsPublicConsent(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/user/voices/official?name=WZ&visibility=public&filename=clip.wav", strings.NewReader("RIFF-sample"))
+	c.Request.Header.Set("Content-Type", "audio/wav")
+
+	_, err := readOfficialCloneUpload(c)
+	require.EqualError(t, err, officialCloneConsentMessage)
+}
+
+func TestOfficialCloneRawUploadRejectsOversizeAndEmptySamples(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want string
+	}{
+		{name: "empty", body: "", want: "录音文件是空的，请重新选择一段录音"},
+		{name: "oversize", body: strings.Repeat("a", maxVoiceUploadBytes+1), want: "录音文件超过了大小限制，请换一个 20 MB 以内的录音再上传"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/api/user/voices/official?name=WZ&filename=clip.wav", strings.NewReader(tc.body))
+			c.Request.Header.Set("Content-Type", "audio/wav")
+
+			_, err := readOfficialCloneUpload(c)
+			require.EqualError(t, err, tc.want)
+		})
+	}
+}
+
+func TestOfficialCloneMalformedMultipartDoesNotReportSizeLimit(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/user/voices/official", strings.NewReader("incomplete"))
+	c.Request.Header.Set("Content-Type", "multipart/form-data")
+
+	_, err := readOfficialCloneUpload(c)
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "20 MB")
+}
+
 func TestOfficialClonesInCatalogNeverExposeUpstreamIds(t *testing.T) {
 	db := setupVoiceCatalogDB(t)
 	for _, voice := range []model.UserVoice{
@@ -429,7 +533,7 @@ func TestOfficialClonesInCatalogNeverExposeUpstreamIds(t *testing.T) {
 		{VoiceId: "mine-up-secret", Source: "cloned"},
 		{VoiceId: "theirs-up-secret", Source: "cloned"},
 	}}
-	result := appendOfficialClones(filterVisibleVoices(catalog, 7, false), 7, false)
+	result := appendOfficialClones(filterVisibleVoices(catalog, 7, false), 7, false, model.OfficialCloneGroup)
 
 	payload, err := common.Marshal(result)
 	require.NoError(t, err)
@@ -449,7 +553,7 @@ func TestOfficialClonesInCatalogNeverExposeUpstreamIds(t *testing.T) {
 		}
 	}
 
-	admin := appendOfficialClones(voiceCatalogPayload{}, 1, true)
+	admin := appendOfficialClones(voiceCatalogPayload{}, 1, true, model.OfficialCloneGroup)
 	assert.Len(t, admin.Voices, 3)
 
 	view, err := common.Marshal(officialCloneView(&model.UserVoice{VoiceId: "mine", UpstreamVoiceId: "mine-up-secret"}))
@@ -574,6 +678,46 @@ func TestAdminOfficialCloneOverviewShowsHoldersAndNearStow(t *testing.T) {
 	assert.Equal(t, now-6*testDay-3600+model.OfficialCloneIdleForStow, response.Data.NearStow[0].StowAt)
 }
 
+func TestVoicePackagePlanStaysOutOfTheSubscriptionStore(t *testing.T) {
+	confirmPaymentComplianceForTest(t)
+	db := setupIsolatedVoiceDatabase(t)
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.SubscriptionPlan{}, &model.UserSubscription{}))
+	user := &model.User{Username: "buyer", Password: "password123", Quota: 100_000_000, Status: common.UserStatusEnabled}
+	require.NoError(t, db.Create(user).Error)
+	store := &model.SubscriptionPlan{Title: "Monthly", PriceAmount: 10, DurationUnit: "month", DurationValue: 1, Enabled: true, TotalAmount: 1000}
+	voicePackage := &model.SubscriptionPlan{Title: "Voice package", PriceAmount: 69, DurationUnit: "month", DurationValue: 1, Enabled: true, TotalAmount: 9_000_000}
+	require.NoError(t, db.Create(store).Error)
+	require.NoError(t, db.Create(voicePackage).Error)
+	setting := operation_setting.GetVoicePackageSetting()
+	previousPlanId := setting.PlanId
+	setting.PlanId = voicePackage.Id
+	t.Cleanup(func() { setting.PlanId = previousPlanId })
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/subscription/plans", nil)
+	GetSubscriptionPlans(c)
+	var listing struct {
+		Data []SubscriptionPlanDTO `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &listing))
+	require.Len(t, listing.Data, 1)
+	assert.Equal(t, store.Id, listing.Data[0].Plan.Id)
+
+	recorder = httptest.NewRecorder()
+	c, _ = gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/subscription/balance/pay", strings.NewReader(`{"plan_id":`+strconv.Itoa(voicePackage.Id)+`}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set("id", user.Id)
+	SubscriptionRequestBalancePay(c)
+	var payment map[string]any
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &payment))
+	assert.Equal(t, false, payment["success"])
+	var subscriptions int64
+	require.NoError(t, db.Model(&model.UserSubscription{}).Where("user_id = ?", user.Id).Count(&subscriptions).Error)
+	assert.Zero(t, subscriptions)
+}
+
 func TestNormalizeDesignDescriptionPadsShortChinesePrompts(t *testing.T) {
 	_, err := normalizeDesignDescription("太短")
 	require.Error(t, err)
@@ -593,7 +737,7 @@ func TestCreateDesignVoiceRecordsOwnershipAndSource(t *testing.T) {
 	record, err := createDesignVoice(
 		context.Background(), channel, 41, false,
 		"电台男声", "低沉温柔的深夜电台男声"+designDescriptionPad, "generated-preview-1",
-		"zh",
+		"zh", "", "", "", "",
 	)
 	require.NoError(t, err)
 	assert.Equal(t, "designed-voice", record.VoiceId)
@@ -608,7 +752,7 @@ func TestCreateDesignVoiceRecordsOwnershipAndSource(t *testing.T) {
 	require.NotNil(t, stored)
 	assert.Equal(t, model.VoiceSourceDesign, stored.Source)
 
-	ops, err := model.CountVoiceCloneOpsSince(41, 0)
+	ops, err := model.CountVoiceCloneOpsSince(41, model.OfficialCloneGroup, 0)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), ops)
 }
@@ -622,7 +766,7 @@ func TestCreateDesignVoiceRespectsThePerUserLimit(t *testing.T) {
 			Engine: model.VoiceEngineOfficial, Status: model.VoiceStatusDone, CreatedAt: now,
 		}).Error)
 	}
-	_, err := createDesignVoice(context.Background(), channel, 42, false, "再来一个", "低沉温柔的深夜电台男声"+designDescriptionPad, "generated-preview-2", "")
+	_, err := createDesignVoice(context.Background(), channel, 42, false, "再来一个", "低沉温柔的深夜电台男声"+designDescriptionPad, "generated-preview-2", "", "", "", "", "")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "每人最多")
 	assert.Empty(t, adapter.callsWith("POST /v1/text-to-voice"))
@@ -673,12 +817,12 @@ func TestDesignPreviewBudgetCountsPerDayAndKind(t *testing.T) {
 	db, _, _, _ := setupOfficialCloneTest(t, officialCloneQuota{})
 	now := common.GetTimestamp()
 	for i := 0; i < designPreviewDailyLimit; i++ {
-		require.NoError(t, model.RecordVoiceCloneOp(5, "", model.VoiceCloneOpDesignPreview, now-int64(i)))
+		require.NoError(t, model.RecordVoiceCloneOp(5, "", model.VoiceCloneOpDesignPreview, model.OfficialCloneGroup, now-int64(i)))
 	}
 	// Its own kind only, and only inside the rolling day.
-	require.NoError(t, model.RecordVoiceCloneOp(5, "", model.VoiceCloneOpCreate, now))
-	require.NoError(t, model.RecordVoiceCloneOp(5, "", model.VoiceCloneOpDesignPreview, now-25*60*60))
-	require.NoError(t, model.RecordVoiceCloneOp(6, "", model.VoiceCloneOpDesignPreview, now))
+	require.NoError(t, model.RecordVoiceCloneOp(5, "", model.VoiceCloneOpCreate, model.OfficialCloneGroup, now))
+	require.NoError(t, model.RecordVoiceCloneOp(5, "", model.VoiceCloneOpDesignPreview, model.OfficialCloneGroup, now-25*60*60))
+	require.NoError(t, model.RecordVoiceCloneOp(6, "", model.VoiceCloneOpDesignPreview, model.OfficialCloneGroup, now))
 
 	used, err := model.CountVoiceCloneOpsSinceKind(5, model.VoiceCloneOpDesignPreview, now-24*60*60)
 	require.NoError(t, err)
@@ -753,6 +897,10 @@ func TestDesignModelDefaultsToV3AndRejectsUnknowns(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, designModelV2, model)
 
+	model, err = designModel("voice-design-1")
+	require.NoError(t, err)
+	assert.Equal(t, designModelFish, model)
+
 	_, err = designModel("eleven_ttv_v4")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "不支持这个生成模型")
@@ -821,6 +969,64 @@ func TestDesignPayloadForwardsOnlyChosenKnobs(t *testing.T) {
 		"voice_description": "描述够长可以直接用",
 		"model_id":          designModelV3,
 	}, bare)
+}
+
+func TestFishDesignPayloadForwardsPromptOptions(t *testing.T) {
+	n := 2
+	speed := 1.1
+	steps := 24
+	instruction := 2.5
+	payload := designPayload(
+		"温柔的中文男声",
+		designModelFish,
+		designPreviewBody{
+			ReferenceText:         "你好，这是我的新音色。",
+			Language:              "zh",
+			N:                     &n,
+			Speed:                 &speed,
+			NumStep:               &steps,
+			InstructGuidanceScale: &instruction,
+		},
+		"",
+		nil,
+	)
+	assert.Equal(t, designModelFish, payload["model_id"])
+	assert.Equal(t, "你好，这是我的新音色。", payload["reference_text"])
+	assert.Equal(t, "zh", payload["language"])
+	assert.Equal(t, 2, payload["n"])
+	assert.Equal(t, 1.1, payload["speed"])
+	assert.Equal(t, 24, payload["num_step"])
+	assert.Equal(t, 2.5, payload["instruct_guidance_scale"])
+}
+
+func TestFishDesignValidationRejectsElevenLabsOptions(t *testing.T) {
+	quality := 0.7
+	err := validateFishDesignBody(designPreviewBody{Quality: &quality})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "ElevenLabs")
+
+	n := 5
+	err = validateFishDesignBody(designPreviewBody{N: &n})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "1 到 4")
+}
+
+func TestCreateDesignVoiceForwardsFishCandidateAudio(t *testing.T) {
+	_, adapter, channel, _ := setupOfficialCloneTest(t, officialCloneQuota{SlotsUsed: 1, SlotLimit: 30, EditsUsed: 1, EditLimit: 95})
+	audio := base64.StdEncoding.EncodeToString([]byte("RIFF-designed"))
+	record, err := createDesignVoice(
+		context.Background(), channel, 41, false,
+		"设计音色", "温柔的中文男声", "fish-candidate-1", "zh", audio, "你好，这是我的新音色。", "v1:signature", "f12345678",
+	)
+	require.NoError(t, err)
+	assert.Equal(t, "designed-voice", record.VoiceId)
+	var payload map[string]string
+	require.NoError(t, common.Unmarshal(adapter.designCreateBody, &payload))
+	assert.Equal(t, audio, payload["audio_base64"])
+	assert.Equal(t, "你好，这是我的新音色。", payload["reference_text"])
+	assert.Equal(t, "zh", payload["language"])
+	assert.Equal(t, "v1:signature", payload["design_signature"])
+	assert.Equal(t, "f12345678", payload["design_account_id"])
 }
 
 func TestVoiceAdapterResponseLimitFitsDesignPreviews(t *testing.T) {

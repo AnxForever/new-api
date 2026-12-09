@@ -20,11 +20,15 @@ import { createFileRoute, redirect } from '@tanstack/react-router'
 
 import { Main } from '@/components/layout'
 import { MusicStudio } from '@/features/music-studio'
-import { isSidebarModuleEnabled } from '@/lib/nav-modules'
+import { isSidebarModuleEnabledFromStatus } from '@/lib/nav-modules'
+import { statusQueryOptions } from '@/lib/status-query'
 
 export const Route = createFileRoute('/_authenticated/music-studio/')({
-  beforeLoad: () => {
-    if (!isSidebarModuleEnabled('chat', 'voice')) {
+  beforeLoad: async ({ context }) => {
+    const status = await context.queryClient
+      .fetchQuery(statusQueryOptions)
+      .catch(() => null)
+    if (!isSidebarModuleEnabledFromStatus(status, 'chat', 'music', false)) {
       throw redirect({ to: '/dashboard' })
     }
   },

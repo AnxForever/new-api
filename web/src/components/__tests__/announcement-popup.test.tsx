@@ -65,7 +65,11 @@ afterAll(() => {
   }
 })
 
-function renderPopup(announcements = [newest, older], enabled = true) {
+function renderPopup(
+  announcements = [newest, older],
+  enabled = true,
+  announcementId?: string
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -77,7 +81,7 @@ function renderPopup(announcements = [newest, older], enabled = true) {
 
   return render(
     <QueryClientProvider client={client}>
-      <AnnouncementPopup />
+      <AnnouncementPopup announcementId={announcementId} />
     </QueryClientProvider>
   )
 }
@@ -128,5 +132,21 @@ test('stays closed when announcements are disabled', async () => {
   await waitFor(() =>
     expect(screen.queryByText(newest.content)).not.toBeInTheDocument()
   )
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+})
+
+test('shows only the configured announcement and stays closed after dismissal', async () => {
+  renderPopup([newest, older], true, '1')
+
+  expect(await screen.findByText(older.content)).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Got it' }))
+
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(screen.queryByText(newest.content)).not.toBeInTheDocument()
+})
+
+test('stays closed when the configured announcement is missing', () => {
+  renderPopup([newest, older], true, '3')
+
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 })

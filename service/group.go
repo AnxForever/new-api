@@ -16,6 +16,7 @@ import (
 // 叠加顺序：全局 UserUsableGroups → 该用户所属分组的特殊规则（+:/-:）→
 // 用户自身所属分组（始终可用）。
 func GetUserUsableGroups(userGroup string) map[string]string {
+	userGroup = model.NormalizeVoiceGroup(userGroup)
 	groupsCopy := setting.GetUserUsableGroupsCopy()
 	if userGroup != "" {
 		specialSettings, b := ratio_setting.GetGroupRatioSetting().GroupSpecialUsableGroup.Get(userGroup)
@@ -42,6 +43,10 @@ func GetUserUsableGroups(userGroup string) map[string]string {
 			groupsCopy[userGroup] = "User group"
 		}
 	}
+
+	// The clearance route is retired. Keep the official route available, but
+	// never advertise or authorize the third-party group.
+	delete(groupsCopy, model.ThirdPartyCloneGroup)
 
 	return groupsCopy
 }
@@ -78,7 +83,7 @@ func SelectableGroups(userGroup string) map[string]string {
 }
 
 func IsUserSelectableGroup(userGroup, groupName string) bool {
-	if groupName == "" || groupName == "auto" {
+	if groupName == "" || groupName == "auto" || groupName == model.ThirdPartyCloneGroup {
 		return false
 	}
 	return GroupInUserUsableGroups(userGroup, groupName) &&

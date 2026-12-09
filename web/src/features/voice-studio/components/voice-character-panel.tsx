@@ -23,6 +23,9 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { EmptyState } from '@/components/empty-state'
+import { ErrorState } from '@/components/error-state'
+import { LoadingState } from '@/components/loading-state'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -168,13 +171,28 @@ export function VoiceCharacterPanel(props: VoiceCharacterPanelProps) {
           )}
         </p>
 
-        {rows.length === 0 ? (
-          <p className='text-muted-foreground text-sm'>
-            {t(
+        {characters.isPending && (
+          <LoadingState
+            inline
+            className='justify-center py-6'
+            message={t('Loading...')}
+          />
+        )}
+        {!characters.isPending && characters.isError && (
+          <ErrorState
+            className='min-h-40'
+            onRetry={() => void characters.refetch()}
+          />
+        )}
+        {!characters.isPending && !characters.isError && rows.length === 0 && (
+          <EmptyState
+            className='min-h-40'
+            description={t(
               'No characters yet. Set up the voice above, then save it under the name you use in your chat client.'
             )}
-          </p>
-        ) : (
+          />
+        )}
+        {!characters.isPending && !characters.isError && rows.length > 0 && (
           <ul className='space-y-2'>
             {rows.map((character) => (
               <li

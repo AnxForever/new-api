@@ -1,10 +1,10 @@
-# anxforever.shop · API 说明书（给 AI 读）
+# 11lab.cn · API 说明书（给 AI 读）
 
-> 这是机器/助手用的接入说明，不是营销页。人类把 `https://anxforever.shop/llms.txt`
+> 这是机器/助手用的接入说明，不是营销页。人类把 `https://11lab.cn/llms.txt`
 > 发给自己的 AI（ChatGPT / Claude / 豆包 / Kimi / Cursor 都行），AI 读完就能帮人把
 > 语音或生图接进客户端。
 >
-> - 站点：`https://anxforever.shop`　OpenAI 兼容基址：`https://anxforever.shop/v1`
+> - 站点：`https://11lab.cn`　OpenAI 兼容基址：`https://11lab.cn/v1`
 > - 文档版本：**2026-11-20**（分组与价格以本文为准；变过的话看 `GET /api/pricing`）
 > - 人类版教程：`/docs/voice-api-guide.html`（通用客户端）、`/docs/operit-voice-guide.html`（Operit）
 > - 本文同义地址：`/ai.txt`
@@ -28,7 +28,7 @@
 
 ## 1. TL;DR (English)
 
-- Base: `https://anxforever.shop`, OpenAI-compatible: `https://anxforever.shop/v1`.
+- Base: `https://11lab.cn`, OpenAI-compatible: `https://11lab.cn/v1`.
 - Auth: `Authorization: Bearer <KEY>` (`sk-` prefix optional and stripped).
 - Speech: `POST /v1/audio/speech` `{model, voice, input, speed?, response_format?}` → MP3 bytes.
 - ElevenLabs protocol: `POST /v1/text-to-speech/{voice_id}` `{text, model_id}`.
@@ -62,13 +62,13 @@ PAT 自建 Key（需要 scope `api_key:read` `api_key:write` `api_key:reveal`）
 
 ```bash
 # 1) 建 Key（group 不填 = 语音-官方）
-curl -X POST https://anxforever.shop/api/token/ \
+curl -X POST https://11lab.cn/api/token/ \
   -H "Authorization: Bearer $PAT" -H 'Content-Type: application/json' \
   -d '{"name":"给我的AI","group":"语音-官方","unlimited_quota":true}'
 # 2) 找到 id（列表里 name 相同取最大 id）
-curl https://anxforever.shop/api/token/ -H "Authorization: Bearer $PAT"
+curl https://11lab.cn/api/token/ -H "Authorization: Bearer $PAT"
 # 3) 取明文（注意是 POST）
-curl -X POST https://anxforever.shop/api/token/123/key \
+curl -X POST https://11lab.cn/api/token/123/key \
   -H "Authorization: Bearer $PAT"
 ```
 
@@ -102,7 +102,7 @@ curl -X POST https://anxforever.shop/api/token/123/key \
 ### 3.1 POST /v1/audio/speech
 
 ```bash
-curl -X POST https://anxforever.shop/v1/audio/speech \
+curl -X POST https://11lab.cn/v1/audio/speech \
   -H "Authorization: Bearer sk-你的令牌" \
   -H 'Content-Type: application/json' \
   -d '{"model":"tts-1","voice":"Sarah","input":"你好，这是一次测试。","speed":1.0}' \
@@ -124,7 +124,7 @@ curl -X POST https://anxforever.shop/v1/audio/speech \
 
 | 格子 | 填什么 |
 |---|---|
-| Endpoint | `https://anxforever.shop/v1/audio/speech` |
+| Endpoint | `https://11lab.cn/v1/audio/speech` |
 | API Key | `sk-` 令牌，令牌分组选 `语音-官方` |
 | Voice | **音色 ID**（如 `YOK9QFirtmUQEuuQg31a`），从 `/v1/voices` 或音色工坊复制；**不能留空** |
 | 模型 | 自定义，填 `eleven-v4`（要更快用 `eleven-flash-v2.5`；`tts-1` 等价 Turbo 档） |
@@ -135,7 +135,7 @@ Voice 留空时上游收到空 id，返回 400「找不到这个音色」，站�
 ### 3.2 POST /v1/text-to-speech/{voice_id}
 
 ```bash
-curl -X POST https://anxforever.shop/v1/text-to-speech/Sarah \
+curl -X POST https://11lab.cn/v1/text-to-speech/Sarah \
   -H "Authorization: Bearer sk-你的令牌" -H 'Content-Type: application/json' \
   -d '{"text":"Hello.","model_id":"eleven_flash_v2_5"}'
 ```
@@ -229,7 +229,7 @@ curl -X POST https://anxforever.shop/v1/text-to-speech/Sarah \
 
 | 格子 | 值 |
 |---|---|
-| URL | `https://anxforever.shop/v1/audio/speech`（必须写到 `/audio/speech`，少一段会报 `URL must contain /v1/audio/speech`） |
+| URL | `https://11lab.cn/v1/audio/speech`（必须写到 `/audio/speech`，少一段会报 `URL must contain /v1/audio/speech`） |
 | API 密钥 | `sk-` 开头的整串 |
 | model | `tts-1` |
 | 音色 | 点「刷新音色列表」选；拉不出来就点「自定义音色」直接填 `Sarah` |
@@ -240,7 +240,7 @@ curl -X POST https://anxforever.shop/v1/text-to-speech/Sarah \
 
 ### 5.2 SillyTavern / 其它 OpenAI 兼容客户端
 
-- Base URL：`https://anxforever.shop/v1`（客户端若要求完整端点，填 `https://anxforever.shop/v1/audio/speech`）
+- Base URL：`https://11lab.cn/v1`（客户端若要求完整端点，填 `https://11lab.cn/v1/audio/speech`）
 - API Key：整串 `sk-…`
 - 模型：`tts-1`
 - 音色：`Sarah`、`Evan`、`Stacy`（官方组）或 `Lulu`（第三方组）；自己的克隆两个组都能填名字
@@ -249,7 +249,7 @@ curl -X POST https://anxforever.shop/v1/text-to-speech/Sarah \
 
 ### 5.3 在本站网页上操作（音色工坊，手机也能用）
 
-人类不想配客户端、只想在网页上生成语音时，带他们用 **音色工坊**：`https://anxforever.shop/voice-studio`
+人类不想配客户端、只想在网页上生成语音时，带他们用 **音色工坊**：`https://11lab.cn/voice-studio`
 （要先登录）。下面引号里的字就是页面上按钮的原文，可以直接让人类找这几个字点。
 大部分用户是在手机上看的，按钮会自动换行，往下滑就能看到。
 
@@ -377,8 +377,8 @@ curl -X POST https://anxforever.shop/v1/text-to-speech/Sarah \
 
 ```json
 {
-  "site": "https://anxforever.shop",
-  "openai_base": "https://anxforever.shop/v1",
+  "site": "https://11lab.cn",
+  "openai_base": "https://11lab.cn/v1",
   "updated": "2026-11-21",
   "auth": {"header": "Authorization", "scheme": "Bearer", "key_prefix_optional": "sk-"},
   "groups": {

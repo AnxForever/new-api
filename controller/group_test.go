@@ -2,6 +2,7 @@ package controller
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"testing"
 
@@ -46,7 +47,7 @@ func setupGetUserGroupsDB(t *testing.T) *gorm.DB {
 	// Column quoting is initialised behind InitLogDB; without it the shared
 	// "group" column name is empty and every user lookup fails.
 	require.NoError(t, model.InitLogDB())
-	require.NoError(t, db.AutoMigrate(&model.User{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.VoiceTeam{}, &model.VoiceTeamMember{}, &model.UserVoiceEntitlement{}))
 
 	t.Cleanup(func() {
 		model.DB = previousDB
@@ -97,11 +98,50 @@ func TestGetUserGroupsHidesPrivateOwnGroupButKeepsDiscount(t *testing.T) {
 
 	assert.NotContains(t, body.Data, "会员", "会员 must stay out of the key dropdown")
 	assert.Contains(t, body.Data, "生图")
-	assert.Contains(t, body.Data, "语音-第三方")
+	assert.NotContains(t, body.Data, "语音-第三方")
 	official, ok := body.Data["语音-官方"]
 	require.True(t, ok)
 	assert.Equal(t, 0.324, official.Ratio, "members keep the 9折 rate on 语音-官方")
-	assert.Equal(t, 3, len(body.Data))
+	assert.Equal(t, 2, len(body.Data))
+}
+
+func TestGetUserGroupsIncludesElevenLabsOnlyForActivePackageOrEntitlement(t *testing.T) {
+	db := setupGetUserGroupsDB(t)
+	now := common.GetTimestamp()
+	for id := 1; id <= 4; id++ {
+		require.NoError(t, db.Create(&model.User{Id: id, Username: fmt.Sprintf("voice-user-%d", id), AffCode: fmt.Sprintf("VU%d", id)}).Error)
+	}
+	require.NoError(t, db.Create(&model.VoiceTeam{
+		Id: 1, Size: 1, LeaderId: 1, Status: model.VoiceTeamStatusActive, InviteCode: "active-team",
+		StartTime: now - 60, EndTime: now + 3600, KeyId: "package-account",
+	}).Error)
+	require.NoError(t, db.Create(&model.VoiceTeamMember{TeamId: 1, UserId: 1, JoinedAt: now}).Error)
+	require.NoError(t, db.Create(&model.VoiceTeam{
+		Id: 2, Size: 1, LeaderId: 3, Status: model.VoiceTeamStatusActive,
+		StartTime: now - 3600, EndTime: now - 1,
+	}).Error)
+	require.NoError(t, db.Create(&model.VoiceTeamMember{TeamId: 2, UserId: 3, JoinedAt: now - 3600}).Error)
+	require.NoError(t, db.Create(&model.UserVoiceEntitlement{
+		UserId: 4, TokenId: 1, Enabled: true, ExpiresAt: now + 3600,
+	}).Error)
+
+	for _, tc := range []struct {
+		userId  int
+		allowed bool
+	}{{1, true}, {2, false}, {3, false}, {4, true}} {
+		assert.Equal(t, tc.allowed, voiceGroupAllowed(tc.userId, "", model.ElevenLabsCloneGroup), "user %d", tc.userId)
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Set("id", tc.userId)
+		c.Request = httptest.NewRequest("GET", "/api/user/groups?include_voice=1", nil)
+		GetUserGroups(c)
+		var body struct {
+			Data map[string]any `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &body))
+		_, visible := body.Data[model.ElevenLabsCloneGroup]
+		assert.Equal(t, tc.allowed, visible, "dropdown user %d", tc.userId)
+	}
 }
 
 func TestGetUserGroupsKeepsPublicOwnGroup(t *testing.T) {
@@ -124,7 +164,8 @@ func TestGetUserGroupsKeepsPublicOwnGroup(t *testing.T) {
 		} `json:"data"`
 	}
 	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &body))
-	assert.Len(t, body.Data, 3)
+	assert.Len(t, body.Data, 2)
 	assert.Contains(t, body.Data, "语音-官方")
+	assert.NotContains(t, body.Data, "语音-第三方")
 	assert.Equal(t, 0.36, body.Data["语音-官方"].Ratio)
 }

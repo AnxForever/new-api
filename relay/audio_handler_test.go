@@ -11,6 +11,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
@@ -78,6 +79,42 @@ func TestAudioHelperDoesNotReplayAnAcceptedGeneration(t *testing.T) {
 				assert.False(t, service.ShouldRetryRelayError(c, apiErr, 3))
 			}
 			assert.False(t, c.Writer.Written(), "a structured failure must still be writable")
+		})
+	}
+}
+
+func TestAudioHelperRejectsMissingVoiceWithActionableMessage(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	previousDB := model.DB
+	model.DB = nil
+	t.Cleanup(func() { model.DB = previousDB })
+
+	for _, tc := range []struct {
+		voice, language, wantField, wantList string
+	}{
+		{"", "zh-CN", "voice 字段不能为空", "/v1/voices?model=eleven-v4"},
+		{"   ", "zh-CN", "voice 字段不能为空", "/v1/voices?model=eleven-v4"},
+		{"", "en", "voice field is empty", "/v1/voices?model=eleven-v4"},
+		{"", "zh-TW", "voice 欄位不能為空", "/v1/voices?model=eleven-v4"},
+	} {
+		t.Run(tc.language+"/voice="+tc.voice, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/audio/speech", strings.NewReader(`{}`))
+			c.Request.Header.Set("Accept-Language", tc.language)
+			info := &relaycommon.RelayInfo{
+				RelayMode:      relayconstant.RelayModeAudioSpeech,
+				RelayFormat:    types.RelayFormatOpenAI,
+				RequestURLPath: "/v1/audio/speech",
+				Request:        &dto.AudioRequest{Model: "eleven-v4", Input: "test", Voice: tc.voice},
+			}
+
+			apiErr := AudioHelper(c, info)
+
+			require.NotNil(t, apiErr)
+			assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
+			assert.True(t, types.IsSkipRetryError(apiErr))
+			assert.Contains(t, apiErr.Error(), tc.wantField)
+			assert.Contains(t, apiErr.Error(), tc.wantList)
 		})
 	}
 }
@@ -171,7 +208,7 @@ func TestResolveOwnVoiceOfficialClone(t *testing.T) {
 	})
 
 	t.Run("wrong group and stowed clones are caller errors", func(t *testing.T) {
-		_, _, apiErr := resolveOwnVoice(caller(5), "语音-第三方", "site-id")
+		_, _, apiErr := resolveOwnVoice(caller(5), "other-group", "site-id")
 		require.NotNil(t, apiErr)
 		assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
 		assert.Contains(t, apiErr.Error(), "语音-官方")
@@ -413,14 +450,19 @@ func TestAnnotateOfficialVoiceMismatchNamesTheRejectedId(t *testing.T) {
 }
 
 func TestAnnotateVoiceNotFoundNamesTheRejectedId(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/audio/speech", nil)
+	c.Request.Header.Set("Accept-Language", "zh-CN")
 	rejected := func(message string) *types.NewAPIError {
 		return types.WithOpenAIError(types.OpenAIError{Message: message, Type: "upstream_error"}, http.StatusBadRequest)
 	}
 
 	found := rejected("The selected voice was not found. 该音色不在本站账号的可用列表里，请先调用 GET /v1/voices 取一个可用音色 id，不要反复重试同一个 id。")
-	annotateVoiceNotFound(found, "voice-not-in-catalog", "eleven-test", "")
+	annotateVoiceNotFound(c, found, "voice-not-in-catalog", "eleven-test", "", nil)
 	text := found.ErrorWithStatusCode()
 	assert.Contains(t, text, "voice-not-in-catalog")
+	assert.Contains(t, text, "voice 参数")
 	assert.Contains(t, text, "/v1/voices?model=eleven-test")
 	assert.Contains(t, text, "/voice-studio")
 	assert.Contains(t, text, "音色工坊")
@@ -428,14 +470,32 @@ func TestAnnotateVoiceNotFoundNamesTheRejectedId(t *testing.T) {
 	assert.NotContains(t, text, "请先调用 GET /v1/voices 取")
 	assert.Contains(t, found.ToOpenAIError().Message, "voice-not-in-catalog", "the client-visible body must name the id too")
 
+	withNames := rejected("The selected voice was not found.")
+	annotateVoiceNotFound(c, withNames, "missing", "eleven-test", "", []string{"查理", "查"})
+	assert.Contains(t, withNames.Error(), "你当前可用的音色有：查理, 查")
+
+	withoutNames := rejected("The selected voice was not found.")
+	annotateVoiceNotFound(c, withoutNames, "missing", "eleven-test", "", nil)
+	assert.Contains(t, withoutNames.Error(), "暂无私有音色")
+
 	other := rejected("speed must be between 0.5 and 2.0")
-	annotateVoiceNotFound(other, "any", "eleven-test", "")
+	annotateVoiceNotFound(c, other, "any", "eleven-test", "", nil)
 	assert.Equal(t, "status_code=400, speed must be between 0.5 and 2.0", other.ErrorWithStatusCode())
 
 	unsafe := rejected("The selected voice was not found.")
-	annotateVoiceNotFound(unsafe, "bad<script>\n~s~tuning", "eleven-test", "")
+	annotateVoiceNotFound(c, unsafe, "bad<script>\n~s~tuning", "eleven-test", "", nil)
 	assert.NotContains(t, unsafe.Error(), "<script>")
 	assert.Contains(t, unsafe.Error(), "badscript")
+
+	control := rejected("The selected voice was not found.")
+	annotateVoiceNotFound(c, control, "bad\x1b[31m\n~s~tuning", "eleven-test", "", nil)
+	assert.NotContains(t, control.Error(), "\x1b")
+	assert.NotContains(t, control.Error(), "\n")
+
+	urlLike := rejected("The selected voice was not found.")
+	annotateVoiceNotFound(c, urlLike, "https://11lab.cn/api/voice/share/630940793c615a67449a23a3edc810ee406dbfb", "eleven-v4", "", nil)
+	assert.Contains(t, urlLike.Error(), "https://11lab.cn/api/voice/share/630940793c615a67449a23a3edc810ee406dbfb")
+	assert.Contains(t, urlLike.Error(), "voice 参数")
 
 	// The three layers word the same failure differently. A user who copied a
 	// clone name out of 音色工坊 got the ElevenLabs 404, which used to reach her
@@ -444,15 +504,35 @@ func TestAnnotateVoiceNotFoundNamesTheRejectedId(t *testing.T) {
 		"ElevenLabs HTTP 404: A voice with voice_id 'Krueger' was not found.",
 		"ElevenLabs HTTP 400: An invalid ID has been received: 'not-a-real-voice-xyz'. Make sure to provide a correct one.",
 		"unknown voice 'fa'（音色不存在；请调用 GET /v1/voices 获取可用音色 id，不要传显示名）",
+		"这个音色目前不在可用音色库中。请刷新音色列表并重新选择；自己的克隆请先在音色工坊确认状态。",
 	} {
 		apiErr := rejected(upstream)
-		annotateVoiceNotFound(apiErr, "Krueger", "eleven-flash-v2.5", "Krueger")
+		annotateVoiceNotFound(c, apiErr, "Krueger", "eleven-flash-v2.5", "Krueger", nil)
 		live := apiErr.Error()
 		assert.Contains(t, live, "音色工坊", upstream)
 		assert.Contains(t, live, "/voice-studio", upstream)
 		assert.Contains(t, live, "Krueger", "the clone is named, not its UUID")
 		assert.NotContains(t, live, "voice_id '", "the raw upstream sentence is replaced")
 	}
+
+	english, _ := gin.CreateTestContext(httptest.NewRecorder())
+	english.Request = httptest.NewRequest(http.MethodPost, "/v1/audio/speech", nil)
+	english.Request.Header.Set("Accept-Language", "en")
+	localized := rejected("The selected voice was not found.")
+	annotateVoiceNotFound(english, localized, "missing-voice", "eleven-v4", "", nil)
+	assert.Contains(t, localized.Error(), "voice field")
+	assert.Contains(t, localized.Error(), "/v1/voices?model=eleven-v4")
+	assert.NotContains(t, localized.Error(), "音色")
+
+	unspecified := rejected("The selected voice was not found.")
+	annotateVoiceNotFound(english, unspecified, "\n~s~tuning", "eleven-v4", "", nil)
+	assert.Contains(t, unspecified.Error(), "(not provided)")
+	assert.NotContains(t, unspecified.Error(), "未提供")
+
+	englishNames := rejected("The selected voice was not found.")
+	annotateVoiceNotFound(english, englishNames, "missing-voice", "eleven-v4", "", []string{"Alice", "Bob"})
+	assert.Contains(t, englishNames.Error(), "Alice, Bob")
+	assert.NotContains(t, englishNames.Error(), "、")
 }
 
 func TestAnnotateVoiceMissingOnAccountExplainsTheGroup(t *testing.T) {
@@ -497,10 +577,11 @@ func TestResolveCloneNamePrefersTheCloneTheGroupCanSpeak(t *testing.T) {
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Set("id", 87)
 
-	// After 搬到官方 both clones share the name; each group must keep getting
-	// the one it can actually synthesize with.
+	// After 搬到官方 both clones share the name. The official group and the
+	// retired third-party group both use the official route; an empty group
+	// keeps the standard clone.
 	assert.Equal(t, "official-krueger", resolveCloneName(c, model.OfficialCloneGroup, "Krueger"))
-	assert.Equal(t, "standard-krueger", resolveCloneName(c, model.ThirdPartyCloneGroup, "Krueger"))
+	assert.Equal(t, "official-krueger", resolveCloneName(c, model.ThirdPartyCloneGroup, "Krueger"))
 	assert.Equal(t, "standard-krueger", resolveCloneName(c, "", "krueger"))
 }
 
@@ -599,8 +680,8 @@ func TestPromotedOfficialCopyFallsBackOutsideTheOfficialGroup(t *testing.T) {
 	c.Set("id", 87)
 
 	// A client that cached the official copy's id keeps working after the
-	// token moves to 语音-第三方: the standard clone it came from speaks there.
-	voice, display, apiErr := resolveOwnVoice(c, model.ThirdPartyCloneGroup, "official-krueger")
+	// token moves to the standard route: the standard clone it came from speaks there.
+	voice, display, apiErr := resolveOwnVoice(c, "", "official-krueger")
 	require.Nil(t, apiErr)
 	assert.Equal(t, "standard-krueger", voice)
 	assert.Equal(t, "standard-krueger", display)
@@ -610,7 +691,7 @@ func TestPromotedOfficialCopyFallsBackOutsideTheOfficialGroup(t *testing.T) {
 	assert.Equal(t, "upstream-krueger", voice)
 
 	// An official clone with no standard origin still explains where it works.
-	_, _, apiErr = resolveOwnVoice(c, model.ThirdPartyCloneGroup, "official-only")
+	_, _, apiErr = resolveOwnVoice(c, "", "official-only")
 	require.NotNil(t, apiErr)
 	assert.Contains(t, apiErr.Error(), "API 密钥")
 	assert.Contains(t, apiErr.Error(), "语音-官方")

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"sort"
@@ -68,9 +69,11 @@ type voiceCatalogItem struct {
 }
 
 type voiceCatalogPayload struct {
-	Voices         []voiceCatalogItem `json:"voices"`
-	DefaultVoiceId string             `json:"default_voice_id"`
-	ClonedError    string             `json:"cloned_error,omitempty"`
+	Voices               []voiceCatalogItem `json:"voices"`
+	DefaultVoiceId       string             `json:"default_voice_id"`
+	ClonedError          string             `json:"cloned_error,omitempty"`
+	OfficialProvider     string             `json:"official_provider,omitempty"`
+	OfficialCapabilities map[string]bool    `json:"official_capabilities,omitempty"`
 	// VerificationRequired lists the voice ids the adapter has seen refused
 	// for verification, including clones it does not list (those come from
 	// this database, so the per-item flag cannot reach them). The values are
@@ -89,17 +92,32 @@ type upstreamVoice struct {
 	Status      string `json:"status"`
 }
 
+// voiceGroupAllowed combines normal selectable groups with the private,
+// account-granted 11labs entitlement or a running voice package.
+func voiceGroupAllowed(userId int, userGroup, requested string) bool {
+	if requested == model.ElevenLabsCloneGroup {
+		if team, err := model.ActiveVoiceTeamForUser(userId); err == nil && team != nil {
+			return true
+		}
+		entitlement, err := model.GetActiveVoiceEntitlement(userId)
+		return err == nil && entitlement != nil
+	}
+	_, ok := service.GetUserUsableGroups(userGroup)[requested]
+	return ok
+}
+
 // resolveVoiceChannel finds the channel that serves the requested speech model
 // so voice management talks to the same adapter that synthesizes the audio.
 func resolveVoiceChannel(c *gin.Context, modelName string) (*model.Channel, error) {
 	if strings.TrimSpace(modelName) == "" {
 		return nil, errors.New("请先选择一个语音模型")
 	}
-	group := c.GetString("group")
+	group := model.NormalizeVoiceGroup(c.GetString("group"))
 	if requested := c.Query("group"); requested != "" && requested != "auto" {
+		requested = model.NormalizeVoiceGroup(requested)
 		userCache, err := model.GetUserCache(c.GetInt("id"))
 		if err == nil {
-			if _, ok := service.GetUserUsableGroups(userCache.Group)[requested]; ok {
+			if voiceGroupAllowed(c.GetInt("id"), userCache.Group, requested) {
 				group = requested
 			}
 		}
@@ -343,13 +361,15 @@ func GetUserVoiceLibrary(c *gin.Context) {
 		common.ApiErrorMsg(c, "音色库返回的数据看不懂，请刷新页面再试")
 		return
 	}
+	library = filterLibraryForGroup(library, effectiveVoiceGroup(c))
 	common.ApiSuccess(c, library)
 }
 
-// GetUserVoicePreview streams a protected library preview (CapCut serves its
-// samples with the account key, so the browser cannot load them directly).
+// GetUserVoicePreview streams a protected library preview. CapCut samples need
+// the account key; Fish previews are a short synthesis cached by the adapter.
 func GetUserVoicePreview(c *gin.Context) {
-	if strings.TrimSpace(c.Query("source")) != "capcut" {
+	source := strings.TrimSpace(c.Query("source"))
+	if source != "capcut" && source != "fish" {
 		common.ApiErrorMsg(c, "这个音色不能试听")
 		return
 	}
@@ -363,7 +383,11 @@ func GetUserVoicePreview(c *gin.Context) {
 		common.ApiErrorMsg(c, err.Error())
 		return
 	}
-	path := "/v1/voices/preview?source=capcut&voice_id=" + url.QueryEscape(voiceID)
+	path := "/v1/voices/preview?source=" + url.QueryEscape(source) + "&voice_id=" + url.QueryEscape(voiceID)
+	if source == "fish" {
+		path += "&model=" + url.QueryEscape(c.Query("model"))
+		path += "&language=" + url.QueryEscape(c.Query("language"))
+	}
 	streamVoiceAdapterFile(c, channel, path)
 }
 
@@ -430,8 +454,8 @@ func GetUserVoices(c *gin.Context) {
 	// Official clones only synthesize in the official and smart groups. Listing
 	// them under 语音-第三方 offers a voice that is guaranteed to fail at
 	// generation time.
-	if group != model.ThirdPartyCloneGroup {
-		catalog = appendOfficialClones(catalog, c.GetInt("id"), c.GetInt("role") >= common.RoleAdminUser)
+	if model.IsOfficialVoiceGroup(group) {
+		catalog = appendOfficialClones(catalog, c.GetInt("id"), c.GetInt("role") >= common.RoleAdminUser, group)
 	}
 	// Clones come from this database, so the adapter's per-item flag cannot
 	// reach them; the id map it also reports covers them here.
@@ -549,8 +573,8 @@ func GetAPIVoiceCatalog(c *gin.Context) {
 	catalog = filterCatalogForGroup(catalog, group)
 	// Only the official group can synthesize official clones, so listing them
 	// to a third-party-group client would only produce failing requests.
-	if group == model.OfficialCloneGroup {
-		catalog = appendOfficialClones(catalog, c.GetInt("id"), user.Role >= common.RoleAdminUser)
+	if model.IsOfficialVoiceGroup(group) {
+		catalog = appendOfficialClones(catalog, c.GetInt("id"), user.Role >= common.RoleAdminUser, group)
 	}
 	// fetchVoiceCatalog normalises before the clones are merged, so redo it
 	// here: the clones come from this database and only the adapter's id map
@@ -647,28 +671,60 @@ func normalizeCatalogItems(catalog voiceCatalogPayload) voiceCatalogPayload {
 // back to the official channel — is served by the official engine, which
 // rejects anything the official account does not own.
 func filterCatalogForGroup(catalog voiceCatalogPayload, group string) voiceCatalogPayload {
-	if group == "" || group == model.ThirdPartyCloneGroup {
+	group = model.NormalizeVoiceGroup(group)
+	if group == "" {
 		return catalog
 	}
 	kept := make([]voiceCatalogItem, 0, len(catalog.Voices))
+	keptIDs := make(map[string]struct{}, len(catalog.Voices))
 	for _, item := range catalog.Voices {
 		if !item.Official {
 			continue
 		}
 		kept = append(kept, item)
+		keptIDs[item.VoiceId] = struct{}{}
 	}
 	catalog.Voices = kept
+	if _, ok := keptIDs[catalog.DefaultVoiceId]; !ok {
+		catalog.DefaultVoiceId = ""
+	}
 	return catalog
+}
+
+func filterLibraryForGroup(library map[string]any, group string) map[string]any {
+	group = model.NormalizeVoiceGroup(group)
+	if group == "" {
+		return library
+	}
+	voices, ok := library["voices"].([]any)
+	if !ok {
+		return library
+	}
+	kept := make([]any, 0, len(voices))
+	for _, raw := range voices {
+		item, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		if official, _ := item["official"].(bool); official {
+			kept = append(kept, item)
+		}
+	}
+	filtered := make(map[string]any, len(library))
+	maps.Copy(filtered, library)
+	filtered["voices"] = kept
+	return filtered
 }
 
 // effectiveVoiceGroup reports the group whose route the adapter will use: the
 // explicitly requested group when the caller may use it, otherwise the
 // session/token group. Mirrors resolveVoiceChannel's own precedence.
 func effectiveVoiceGroup(c *gin.Context) string {
-	group := c.GetString("group")
+	group := model.NormalizeVoiceGroup(c.GetString("group"))
 	if requested := c.Query("group"); requested != "" && requested != "auto" {
+		requested = model.NormalizeVoiceGroup(requested)
 		if userCache, err := model.GetUserCache(c.GetInt("id")); err == nil && userCache != nil {
-			if _, ok := service.GetUserUsableGroups(userCache.Group)[requested]; ok {
+			if voiceGroupAllowed(c.GetInt("id"), userCache.Group, requested) {
 				return requested
 			}
 		}

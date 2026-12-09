@@ -18,11 +18,11 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { SettingsPage } from '../components/settings-page'
 import type { BillingSettings } from '../types'
+import { BILLING_DEFAULT_SECTION } from './section-nav'
 import {
-  BILLING_DEFAULT_SECTION,
   getBillingSectionContent,
   getBillingSectionMeta,
-} from './section-registry.tsx'
+} from './section-registry'
 
 const defaultBillingSettings: BillingSettings = {
   QuotaForNewUser: 0,

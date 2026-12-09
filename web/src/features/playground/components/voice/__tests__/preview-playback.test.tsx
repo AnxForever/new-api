@@ -125,6 +125,39 @@ afterEach(() => {
 })
 
 describe('preview playback lifecycle', () => {
+  test('a Fish preview uses the authenticated synthesis proxy with its language', async () => {
+    vi.spyOn(voiceApi, 'getUserVoiceLibrary').mockResolvedValue({
+      voices: [
+        {
+          voice_id: 'a'.repeat(32),
+          name: 'Fish voice',
+          provider: 'fish',
+          source: 'fish',
+          official: true,
+          licensed: true,
+          preview_proxied: true,
+          labels: { language: 'zh' },
+        },
+      ],
+      page: 0,
+      has_more: false,
+      source: 'fish',
+      provider: 'fish',
+    })
+    render(<LibraryHarness />)
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Preview voice: Fish voice' })
+    )
+
+    const params = new URLSearchParams(
+      PreviewAudio.instances[0].src.split('?')[1] ?? ''
+    )
+    expect(PreviewAudio.instances[0].src).toContain('/api/user/voices/preview?')
+    expect(params.get('source')).toBe('fish')
+    expect(params.get('voice_id')).toBe('a'.repeat(32))
+    expect(params.get('language')).toBe('zh')
+  })
+
   test('switching during loading ignores the interrupted old play promise', async () => {
     render(<LibraryHarness />)
     fireEvent.click(

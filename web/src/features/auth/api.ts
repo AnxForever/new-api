@@ -19,7 +19,10 @@ For commercial licensing, please contact support@quantumnous.com
 import axios from 'axios'
 
 import { api, refreshAuthentication, type RefreshOutcome } from '@/lib/api'
-import { AuthOperationError } from '@/lib/secure-verification'
+import {
+  AuthOperationError,
+  authRequestOptions,
+} from '@/lib/secure-verification'
 import {
   getServerErrorMessageKey,
   getServerMessage,
@@ -157,6 +160,30 @@ export async function sendPasswordResetEmail(
     params: { email, turnstile },
   })
   return res.data
+}
+
+export async function resetPassword(
+  payload: { email: string; token: string; password: string },
+  passwordEncryptionEnabled: boolean,
+  failureMessage: string
+): Promise<ApiResponse> {
+  try {
+    const passwordFields = passwordEncryptionEnabled
+      ? await encryptPassword(payload.password, failureMessage)
+      : { password: payload.password }
+    const response = await api.post<ApiResponse>(
+      '/api/user/reset',
+      { email: payload.email, token: payload.token, ...passwordFields },
+      { ...authRequestOptions, skipAuthRefresh: true }
+    )
+    if (passwordEncryptionEnabled && !response.data?.success) {
+      clearPasswordEncryptionCache()
+    }
+    return response.data
+  } catch (error) {
+    if (passwordEncryptionEnabled) clearPasswordEncryptionCache()
+    throw error
+  }
 }
 
 // ----------------------------------------------------------------------------

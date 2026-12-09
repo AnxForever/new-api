@@ -93,6 +93,8 @@ export async function getUserVoices(
     voices: Array.isArray(data?.voices) ? data.voices : [],
     default_voice_id: data?.default_voice_id,
     cloned_error: data?.cloned_error,
+    official_provider: data?.official_provider,
+    official_capabilities: data?.official_capabilities,
   }
 }
 
@@ -208,8 +210,25 @@ export async function cloneOfficialVoice(
   group: string,
   form: FormData
 ): Promise<{ id: string }> {
-  const res = await api.post(API_ENDPOINTS.USER_VOICE_OFFICIAL, form, {
-    params: { model, group },
+  const file = form.get('file')
+  if (!(file instanceof Blob)) {
+    throw new Error('Could not create the clone. Try again.')
+  }
+  const params: Record<string, string> = { model, group }
+  for (const key of ['name', 'visibility', 'language_tag', 'gender', 'accent', 'consent']) {
+    const value = form.get(key)
+    if (typeof value === 'string' && value) params[key] = value
+  }
+  if (file instanceof File) params.filename = file.name
+  // Read the bytes before opening the request. Some mobile browsers expose a
+  // readable preview for a lazy File but fail while serializing that same File
+  // into FormData. A raw body also avoids multipart boundary handling entirely.
+  const sample = new Blob([await file.arrayBuffer()], {
+    type: file.type || 'application/octet-stream',
+  })
+  const res = await api.post(API_ENDPOINTS.USER_VOICE_OFFICIAL, sample, {
+    params,
+    headers: { 'Content-Type': sample.type },
     timeout: 120_000,
   })
   requireServerSuccess(res.data)
@@ -219,8 +238,14 @@ export async function cloneOfficialVoice(
 
 /** The extra knobs the design endpoint understands, all optional. */
 export interface DesignVoiceOptions {
-  /** `eleven_ttv_v3` (default) or `eleven_multilingual_ttv_v2`. */
+  /** `eleven_ttv_v3` (default), `eleven_multilingual_ttv_v2`, or Fish `voice-design-1`. */
   model_id?: string
+  reference_text?: string
+  language?: string
+  n?: number
+  speed?: number
+  num_step?: number
+  instruct_guidance_scale?: number
   guidance_scale?: number
   loudness?: number
   seed?: number
@@ -302,6 +327,10 @@ export async function createDesignVoice(
     description: string
     generated_voice_id: string
     language?: string
+    audio_base_64?: string
+    reference_text?: string
+    design_signature?: string
+    design_account_id?: string
   }
 ): Promise<{ id: string }> {
   const res = await api.post(API_ENDPOINTS.USER_VOICE_DESIGN, params, {
@@ -811,12 +840,29 @@ function speechErrorFallback(status: number | undefined, code: string): string {
   )
 }
 
+function errorCodeFromBody(body: unknown): string {
+  let parsed = body
+  if (typeof parsed === 'string') {
+    try {
+      parsed = JSON.parse(parsed)
+    } catch {
+      return ''
+    }
+  }
+  const error = (parsed as { error?: { code?: unknown } } | null)?.error
+  return typeof error?.code === 'string' ? error.code : ''
+}
+
 /**
  * Upstream errors arrive as a JSON error blob because the request asks for
  * binary audio. Pull a readable message out of it; anything that is not
  * already Chinese is replaced with a plain-language explanation.
+ * `needsTopUp` marks a relay balance that ran out, so callers can offer the
+ * wallet right away.
  */
-export async function describeSpeechError(error: unknown): Promise<string> {
+export async function explainSpeechError(
+  error: unknown
+): Promise<{ message: string; needsTopUp: boolean }> {
   const err = error as {
     code?: string
     message?: string
@@ -831,16 +877,28 @@ export async function describeSpeechError(error: unknown): Promise<string> {
       data = ''
     }
   }
+  const needsTopUp =
+    response?.status === 402 ||
+    errorCodeFromBody(data) === 'insufficient_user_quota'
   const message = messageFromBody(data) || (response ? '' : err?.message || '')
-  if (message && HAN.test(message)) return message
-  return speechErrorFallback(response?.status, err?.code || '')
+  if (message && HAN.test(message)) return { message, needsTopUp }
+  return {
+    message: speechErrorFallback(response?.status, err?.code || ''),
+    needsTopUp,
+  }
+}
+
+export async function describeSpeechError(error: unknown): Promise<string> {
+  return (await explainSpeechError(error)).message
 }
 
 /**
  * Get user groups
  */
 export async function getUserGroups(): Promise<GroupOption[]> {
-  const res = await api.get(API_ENDPOINTS.USER_GROUPS)
+  const res = await api.get(API_ENDPOINTS.USER_GROUPS, {
+    params: { include_voice: 1 },
+  })
   const { data } = res
   requireServerSuccess(data)
 

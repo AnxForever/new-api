@@ -39,8 +39,9 @@ const (
 	// Premade comparisons for the model-gated parameters. Sending one to the
 	// wrong model is a 400 upstream, so the check happens before the design
 	// reservation is spent.
-	designModelV2 = "eleven_multilingual_ttv_v2"
-	designModelV3 = "eleven_ttv_v3"
+	designModelV2   = "eleven_multilingual_ttv_v2"
+	designModelV3   = "eleven_ttv_v3"
+	designModelFish = "voice-design-1"
 	// Reference audio travels base64 inside the JSON body, so 8 MiB of audio
 	// arrives as ~11 MiB of text.
 	designReferenceMaxBytes = 8 << 20
@@ -56,15 +57,21 @@ var (
 // designPreviewBody is everything the dialog may ask for. Every field but the
 // description is optional; the zero values mean "let the provider decide".
 type designPreviewBody struct {
-	Description    string   `json:"description"`
-	Model          string   `json:"model_id"`
-	GuidanceScale  *float64 `json:"guidance_scale"`
-	Seed           *int     `json:"seed"`
-	Loudness       *float64 `json:"loudness"`
-	Quality        *float64 `json:"quality"`
-	ShouldEnhance  *bool    `json:"should_enhance"`
-	ReferenceAudio string   `json:"reference_audio_base64"`
-	PromptStrength *float64 `json:"prompt_strength"`
+	Description           string   `json:"description"`
+	Model                 string   `json:"model_id"`
+	ReferenceText         string   `json:"reference_text"`
+	Language              string   `json:"language"`
+	N                     *int     `json:"n"`
+	Speed                 *float64 `json:"speed"`
+	NumStep               *int     `json:"num_step"`
+	InstructGuidanceScale *float64 `json:"instruct_guidance_scale"`
+	GuidanceScale         *float64 `json:"guidance_scale"`
+	Seed                  *int     `json:"seed"`
+	Loudness              *float64 `json:"loudness"`
+	Quality               *float64 `json:"quality"`
+	ShouldEnhance         *bool    `json:"should_enhance"`
+	ReferenceAudio        string   `json:"reference_audio_base64"`
+	PromptStrength        *float64 `json:"prompt_strength"`
 }
 
 // designModel resolves the model choice, defaulting to the current one.
@@ -73,10 +80,41 @@ func designModel(raw string) (string, error) {
 	switch model {
 	case "":
 		return designDefaultModel, nil
-	case designModelV3, designModelV2:
+	case designModelV3, designModelV2, designModelFish:
 		return model, nil
 	}
 	return "", errors.New("不支持这个生成模型，请用默认设置")
+}
+
+func validateFishDesignBody(body designPreviewBody) error {
+	if body.ReferenceAudio != "" {
+		return errors.New("Fish 音色设计不支持参考音频，请只使用文字描述")
+	}
+	if body.Quality != nil || body.Loudness != nil || body.ShouldEnhance != nil || body.PromptStrength != nil {
+		return errors.New("当前 Fish 音色设计不支持这些 ElevenLabs 选项，请使用默认设置")
+	}
+	if len([]rune(strings.TrimSpace(body.ReferenceText))) > 300 {
+		return errors.New("试听台词太长了，请控制在 300 字以内")
+	}
+	if body.Language != "" && !designLanguagePattern.MatchString(strings.TrimSpace(body.Language)) {
+		return errors.New("语言格式不正确")
+	}
+	if body.N != nil && (*body.N < 1 || *body.N > 4) {
+		return errors.New("试听数量必须在 1 到 4 之间")
+	}
+	if body.Speed != nil && (*body.Speed <= 0 || *body.Speed > 3) {
+		return errors.New("语速必须大于 0 且不超过 3")
+	}
+	if body.NumStep != nil && (*body.NumStep < 1 || *body.NumStep > 128) {
+		return errors.New("生成步数必须在 1 到 128 之间")
+	}
+	if body.GuidanceScale != nil && *body.GuidanceScale < 0 {
+		return errors.New("描述强度不能为负数")
+	}
+	if body.InstructGuidanceScale != nil && *body.InstructGuidanceScale < 0 {
+		return errors.New("指令强度不能为负数")
+	}
+	return nil
 }
 
 // designReferenceAudio checks an inline reference clip and returns it without
@@ -116,6 +154,29 @@ func designReferenceAudio(raw, model string) (string, error) {
 	return audio, nil
 }
 
+func normalizeDesignSaveAudio(raw string) (string, error) {
+	audio := strings.TrimSpace(raw)
+	if audio == "" {
+		return "", nil
+	}
+	if marker := "base64,"; strings.HasPrefix(audio, "data:") {
+		index := strings.Index(audio, marker)
+		if index < 0 {
+			return "", errors.New("试听音频读取失败，请重新生成一次")
+		}
+		audio = audio[index+len(marker):]
+	}
+	maxEncoded := int64((designReferenceMaxBytes+2)/3) * 4
+	if int64(len(audio)) > maxEncoded {
+		return "", fmt.Errorf("试听音频太大了，请控制在 %d MB 以内", designReferenceMaxBytes>>20)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(audio)
+	if err != nil || len(decoded) == 0 || len(decoded) > designReferenceMaxBytes {
+		return "", errors.New("试听音频读取失败，请重新生成一次")
+	}
+	return audio, nil
+}
+
 func normalizeDesignDescription(raw string) (string, error) {
 	text := strings.TrimSpace(raw)
 	runes := []rune(text)
@@ -135,7 +196,7 @@ func normalizeDesignDescription(raw string) (string, error) {
 // a design voice lives on the official account and only the official group
 // synthesizes those voices.
 func requireOfficialDesignGroup(c *gin.Context) bool {
-	if effectiveVoiceGroup(c) == model.OfficialCloneGroup {
+	if model.IsOfficialVoiceGroup(effectiveVoiceGroup(c)) {
 		return true
 	}
 	common.ApiErrorMsg(c, "一句话生成用的是官方账号（会占一个官方名额），只能给 语音-官方 分组用：先把令牌分组换成 语音-官方 再来。")
@@ -182,6 +243,12 @@ func PreviewUserDesignVoice(c *gin.Context) {
 	if err != nil {
 		common.ApiErrorMsg(c, err.Error())
 		return
+	}
+	if modelId == designModelFish {
+		if err := validateFishDesignBody(body); err != nil {
+			common.ApiErrorMsg(c, err.Error())
+			return
+		}
 	}
 	reference, err := designReferenceAudio(body.ReferenceAudio, modelId)
 	if err != nil {
@@ -233,7 +300,7 @@ func PreviewUserDesignVoice(c *gin.Context) {
 		common.ApiErrorMsg(c, upstreamVoiceMessage(status, response))
 		return
 	}
-	if err := model.RecordVoiceCloneOp(userId, "", model.VoiceCloneOpDesignPreview, now); err != nil {
+	if err := model.RecordVoiceCloneOp(userId, "", model.VoiceCloneOpDesignPreview, model.OfficialCloneGroup, now); err != nil {
 		common.SysError("failed to record design preview: " + err.Error())
 	}
 	var previews struct {
@@ -276,6 +343,24 @@ func designPayload(description, modelId string, body designPreviewBody, referenc
 	}
 	if body.ShouldEnhance != nil {
 		payload["should_enhance"] = *body.ShouldEnhance
+	}
+	if body.ReferenceText != "" {
+		payload["reference_text"] = body.ReferenceText
+	}
+	if body.Language != "" {
+		payload["language"] = body.Language
+	}
+	if body.N != nil {
+		payload["n"] = *body.N
+	}
+	if body.Speed != nil {
+		payload["speed"] = *body.Speed
+	}
+	if body.NumStep != nil {
+		payload["num_step"] = *body.NumStep
+	}
+	if body.InstructGuidanceScale != nil {
+		payload["instruct_guidance_scale"] = *body.InstructGuidanceScale
 	}
 	return payload
 }
@@ -337,7 +422,7 @@ func PreviewUserRemixVoice(c *gin.Context) {
 		common.ApiErrorMsg(c, err.Error())
 		return
 	}
-	if err := model.RecordVoiceCloneOp(userId, "", model.VoiceCloneOpDesignPreview, now); err != nil {
+	if err := model.RecordVoiceCloneOp(userId, "", model.VoiceCloneOpDesignPreview, model.OfficialCloneGroup, now); err != nil {
 		common.SysError("failed to record remix preview: " + err.Error())
 	}
 	common.ApiSuccess(c, gin.H{
@@ -424,6 +509,10 @@ func CreateUserDesignVoice(c *gin.Context) {
 		Description      string `json:"description"`
 		GeneratedVoiceId string `json:"generated_voice_id"`
 		Language         string `json:"language"`
+		AudioBase64      string `json:"audio_base64"`
+		ReferenceText    string `json:"reference_text"`
+		DesignSignature  string `json:"design_signature"`
+		DesignAccountID  string `json:"design_account_id"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		common.ApiErrorMsg(c, "试听数据不完整，请重新生成一次")
@@ -452,6 +541,11 @@ func CreateUserDesignVoice(c *gin.Context) {
 	if language != "" && !designLanguagePattern.MatchString(language) {
 		language = ""
 	}
+	audio, err := normalizeDesignSaveAudio(body.AudioBase64)
+	if err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
 	channel, err := resolveVoiceChannel(c, c.Query("model"))
 	if err != nil {
 		common.ApiErrorMsg(c, err.Error())
@@ -466,6 +560,10 @@ func CreateUserDesignVoice(c *gin.Context) {
 		description,
 		generated,
 		language,
+		audio,
+		strings.TrimSpace(body.ReferenceText),
+		strings.TrimSpace(body.DesignSignature),
+		strings.TrimSpace(body.DesignAccountID),
 	)
 	if err != nil {
 		common.ApiErrorMsg(c, err.Error())
@@ -478,20 +576,36 @@ func CreateUserDesignVoice(c *gin.Context) {
 // generated voice. It mirrors createOfficialClone: the reservation runs under
 // the same lock, and a record that cannot be stored takes the upstream voice
 // back so a slot is never leaked.
-func createDesignVoice(ctx context.Context, channel *model.Channel, userId int, isAdmin bool, name, description, generated, language string) (*model.UserVoice, error) {
+func createDesignVoice(ctx context.Context, channel *model.Channel, userId int, isAdmin bool, name, description, generated, language, audio, referenceText, designSignature, designAccountID string) (*model.UserVoice, error) {
 	ctx = context.WithoutCancel(ctx)
 	officialCloneMu.Lock()
 	defer officialCloneMu.Unlock()
 
-	quota, err := reserveOfficialCloneSlot(ctx, channel, userId, model.VoiceCloneOpCreate, isAdmin)
+	quota, err := reserveOfficialCloneSlot(ctx, channel, userId, model.VoiceCloneOpCreate, isAdmin, "")
 	if err != nil {
 		return nil, err
 	}
-	payload, err := common.Marshal(map[string]string{
+	request := map[string]string{
 		"voice_name":         name,
 		"voice_description":  description,
 		"generated_voice_id": generated,
-	})
+	}
+	if audio != "" {
+		request["audio_base64"] = audio
+	}
+	if referenceText != "" {
+		request["reference_text"] = referenceText
+	}
+	if designSignature != "" {
+		request["design_signature"] = designSignature
+	}
+	if designAccountID != "" {
+		request["design_account_id"] = designAccountID
+	}
+	if language != "" {
+		request["language"] = language
+	}
+	payload, err := common.Marshal(request)
 	if err != nil {
 		return nil, errors.New("保存没成功，请稍后再试")
 	}
@@ -519,6 +633,7 @@ func createDesignVoice(ctx context.Context, channel *model.Channel, userId int, 
 		Status:          model.VoiceStatusDone,
 		Visibility:      model.VoiceVisibilityPrivate,
 		Engine:          model.VoiceEngineOfficial,
+		Group:           channel.Group,
 		Source:          model.VoiceSourceDesign,
 		UpstreamVoiceId: created.VoiceId,
 		LanguageTag:     language,

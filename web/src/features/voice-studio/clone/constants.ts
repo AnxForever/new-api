@@ -16,44 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-export const CLONE_LANGUAGES: Array<{ value: string; code: string }> = [
-  { value: 'Chinese', code: 'zh' },
-  { value: 'English', code: 'en' },
-  { value: 'Japanese', code: 'ja' },
-  { value: 'Korean', code: 'ko' },
-  { value: 'Vietnamese', code: 'vi' },
-  { value: 'Spanish', code: 'es' },
-  { value: 'French', code: 'fr' },
-  { value: 'German', code: 'de' },
-  { value: 'Portuguese', code: 'pt' },
-  { value: 'Russian', code: 'ru' },
-]
-
-export const CLONE_ACCENTS = [
-  'mandarin',
-  'cantonese',
-  'standard',
-  'beijing',
-  'taiwanese',
-  'sichuan',
-  'northeastern',
-  'american',
-  'british',
-  'australian',
-  'canadian',
-  'indian',
-  'irish',
-  'scottish',
-  'new_zealand',
-  'south_african',
-  'transatlantic',
-  'european',
-  'italian',
-  'german',
-  'french',
-  'spanish',
-  'russian',
-]
+export {
+  CLONE_ACCENTS,
+  CLONE_LANGUAGES,
+} from '@/features/playground/lib/voice/clone-options'
 
 export const CLONE_PREVIEW_TEXT: Record<string, string> = {
   Chinese: '你好，这是我的自定义音色试听。',

@@ -16,194 +16,234 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useNavigate } from '@tanstack/react-router'
-import { CheckIcon, CopyIcon } from 'lucide-react'
-import { useState } from 'react'
+import { zodResolver } from '@hookform/resolvers/zod'
+import { useQueryClient } from '@tanstack/react-query'
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useRouter,
+} from '@tanstack/react-router'
+import { useEffect, useState } from 'react'
+import { useForm, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
+import type { z } from 'zod'
 
+import { PasswordInput } from '@/components/password-input'
+import {
+  PasswordConfirmationStatus,
+  PasswordStrength,
+} from '@/components/password-strength'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import {
+  Form,
+  FormControl,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormMessage,
+} from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { useCountdown } from '@/hooks/use-countdown'
-import { api } from '@/lib/api'
-import { copyToClipboard } from '@/lib/copy-to-clipboard'
-import { handleServerError } from '@/lib/handle-server-error'
+import { resetPassword } from '@/features/auth/api'
+import { resetPasswordFormSchema } from '@/features/auth/constants'
+import { clearAuthenticatedClientState } from '@/lib/auth-session'
 import { AuthOperationError } from '@/lib/secure-verification'
-import { createServerError } from '@/lib/server-error-message'
+import {
+  getServerErrorMessage,
+  requireServerSuccess,
+} from '@/lib/server-error-message'
+import { statusQueryOptions } from '@/lib/status-query'
 
 import { AuthLayout } from '../auth-layout'
 
-export type ResetPasswordSearchParams = {
-  email?: string
-  token?: string
+declare module '@tanstack/history' {
+  interface HistoryState {
+    resetEmail?: string
+  }
 }
 
-type ResetPasswordConfirmProps = ResetPasswordSearchParams
+type ResetPasswordFormValues = z.infer<typeof resetPasswordFormSchema>
 
-export function ResetPasswordConfirm({
-  email,
-  token,
-}: ResetPasswordConfirmProps) {
+function readPasswordResetLink(href: string) {
+  const url = new URL(href, window.location.origin)
+  const fragment = new URLSearchParams(url.hash.slice(1))
+  // Old mail left literal plus signs in email parameters. New mail encodes them.
+  const query = new URLSearchParams(url.search.replaceAll('+', '%2B'))
+  const params =
+    fragment.has('email') || fragment.has('token') ? fragment : query
+  const emails = params.getAll('email')
+  const tokens = params.getAll('token')
+  const credentials =
+    emails.length === 1 && tokens.length === 1 && emails[0] && tokens[0]
+      ? { email: emails[0], token: tokens[0] }
+      : null
+  const hasCredentials = [fragment, query].some(
+    (source) => source.has('email') || source.has('token')
+  )
+  return { href, cleanHref: hasCredentials ? url.pathname : href, credentials }
+}
+
+export function ResetPasswordConfirm() {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const [newPassword, setNewPassword] = useState('')
-  const [loading, setLoading] = useState(false)
-  const [copied, setCopied] = useState(false)
-  const {
-    secondsLeft,
-    isActive,
-    start: startCountdown,
-  } = useCountdown({ initialSeconds: 30 })
+  const { history } = useRouter()
+  const href = useLocation({ select: (location) => location.href })
+  const [resetLink] = useState(() => readPasswordResetLink(href))
+  const queryClient = useQueryClient()
+  const form = useForm<ResetPasswordFormValues>({
+    resolver: zodResolver(resetPasswordFormSchema),
+    defaultValues: { password: '', confirmPassword: '' },
+  })
+  const password = useWatch({ control: form.control, name: 'password' })
+  const confirmation = useWatch({
+    control: form.control,
+    name: 'confirmPassword',
+  })
+  const credentials = resetLink.credentials
+  const { errors, isSubmitting } = form.formState
 
-  const isValidResetLink = Boolean(email && token)
+  useEffect(() => {
+    if (href === resetLink.href && href !== resetLink.cleanHref) {
+      history.replace(resetLink.cleanHref, history.location.state)
+    }
+  }, [history, href, resetLink.cleanHref, resetLink.href])
 
-  async function handleSubmit() {
-    if (!isValidResetLink || !email || !token) {
-      toast.error(t('Invalid reset link, please request a new password reset'))
+  async function onSubmit(values: ResetPasswordFormValues) {
+    if (!credentials) return
+    const failureMessage = t('Failed to reset password')
+
+    try {
+      const status = await queryClient.fetchQuery({
+        ...statusQueryOptions,
+        staleTime: 0,
+      })
+      if (!status) throw new AuthOperationError(failureMessage)
+      requireServerSuccess(
+        await resetPassword(
+          { ...credentials, password: values.password },
+          status.password_login_encryption_enabled === true,
+          failureMessage
+        )
+      )
+    } catch (error) {
+      const message = getServerErrorMessage(
+        AuthOperationError.from(error, failureMessage),
+        failureMessage
+      )
+      form.setError('root', { message })
       return
     }
 
-    startCountdown()
-    setLoading(true)
-    try {
-      const res = await api.post('/api/user/reset', { email, token }, {
-        skipBusinessError: true,
-      } as Record<string, unknown>)
-
-      if (res?.data?.success) {
-        const password = res.data.data
-        setNewPassword(password)
-        const copySuccess = await copyToClipboard(password)
-        if (copySuccess) {
-          toast.success(
-            t('Password reset and copied to clipboard: {{password}}', {
-              password,
-            })
-          )
-        } else {
-          toast.success(t('Password reset: {{password}}', { password }))
-        }
-      } else {
-        handleServerError(createServerError(res.data, t('Request failed')))
-      }
-    } catch (error) {
-      handleServerError(AuthOperationError.from(error))
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  async function handleCopy() {
-    if (!newPassword) return
-
-    const copySuccess = await copyToClipboard(newPassword)
-    if (copySuccess) {
-      setCopied(true)
-      toast.success(
-        t('Password copied to clipboard: {{password}}', {
-          password: newPassword,
-        })
-      )
-      setTimeout(() => setCopied(false), 2000)
-    }
+    form.reset()
+    clearAuthenticatedClientState(queryClient)
+    toast.success(t('auth.resetPasswordConfirm.success'))
+    await navigate({
+      to: '/sign-in',
+      replace: true,
+      state: { resetEmail: credentials.email },
+    })
   }
 
   return (
     <AuthLayout>
-      <div className='w-full space-y-8'>
+      <div className='w-full space-y-5'>
         <div className='space-y-2'>
           <h2 className='text-center text-2xl font-semibold tracking-tight sm:text-left'>
             {t('Reset password')}
           </h2>
-          <p className='text-muted-foreground text-left text-sm sm:text-base'>
-            {newPassword
-              ? t('auth.resetPasswordConfirm.success')
-              : t('auth.resetPasswordConfirm.description')}
-          </p>
+          {credentials && (
+            <p className='text-muted-foreground text-sm'>
+              {t('auth.resetPasswordConfirm.description')}
+            </p>
+          )}
         </div>
 
-        <div className='space-y-4'>
-          {!isValidResetLink && (
-            <Alert variant='destructive'>
-              <AlertDescription>
-                {t('Invalid reset link, please request a new password reset.')}
-              </AlertDescription>
-            </Alert>
-          )}
-
-          <div className='space-y-2'>
-            <Label htmlFor='email'>{t('Email')}</Label>
-            <Input
-              id='email'
-              type='email'
-              value={email || ''}
-              disabled
-              placeholder={t('Waiting for email...')}
-            />
-          </div>
-
-          {newPassword && (
-            <div className='space-y-2'>
-              <Label htmlFor='password'>{t('New password')}</Label>
-              <div className='flex gap-2'>
+        {credentials ? (
+          <Form {...form}>
+            <form onSubmit={form.handleSubmit(onSubmit)} className='grid gap-4'>
+              <div className='grid gap-2'>
+                <Label htmlFor='reset-email'>{t('Email')}</Label>
                 <Input
-                  id='password'
-                  value={newPassword}
-                  disabled
-                  className='font-mono'
+                  id='reset-email'
+                  name='username'
+                  type='email'
+                  autoComplete='username'
+                  value={credentials.email}
+                  readOnly
                 />
-                <Button
-                  type='button'
-                  size='icon'
-                  variant='outline'
-                  onClick={handleCopy}
-                >
-                  {copied ? (
-                    <CheckIcon className='h-4 w-4' />
-                  ) : (
-                    <CopyIcon className='h-4 w-4' />
-                  )}
-                </Button>
               </div>
-              <p className='text-muted-foreground text-xs'>
-                {t('Password has been copied to clipboard')}
-              </p>
-            </div>
-          )}
+              <FormField
+                control={form.control}
+                name='password'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('New password')}</FormLabel>
+                    <FormControl describedBy='reset-password-strength'>
+                      <PasswordInput autoComplete='new-password' {...field} />
+                    </FormControl>
+                    <PasswordStrength
+                      id='reset-password-strength'
+                      value={password}
+                    />
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name='confirmPassword'
+                render={({ field, fieldState }) => (
+                  <FormItem>
+                    <FormLabel>{t('Confirm password')}</FormLabel>
+                    <FormControl describedBy='reset-password-confirmation'>
+                      <PasswordInput autoComplete='new-password' {...field} />
+                    </FormControl>
+                    <PasswordConfirmationStatus
+                      id='reset-password-confirmation'
+                      password={password}
+                      confirmation={confirmation}
+                      hasFieldError={Boolean(fieldState.error)}
+                    />
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              {errors.root?.message && (
+                <Alert variant='destructive'>
+                  <AlertDescription>{errors.root.message}</AlertDescription>
+                </Alert>
+              )}
+              <Button type='submit' disabled={isSubmitting}>
+                {t('Reset password')}
+              </Button>
+            </form>
+          </Form>
+        ) : (
+          <Alert variant='destructive'>
+            <AlertDescription>
+              {t('Invalid reset link, please request a new password reset.')}
+            </AlertDescription>
+          </Alert>
+        )}
 
-          <Button
-            className='w-full'
-            onClick={
-              newPassword
-                ? () => navigate({ to: '/sign-in', replace: true })
-                : handleSubmit
-            }
-            disabled={
-              newPassword ? false : loading || isActive || !isValidResetLink
-            }
+        <div className='flex flex-wrap justify-between gap-2 text-sm'>
+          <Link
+            to='/forgot-password'
+            replace
+            className='text-primary font-medium underline underline-offset-4'
           >
-            {newPassword && t('auth.resetPasswordConfirm.backToLogin')}
-            {!newPassword &&
-              isActive &&
-              t('auth.resetPasswordConfirm.retry', {
-                seconds: secondsLeft,
-              })}
-            {!newPassword &&
-              !isActive &&
-              t('auth.resetPasswordConfirm.confirm')}
-          </Button>
-
-          {!newPassword && (
-            <Button
-              variant='link'
-              className='w-full'
-              onClick={() => navigate({ to: '/sign-in', replace: true })}
-            >
-              {t('Back to login')}
-            </Button>
-          )}
+            {t('Request a new reset link')}
+          </Link>
+          <Link
+            to='/sign-in'
+            replace
+            className='text-muted-foreground underline underline-offset-4'
+          >
+            {t('Back to login')}
+          </Link>
         </div>
       </div>
     </AuthLayout>

@@ -31,7 +31,9 @@ import {
 import zh from '@/i18n/locales/zh.json'
 
 import {
+  cloneOfficialVoice,
   describeSpeechError,
+  explainSpeechError,
   synthesizeSpeech,
   synthesizeSpeechStream,
 } from '../api'
@@ -90,6 +92,44 @@ describe('synthesizeSpeech', () => {
     await synthesizeSpeech('eleven-v4', 'hello', 'voice-1')
 
     expect(post.mock.calls[0][1]).not.toHaveProperty('group')
+  })
+})
+
+describe('cloneOfficialVoice', () => {
+  beforeEach(() => {
+    post.mockReset()
+    post.mockResolvedValue({ data: { success: true, data: { voice_id: 'voice-1' } } })
+  })
+
+  test('uploads the sample bytes without a multipart envelope on mobile browsers', async () => {
+    const file = new File(['RIFF-sample'], 'wz-ele_v4.mp3', { type: 'audio/mpeg' })
+    const form = new FormData()
+    form.set('file', file)
+    form.set('name', 'WZ')
+    form.set('visibility', 'private')
+    form.set('language_tag', 'Chinese')
+    form.set('gender', 'Male')
+    form.set('accent', 'American')
+
+    await expect(cloneOfficialVoice('eleven-v4', '语音-官方', form)).resolves.toEqual({ id: 'voice-1' })
+
+    const [url, body, config] = post.mock.calls[0]
+    expect(url).toBe(API_ENDPOINTS.USER_VOICE_OFFICIAL)
+    expect(body).toBeInstanceOf(Blob)
+    expect(await (body as Blob).text()).toBe('RIFF-sample')
+    expect(config).toMatchObject({
+      params: {
+        model: 'eleven-v4',
+        group: '语音-官方',
+        name: 'WZ',
+        visibility: 'private',
+        language_tag: 'Chinese',
+        gender: 'Male',
+        accent: 'American',
+        filename: 'wz-ele_v4.mp3',
+      },
+      headers: { 'Content-Type': 'audio/mpeg' },
+    })
   })
 })
 
@@ -257,5 +297,26 @@ describe('describeSpeechError', () => {
     const text = await describeSpeechError(error)
     expect(text).toMatch(han)
     expect(text).not.toContain(english)
+  })
+})
+
+describe('explainSpeechError', () => {
+  test('asks for a top-up when the relay balance ran out', async () => {
+    const message = '余额不够这次调用：现在剩 ¥0.01，这次大约需要 ¥0.30'
+    const body = new Blob([
+      JSON.stringify({ error: { message, code: 'insufficient_user_quota' } }),
+    ])
+    expect(
+      await explainSpeechError({ response: { status: 403, data: body } })
+    ).toEqual({ message, needsTopUp: true })
+  })
+
+  test('does not mistake a permission error for an empty wallet', async () => {
+    const body =
+      '{"error":{"message":"该分组无权访问","code":"model_not_found"}}'
+    const result = await explainSpeechError({
+      response: { status: 403, data: body },
+    })
+    expect(result.needsTopUp).toBe(false)
   })
 })

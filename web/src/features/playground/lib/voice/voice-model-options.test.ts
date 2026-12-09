@@ -22,12 +22,66 @@ import {
   describeVoiceModel,
   getVoiceProviderForModel,
   getVoiceProviderForVoice,
-  getVoiceSpeedRange,
   getVoiceProviders,
+  getVoiceRouteFamily,
+  getVoiceSpeedRange,
+  getVoiceUpstreamProvider,
   groupVoiceModels,
   librarySourcesForProvider,
+  providerForVoice,
   switchVoiceProvider,
+  voiceProvidersMatch,
 } from './voice-model-options'
+
+describe('voice provider identity', () => {
+  test('keeps official route membership separate from the upstream provider', () => {
+    expect(getVoiceRouteFamily('official')).toBe('official')
+    expect(getVoiceRouteFamily('fish')).toBe('official')
+    expect(getVoiceRouteFamily('elevenlabs')).toBe('official')
+    expect(getVoiceRouteFamily('minimax')).toBe('minimax')
+    expect(getVoiceRouteFamily('capcut')).toBe('capcut')
+    expect(getVoiceRouteFamily('unknown')).toBeUndefined()
+    expect(getVoiceUpstreamProvider('fish')).toBe('fish')
+    expect(getVoiceUpstreamProvider('elevenlabs')).toBe('elevenlabs')
+    expect(getVoiceUpstreamProvider('official')).toBeUndefined()
+    expect(getVoiceUpstreamProvider('minimax')).toBeUndefined()
+  })
+
+  test('accepts Fish voices wherever the official or ElevenLabs route is selected', () => {
+    expect(voiceProvidersMatch('official', 'fish')).toBe(true)
+    expect(voiceProvidersMatch('elevenlabs', 'fish')).toBe(true)
+    expect(voiceProvidersMatch('fish', 'elevenlabs')).toBe(true)
+    expect(voiceProvidersMatch('elevenlabs', 'elevenlabs')).toBe(true)
+    expect(voiceProvidersMatch('minimax', 'minimax')).toBe(true)
+    expect(voiceProvidersMatch('capcut', 'capcut')).toBe(true)
+  })
+
+  test('keeps the official route separate from MiniMax and CapCut', () => {
+    expect(voiceProvidersMatch('official', 'minimax')).toBe(false)
+    expect(voiceProvidersMatch('elevenlabs', 'capcut')).toBe(false)
+    expect(voiceProvidersMatch('minimax', 'fish')).toBe(false)
+    expect(voiceProvidersMatch('capcut', 'fish')).toBe(false)
+    expect(voiceProvidersMatch('minimax', 'capcut')).toBe(false)
+  })
+
+  test('does not match missing or unknown provider identities', () => {
+    expect(voiceProvidersMatch('elevenlabs', undefined)).toBe(false)
+    expect(voiceProvidersMatch(undefined, 'fish')).toBe(false)
+    expect(voiceProvidersMatch(undefined, undefined)).toBe(false)
+    expect(voiceProvidersMatch('unknown', 'unknown')).toBe(true)
+    expect(voiceProvidersMatch('elevenlabs', 'unknown')).toBe(false)
+  })
+
+  test('normalizes Fish voice selection without guessing from its ID', () => {
+    const voice = {
+      voice_id: '7536aef0-fc98-493c-a511-f832fa47e6c6',
+      source: 'cloned',
+      provider: 'fish',
+    }
+    expect(getVoiceProviderForVoice(voice, 'minimax')).toBe('elevenlabs')
+    expect(providerForVoice(voice)).toBe('elevenlabs')
+  })
+})
 
 describe('describeVoiceModel', () => {
   test('uses friendly labels for known channel models', () => {

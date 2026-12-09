@@ -1,4 +1,5 @@
 {
+  "The official provider requires this voice to be verified before it can speak. Only the voice owner can complete it on elevenlabs.io.": "The official provider requires this voice to be verified before it can speak. Only the voice owner can complete it on elevenlabs.io.",
   "「语音-第三方」分组不能使用官方音色，请切到「语音-智能」或「语音-官方」": "The third-party group cannot use official voices. Switch to the smart or official group.",
   "「语音-第三方」分组不支持 [标签]，请切到「语音-智能」或「语音-官方」分组": "The third-party group does not support [tags]. Switch to the smart or official group.",
   "① Pick a voice · ② Type your text · ③ Click Generate speech. Then download the MP3 or share a link.": "① Pick a voice · ② Type your text · ③ Click Generate speech. Then download the MP3 or share a link.",
@@ -206,7 +207,6 @@
   "This month’s official clone edits are used up. Try again after the quota resets.": "This month’s official clone edits are used up. Try again after the quota resets.",
   "This recording is {{size}}. The limit is 20 MB.": "This recording is {{size}}. The limit is 20 MB.",
   "This task has no audio to play.": "This task has no audio to play.",
-  "Thousands of voices shared on ElevenLabs. They play on the official engine at the same price as other official voices; voices whose author charges extra are hidden.": "Thousands of voices shared on ElevenLabs. They play on the official engine at the same price as other official voices; voices whose author charges extra are hidden.",
   "Try the preview again": "Try the preview again",
   "Turn text into speech with a preset voice, or clone your own voice from a short recording.": "Turn text into speech with a preset voice, or clone your own voice from a short recording.",
   "Type one sentence. We generate three takes and you save the one you like. No recording needed.": "Type one sentence. We generate three takes and you save the one you like. No recording needed.",

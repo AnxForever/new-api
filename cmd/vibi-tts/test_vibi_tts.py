@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Focused tests for the Vibi adapter's routing and library normalisation."""
+import base64
 import hashlib
 import json
 import io
 import math
 import os
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -15,6 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 import urllib.error
+import urllib.parse
 from urllib.request import Request, urlopen
 
 import vibi_tts as mod
@@ -327,6 +330,57 @@ class PollDetailErrorTests(unittest.TestCase):
         )
 
 
+class VoicePackageSpeechTests(unittest.TestCase):
+    def handler(self, token="internal-secret"):
+        payload = {
+            "team": "team-7", "key_id": "abcd1234", "member_id": 3,
+            "request_id": "request-1", "model": "eleven-v4",
+            "voice": "upstream-voice", "text": "hello",
+        }
+        body = json.dumps(payload).encode()
+        handler = object.__new__(mod.Handler)
+        handler.path = "/v1/internal/voice-package/speech"
+        handler.command = "POST"
+        handler.headers = {
+            "Content-Length": str(len(body)),
+            "X-Voice-Package-Internal-Token": token,
+        }
+        handler.rfile = io.BytesIO(body)
+        handler.send_json = Mock()
+        handler.send_error_json = Mock()
+        handler.send_header = Mock()
+        handler.send_bytes = Mock()
+        app = Mock()
+        app.cfg.voice_package_internal_token = "internal-secret"
+        app.official_package_key.return_value = "key-a"
+        app.client.official_speech.return_value = b"ID3-package"
+        handler.server = SimpleNamespace(app=app)
+        return handler, app
+
+    def test_package_speech_is_internally_authenticated_and_key_only(self):
+        handler, app = self.handler()
+
+        self.assertTrue(handler.handle_voice_package_speech(handler.path))
+
+        app.official_package_key.assert_called_once_with("abcd1234", "team-7")
+        app.client.official_speech.assert_called_once_with(
+            "eleven_v4", "upstream-voice", "hello", {}, "",
+            key="key-a", key_only=True,
+        )
+        handler.send_bytes.assert_called_once_with(200, "audio/mpeg", b"ID3-package")
+
+    def test_package_speech_fails_closed_without_the_internal_secret(self):
+        handler, app = self.handler(token="wrong")
+
+        self.assertTrue(handler.handle_voice_package_speech(handler.path))
+
+        app.official_package_key.assert_not_called()
+        app.client.official_speech.assert_not_called()
+        handler.send_error_json.assert_called_once_with(
+            503, "voice package speech is not configured"
+        )
+
+
 class SpeechErrorClassificationTests(unittest.TestCase):
     def handler(self, error=None, payload=None, route="auto"):
         handler = object.__new__(mod.Handler)
@@ -341,6 +395,7 @@ class SpeechErrorClassificationTests(unittest.TestCase):
         app = Mock()
         app.resolve_voice.return_value = "syntheticvoiceid"
         app.synthesize.side_effect = error
+        app.cfg.paused_features = frozenset()
         handler.server = SimpleNamespace(app=app)
         return handler
 
@@ -383,6 +438,16 @@ class SpeechErrorClassificationTests(unittest.TestCase):
                 self.assertEqual(response["error"]["code"], code)
                 self.assertEqual(response["error"]["type"], "upstream_error")
                 handler.app.synthesize.assert_called_once()
+
+    def test_an_empty_account_pool_says_the_official_route_is_in_maintenance(self):
+        handler = self.handler(mod.OfficialMaintenance())
+        handler.do_POST()
+        status, response = handler.send_json.call_args.args
+        self.assertEqual(status, 503)
+        self.assertEqual(response["error"]["code"], "speech_upstream_failed")
+        self.assertIn("维护", response["error"]["message"])
+        self.assertIn("不用重新克隆", response["error"]["message"])
+        self.assertIn("语音-第三方", response["error"]["message"])
 
     def test_a_resting_voice_account_asks_the_user_to_wait(self):
         handler = self.handler(mod.OfficialVoiceAccountResting())
@@ -641,6 +706,22 @@ class SpeechHttpContractTests(unittest.TestCase):
         self.assertEqual(audio, b"ID3-synthetic-mp3")
         self.assertEqual(len(upstream.submissions), 1)
         self.assertEqual(upstream.submissions[0]["language_code"], "en")
+
+    def test_minimax_reads_chinese_text_in_chinese_whatever_language_is_asked(self):
+        adapter_url, upstream = self.make_adapter("complete")
+        status, _headers, _audio = self.request_speech(
+            adapter_url,
+            {
+                "model": "speech-2.8-hd",
+                "input": "今天下班路上看到晚霞特别好看",
+                "voice": "1234567890123",
+                "language": "en",
+            },
+        )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(len(upstream.submissions), 1)
+        self.assertEqual(upstream.submissions[0]["language_code"], "zh")
 
     def test_http_missing_voice_is_a_nonretryable_400(self):
         adapter_url, upstream = self.make_adapter("missing_voice")
@@ -1927,6 +2008,35 @@ class OfficialUploadTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, 400)
         self.assertEqual(self.upstream.uploads, [])
 
+    def test_a_paused_feature_answers_503_without_calling_the_upstream(self):
+        self.app.cfg.paused_features = frozenset({"audio-isolation", "music"})
+        status, _content_type, body = self.upload(
+            "/v1/audio-isolation", "audio", "clip.mp3", b"ID3-synthetic-clip"
+        )
+        self.assertEqual(status, 503)
+        error = json.loads(body)["error"]
+        self.assertEqual(error["code"], "feature_paused")
+        self.assertIn("人声分离", error["message"])
+        self.assertEqual(self.upstream.uploads, [])
+        # Music sub-routes (stream, plan, stem separation) are paused too.
+        status, _content_type, body = self.upload(
+            "/v1/music/stem-separation", "file", "song.mp3", b"ID3-synthetic-song"
+        )
+        self.assertEqual(status, 503)
+        self.assertIn("音乐生成", json.loads(body)["error"]["message"])
+        # Alignment is not pausable and keeps working.
+        status, _content_type, _body = self.upload(
+            "/v1/forced-alignment", "file", "clip.mp3", b"ID3-synthetic-clip"
+        )
+        self.assertEqual(status, 200)
+
+    def test_paused_features_are_read_from_the_environment(self):
+        with patch.dict(
+            os.environ, {"OFFICIAL_PAUSED_FEATURES": "music, audio-isolation,typo"}
+        ):
+            cfg = mod.Config("127.0.0.1:0")
+        self.assertEqual(cfg.paused_features, {"music", "audio-isolation"})
+
 
 class DeadOpener:
     """An opener that behaves like a stalled upstream: no bytes, ever."""
@@ -2290,6 +2400,16 @@ class OfficialKeyPoolTests(unittest.TestCase):
             [self.client.pick_official_key() for _ in range(4)],
             ["key-a", "key-b", "key-a", "key-b"],
         )
+
+    def test_a_pool_with_every_account_out_of_service_is_in_maintenance(self):
+        self.client.official_keys = ()
+        with self.assertRaises(mod.OfficialMaintenance):
+            self.client.pick_official_key()
+        self.client.official_keys = ("key-a",)
+        self.client.official_blocked = {self.client.official_key_id("key-a"): mod.time.time() + 60}
+        with self.assertRaises(mod.OfficialAPIError) as caught:
+            self.client.pick_official_key()
+        self.assertNotIsInstance(caught.exception, mod.OfficialMaintenance)
 
     def test_a_refused_key_rests_and_the_next_one_serves(self):
         opener = PooledOpener({"key-a": 401, "key-b": b'{"ok": 1}'})
@@ -5002,3 +5122,1243 @@ class OfficialAccountRegistryTests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertNotIn("r" * 40, body)
         self.assertEqual(post("/unknown1", {"note": "x"})[0], 404)
+
+    def test_a_package_claims_a_spare_and_its_clones_land_there_first(self):
+        spare = self.key_id("key-b")
+        self.server.official_account_set(spare, state="spare")
+
+        claim = self.server.official_account_claim({"team": "team-7"})
+
+        self.assertEqual(claim, {"team": "team-7", "key_id": spare[:8], "claimed": True})
+        self.assertEqual(self.server.official_account_claim({"team": "team-7"})["claimed"], False)
+        self.assertEqual(self.server.official_clone_key("team-7"), "key-b")
+        # Everyone else still lands on the public pool.
+        self.assertEqual(self.server.official_clone_key(), "key-c")
+        self.slots["key-b"] = (30, 30)
+        with self.assertRaises(mod.OfficialAPIError):
+            self.server.official_clone_key("team-7")
+        self.assertIsNone(self.server.official_account_claim({"team": "team-8"})["key_id"])
+        with self.assertRaises(mod.OfficialAPIError):
+            self.server.official_clone_key("team-8")
+
+        self.assertEqual(
+            self.server.official_package_key(spare[:8], "team-7"), "key-b"
+        )
+        with self.assertRaises(mod.OfficialAPIError):
+            self.server.official_package_key(spare[:8], "team-8")
+        with self.assertRaises(mod.OfficialAPIError):
+            self.server.official_package_key("deadbeef", "team-7")
+
+        released = self.server.official_account_release({"team": "team-7"})
+
+        self.assertEqual(released["released"], [spare[:8]])
+        self.assertNotIn(spare, self.client.official_reserved)
+        self.assertEqual(self.server.official_account_state(spare), "active")
+        with self.assertRaises(ValueError):
+            self.server.official_account_claim({"team": "bad team!"})
+
+
+class FakeFishState:
+    def __init__(self):
+        self.clones = []
+        self.clone_auths = []
+        self.clone_status = 201
+        self.clone_updates = []
+        self.deletes = []
+        self.metadata = {
+            "fishclone0001": {"_id": "fishclone0001", "tags": [], "languages": ["ja"]}
+        }
+        self.speeches = []
+        self.speech_auths = []
+        self.designs = []
+        self.library_items = []
+        self.library_requests = []
+
+
+class FakeFishHandler(BaseHTTPRequestHandler):
+    def log_message(self, _format, *_args):
+        pass
+
+    def send_json(self, status, payload):
+        body = json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):  # noqa: N802
+        if self.path.startswith("/model?"):
+            self.server.state.library_requests.append(self.path)
+            self.send_json(200, {"items": self.server.state.library_items, "has_more": False})
+            return
+        reference_id = self.path.rsplit("/", 1)[-1]
+        payload = self.server.state.metadata.get(reference_id)
+        if payload is None:
+            self.send_json(404, {"detail": "not found"})
+            return
+        self.send_json(200, payload)
+
+    def do_PATCH(self):  # noqa: N802
+        state = self.server.state
+        reference_id = self.path.rsplit("/", 1)[-1]
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        message = BytesParser(policy=policy.default).parsebytes(
+            b"Content-Type: " + self.headers["Content-Type"].encode() + b"\r\n\r\n" + body
+        )
+        tags = []
+        title = ""
+        for part in message.iter_parts():
+            name = part.get_param("name", header="content-disposition")
+            if name == "tags":
+                tags.append(part.get_payload(decode=True).decode())
+            elif name == "title":
+                title = part.get_payload(decode=True).decode()
+        state.clone_updates.append({"reference_id": reference_id, "tags": tags, "title": title})
+        metadata = state.metadata.setdefault(reference_id, {"_id": reference_id})
+        metadata["tags"] = tags
+        if title:
+            metadata["title"] = title
+        self.send_json(200, {})
+
+    def do_DELETE(self):  # noqa: N802
+        state = self.server.state
+        reference_id = self.path.rsplit("/", 1)[-1]
+        state.deletes.append(reference_id)
+        state.metadata.pop(reference_id, None)
+        self.send_json(200, {})
+
+    def do_POST(self):  # noqa: N802
+        state = self.server.state
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if self.path == "/v1/voice-design":
+            state.designs.append(
+                {"model": self.headers.get("model"), "body": json.loads(body.decode())}
+            )
+            self.send_json(
+                200,
+                {
+                    "candidates": [
+                        {
+                            "id": "fish-design-candidate-1",
+                            "signature": "v1:fish-signature",
+                            "index": 0,
+                            "audio_base64": base64.b64encode(b"RIFFdesigned").decode(),
+                            "sample_rate": 44100,
+                            "duration_ms": 1500,
+                            "text": "你好，这是我的新音色。",
+                            "language": "zh",
+                        }
+                    ]
+                },
+            )
+            return
+        if self.path == "/model":
+            message = BytesParser(policy=policy.default).parsebytes(
+                b"Content-Type: " + self.headers["Content-Type"].encode() + b"\r\n\r\n" + body
+            )
+            fields = {}
+            for part in message.iter_parts():
+                name = part.get_param("name", header="content-disposition")
+                value = part.get_payload(decode=True)
+                if name in ("tags", "texts", "voice_design_signatures"):
+                    fields.setdefault(name, []).append(value.decode())
+                else:
+                    fields[name] = value
+            state.clones.append(fields)
+            state.clone_auths.append(self.headers.get("Authorization"))
+            if state.clone_status != 201:
+                self.send_json(state.clone_status, {"detail": "clone failed"})
+                return
+            self.send_json(201, {"_id": f"fishclone{len(state.clones):04d}", "state": "trained", "tags": [], "languages": ["ja"]})
+            return
+        if self.path == "/v1/tts/stream/with-timestamp":
+            state.speeches.append(
+                {"model": self.headers.get("model"), "body": json.loads(body.decode())}
+            )
+            state.speech_auths.append(self.headers.get("Authorization"))
+            events = [
+                {
+                    "audio_base64": base64.b64encode(b"ID3first").decode(),
+                    "content": "晚安",
+                    "alignment": {"segments": [{"text": "晚安", "start": 0.0, "end": 0.4}], "audio_duration": 0.4},
+                    "chunk_seq": 0,
+                    "chunk_audio_offset_sec": 0.0,
+                },
+                {
+                    "audio_base64": base64.b64encode(b"second").decode(),
+                    "content": "你好",
+                    "alignment": {"segments": [{"text": "你好", "start": 0.0, "end": 0.4}], "audio_duration": 0.4},
+                    "chunk_seq": 1,
+                    "chunk_audio_offset_sec": 0.4,
+                },
+            ]
+            payload = "".join("data: " + json.dumps(event) + "\n\n" for event in events).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        if self.path == "/v1/tts":
+            state.speeches.append(
+                {"model": self.headers.get("model"), "body": json.loads(body.decode())}
+            )
+            state.speech_auths.append(self.headers.get("Authorization"))
+            data = b"ID3" + b"\x00" * 64
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/mpeg")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        self.send_json(404, {"detail": "not found"})
+
+
+class FishOfficialRouteTests(unittest.TestCase):
+    """语音-官方 speaks on Fish Audio while the ElevenLabs pool is empty."""
+
+    def setUp(self):
+        upstream = start_http_server(self, FakeFishHandler)
+        upstream.state = FakeFishState()
+        self.fish = upstream.state
+        work = tempfile.TemporaryDirectory(
+            prefix="vibi-fish-test-", dir=os.environ.get("TEMP")
+        )
+        self.addCleanup(work.cleanup)
+        self.root = os.path.join(work.name, "clones")
+        sample_dir = os.path.join(self.root, "officialvoice0001")
+        os.makedirs(sample_dir)
+        with open(os.path.join(sample_dir, "sample.bin"), "wb") as handle:
+            handle.write(b"ID3" + b"\x00" * 32)
+        with open(os.path.join(sample_dir, "meta.json"), "w", encoding="utf-8") as handle:
+            json.dump({"upstream_voice_id": "upstreamvoice0001"}, handle)
+        values = {
+            "VIBI_API_KEY": "synthetic-upstream-key",
+            "VIBI_CACHE_DIR": os.path.join(work.name, "cache"),
+            "FISH_BASE_URL": f"http://127.0.0.1:{upstream.server_port}",
+            "FISH_API_KEY": "synthetic-fish-key",
+            "FISH_MODEL": "s3-pro-free",
+            "OFFICIAL_CLONE_DIR": self.root,
+            "VIBI_PROXY_URL": "",
+            "HTTPS_PROXY": "",
+            "https_proxy": "",
+            "HTTP_PROXY": "",
+            "http_proxy": "",
+            "NO_PROXY": "127.0.0.1,localhost",
+            "no_proxy": "127.0.0.1,localhost",
+        }
+        patcher = patch.dict(os.environ, values)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.app = mod.Server(mod.Config("127.0.0.1:0"))
+        adapter = mod.AppServer(("127.0.0.1", 0), self.app)
+        thread = threading.Thread(
+            target=lambda: adapter.serve_forever(poll_interval=0.01), daemon=True
+        )
+        thread.start()
+        self.addCleanup(adapter.server_close)
+        self.addCleanup(thread.join, 2)
+        self.addCleanup(adapter.shutdown)
+        self.base = f"http://127.0.0.1:{adapter.server_port}"
+
+    def request(self, payload, route):
+        request = Request(
+            self.base + "/v1/audio/speech",
+            data=json.dumps(payload).encode(),
+            method="POST",
+            headers={"Content-Type": "application/json", "X-TTS-Route": route},
+        )
+        try:
+            with urlopen(request, timeout=5) as response:
+                return response.status, response.read()
+        except urllib.error.HTTPError as error:
+            return error.code, error.read()
+
+    def clone_request(self, name="测试音色", language="Chinese", gender="Male"):
+        request = Request(
+            self.base + "/v1/official-clones?"
+            + urllib.parse.urlencode(
+                {
+                    "name": name,
+                    "filename": "sample.mp3",
+                    "language": language,
+                    "gender": gender,
+                }
+            ),
+            data=b"ID3" + b"\x00" * 64,
+            method="POST",
+            headers={"Content-Type": "audio/mpeg"},
+        )
+        try:
+            with urlopen(request, timeout=5) as response:
+                return response.status, json.loads(response.read())
+        except urllib.error.HTTPError as error:
+            return error.code, json.loads(error.read())
+
+    def lifecycle_request(self, voice_id, action, payload=None, method="POST"):
+        request = Request(
+            self.base + "/v1/official-clones/" + voice_id + ("/" + action if action else ""),
+            data=json.dumps(payload).encode() if payload is not None else None,
+            method=method,
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urlopen(request, timeout=5) as response:
+                return response.status, json.loads(response.read())
+        except urllib.error.HTTPError as error:
+            return error.code, json.loads(error.read())
+
+    def quota(self):
+        request = Request(
+            self.base + "/v1/official-clones/quota",
+            method="GET",
+        )
+        try:
+            with urlopen(request, timeout=5) as response:
+                return response.status, json.loads(response.read())
+        except urllib.error.HTTPError as error:
+            return error.code, json.loads(error.read())
+
+    def test_fish_only_quota_uses_managed_clone_count_without_elevenlabs(self):
+        self.app.client.official_subscription = Mock(
+            side_effect=AssertionError("Fish quota must not probe ElevenLabs")
+        )
+        self.app.fish_clones["officialvoice0001"] = {
+            "a": self.app.cfg.fish_accounts[0].account_id,
+            "r": "fishclone0001",
+        }
+
+        status, payload = self.quota()
+
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            payload,
+            {
+                "provider": "fish",
+                "slots_used": 1,
+                "slot_limit": -1,
+                "edits_used": 0,
+                "edit_limit": -1,
+                "reset_unix": 0,
+            },
+        )
+        self.app.official_clone_admit()
+
+    def test_fish_credit_report_uses_the_fish_account_summary(self):
+        report = self.app.official_credit_report()
+        self.assertEqual(report['provider'], 'fish')
+        self.assertEqual(len(report['accounts']), 1)
+        self.assertEqual(report['clone_count'], 0)
+        self.assertTrue(report['health']['ok'])
+        self.assertEqual(report['pool']['total'], 1)
+        self.assertEqual(report['pool']['available'], 1)
+
+    def test_elevenlabs_quota_and_edit_gate_remain_when_keys_are_configured(self):
+        self.app.cfg.official_keys = ("key-a",)
+        self.app.client.official_subscription = Mock(
+            return_value={
+                "voice_slots_used": 10,
+                "voice_limit": 30,
+                "voice_add_edit_counter": 95,
+                "max_voice_add_edits": 95,
+                "next_character_count_reset_unix": 123456,
+            }
+        )
+
+        status, payload = self.quota()
+
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            payload,
+            {
+                "slots_used": 10,
+                "slot_limit": 30,
+                "edits_used": 95,
+                "edit_limit": 95,
+                "reset_unix": 123456,
+            },
+        )
+        self.app.client.official_subscription.assert_called_once_with(
+            key=None, key_only=False
+        )
+        with self.assertRaises(mod.OfficialCloneError) as caught:
+            self.app.official_clone_admit()
+        self.assertEqual(
+            (caught.exception.status, caught.exception.code), (429, "edits_exhausted")
+        )
+
+    def test_elevenlabs_speech_remains_available_when_fish_is_configured(self):
+        self.app.cfg.official_keys = ("key-a",)
+        self.app.fish_reference = Mock(
+            side_effect=AssertionError("ElevenLabs speech must not select Fish")
+        )
+        self.app.official_voice_state = lambda _voice: "official"
+        self.app.official_models = lambda: {"eleven_v4"}
+        self.app.official_voice = lambda _voice: {}
+        self.app.official_budget_check = lambda *_args: []
+        self.app.official_budget_add = lambda *_args: None
+        self.app.client.official_dictionary_fingerprint = lambda _ids: ""
+        self.app.client.official_speech = Mock(return_value=b"ID3official")
+
+        data, source = self.app.synthesize(
+            "eleven-v4", "officialvoice0001", "hello", route_mode="official"
+        )
+
+        self.assertEqual((data, source), (b"ID3official", "official-elevenlabs"))
+        self.app.client.official_speech.assert_called_once()
+        self.app.fish_reference.assert_not_called()
+
+    def test_elevenlabs_stream_remains_available_when_fish_is_configured(self):
+        self.app.cfg.official_keys = ("key-a",)
+        self.app.official_voice_state = lambda _voice: "official"
+        self.app.official_models = lambda: {"eleven_v4"}
+        self.app.official_budget_check = lambda *_args: []
+        self.app.official_budget_add = lambda *_args: None
+        self.app.client.clear_voice_verification = lambda _voice: None
+        response = FakeResponse(b"ID3official", "audio/mpeg")
+        self.app.client.official_speech_stream = Mock(return_value=(response, "key-a"))
+
+        stream = self.app.synthesize_official_stream(
+            "eleven-v4", "officialvoice0001", "hello", route_mode="official"
+        )
+
+        self.assertIsNotNone(stream)
+        opened, mime, finish = stream
+        self.assertIs(opened, response)
+        self.assertEqual(mime, "audio/mpeg")
+        finish()
+        self.app.client.official_speech_stream.assert_called_once()
+
+    def test_elevenlabs_timestamps_remain_available_when_fish_is_configured(self):
+        self.app.cfg.official_keys = ("key-a",)
+        self.app.official_voice_state = lambda _voice: "official"
+        self.app.official_models = lambda: {"eleven_v4"}
+        self.app.official_budget_check = lambda *_args: []
+        self.app.official_budget_add = lambda *_args: None
+        self.app.client.official_speech_with_timestamps = Mock(
+            return_value=({"audio_base64": "SUQz"}, "key-a")
+        )
+
+        result = self.app.synthesize_official_with_timestamps(
+            "eleven-v4", "officialvoice0001", "hello"
+        )
+
+        self.assertEqual(result, {"audio_base64": "SUQz"})
+        self.app.client.official_speech_with_timestamps.assert_called_once()
+
+    def test_official_route_clones_once_and_speaks_on_fish(self):
+        payload = {
+            "model": "eleven-v4",
+            "input": "[轻笑]你回来了。",
+            "voice": "officialvoice0001",
+        }
+        status, audio = self.request(payload, "official")
+        self.assertEqual(status, 200)
+        self.assertTrue(audio.startswith(b"ID3"))
+        self.assertEqual(len(self.fish.clones), 1)
+        self.assertEqual(self.fish.clones[0]["train_mode"], b"fast")
+        self.assertEqual(self.fish.speeches[0]["model"], "s3-pro-free")
+        self.assertEqual(self.fish.speeches[0]["body"]["reference_id"], "fishclone0001")
+        # The tags reach Fish instead of being stripped for the MiniMax path.
+        self.assertIn("[轻笑]", self.fish.speeches[0]["body"]["text"])
+
+        status, _audio = self.request(
+            {"model": "eleven-v4", "input": "再说一句别的。", "voice": "officialvoice0001"},
+            "official",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(len(self.fish.clones), 1)
+        self.assertEqual(self.fish.speeches[1]["body"]["reference_id"], "fishclone0001")
+
+    def test_fish_speech_detects_the_text_language(self):
+        cases = (
+            ("你好，今天过得怎么样？", "zh"),
+            ("おかえりなさい。今日はどうでしたか。", "ja"),
+            ("어서 와. 오늘 하루는 어땠어?", "ko"),
+        )
+        for text, expected in cases:
+            with self.subTest(text=text):
+                status, _audio = self.request(
+                    {"model": "eleven-v4", "input": text, "voice": "officialvoice0001"},
+                    "official",
+                )
+                self.assertEqual(status, 200)
+                self.assertEqual(self.fish.speeches[-1]["body"]["language"], expected)
+
+    def test_fish_speech_text_script_wins_over_a_wrong_language_hint(self):
+        status, _audio = self.request(
+            {
+                "model": "eleven-v4",
+                "input": "你回来啦。",
+                "voice": "officialvoice0001",
+                "language": "en",
+            },
+            "official",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(self.fish.speeches[-1]["body"]["language"], "zh")
+
+    def test_fish_speech_keeps_a_matching_regional_language_hint(self):
+        status, _audio = self.request(
+            {
+                "model": "eleven-v4",
+                "input": "你回来啦。",
+                "voice": "officialvoice0001",
+                "language": "zh-TW",
+            },
+            "official",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(self.fish.speeches[-1]["body"]["language"], "zh-TW")
+
+    def test_fish_clone_tags_use_site_gender_and_inferred_language(self):
+        meta_path = os.path.join(self.root, "officialvoice0001", "meta.json")
+        with open(meta_path, "w", encoding="utf-8") as handle:
+            json.dump(
+                {
+                    "upstream_voice_id": "upstreamvoice0001",
+                    "labels": {"language": "Chinese", "gender": "Female"},
+                },
+                handle,
+            )
+
+        status, _audio = self.request(
+            {"model": "eleven-v4", "input": "你好。", "voice": "officialvoice0001"},
+            "official",
+        )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(self.fish.clones[0]["tags"], ["chinese", "female"])
+        self.assertEqual(
+            self.fish.clone_updates,
+            [{"reference_id": "fishclone0001", "tags": ["japanese", "female"], "title": ""}],
+        )
+        self.assertEqual(
+            self.app.fish_clones["officialvoice0001"]["t"], ["japanese", "female"]
+        )
+
+    def test_existing_fish_clone_gets_its_inferred_language_tag_once(self):
+        self.app.fish_clones["officialvoice0001"] = {
+            "a": self.app.cfg.fish_accounts[0].account_id,
+            "r": "fishclone0001",
+        }
+
+        for text in ("你好。", "再说一句。"):
+            status, _audio = self.request(
+                {"model": "eleven-v4", "input": text, "voice": "officialvoice0001"},
+                "official",
+            )
+            self.assertEqual(status, 200)
+
+        self.assertEqual(
+            self.fish.clone_updates,
+            [{"reference_id": "fishclone0001", "tags": ["japanese"], "title": ""}],
+        )
+        self.assertEqual(self.app.fish_clones["officialvoice0001"]["t"], ["japanese"])
+
+    def test_upstream_id_uses_the_permanent_site_bundle_and_fish_clone(self):
+        status, audio = self.request(
+            {"model": "eleven-v4", "input": "hello", "voice": "upstreamvoice0001"},
+            "official",
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(audio.startswith(b"ID3"))
+        self.assertEqual(len(self.fish.clones), 1)
+        self.assertIn("officialvoice0001", self.app.fish_clones)
+        self.assertNotIn("upstreamvoice0001", self.app.fish_clones)
+
+    def test_fish_voice_availability_is_pure_and_checks_existing_routes(self):
+        self.assertFalse(self.app.fish_voice_available("nosamplevoice0001"))
+        self.assertTrue(self.app.fish_voice_available("officialvoice0001"))
+        self.assertTrue(self.app.fish_voice_available("fish_direct0001"))
+
+        self.app.fish_clones["mappedvoice0001"] = {
+            "a": self.app.cfg.fish_accounts[0].account_id,
+            "r": "fishclone0001",
+        }
+        self.app.fish_clones["orphanvoice0001"] = {
+            "a": "retired-account",
+            "r": "fishclone0002",
+        }
+        self.assertTrue(self.app.fish_voice_available("mappedvoice0001"))
+        self.assertFalse(self.app.fish_voice_available("orphanvoice0001"))
+        self.assertEqual(self.fish.clones, [])
+        self.assertEqual(self.fish.speeches, [])
+
+    def test_voice_without_a_sample_fails_instead_of_using_third_party(self):
+        payload = {"model": "eleven-v4", "input": "hello", "voice": "nosamplevoice0001"}
+        for _attempt in range(2):
+            status, body = self.request(payload, "official")
+            self.assertEqual(status, 400)
+            error = json.loads(body)["error"]
+            self.assertEqual(error["code"], "speech_input_invalid")
+            self.assertIn("刷新音色列表", error["message"])
+        # The timestamps route answers the same way instead of dropping the
+        # connection, which is what an uncaught Fish error used to do.
+        request = Request(
+            self.base + "/v1/audio/speech/with-timestamps",
+            data=json.dumps(payload).encode(),
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            urlopen(request, timeout=5)
+        self.assertEqual(caught.exception.code, 400)
+        # A missing take is permanent, so it must never enter the retryable
+        # clone-failure cooldown that used to answer these calls with 502.
+        self.assertEqual(self.app.fish_failures, {})
+        self.assertEqual(self.fish.clones, [])
+        self.assertEqual(self.fish.speeches, [])
+
+    def test_fish_clone_failure_does_not_fall_back(self):
+        self.fish.clone_status = 503
+        payload = {"model": "eleven-v4", "input": "hello", "voice": "officialvoice0001"}
+        for _attempt in range(2):
+            status, _body = self.request(payload, "official")
+            self.assertEqual(status, 502)
+        self.assertEqual(len(self.fish.clones), 1)
+        self.assertEqual(self.fish.speeches, [])
+
+    def test_fish_only_clone_create_keeps_sample_and_returns_site_id(self):
+        self.app.client.official_voice_add = Mock(
+            side_effect=AssertionError("Fish-only clone must not call ElevenLabs")
+        )
+
+        status, payload = self.clone_request()
+
+        self.assertEqual(status, 200)
+        voice_id = payload["voice_id"]
+        self.assertTrue(voice_id.startswith("a"))
+        self.assertTrue(os.path.isfile(os.path.join(self.root, voice_id, "sample.bin")))
+        self.assertEqual(self.fish.clones[0]["title"], "测试音色".encode())
+        self.assertIn(voice_id, self.app.fish_clones)
+        self.app.client.official_voice_add.assert_not_called()
+        status, audio = self.request(
+            {"model": "eleven-v4", "input": "你好。", "voice": voice_id},
+            "official",
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(audio.startswith(b"ID3"))
+
+    def test_fish_only_clone_lifecycle_renames_stows_restores_and_deletes(self):
+        status, payload = self.clone_request(name="生命周期")
+        self.assertEqual(status, 200)
+        voice_id = payload["voice_id"]
+
+        status, _ = self.lifecycle_request(
+            voice_id,
+            "rename",
+            {"upstream_voice_id": voice_id, "name": "新名字"},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(self.fish.clone_updates[-1]["title"], "新名字")
+
+        status, _ = self.lifecycle_request(
+            voice_id, "stow", {"upstream_voice_id": voice_id}
+        )
+        self.assertEqual(status, 200)
+        self.assertNotIn(voice_id, self.app.fish_clones)
+        self.assertEqual(len(self.fish.deletes), 1)
+        self.assertTrue(os.path.isfile(os.path.join(self.root, voice_id, "sample.bin")))
+
+        status, restored = self.lifecycle_request(
+            voice_id, "restore", {"name": "新名字"}
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(restored["voice_id"], voice_id)
+        self.assertIn(voice_id, self.app.fish_clones)
+        self.assertEqual(len(self.fish.clones), 2)
+
+        status, _ = self.lifecycle_request(voice_id, "", method="DELETE")
+        self.assertEqual(status, 200)
+        self.assertNotIn(voice_id, self.app.fish_clones)
+        self.assertFalse(os.path.exists(os.path.join(self.root, voice_id)))
+        self.assertEqual(len(self.fish.deletes), 2)
+
+    def test_fish_stream_returns_open_audio_and_finishes_once(self):
+        stream = self.app.synthesize_official_stream(
+            "eleven-v4", "officialvoice0001", "你好。", route_mode="official"
+        )
+        self.assertIsNotNone(stream)
+        response, mime, finish = stream
+        self.assertEqual(mime, "audio/mpeg")
+        self.assertTrue(response.read().startswith(b"ID3"))
+        finish()
+        finish()
+
+    def test_fish_timestamps_return_audio_and_absolute_alignment(self):
+        request = Request(
+            self.base + "/v1/audio/speech/with-timestamps",
+            data=json.dumps(
+                {"model": "eleven-v4", "input": "晚安你好。", "voice": "officialvoice0001"}
+            ).encode(),
+            method="POST",
+            headers={"Content-Type": "application/json", "X-TTS-Route": "official"},
+        )
+        with urlopen(request, timeout=10) as response:
+            self.assertEqual(response.status, 200)
+            payload = json.loads(response.read())
+        self.assertEqual(base64.b64decode(payload["audio_base64"]), b"ID3firstsecond")
+        self.assertEqual(payload["alignment"]["characters"], ["晚", "安", "你", "好"])
+        self.assertEqual(payload["alignment"]["character_start_times_seconds"][-1], 0.6)
+        self.assertEqual(payload["normalized_alignment"], payload["alignment"])
+
+    def test_fish_speech_maps_speed_and_stability(self):
+        status, _ = self.request(
+            {
+                "model": "eleven-v4",
+                "input": "你好。",
+                "voice": "officialvoice0001",
+                "voice_settings": {"speed": 1.5, "stability": 0.3},
+            },
+            "official",
+        )
+        self.assertEqual(status, 200)
+        body = self.fish.speeches[-1]["body"]
+        self.assertEqual(body["prosody"], {"speed": 1.5})
+        self.assertAlmostEqual(body["temperature"], 0.7)
+
+    def test_fish_speech_applies_site_dictionary_inline(self):
+        db_path = os.path.join(os.path.dirname(self.root), "new-api.db")
+        db = sqlite3.connect(db_path)
+        db.execute(
+            "create table user_pronunciation_dicts (dict_id text, rules text)"
+        )
+        db.execute(
+            "insert into user_pronunciation_dicts values (?, ?)",
+            (
+                "dict-0001",
+                json.dumps(
+                    [{"string_to_replace": "k8s", "alias": "Kubernetes", "type": "alias"}]
+                ),
+            ),
+        )
+        db.commit()
+        db.close()
+        with patch.object(mod, "NEWAPI_DB_PATH", db_path):
+            status, _ = self.request(
+                {
+                    "model": "eleven-v4",
+                    "input": "请看 k8s。",
+                    "voice": "officialvoice0001",
+                    "pronunciation_dictionary_ids": ["dict-0001"],
+                },
+                "official",
+            )
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            self.fish.speeches[-1]["body"]["pronunciation_dictionary"],
+            [{"items": [{"key": "k8s", "value": "Kubernetes", "type": "alias"}]}],
+        )
+
+    def test_fish_only_unsupported_media_fails_before_upstream(self):
+        with self.assertRaises(mod.SpeechInputError):
+            self.app.sound_generation("雨声")
+        with self.assertRaises(mod.SpeechInputError):
+            self.app.music("轻音乐")
+        self.assertEqual(self.fish.clones, [])
+        self.assertEqual(self.fish.speeches, [])
+
+    def test_fish_voice_design_generates_and_saves_candidates(self):
+        previews = self.app.voice_design_previews(
+            "一个温和的中文男声",
+            "你好，这是我的新音色。",
+            guidance_scale=2.5,
+            language="zh",
+            n=2,
+            speed=1.1,
+            num_step=24,
+            seed=42,
+        )
+        self.assertEqual(len(previews["previews"]), 1)
+        preview = previews["previews"][0]
+        self.assertEqual(preview["generated_voice_id"], "fish-design-candidate-1")
+        self.assertEqual(preview["media_type"], "audio/wav")
+        self.assertEqual(preview["duration_secs"], 1.5)
+        self.assertEqual(preview["account_id"], self.app.cfg.fish_design_accounts[0].account_id)
+        self.assertEqual(self.fish.designs[0]["model"], "voice-design-1")
+        self.assertEqual(self.fish.designs[0]["body"]["instruction"], "一个温和的中文男声")
+        self.assertEqual(self.fish.designs[0]["body"]["language"], "zh")
+        self.assertEqual(self.fish.designs[0]["body"]["n"], 2)
+
+        created = self.app.voice_design_create(
+            "设计音色",
+            "一个温和的中文男声",
+            preview["generated_voice_id"],
+            preview["audio_base_64"],
+            preview["text"],
+            preview["language"],
+            preview["signature"],
+            preview["account_id"],
+        )
+        self.assertTrue(created["voice_id"].startswith("a"))
+        clone = self.fish.clones[0]
+        self.assertEqual(clone["title"], "设计音色".encode())
+        self.assertEqual(clone["texts"], ["你好，这是我的新音色。"])
+        self.assertEqual(clone["voice_design_signatures"], ["v1:fish-signature"])
+        self.assertIn(created["voice_id"], self.app.fish_clones)
+
+    def test_fish_voice_design_rejects_reference_text_over_upstream_limit(self):
+        with self.assertRaises(mod.SpeechInputError):
+            self.app.voice_design_previews("一个温和的中文男声", "音" * 151)
+        self.assertEqual(self.fish.designs, [])
+
+        self.app.voice_design_previews("一个温和的中文男声", "音" * 150)
+        self.assertEqual(len(self.fish.designs), 1)
+
+    def test_fish_voice_design_rejects_non_finite_parameters(self):
+        for field in ("speed", "guidance_scale", "instruct_guidance_scale"):
+            for value in (math.nan, math.inf, -math.inf):
+                with self.subTest(field=field, value=value):
+                    with self.assertRaises(mod.SpeechInputError):
+                        self.app.voice_design_previews(
+                            "一个温和的中文男声", **{field: value}
+                        )
+        self.assertEqual(self.fish.designs, [])
+
+    def test_fish_voice_design_422_is_logged_and_returned_as_bad_request(self):
+        secret = self.app.cfg.fish_design_accounts[0].api_key
+        error = urllib.error.HTTPError(
+            "http://fish.test/v1/voice-design",
+            422,
+            "Unprocessable Entity",
+            {},
+            io.BytesIO(
+                json.dumps(
+                    [
+                        {
+                            "loc": ["body", "reference_text"],
+                            "msg": f"too long for {secret}",
+                        }
+                    ]
+                ).encode()
+            ),
+        )
+        with patch.object(self.app.client.opener, "open", side_effect=error):
+            with self.assertLogs(mod.LOG, level="WARNING") as logs:
+                with self.assertRaises(mod.FishAPIError) as raised:
+                    self.app.voice_design_previews("一个温和的中文男声")
+
+        self.assertEqual(raised.exception.status, 422)
+        self.assertEqual(raised.exception.client_status, 400)
+        self.assertIn("参考文本", str(raised.exception))
+        self.assertIn("reference_text", logs.output[0])
+        self.assertNotIn(secret, logs.output[0])
+
+    def test_fish_library_lists_public_trained_voices(self):
+        self.fish.library_items = [
+            {
+                "_id": "a" * 32,
+                "type": "tts",
+                "title": "Fish Library Voice",
+                "description": "Public voice",
+                "state": "trained",
+                "visibility": "public",
+                "licensed": True,
+                "languages": ["en"],
+                "tags": ["english", "male"],
+            },
+            {
+                "_id": "b" * 32,
+                "type": "tts",
+                "title": "Private voice",
+                "state": "trained",
+                "visibility": "private",
+                "languages": ["en"],
+                "tags": ["english", "male"],
+            },
+            {
+                "_id": "c" * 32,
+                "type": "tts",
+                "title": "Unlicensed voice",
+                "state": "trained",
+                "visibility": "public",
+                "licensed": False,
+                "languages": ["en"],
+                "tags": ["english", "male"],
+            },
+            {
+                "_id": "d" * 32,
+                "type": "tts",
+                "title": "Unlicensed voice",
+                "state": "trained",
+                "visibility": "public",
+                "languages": ["en"],
+                "tags": ["english", "male"],
+            },
+        ]
+        payload = self.app.library(
+            "shared", search="Fish", page=0, page_size=10, gender="male", language="en"
+        )
+        self.assertEqual(payload["provider"], "fish")
+        self.assertEqual([v["voice_id"] for v in payload["voices"]], ["a" * 32])
+        self.assertIn("licensed=true", self.fish.library_requests[0])
+        voice = payload["voices"][0]
+        self.assertTrue(voice["official"])
+        self.assertEqual(voice["provider"], "fish")
+        self.assertTrue(voice["licensed"])
+        self.assertTrue(voice["preview_proxied"])
+        self.assertEqual(voice["preview_url"], "")
+        self.assertEqual(voice["source"], "fish")
+
+    def test_fish_default_library_returns_ready_site_presets_not_public_models(self):
+        self.app.cloned_voices = Mock(return_value=([], ""))
+        payload = self.app.library("default")
+        ids = {voice["voice_id"] for voice in payload["voices"]}
+        self.assertEqual(ids, {"officialvoice0001"})
+        self.assertEqual(payload["source"], "fish")
+        self.assertFalse(payload["has_more"])
+        voice = payload["voices"][0]
+        self.assertEqual(voice["source"], "fish")
+        self.assertEqual(voice["provider"], "fish")
+        self.assertTrue(voice["official"])
+        self.assertTrue(voice["licensed"])
+        self.assertTrue(voice["preview_proxied"])
+        self.assertEqual(self.fish.library_items, [])
+
+    def test_fish_preview_synthesizes_and_caches_by_reference_model_and_language(self):
+        self.fish.metadata["a" * 32] = {"_id": "a" * 32, "licensed": True}
+        self.fish.library_items = [
+            {
+                "_id": "a" * 32,
+                "type": "tts",
+                "title": "Chinese Fish Voice",
+                "state": "trained",
+                "visibility": "public",
+                "languages": ["zh"],
+            }
+        ]
+
+        def preview(language="zh"):
+            with urlopen(
+                self.base + "/v1/voices/preview?"
+                + urllib.parse.urlencode(
+                    {"source": "fish", "voice_id": "a" * 32, "model": "s3-pro-free", "language": language}
+                ),
+                timeout=5,
+            ) as response:
+                return response.headers.get_content_type(), response.read()
+
+        content_type, audio = preview()
+        self.assertEqual(content_type, "audio/mpeg")
+        self.assertTrue(audio.startswith(b"ID3"))
+        self.assertEqual(self.fish.speeches[-1]["body"]["reference_id"], "a" * 32)
+        self.assertEqual(self.fish.speeches[-1]["body"]["text"], "你好，这是我的声音。")
+        self.assertEqual(self.fish.speeches[-1]["body"]["language"], "zh")
+        preview()
+        self.assertEqual(len(self.fish.speeches), 1)
+        preview("en")
+        self.assertEqual(len(self.fish.speeches), 2)
+        self.assertEqual(self.fish.speeches[-1]["body"]["language"], "en")
+        self.assertIn("Hello", self.fish.speeches[-1]["body"]["text"])
+
+    def test_fish_preview_rejects_a_reference_without_an_explicit_license(self):
+        self.fish.metadata["a" * 32] = {"_id": "a" * 32}
+        request = Request(
+            self.base + "/v1/voices/preview?"
+            + urllib.parse.urlencode({"source": "fish", "voice_id": "a" * 32}),
+            method="GET",
+        )
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            urlopen(request, timeout=5)
+        self.assertEqual(caught.exception.code, 400)
+        self.assertEqual(self.fish.speeches, [])
+
+    def test_fish_account_report_has_no_elevenlabs_slot_semantics(self):
+        self.app.fish_clones = {
+            "site-1": {"a": self.app.cfg.fish_accounts[0].account_id, "r": "reference-1"}
+        }
+        report = self.app.official_account_report()
+        self.assertEqual(report["provider"], "fish")
+        self.assertEqual(report["clone_count"], 1)
+        self.assertEqual(report["official_error"], "")
+        self.assertEqual(len(report["accounts"]), 1)
+        self.assertEqual(report["accounts"][0]["clones"], 1)
+        self.assertRegex(report["accounts"][0]["account_id"], r"^[0-9a-f]{8}$")
+        self.assertEqual(report["accounts"][0]["label"], "Fish 1")
+        self.assertEqual(report["accounts"][0]["state"], "active")
+        self.assertNotIn("key_id", report["accounts"][0])
+        self.assertNotIn("synthetic-fish-key", json.dumps(report))
+
+    def test_fish_library_reference_id_synthesizes_directly(self):
+        status, audio = self.request(
+            {"model": "eleven-v4", "input": "Hello.", "voice": "a" * 32},
+            "official",
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(audio.startswith(b"ID3"))
+        self.assertEqual(self.fish.speeches[-1]["body"]["reference_id"], "a" * 32)
+
+    def test_fish_catalog_lists_only_ready_official_voices(self):
+        self.app.cloned_voices = Mock(return_value=([], ""))
+        self.app.cfg.voice_catalog = Mock(
+            return_value=[
+                {
+                    "voice_id": "thirdpartyvoice1",
+                    "name": "Third-party preset",
+                    "labels": {"language": "zh", "gender": "Female"},
+                    "aliases": [],
+                }
+            ]
+        )
+        payload = self.app.catalog()
+        ids = {item["voice_id"] for item in payload["voices"]}
+        self.assertIn("officialvoice0001", ids)
+        self.assertIn("thirdpartyvoice1", ids)
+        self.assertNotIn("nosamplevoice0001", ids)
+        self.assertEqual(payload["official_provider"], "fish")
+        self.assertTrue(payload["official_capabilities"]["timestamps"])
+        self.assertTrue(payload["official_capabilities"]["voice_design"])
+        for capability in (
+            "music", "sound_generation", "audio_isolation",
+            "voice_changer", "realtime_stt",
+        ):
+            self.assertIs(payload["official_capabilities"][capability], False)
+        official = next(
+            item for item in payload["voices"] if item["voice_id"] == "officialvoice0001"
+        )
+        self.assertTrue(official["official"])
+        self.assertEqual(official["provider"], "fish")
+
+
+class FishAccountPoolTests(unittest.TestCase):
+    """Several free Fish accounts share the work; a clone stays on its owner."""
+
+    def setUp(self):
+        upstream = start_http_server(self, FakeFishHandler)
+        upstream.state = FakeFishState()
+        self.fish = upstream.state
+        work = tempfile.TemporaryDirectory(
+            prefix="vibi-fish-pool-", dir=os.environ.get("TEMP")
+        )
+        self.addCleanup(work.cleanup)
+        self.root = os.path.join(work.name, "clones")
+        for voice in ("voiceA", "voiceB"):
+            os.makedirs(os.path.join(self.root, voice))
+            with open(os.path.join(self.root, voice, "sample.bin"), "wb") as handle:
+                handle.write(b"ID3" + b"\x00" * 32)
+        values = {
+            "VIBI_API_KEY": "synthetic-upstream-key",
+            "VIBI_CACHE_DIR": os.path.join(work.name, "cache"),
+            "FISH_BASE_URL": f"http://127.0.0.1:{upstream.server_port}",
+            "FISH_API_KEY": "",
+            "FISH_API_KEYS": "fish-key-one,fish-key-two",
+            "FISH_MODEL": "s3-pro-free",
+            "FISH_USAGE_FILE": os.path.join(work.name, "usage.json"),
+            "OFFICIAL_CLONE_DIR": self.root,
+            "VIBI_PROXY_URL": "",
+            "HTTPS_PROXY": "",
+            "https_proxy": "",
+            "HTTP_PROXY": "",
+            "http_proxy": "",
+            "NO_PROXY": "127.0.0.1,localhost",
+            "no_proxy": "127.0.0.1,localhost",
+        }
+        patcher = patch.dict(os.environ, values)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.app = mod.Server(mod.Config("127.0.0.1:0"))
+        adapter = mod.AppServer(("127.0.0.1", 0), self.app)
+        thread = threading.Thread(
+            target=lambda: adapter.serve_forever(poll_interval=0.01), daemon=True
+        )
+        thread.start()
+        self.addCleanup(adapter.server_close)
+        self.addCleanup(thread.join, 2)
+        self.addCleanup(adapter.shutdown)
+        self.base = f"http://127.0.0.1:{adapter.server_port}"
+
+    def speak(self, voice, text):
+        request = Request(
+            self.base + "/v1/audio/speech",
+            data=json.dumps(
+                {"model": "eleven-v4", "input": text, "voice": voice}
+            ).encode(),
+            method="POST",
+            headers={"Content-Type": "application/json", "X-TTS-Route": "official"},
+        )
+        with urlopen(request, timeout=5) as response:
+            return response.status
+
+    def test_clones_spread_and_speech_uses_the_owner(self):
+        self.assertEqual(self.speak("voiceA", "第一句。"), 200)
+        self.assertEqual(self.speak("voiceB", "第二句。"), 200)
+        # Round one: A goes on the first account, B on the idle second one.
+        self.assertEqual(
+            self.fish.clone_auths,
+            ["Bearer fish-key-one", "Bearer fish-key-two"],
+        )
+        # A's second line is spoken by the account that made A's clone.
+        self.assertEqual(self.speak("voiceA", "第三句。"), 200)
+        self.assertEqual(self.fish.speech_auths[2], "Bearer fish-key-one")
+
+    def test_hot_voices_are_weighed_when_picking_an_account(self):
+        first, second = self.app.cfg.fish_accounts
+        self.app.fish_clones = {
+            "hot1": {"a": first.account_id, "r": "r1"},
+            "hot2": {"a": first.account_id, "r": "r2"},
+            "cold": {"a": second.account_id, "r": "r3"},
+        }
+        self.app.fish_usage = {"hot1": 30, "hot2": 20, "cold": 0}
+        # The second account holds more clones but less real load.
+        self.assertEqual(self.app._fish_pick_account().account_id, second.account_id)
+        self.app.fish_usage = {"cold": 80}
+        self.assertEqual(self.app._fish_pick_account().account_id, first.account_id)
+
+    def test_paid_speech_account_uses_its_low_latency_model(self):
+        paid_file = os.path.join(os.path.dirname(self.app.cfg.cache_dir), "paid.keys")
+        with open(paid_file, "w", encoding="utf-8") as handle:
+            handle.write("fish-key-paid\n")
+        with patch.dict(
+            os.environ,
+            {
+                "FISH_SPEECH_PAID_KEYS_FILE": paid_file,
+                "FISH_SPEECH_MODEL": "s3-pro",
+                "FISH_SPEECH_LATENCY": "low",
+            },
+        ):
+            cfg = mod.Config("127.0.0.1:0")
+        paid = cfg.fish_accounts[0]
+        self.assertEqual((paid.model, paid.latency), ("s3-pro", "low"))
+        body = self.app.client.fish_speech_body(
+            "reference-1", "测试。", latency=paid.latency
+        )
+        self.assertEqual(body["latency"], "low")
+
+    def test_existing_clone_moves_to_the_low_latency_account(self):
+        free = self.app.cfg.fish_accounts[0]
+        paid = mod.FishAccount(free.base_url, "fish-key-paid", "s3-pro", "low")
+        self.app.cfg.fish_accounts = (paid, *self.app.cfg.fish_accounts)
+        self.app.fish_clones = {"voiceA": {"a": free.account_id, "r": "old-reference"}}
+
+        self.assertEqual(self.speak("voiceA", "第一句。"), 200)
+
+        self.assertEqual(self.fish.clone_auths[-1], "Bearer fish-key-paid")
+        self.assertEqual(self.fish.speech_auths[-1], "Bearer fish-key-paid")
+        self.assertEqual(self.fish.speeches[-1]["model"], "s3-pro")
+        self.assertEqual(self.fish.speeches[-1]["body"]["latency"], "low")
+        self.assertEqual(
+            self.app.fish_clones["voiceA"]["a"], paid.account_id
+        )
+
+    def test_paid_credit_exhaustion_rehomes_the_voice_on_free_accounts(self):
+        paid = mod.FishAccount(self.app.cfg.fish_accounts[0].base_url, "fish-key-paid", "s3-pro", "low")
+        free = self.app.cfg.fish_accounts[0]
+        self.app.cfg.fish_accounts = (paid, free)
+        self.app.fish_clones = {"voiceA": {"a": paid.account_id, "r": "paid-reference"}}
+        self.app.client.fish_speech = Mock(side_effect=[mod.FishAPIError(402), b"ID3ok"])
+
+        audio = self.app.fish_speak("voiceA", paid, "paid-reference", "测试。", "zh")
+
+        self.assertEqual(audio, b"ID3ok")
+        self.assertEqual(self.app.client.fish_speech.call_count, 2)
+        self.assertNotEqual(self.app.client.fish_speech.call_args.args[0].account_id, paid.account_id)
+
+    def test_public_fish_reference_falls_back_after_paid_credit_runs_out(self):
+        free = self.app.cfg.fish_accounts[0]
+        paid = mod.FishAccount(free.base_url, "fish-key-paid", "s3-pro", "low")
+        self.app.cfg.fish_accounts = (paid, free)
+        self.app.client.fish_speech = Mock(side_effect=[mod.FishAPIError(402), b"ID3ok"])
+        voice = mod.FISH_VOICE_PREFIX + "a" * 32
+
+        audio = self.app.fish_speak(voice, paid, "a" * 32, "测试。", "zh")
+
+        self.assertEqual(audio, b"ID3ok")
+        self.assertEqual(
+            self.app.client.fish_speech.call_args.args[0].account_id, free.account_id
+        )
+
+    def test_missing_sample_keeps_the_existing_clone_available(self):
+        free = self.app.cfg.fish_accounts[0]
+        paid = mod.FishAccount(free.base_url, "fish-key-paid", "s3-pro", "low")
+        self.app.cfg.fish_accounts = (paid, free)
+        self.app.fish_clones = {"voiceA": {"a": free.account_id, "r": "old-reference"}}
+        os.remove(os.path.join(self.root, "voiceA", "sample.bin"))
+        self.app.client.fish_clone = Mock()
+
+        account, reference = self.app.fish_reference("voiceA")
+
+        self.assertEqual((account.account_id, reference), (free.account_id, "old-reference"))
+        self.app.client.fish_clone.assert_not_called()
+
+    def test_failed_migration_keeps_the_existing_clone_available(self):
+        free = self.app.cfg.fish_accounts[0]
+        paid = mod.FishAccount(free.base_url, "fish-key-paid", "s3-pro", "low")
+        self.app.cfg.fish_accounts = (paid, free)
+        self.app.fish_clones = {"voiceA": {"a": free.account_id, "r": "old-reference"}}
+        self.app.client.fish_clone = Mock(side_effect=mod.FishAPIError(402))
+
+        with self.assertRaises(mod.FishAPIError):
+            self.app.fish_reference("voiceA")
+
+        self.assertEqual(self.app.fish_clones["voiceA"]["r"], "old-reference")
+
+    def test_failed_sample_conversion_keeps_the_existing_clone_mapping(self):
+        free = self.app.cfg.fish_accounts[0]
+        paid = mod.FishAccount(free.base_url, "fish-key-paid", "s3-pro", "low")
+        self.app.cfg.fish_accounts = (paid, free)
+        self.app.fish_clones = {"voiceA": {"a": free.account_id, "r": "old-reference"}}
+        with open(os.path.join(self.root, "voiceA", "sample.bin"), "wb") as handle:
+            handle.write(b"\x00\x00\x00\x18ftypM4A ")
+        self.app._fish_convert_sample = Mock(return_value=b"")
+
+        with self.assertRaises(mod.FishAPIError):
+            self.app.fish_reference("voiceA")
+
+        self.assertEqual(self.app.fish_clones["voiceA"]["r"], "old-reference")
+
+    def test_fish_preview_falls_back_after_paid_credit_runs_out(self):
+        free = self.app.cfg.fish_accounts[0]
+        paid = mod.FishAccount(free.base_url, "fish-key-paid", "s3-pro", "low")
+        self.app.cfg.fish_accounts = (paid, free)
+        self.app.client.fish_speech = Mock(side_effect=[mod.FishAPIError(402), b"ID3ok"])
+        voice = mod.FISH_VOICE_PREFIX + "a" * 32
+
+        mime, audio = self.app.fish_preview(voice, "eleven-v4", "zh")
+
+        self.assertEqual((mime, audio), ("audio/mpeg", b"ID3ok"))
+        self.assertEqual(
+            self.app.client.fish_speech.call_args.args[0].account_id, free.account_id
+        )
+
+    def test_fish_stream_falls_back_after_paid_credit_runs_out(self):
+        free = self.app.cfg.fish_accounts[0]
+        paid = mod.FishAccount(free.base_url, "fish-key-paid", "s3-pro", "low")
+        self.app.cfg.fish_accounts = (paid, free)
+        self.app.fish_clones = {"voiceA": {"a": paid.account_id, "r": "paid-reference"}}
+        response = Mock(headers={"Content-Type": "audio/mpeg"})
+        self.app.client.fish_open_speech = Mock(
+            side_effect=[mod.FishAPIError(402), response]
+        )
+
+        opened, mime, finish = self.app.synthesize_official_stream(
+            "eleven-v4", "voiceA", "测试。"
+        )
+        finish()
+
+        self.assertIs(opened, response)
+        self.assertEqual(mime, "audio/mpeg")
+        self.assertEqual(
+            self.app.client.fish_open_speech.call_args.args[0].account_id,
+            free.account_id,
+        )
+
+    def test_fish_timestamps_fall_back_after_paid_credit_runs_out(self):
+        free = self.app.cfg.fish_accounts[0]
+        paid = mod.FishAccount(free.base_url, "fish-key-paid", "s3-pro", "low")
+        self.app.cfg.fish_accounts = (paid, free)
+        self.app.fish_clones = {"voiceA": {"a": paid.account_id, "r": "paid-reference"}}
+        self.app.client.fish_speech_with_timestamps = Mock(
+            side_effect=[mod.FishAPIError(402), {"audio_base64": "SUQz"}]
+        )
+
+        result = self.app.synthesize_official_with_timestamps(
+            "eleven-v4", "voiceA", "测试。"
+        )
+
+        self.assertEqual(result, {"audio_base64": "SUQz"})
+        self.assertEqual(
+            self.app.client.fish_speech_with_timestamps.call_args.args[0].account_id,
+            free.account_id,
+        )

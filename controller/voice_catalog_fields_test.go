@@ -54,6 +54,28 @@ func TestVoiceCatalogKeepsOfficialMetadata(t *testing.T) {
 	}
 }
 
+func TestVoiceCatalogKeepsFishCapabilities(t *testing.T) {
+	payload := []byte(`{
+		"voices": [{"voice_id":"fishvoice0001","name":"Fish voice","official":true,"provider":"fish"}],
+		"default_voice_id": "fishvoice0001",
+		"official_provider": "fish",
+		"official_capabilities": {"streaming":true,"timestamps":true,"audio_effects":false}
+	}`)
+	var catalog voiceCatalogPayload
+	if err := common.Unmarshal(payload, &catalog); err != nil {
+		t.Fatalf("unmarshal catalog: %v", err)
+	}
+	if catalog.OfficialProvider != "fish" {
+		t.Fatalf("official provider = %q", catalog.OfficialProvider)
+	}
+	if !catalog.OfficialCapabilities["streaming"] || !catalog.OfficialCapabilities["timestamps"] {
+		t.Fatalf("streaming/timestamps capabilities dropped: %+v", catalog.OfficialCapabilities)
+	}
+	if catalog.OfficialCapabilities["audio_effects"] {
+		t.Fatalf("unsupported audio effects capability enabled: %+v", catalog.OfficialCapabilities)
+	}
+}
+
 // A regular (non-official) voice must not gain empty official fields in the
 // response, so the payload stays identical to before the change.
 func TestVoiceCatalogOmitsOfficialFieldsForRegularVoices(t *testing.T) {

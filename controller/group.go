@@ -41,6 +41,14 @@ func GetUserGroups(c *gin.Context) {
 			"desc":  setting.GetUsableGroupDescription("auto"),
 		}
 	}
+	if c.Query("include_voice") == "1" {
+		if voiceGroupAllowed(userId, userGroup, model.ElevenLabsCloneGroup) {
+			usableGroups[model.ElevenLabsCloneGroup] = map[string]any{
+				"ratio": service.GetUserGroupRatio(userGroup, model.ElevenLabsCloneGroup),
+				"desc":  "ElevenLabs 专用渠道",
+			}
+		}
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",

@@ -71,10 +71,15 @@ function makeProfile(overrides: Partial<VoiceProfile> = {}): VoiceProfile {
   }
 }
 
-function renderPanel(profiles: VoiceProfile[]) {
-  vi.spyOn(api, 'get').mockResolvedValue({
-    data: { success: true, data: profiles },
-  } as never)
+function renderPanel(profiles: VoiceProfile[], request?: Promise<unknown>) {
+  const get = vi.spyOn(api, 'get')
+  if (request) {
+    get.mockReturnValue(request as never)
+  } else {
+    get.mockResolvedValue({
+      data: { success: true, data: profiles },
+    } as never)
+  }
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
@@ -107,6 +112,25 @@ function renderPanel(profiles: VoiceProfile[]) {
     </QueryClientProvider>
   )
 }
+
+it('shows a loading state instead of an empty state while profiles load', () => {
+  renderPanel([], new Promise(() => undefined))
+
+  expect(screen.getByRole('status')).toHaveTextContent('加载中...')
+  expect(
+    screen.queryByText('还没有保存的档案。先在上面调好音色，再保存成档案。')
+  ).not.toBeInTheDocument()
+})
+
+it('shows a retryable error state when profiles cannot be loaded', async () => {
+  renderPanel([], Promise.reject(new Error('offline')))
+
+  expect(await screen.findByRole('alert')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument()
+  expect(
+    screen.queryByText('还没有保存的档案。先在上面调好音色，再保存成档案。')
+  ).not.toBeInTheDocument()
+})
 
 it('lists saved profiles and marks the default', async () => {
   renderPanel([makeProfile()])

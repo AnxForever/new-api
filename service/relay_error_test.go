@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -110,6 +111,45 @@ func TestDecideRelayRetryHonorsSpeechErrorCodes(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestLogRetrySummaryIncludesRepeatedChannelAttempts(t *testing.T) {
+	previousWriter := gin.DefaultWriter
+	previousMode := gin.Mode()
+	gin.SetMode(gin.TestMode)
+	var output bytes.Buffer
+	gin.DefaultWriter = &output
+	t.Cleanup(func() {
+		gin.DefaultWriter = previousWriter
+		gin.SetMode(previousMode)
+	})
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	apiErr := types.NewErrorWithStatusCode(
+		errors.New("upstream unavailable"),
+		types.ErrorCode("speech_upstream_failed"),
+		http.StatusBadGateway,
+	)
+
+	LogRetrySummary(ctx, []string{"72", "72", "72", "72"}, 4, apiErr)
+
+	assert.Contains(t, output.String(), "retry: channel #72, attempts=4, final_status=502, error_code=speech_upstream_failed")
+}
+
+func TestLogRetrySummarySkipsSingleSuccessfulAttempt(t *testing.T) {
+	previousWriter := gin.DefaultWriter
+	previousMode := gin.Mode()
+	gin.SetMode(gin.TestMode)
+	var output bytes.Buffer
+	gin.DefaultWriter = &output
+	t.Cleanup(func() {
+		gin.DefaultWriter = previousWriter
+		gin.SetMode(previousMode)
+	})
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+
+	LogRetrySummary(ctx, []string{"72"}, 1, nil)
+
+	assert.Empty(t, output.String())
 }
 
 func TestProcessChannelErrorMasksDisableReasonAndNotification(t *testing.T) {

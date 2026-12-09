@@ -74,6 +74,9 @@ type UserVoice struct {
 	Visibility string `json:"visibility" gorm:"type:varchar(16);not null;default:public"`
 	CreatedAt  int64  `json:"created_at" gorm:"autoCreateTime"`
 	Engine     string `json:"engine,omitempty" gorm:"type:varchar(16);not null;default:''"`
+	// Group separates clones made on the private 11labs account from the
+	// shared official/Fish account. Empty is the legacy official group.
+	Group string `json:"group,omitempty" gorm:"type:varchar(64);column:voice_group;default:''"`
 	// Source: sample (uploaded recording, restorable) or design (one-sentence
 	// generation, no recording). Empty on old rows means sample.
 	Source          string `json:"source,omitempty" gorm:"type:varchar(16);not null;default:'sample'"`
@@ -156,18 +159,24 @@ func GetUserVoiceByName(userId int, name string) (*UserVoice, error) {
 // one name, so the clone that can actually speak in that group wins: the
 // official copy in 语音-官方, the standard one everywhere else.
 func GetUserVoiceByNameForGroup(userId int, name string, group string) (*UserVoice, error) {
+	group = NormalizeVoiceGroup(group)
 	name = strings.TrimSpace(name)
 	if name == "" || userId <= 0 {
 		return nil, nil
 	}
 	officialRank, standardRank := "1", "0"
-	if group == OfficialCloneGroup {
+	if IsOfficialVoiceGroup(group) {
 		officialRank, standardRank = "0", "1"
 	}
 	var voice UserVoice
-	err := DB.Where("user_id = ? AND lower(voice_name) = lower(?) AND (status IS NULL OR status = '' OR status = ?)",
-		userId, name, "done").
-		Order("CASE WHEN engine = '" + VoiceEngineOfficial + "' THEN " + officialRank + " ELSE " + standardRank + " END, created_at DESC, id DESC").
+	query := DB.Where("user_id = ? AND lower(voice_name) = lower(?) AND (status IS NULL OR status = '' OR status = ?)",
+		userId, name, "done")
+	if group == ElevenLabsCloneGroup {
+		query = query.Where("engine <> ? OR voice_group = ?", VoiceEngineOfficial, ElevenLabsCloneGroup)
+	} else if group == OfficialCloneGroup {
+		query = query.Where("engine <> ? OR voice_group IN ?", VoiceEngineOfficial, []string{"", OfficialCloneGroup})
+	}
+	err := query.Order("CASE WHEN engine = '" + VoiceEngineOfficial + "' THEN " + officialRank + " ELSE " + standardRank + " END, created_at DESC, id DESC").
 		First(&voice).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
@@ -199,6 +208,28 @@ func GetPreferredUserVoice(userId int) (*UserVoice, error) {
 	return &voice, nil
 }
 
+// ListUsableVoiceNames returns a few finished voices the caller can actually
+// use in the selected group. Support errors use it to offer a concrete next
+// step instead of only telling the caller to refresh the catalog.
+func ListUsableVoiceNames(userId int, group string, limit int) ([]string, error) {
+	group = NormalizeVoiceGroup(group)
+	if userId <= 0 || limit <= 0 {
+		return nil, nil
+	}
+	query := DB.Model(&UserVoice{}).
+		Where("user_id = ? AND status = ? AND voice_name <> ''", userId, VoiceStatusDone)
+	if group == ElevenLabsCloneGroup {
+		query = query.Where("engine = ? AND voice_group = ?", VoiceEngineOfficial, ElevenLabsCloneGroup)
+	} else if group == OfficialCloneGroup {
+		query = query.Where("engine = ? AND voice_group IN ?", VoiceEngineOfficial, []string{"", OfficialCloneGroup})
+	} else {
+		query = query.Where("engine <> ? AND (engine <> ? OR promoted_from <> '')", VoiceEngineRetired, VoiceEngineOfficial)
+	}
+	var names []string
+	err := query.Order("last_used_at DESC, id DESC").Limit(limit).Pluck("voice_name", &names).Error
+	return names, err
+}
+
 // ResolveUserVoiceForSpeech applies the same alias and ownership rules to
 // synchronous audio and owned asynchronous speech jobs. It returns a bare ID;
 // transport-specific tuning must not participate in the ownership lookup.
@@ -214,6 +245,7 @@ func ResolveUserVoiceForSpeech(userId int, voiceId string, isAdmin bool) (string
 // adapter must receive; they differ only for restored official clones, whose
 // upstream id must stay out of anything sent back to the caller.
 func ResolveUserVoiceForGroup(userId int, voiceId string, isAdmin bool, group string) (string, string, error) {
+	group = NormalizeVoiceGroup(group)
 	if DB == nil {
 		return "", "", errors.New("voice ownership storage is unavailable")
 	}
@@ -221,8 +253,8 @@ func ResolveUserVoiceForGroup(userId int, voiceId string, isAdmin bool, group st
 	var record *UserVoice
 	var err error
 	if strings.EqualFold(voiceId, "my-clone") {
-		if group == OfficialCloneGroup {
-			record, err = preferredOfficialCloneForAlias(userId)
+		if IsOfficialVoiceGroup(group) {
+			record, err = preferredOfficialCloneForAlias(userId, group)
 		} else {
 			record, err = GetPreferredUserVoice(userId)
 			if err == nil && record == nil {
@@ -250,7 +282,7 @@ func ResolveUserVoiceForGroup(userId int, voiceId string, isAdmin bool, group st
 		// An official copy made by 搬到官方 cannot speak outside 语音-官方,
 		// but the standard clone it came from can. Use that instead of making
 		// the user go back and pick the other entry with the same name.
-		if group != OfficialCloneGroup && record.PromotedFrom != "" {
+		if !IsOfficialVoiceGroup(group) && record.PromotedFrom != "" {
 			source, err := GetUserVoiceByVoiceId(record.PromotedFrom)
 			if err == nil && source != nil && source.Engine != VoiceEngineOfficial &&
 				(source.Status == "" || source.Status == VoiceStatusDone) &&

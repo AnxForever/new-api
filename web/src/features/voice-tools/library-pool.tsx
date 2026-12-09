@@ -68,7 +68,9 @@ export function LibraryPoolPanel() {
   const [pool, setPool] = useState<VoiceLibraryPool | null>(null)
   const [loading, setLoading] = useState(true)
   const [addingId, setAddingId] = useState<string | null>(null)
-  const [pendingRemove, setPendingRemove] = useState<VoiceLibraryItem | null>(null)
+  const [pendingRemove, setPendingRemove] = useState<VoiceLibraryItem | null>(
+    null
+  )
   const [removingId, setRemovingId] = useState<number | null>(null)
 
   const loadPool = useCallback(async () => {
@@ -151,15 +153,18 @@ export function LibraryPoolPanel() {
             </span>
             <span className='block'>
               {slots.length > 0
-                ? t('Voice slots: {{used}} ({{reserve}} kept for user clones).', {
-                    used: slots
-                      .map(
-                        (item, index) =>
-                          `${t('account {{n}}', { n: index + 1 })} ${item.used ?? '?'}/${item.limit ?? '?'}`
-                      )
-                      .join(' · '),
-                    reserve,
-                  })
+                ? t(
+                    'Voice slots: {{used}} ({{reserve}} kept for user clones).',
+                    {
+                      used: slots
+                        .map(
+                          (item, index) =>
+                            `${t('account {{n}}', { n: index + 1 })} ${item.used ?? '?'}/${item.limit ?? '?'}`
+                        )
+                        .join(' · '),
+                      reserve,
+                    }
+                  )
                 : t('Voice slots are still loading.')}
               {` · ${t('{{active}}/{{max}} curated', { active: activeCount, max: pool?.max_items ?? 16 })}`}
             </span>
@@ -190,7 +195,9 @@ export function LibraryPoolPanel() {
 
           {candidates.length === 0 ? (
             <p className='text-muted-foreground rounded-lg border border-dashed p-4 text-sm'>
-              {t('Search by name, then add the voices you want the whole site to use.')}
+              {t(
+                'Search by name, then add the voices you want the whole site to use.'
+              )}
             </p>
           ) : (
             <div className='space-y-2'>

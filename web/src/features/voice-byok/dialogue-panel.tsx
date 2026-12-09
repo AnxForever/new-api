@@ -37,6 +37,7 @@ import {
 
 import { type BYOKVoice, synthesizeBYOK } from './api'
 import { type DialogueLine, dialogueStats } from './dialogue-script'
+import { synthesizeRelay } from './relay-api'
 
 const DIALOGUE_MODEL = 'eleven_v3'
 const MAX_AUDITION_ROWS = 100
@@ -52,6 +53,7 @@ export function DialoguePanel({
   voiceMap,
   onVoiceChange,
   busy,
+  source = 'byok',
 }: {
   script: string
   apiKey: string
@@ -59,6 +61,7 @@ export function DialoguePanel({
   voiceMap: Record<string, string>
   onVoiceChange: (speaker: string, voiceId: string) => void
   busy: boolean
+  source?: 'byok' | 'relay'
 }) {
   const { t } = useTranslation()
   const [previewing, setPreviewing] = useState<number | null>(null)
@@ -97,11 +100,15 @@ export function DialoguePanel({
     }
     setPreviewing(index)
     try {
-      const blob = await synthesizeBYOK(apiKey, {
+      const input = {
         voiceId,
         text: line.text,
         modelId: DIALOGUE_MODEL,
-      })
+      }
+      const blob =
+        source === 'relay'
+          ? await synthesizeRelay(apiKey, input)
+          : await synthesizeBYOK(apiKey, input)
       if (!mountedRef.current) return
       const url = URL.createObjectURL(blob)
       cache.current.set(cacheKey, url)
