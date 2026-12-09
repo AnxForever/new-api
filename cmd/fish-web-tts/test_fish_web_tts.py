@@ -243,6 +243,31 @@ class AccountConfigTests(unittest.TestCase):
             self.assertEqual(payload["circuit"], "closed")
             self.assertIn(b"fish_tts_circuit_open 0", app.metrics_payload())
 
+    def test_rotate_then_immediate_restart_rejects_old_identity_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.write_accounts(tmp, [{"id": "a", "token": "old-secret", "team": "x"}])
+            state_file = Path(tmp) / "state.json"
+            cfg = make_config(accounts_file=path, state_file=state_file)
+            app = fw.FishApp(cfg)
+            app.pool.set_balance(app.pool.accounts[0], 42, 100)
+            app.pool.flush()
+            self.assertNotIn("old-secret", state_file.read_text(encoding="utf-8"))
+            old_mtime = path.stat().st_mtime
+            self.write_accounts(tmp, [{"id": "a", "token": "new-secret", "team": "x"}])
+            os.utime(path, (old_mtime + 2, old_mtime + 2))
+            self.assertTrue(app.pool.reload())
+            # Simulate an immediate crash before the debounced replacement flush.
+            if app.pool._flush_timer is not None:
+                app.pool._flush_timer.cancel()
+                app.pool._flush_timer = None
+            restarted = fw.FishApp(cfg)
+            account = restarted.pool.accounts[0]
+            self.assertTrue(account.state_corrupt)
+            self.assertEqual(account.health_status, "state_error")
+            self.assertIsNone(account.balance)
+            self.assertIsNone(restarted.pool.acquire("x", set()))
+            app.stop_pool()
+
     def test_legacy_defaults_for_new_pool_settings(self):
         with patch.dict(os.environ, {"FISH_WEB_TOKEN": "fake", "FISH_TEAM": "team"}, clear=True):
             cfg = fw.Config.from_env()
@@ -1269,8 +1294,10 @@ class RetryAfterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             state_file = Path(tmp) / "state.json"
             state_file.write_text(json.dumps({"version": 1, "accounts": {
-                "a": {"synthesis_open_until": float("nan")},
-                "b": {"synthesis_open_until": time.time() + 10**12},
+                "a": {"identity_fingerprint": fw.credential_fingerprint(account_config("a")),
+                      "synthesis_open_until": float("nan")},
+                "b": {"identity_fingerprint": fw.credential_fingerprint(account_config("b")),
+                      "synthesis_open_until": time.time() + 10**12},
             }, "pending_submissions": {}}), encoding="utf-8")
             app = make_pool_app([account_config("a"), account_config("b")], state_file=state_file)
             self.assertTrue(app.pool.accounts[0].state_corrupt)
@@ -1363,11 +1390,40 @@ class PoolHealthAndPersistenceTests(unittest.TestCase):
             self.assertEqual(caught.exception.status, 409)
             app.pool.release(lease)
 
+    def test_pre_fingerprint_state_migrates_without_losing_pending_affinity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_file = Path(tmp) / "state.json"
+            key = "a" * 64
+            state_file.write_text(json.dumps({"version": 1, "accounts": {
+                "a": {"balance": 999, "total": 1000, "credit_ok": True,
+                      "cooldown_until": time.time() + 300, "synthesis_open_until": time.time() + 300},
+            }, "pending_submissions": {
+                key: {"account_id": "a", "ambiguous": True, "credits": 12},
+            }}), encoding="utf-8")
+            app = make_pool_app([account_config("a")], state_file=state_file)
+            account = app.pool.accounts[0]
+            self.assertFalse(account.state_corrupt)
+            self.assertEqual((account.balance, account.total, account.credit_ok), (None, None, False))
+            self.assertEqual(account.cooldown_until, 0)
+            self.assertEqual(account.circuit.state()[0], "closed")
+            self.assertEqual(account.reserved_credits, 12)
+            self.assertEqual(app.pool.affinity(key).account_id, "a")
+            upgraded = json.loads(state_file.read_text(encoding="utf-8"))
+            self.assertEqual(upgraded["accounts"]["a"]["identity_fingerprint"],
+                             fw.credential_fingerprint(account_config("a")))
+            self.assertIn(key, upgraded["pending_submissions"])
+            restarted = make_pool_app([account_config("a")], state_file=state_file)
+            self.assertEqual(restarted.pool.affinity(key).credits, 12)
+            self.assertIsNone(restarted.pool.accounts[0].balance)
+
     def test_corrupt_account_state_fails_safe_without_blocking_other_accounts(self):
         with tempfile.TemporaryDirectory() as tmp:
             state_file = Path(tmp) / "state.json"
             state_file.write_text(json.dumps({"version": 1, "accounts": {
-                "a": {"balance": "not-a-number"}, "b": {"balance": 50, "total": 100, "credit_ok": True},
+                "a": {"identity_fingerprint": fw.credential_fingerprint(account_config("a")),
+                      "balance": "not-a-number"},
+                "b": {"identity_fingerprint": fw.credential_fingerprint(account_config("b")),
+                      "balance": 50, "total": 100, "credit_ok": True},
             }, "pending_submissions": {}}), encoding="utf-8")
             app = make_pool_app([account_config("a"), account_config("b")], state_file=state_file)
             a, b = app.pool.accounts

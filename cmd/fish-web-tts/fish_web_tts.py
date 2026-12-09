@@ -1123,6 +1123,12 @@ class AccountConfig:
     proxies: tuple[str, ...] = ()
 
 
+def credential_fingerprint(config: AccountConfig) -> str:
+    token = config.token.encode("utf-8")
+    team = config.team.encode("utf-8")
+    return hashlib.sha256(len(token).to_bytes(8, "big") + token + team).hexdigest()
+
+
 @dataclass
 class AccountState:
     config: AccountConfig
@@ -1584,11 +1590,21 @@ class AccountPool:
             pending = document.get("pending_submissions", {})
             if not isinstance(states, dict) or not isinstance(pending, dict):
                 raise ValueError("invalid state shape")
+            state_migrated = False
             for account in self._accounts:
                 try:
                     raw = states.get(account.config.id, {})
                     if not isinstance(raw, dict):
                         raise ValueError("account state must be an object")
+                    legacy_identity = bool(raw) and "identity_fingerprint" not in raw
+                    if raw and not legacy_identity and raw.get("identity_fingerprint") != credential_fingerprint(account.config):
+                        raise ValueError("persisted account identity does not match credentials")
+                    if legacy_identity:
+                        # Pre-fingerprint wallet/health data cannot be tied to
+                        # the current credentials. Pending affinities are loaded
+                        # independently below and remain protected.
+                        state_migrated = True
+                        continue
                     for key in ("balance", "total"):
                         value = raw.get(key)
                         if value is not None and (type(value) is not int or not 0 <= value <= 2**63 - 1):
@@ -1658,6 +1674,8 @@ class AccountPool:
                 # durable; otherwise a crash could resurrect the ghost pin.
                 self.flush(strict=True)
                 self._write_marker(self._abort_marker, None)
+            if state_migrated:
+                self.flush(strict=True)
         except (OSError, ValueError, TypeError, StatePersistenceError) as exc:
             LOG.warning("pool state ignored: %s", type(exc).__name__)
             for account in self._accounts:
@@ -1723,6 +1741,7 @@ class AccountPool:
             states = {}
             for account in self._accounts:
                 states[account.config.id] = {
+                    "identity_fingerprint": credential_fingerprint(account.config),
                     "balance": account.balance, "total": account.total,
                     "status": account.health_status, "last_error": account.last_error,
                     "credit_ok": account.credit_ok, "observed_at": bool(account.observed_mono),
