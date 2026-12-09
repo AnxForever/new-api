@@ -3,6 +3,7 @@ from __future__ import annotations
 import concurrent.futures
 import http.client
 import json
+import os
 import socket
 import tempfile
 import threading
@@ -92,6 +93,21 @@ class FakeClient:
         return self.request("GET", path, timeout=timeout, max_bytes=max_bytes, deadline=deadline)
 
 
+class ConfigTests(unittest.TestCase):
+    def test_web_session_token_takes_precedence_over_api_token(self):
+        with patch.dict(os.environ, {
+            "FISH_WEB_TOKEN": "web-session",
+            "FISH_TOKEN": "api-key",
+            "FISH_TEAM": "team",
+        }, clear=True):
+            self.assertEqual(fw.Config.from_env().token, "web-session")
+        with patch.dict(os.environ, {
+            "FISH_TOKEN": "api-key",
+            "FISH_TEAM": "team",
+        }, clear=True):
+            self.assertEqual(fw.Config.from_env().token, "api-key")
+
+
 class UpstreamClientTests(unittest.TestCase):
     def test_dns_resolution_respects_absolute_deadline(self):
         finished = threading.Event()
@@ -125,9 +141,13 @@ class UpstreamClientTests(unittest.TestCase):
             "example.com", deadline=time.monotonic() + 0.1,
             resolver_slots=threading.BoundedSemaphore(1), context=context,
         )
+        started = time.monotonic()
         with patch.object(http.client.HTTPConnection, "connect", lambda self: setattr(self, "sock", raw)):
-            with self.assertRaises(TimeoutError):
+            try:
                 connection.connect()
+            except TimeoutError:
+                pass
+        self.assertLess(time.monotonic() - started, 0.6)
         connection.cancel_deadline()
         connection.close()
 

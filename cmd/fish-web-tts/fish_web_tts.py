@@ -16,6 +16,10 @@ Stability features:
   * graceful SIGTERM draining that never abandons an active paid request
 
 Only the Python standard library is used.
+
+Set FISH_WEB_TOKEN to a Fish web-session bearer token and FISH_TEAM to the
+workspace/team id. FISH_TOKEN remains a fallback for compatibility, but a Fish
+API key is not necessarily accepted by the web /task endpoint.
 """
 
 from __future__ import annotations
@@ -192,7 +196,7 @@ class Config:
         cache_dir = Path(cache_dir_raw) if cache_dir_raw else None
         return cls(
             api_base=api_base,
-            token=env_str("FISH_TOKEN"),
+            token=env_str("FISH_WEB_TOKEN") or env_str("FISH_TOKEN"),
             team=env_str("FISH_TEAM"),
             default_voice=env_str("FISH_VOICE", DEFAULT_VOICE),
             default_backend=env_str("FISH_BACKEND", DEFAULT_BACKEND),
@@ -228,7 +232,7 @@ class Config:
 
 def validate_config(cfg: Config) -> None:
     if not cfg.token or not cfg.team:
-        raise ValueError("FISH_TOKEN and FISH_TEAM are required")
+        raise ValueError("FISH_WEB_TOKEN (or FISH_TOKEN) and FISH_TEAM are required")
     try:
         loopback = ipaddress.ip_address(cfg.listen).is_loopback
     except ValueError:
