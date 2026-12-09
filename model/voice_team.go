@@ -124,6 +124,14 @@ type VoiceTeamMember struct {
 	PaidQuota          int   `json:"paid_quota" gorm:"not null;default:0"`
 	JoinedAt           int64 `json:"joined_at" gorm:"bigint"`
 	RefundedAt         int64 `json:"refunded_at" gorm:"bigint;not null;default:0"`
+	// InviteEmail is the member's own ElevenLabs address. It is only ever
+	// returned to that member; the rest of the team sees the seat, not the
+	// address. InviteStatus is empty until an address is offered, then one of
+	// waiting / sent / joined / failed.
+	InviteEmail  string `json:"-" gorm:"type:varchar(254);default:''"`
+	InviteStatus string `json:"-" gorm:"type:varchar(16);default:''"`
+	InviteSentAt int64  `json:"-" gorm:"bigint;not null;default:0"`
+	InviteError  string `json:"-" gorm:"type:varchar(255);default:''"`
 }
 
 func (VoiceTeamMember) TableName() string {
@@ -564,6 +572,118 @@ func VoiceTeamMemberIds(teamId int) ([]int, error) {
 
 func SetVoiceTeamKeyId(teamId int, keyId string) error {
 	return DB.Model(&VoiceTeam{}).Where("id = ?", teamId).Update("key_id", keyId).Error
+}
+
+// Invitation states for a member's own ElevenLabs account. A waiting address
+// was accepted before the package had an account; the claim job sends it once
+// the account is bound.
+const (
+	VoiceTeamInviteWaiting = "waiting"
+	VoiceTeamInviteSent    = "sent"
+	VoiceTeamInviteJoined  = "joined"
+	VoiceTeamInviteFailed  = "failed"
+	VoiceTeamInviteRevoked = "revoked"
+)
+
+// SetVoiceTeamMemberInvite stores the address a paying member wants invited.
+// A submitted address is immutable: an invitation may already have reached an
+// external inbox, so replacing it silently would leave that address with access.
+// The same address can be retried; a different one needs operator cleanup.
+func SetVoiceTeamMemberInvite(teamId int, userId int, email string) (*VoiceTeamMember, error) {
+	var member VoiceTeamMember
+	err := DB.Where("team_id = ? AND user_id = ? AND refunded_at = 0", teamId, userId).First(&member).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if member.InviteEmail != "" && member.InviteEmail != email {
+		return nil, common.NewMessage("This invitation address cannot be changed after submission")
+	}
+	if member.InviteEmail == email && (member.InviteStatus == VoiceTeamInviteSent || member.InviteStatus == VoiceTeamInviteJoined) {
+		return &member, nil
+	}
+	if err := DB.Model(&VoiceTeamMember{}).Where("id = ?", member.Id).Updates(map[string]any{
+		"invite_email":   email,
+		"invite_status":  VoiceTeamInviteWaiting,
+		"invite_sent_at": 0,
+		"invite_error":   "",
+	}).Error; err != nil {
+		return nil, err
+	}
+	member.InviteEmail = email
+	member.InviteStatus = VoiceTeamInviteWaiting
+	member.InviteSentAt = 0
+	member.InviteError = ""
+	return &member, nil
+}
+
+// SetVoiceTeamMemberInviteResult records what the workspace answered, but only
+// for the address that was actually sent and while it still needs a result.
+// A late answer cannot mark a replaced address or overwrite a completed send.
+func SetVoiceTeamMemberInviteResult(teamId int, userId int, email string, status string, errText string) error {
+	values := map[string]any{"invite_status": status, "invite_error": errText}
+	if status == VoiceTeamInviteSent || status == VoiceTeamInviteJoined {
+		values["invite_sent_at"] = common.GetTimestamp()
+	}
+	return DB.Model(&VoiceTeamMember{}).
+		Where("team_id = ? AND user_id = ? AND invite_email = ? AND invite_status IN ?",
+			teamId, userId, email, []string{VoiceTeamInviteWaiting, VoiceTeamInviteFailed}).
+		Updates(values).Error
+}
+
+// ListVoiceTeamInviteCandidates returns the members of a team whose address
+// still needs an invitation, so the claim job can send them all at once.
+func ListVoiceTeamInviteCandidates(teamId int) ([]VoiceTeamMember, error) {
+	var members []VoiceTeamMember
+	err := DB.Where("team_id = ? AND refunded_at = 0 AND invite_email <> '' AND invite_status IN ?",
+		teamId, []string{VoiceTeamInviteWaiting, VoiceTeamInviteFailed}).
+		Order("id ASC").Find(&members).Error
+	return members, err
+}
+
+// ListVoiceTeamInviteAddresses returns every address ever submitted, including
+// accepted members, so package settlement can remove all outside access.
+func ListVoiceTeamInviteAddresses(teamId int) ([]VoiceTeamMember, error) {
+	var members []VoiceTeamMember
+	err := DB.Where("team_id = ? AND invite_email <> '' AND invite_status <> ?", teamId, VoiceTeamInviteRevoked).
+		Order("id ASC").Find(&members).Error
+	return members, err
+}
+
+// MarkVoiceTeamMemberInviteRevoked records successful workspace cleanup.
+func MarkVoiceTeamMemberInviteRevoked(teamId int, userId int, email string) error {
+	return DB.Model(&VoiceTeamMember{}).
+		Where("team_id = ? AND user_id = ? AND invite_email = ? AND invite_status <> ?", teamId, userId, email, VoiceTeamInviteRevoked).
+		Updates(map[string]any{"invite_status": VoiceTeamInviteRevoked, "invite_error": ""}).Error
+}
+
+// ListVoiceTeamsWithPendingInvites returns running, bound teams with at least
+// one address still waiting, so a lost claim-job handoff is retried later.
+func ListVoiceTeamsWithPendingInvites(limit int) ([]VoiceTeam, error) {
+	var teams []VoiceTeam
+	pending := DB.Model(&VoiceTeamMember{}).
+		Select("voice_team_members.team_id").
+		Joins("JOIN voice_teams ON voice_teams.id = voice_team_members.team_id").
+		Where("voice_teams.status = ? AND voice_teams.key_id <> '' AND voice_teams.end_time > ?", VoiceTeamStatusActive, common.GetTimestamp()).
+		Where("voice_team_members.refunded_at = 0 AND voice_team_members.invite_email <> '' AND voice_team_members.invite_status IN ?",
+			[]string{VoiceTeamInviteWaiting, VoiceTeamInviteFailed})
+	err := DB.Where("id IN (?)", pending).Order("id ASC").Limit(limit).Find(&teams).Error
+	return teams, err
+}
+
+// GetVoiceTeamById returns one team, or nil when it does not exist.
+func GetVoiceTeamById(teamId int) (*VoiceTeam, error) {
+	var team VoiceTeam
+	err := DB.Where("id = ?", teamId).First(&team).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &team, nil
 }
 
 // activeVoiceTeamMembers selects the users of running teams; the stow rule

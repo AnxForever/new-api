@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -49,6 +51,7 @@ type voiceTeamView struct {
 	IsLeader     bool                        `json:"is_leader"`
 	InviteCode   string                      `json:"invite_code,omitempty"`
 	Members      []model.VoiceTeamMemberView `json:"members"`
+	Invite       *voiceTeamInviteView        `json:"invite,omitempty"`
 	ShareMoney   float64                     `json:"share_money"`
 	ShareQuota   int                         `json:"share_quota"`
 	CloneSlots   int                         `json:"clone_slots"`
@@ -59,6 +62,15 @@ type voiceTeamView struct {
 	StartTime    int64                       `json:"start_time"`
 	EndTime      int64                       `json:"end_time"`
 	CreatedAt    int64                       `json:"created_at"`
+}
+
+// voiceTeamInviteView is the caller's own ElevenLabs invitation, never
+// another member's address.
+type voiceTeamInviteView struct {
+	Email  string `json:"email"`
+	Status string `json:"status"`
+	SentAt int64  `json:"sent_at"`
+	Error  string `json:"error,omitempty"`
 }
 
 func buildVoiceTeamView(team *model.VoiceTeam, viewerId int) (*voiceTeamView, error) {
@@ -90,6 +102,14 @@ func buildVoiceTeamView(team *model.VoiceTeam, viewerId int) (*voiceTeamView, er
 	// The link only matters while seats are open, and only to people inside.
 	if team.Status == model.VoiceTeamStatusForming && membership != nil && membership.RefundedAt == 0 {
 		view.InviteCode = team.InviteCode
+	}
+	if membership != nil && membership.RefundedAt == 0 && membership.InviteEmail != "" {
+		view.Invite = &voiceTeamInviteView{
+			Email:  membership.InviteEmail,
+			Status: membership.InviteStatus,
+			SentAt: membership.InviteSentAt,
+			Error:  membership.InviteError,
+		}
 	}
 	return view, nil
 }
@@ -231,6 +251,165 @@ func UpgradeVoicePackageTeam(c *gin.Context) {
 	}
 	finishVoiceTeamPurchase(team, charges)
 	respondVoiceTeam(c, team, userId)
+}
+
+// InviteVoiceTeamMember lets a paying member have their own ElevenLabs
+// account invited into the package's workspace. The address is stored even
+// before the package has an account; the claim job sends it once bound.
+func InviteVoiceTeamMember(c *gin.Context) {
+	userId := c.GetInt("id")
+	teamId, err := strconv.Atoi(c.Param("id"))
+	if err != nil || teamId <= 0 {
+		common.ApiError(c, common.NewMessage("Team not found"))
+		return
+	}
+	var request struct {
+		Email string `json:"email"`
+	}
+	if err := common.DecodeJson(c.Request.Body, &request); err != nil {
+		common.ApiError(c, common.NewMessage("Invalid request"))
+		return
+	}
+	email, err := normalizeVoiceInviteEmail(request.Email)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	team, err := model.GetVoiceTeamById(teamId)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if team == nil {
+		common.ApiError(c, common.NewMessage("Team not found"))
+		return
+	}
+	if team.Status != model.VoiceTeamStatusForming && team.Status != model.VoiceTeamStatusActive {
+		common.ApiError(c, common.NewMessage("This voice package has ended"))
+		return
+	}
+	voiceTeamInviteMu.Lock()
+	stored, err := model.SetVoiceTeamMemberInvite(teamId, userId, email)
+	if err != nil {
+		voiceTeamInviteMu.Unlock()
+		common.ApiError(c, err)
+		return
+	}
+	if stored == nil {
+		voiceTeamInviteMu.Unlock()
+		common.ApiError(c, common.NewMessage("You are not a member of this team"))
+		return
+	}
+	// The claim job may have bound the account after the first read.
+	team, err = model.GetVoiceTeamById(teamId)
+	if err != nil {
+		voiceTeamInviteMu.Unlock()
+		common.ApiError(c, err)
+		return
+	}
+	if team != nil && team.Status == model.VoiceTeamStatusActive && team.KeyId != "" {
+		sendVoiceTeamInviteLocked(c.Request.Context(), team, userId, email)
+	}
+	voiceTeamInviteMu.Unlock()
+	view, err := buildVoiceTeamView(team, userId)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, view)
+}
+
+var voiceInviteEmailPattern = regexp.MustCompile(`^[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]{1,190}\.[A-Za-z]{2,24}$`)
+
+func normalizeVoiceInviteEmail(raw string) (string, error) {
+	email := strings.ToLower(strings.TrimSpace(raw))
+	if len(email) > 254 || !voiceInviteEmailPattern.MatchString(email) {
+		return "", common.NewMessage("Invalid email address")
+	}
+	return email, nil
+}
+
+// voiceTeamInviteMu serializes workspace invitations so a retried click and
+// the claim job cannot send the same address twice at the same moment.
+var voiceTeamInviteMu sync.Mutex
+
+// sendVoiceTeamInvite asks the adapter to invite one member. The mutex also
+// covers the membership re-read, so a retry and the background sweep cannot
+// both send the same pending address.
+func sendVoiceTeamInvite(ctx context.Context, team *model.VoiceTeam, userId int, email string) {
+	voiceTeamInviteMu.Lock()
+	defer voiceTeamInviteMu.Unlock()
+	sendVoiceTeamInviteLocked(ctx, team, userId, email)
+}
+
+func sendVoiceTeamInviteLocked(ctx context.Context, team *model.VoiceTeam, userId int, email string) {
+	if team.Status != model.VoiceTeamStatusActive || team.KeyId == "" {
+		return
+	}
+	member, err := model.GetVoiceTeamMembership(team.Id, userId)
+	if err != nil || member == nil || member.RefundedAt != 0 || member.InviteEmail != email ||
+		(member.InviteStatus != model.VoiceTeamInviteWaiting && member.InviteStatus != model.VoiceTeamInviteFailed) {
+		return
+	}
+	body, err := common.Marshal(map[string]string{"team": team.PlacementName(), "email": email})
+	if err != nil {
+		return
+	}
+	channel, err := voicePackageAdapterChannel()
+	if err != nil {
+		common.SysError(fmt.Sprintf("voice package %d invite unavailable", team.Id))
+		_ = model.SetVoiceTeamMemberInviteResult(team.Id, userId, email, model.VoiceTeamInviteFailed, "invite_unavailable")
+		return
+	}
+	status, payload, err := voiceAdapterRequest(ctx, channel, http.MethodPost, "/v1/official-accounts/invite", body, "application/json")
+	if err != nil {
+		common.SysError(fmt.Sprintf("voice package %d invite transport failed", team.Id))
+		_ = model.SetVoiceTeamMemberInviteResult(team.Id, userId, email, model.VoiceTeamInviteFailed, "invite_unavailable")
+		return
+	}
+	if status < 200 || status >= 300 {
+		// Provider detail can contain the invited address; keep it out of logs.
+		common.SysError(fmt.Sprintf("voice package %d invite answered %d", team.Id, status))
+		code := "invite_failed"
+		switch status {
+		case http.StatusConflict:
+			code = "package_account_not_ready"
+		case http.StatusForbidden:
+			code = "invite_forbidden"
+		case http.StatusBadGateway, http.StatusServiceUnavailable:
+			code = "invite_unavailable"
+		}
+		_ = model.SetVoiceTeamMemberInviteResult(team.Id, userId, email, model.VoiceTeamInviteFailed, code)
+		return
+	}
+	var answer struct {
+		Status string `json:"status"`
+	}
+	if err := common.Unmarshal(payload, &answer); err != nil {
+		_ = model.SetVoiceTeamMemberInviteResult(team.Id, userId, email, model.VoiceTeamInviteFailed, "invite_failed")
+		return
+	}
+	switch answer.Status {
+	case "invited":
+		_ = model.SetVoiceTeamMemberInviteResult(team.Id, userId, email, model.VoiceTeamInviteSent, "")
+	case "already_member":
+		_ = model.SetVoiceTeamMemberInviteResult(team.Id, userId, email, model.VoiceTeamInviteJoined, "")
+	default:
+		_ = model.SetVoiceTeamMemberInviteResult(team.Id, userId, email, model.VoiceTeamInviteFailed, "invite_failed")
+	}
+}
+
+// invitePendingVoiceTeamMembers sends the invitations that waited for the
+// package's own account. It runs after an account is bound.
+func invitePendingVoiceTeamMembers(ctx context.Context, team *model.VoiceTeam) {
+	members, err := model.ListVoiceTeamInviteCandidates(team.Id)
+	if err != nil {
+		common.SysError(fmt.Sprintf("voice package %d invite query failed: %s", team.Id, err.Error()))
+		return
+	}
+	for _, member := range members {
+		sendVoiceTeamInvite(ctx, team, member.UserId, member.InviteEmail)
+	}
 }
 
 // AdminListVoicePackageTeams lists every team for the operator.
@@ -379,17 +558,65 @@ func claimVoiceTeamAccount(ctx context.Context, team *model.VoiceTeam) error {
 	if claimed.KeyId == nil || *claimed.KeyId == "" {
 		return nil
 	}
-	return model.SetVoiceTeamKeyId(team.Id, *claimed.KeyId)
+	if err := model.SetVoiceTeamKeyId(team.Id, *claimed.KeyId); err != nil {
+		return err
+	}
+	team.KeyId = *claimed.KeyId
+	invitePendingVoiceTeamMembers(ctx, team)
+	return nil
+}
+
+// revokeVoiceTeamWorkspaceAccess removes both pending invitations and accepted
+// members before the dedicated account goes back to the pool. Any failure
+// keeps the account bound for a later retry, so outside access never outlives
+// the paid period by accident.
+func revokeVoiceTeamWorkspaceAccess(ctx context.Context, team *model.VoiceTeam) error {
+	members, err := model.ListVoiceTeamInviteAddresses(team.Id)
+	if err != nil {
+		return err
+	}
+	if len(members) == 0 {
+		return nil
+	}
+	channel, err := voicePackageAdapterChannel()
+	if err != nil {
+		return err
+	}
+	for _, member := range members {
+		body, err := common.Marshal(map[string]string{"team": team.PlacementName(), "email": member.InviteEmail})
+		if err != nil {
+			return err
+		}
+		status, _, err := voiceAdapterRequest(ctx, channel, http.MethodPost, "/v1/official-accounts/revoke-invite", body, "application/json")
+		if err != nil {
+			return err
+		}
+		if status < 200 || status >= 300 {
+			return fmt.Errorf("workspace access revocation answered %d", status)
+		}
+		if err := model.MarkVoiceTeamMemberInviteRevoked(team.Id, member.UserId, member.InviteEmail); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // settleEndedVoiceTeam returns an ended package's account to the pool and
 // stows the clones its members no longer have room for. Their recordings
 // stay, so any of them can be restored later.
 func settleEndedVoiceTeam(ctx context.Context, team *model.VoiceTeam) error {
-	if team.KeyId != "" {
-		if err := voicePackageAdapterPost(ctx, "/v1/official-accounts/release", team, nil); err != nil {
-			return err
-		}
+	// An invitation already in flight must finish before workspace cleanup and
+	// account release; otherwise it could recreate access after the deletes.
+	voiceTeamInviteMu.Lock()
+	err := revokeVoiceTeamWorkspaceAccess(ctx, team)
+	if err == nil {
+		// Revocation is placement-based and idempotent, so also run it when the
+		// gateway crashed between the adapter's claim and its own KeyId write.
+		err = voicePackageAdapterPost(ctx, "/v1/official-accounts/release", team, nil)
+	}
+	voiceTeamInviteMu.Unlock()
+	if err != nil {
+		return err
 	}
 	memberIds, err := model.VoiceTeamMemberIds(team.Id)
 	if err != nil {
@@ -480,6 +707,15 @@ func runVoicePackageTaskOnce() {
 		if err != nil {
 			common.SysError(fmt.Sprintf("voice package %d settle failed: %s", ended[i].Id, err.Error()))
 		}
+	}
+	pendingInvites, err := model.ListVoiceTeamsWithPendingInvites(voicePackageBatch)
+	if err != nil {
+		common.SysError("voice package invite query failed: " + err.Error())
+	}
+	for i := range pendingInvites {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		invitePendingVoiceTeamMembers(ctx, &pendingInvites[i])
+		cancel()
 	}
 	now := time.Now().Unix()
 	if now-voicePackageLastClaim.Load() < int64(voicePackageClaimEvery/time.Second) {

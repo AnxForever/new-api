@@ -207,6 +207,10 @@ OFFICIAL_KEY_RE = re.compile(r"[A-Za-z0-9_\-]{20,128}")
 # A team is named by the gateway (one shared package); the adapter only
 # needs it to keep a team's voices on that team's accounts.
 OFFICIAL_TEAM_RE = re.compile(r"[A-Za-z0-9_\-]{1,40}")
+# The address a package member wants their own ElevenLabs account invited at.
+# Deliberately narrow: it travels to ElevenLabs verbatim and is echoed back to
+# the member who typed it, never to the rest of the team.
+OFFICIAL_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]{1,190}\.[A-Za-z]{2,24}")
 # A rebuilt clone must sound like the voice it replaces. Every live voice
 # keeps a voiceprint: the same lines spoken twice by the original, embedded
 # with a speaker model. A rebuild speaks them too and passes when it is as
@@ -2914,6 +2918,7 @@ class Client:
         key: str | None = None,
         key_only: bool = False,
         order: tuple[str, ...] = (),
+        block_forbidden: bool = True,
     ) -> tuple[bytes, str, str]:
         """Send one official request, moving to the next key when refused.
 
@@ -2969,7 +2974,7 @@ class Client:
                 voice_denied = is_voice_access_denied_detail(detail)
                 if voice_denied:
                     denied_detail = detail
-                if status in OFFICIAL_KEY_FAILURE_STATUSES and not voice_denied:
+                if status in OFFICIAL_KEY_FAILURE_STATUSES and not voice_denied and (status != 403 or block_forbidden):
                     LOG.warning(
                         "official key %s refused the request: status=%s",
                         self.official_key_id(chosen)[:8],
@@ -2981,7 +2986,7 @@ class Client:
                 # pooled account might. Every other 400 is a validation error
                 # and must surface unchanged.
                 if not key_only and (
-                    (status in OFFICIAL_KEY_FAILURE_STATUSES and not voice_denied)
+                    (status in OFFICIAL_KEY_FAILURE_STATUSES and not voice_denied and (status != 403 or block_forbidden))
                     or voice_denied
                     or status in OFFICIAL_KEY_SWITCH_STATUSES
                     or (status == 400 and is_voice_not_found_detail(detail))
@@ -3049,6 +3054,7 @@ class Client:
         form: tuple[bytes, str] | None = None,
         key: str | None = None,
         key_only: bool = False,
+        block_forbidden: bool = True,
     ) -> dict | list:
         if not self.official_keys:
             raise OfficialAPIError(503)
@@ -3073,7 +3079,8 @@ class Client:
         )
         try:
             payload, _mime, _key = self.official_request(
-                request, timeout or self.cfg.request_timeout, max_bytes, key, key_only=key_only
+                request, timeout or self.cfg.request_timeout, max_bytes, key,
+                key_only=key_only, block_forbidden=block_forbidden,
             )
         except OfficialAPIError as exc:
             if read:
@@ -3294,6 +3301,46 @@ class Client:
             timeout=OFFICIAL_ACCOUNT_TIMEOUT,
             key=key,
             key_only=key_only,
+        )
+        if not isinstance(payload, dict):
+            raise OfficialAPIError(502)
+        return payload
+
+    def official_workspace_revoke(self, email: str, key: str | None = None) -> dict:
+        """Remove both a pending invitation and an accepted workspace member.
+
+        The two states are not mutually exclusive after a lost response, so
+        both idempotent deletes are attempted. A 404 means that state was
+        already gone; anything else leaves the package account bound so the
+        gateway can retry instead of returning a workspace with outside access.
+        """
+        for path in ("/v1/workspace/invites", "/v1/workspace/members"):
+            try:
+                self._official_json(
+                    "DELETE", path, body={"email": email},
+                    timeout=OFFICIAL_ACCOUNT_TIMEOUT, key=key,
+                    key_only=True, block_forbidden=False,
+                )
+            except OfficialAPIError as exc:
+                if exc.status != 404:
+                    raise
+        return {"status": "ok"}
+
+    def official_workspace_invite(self, email: str, key: str | None = None) -> dict:
+        """Ask the workspace behind `key` to email an invitation to `email`.
+
+        ElevenLabs answers 400 when the address already belongs to the
+        workspace; the caller tells that apart from a real refusal by the
+        detail text, so a retry after a lost answer is harmless.
+        """
+        payload = self._official_json(
+            "POST",
+            "/v1/workspace/invites/add",
+            body={"email": email},
+            timeout=OFFICIAL_ACCOUNT_TIMEOUT,
+            key=key,
+            key_only=True,
+            block_forbidden=False,
         )
         if not isinstance(payload, dict):
             raise OfficialAPIError(502)
@@ -7812,6 +7859,65 @@ class Server:
                     return {"team": team, "key_id": key_id[:8], "claimed": True}
         return {"team": team, "key_id": None, "claimed": False}
 
+    def official_account_invite(self, payload: dict) -> dict:
+        """Invite a package member's own account into the package workspace.
+
+        The invitation is sent with the key of the account bound to the team,
+        so it only works while that account is in service. A 400 saying the
+        address is already in the workspace is reported as `already_member`,
+        not as a failure: the member can safely press the button again after a
+        lost answer.
+        """
+        team = str(payload.get("team") or "").strip()
+        if not team or not OFFICIAL_TEAM_RE.fullmatch(team):
+            raise ValueError("invalid team")
+        email = str(payload.get("email") or "").strip().lower()
+        if len(email) > 254 or not OFFICIAL_EMAIL_RE.fullmatch(email):
+            raise ValueError("invalid email")
+        configured = tuple(getattr(self.cfg, "official_keys_configured", self.cfg.official_keys))
+        with self.official_registry_lock:
+            bound = [
+                key
+                for key in configured
+                if str(self.official_account_entry(self.client.official_key_id(key)).get("team") or "") == team
+                and self.official_account_state(self.client.official_key_id(key)) in ("active", "draining")
+            ]
+        if not bound:
+            raise OfficialAPIError(409, detail="package account is not ready")
+        try:
+            self.client.official_workspace_invite(email, key=bound[0])
+        except OfficialAPIError as exc:
+            # The invite endpoint documents 400 as "already in the workspace";
+            # the address was validated locally and no seat options are sent.
+            if exc.status == 400:
+                return {"team": team, "email": email, "status": "already_member"}
+            raise
+        LOG.info("workspace invite sent for team=%s", team)
+        return {"team": team, "email": email, "status": "invited"}
+
+    def official_account_revoke_invite(self, payload: dict) -> dict:
+        """End every outside invitation before a package account is released."""
+        team = str(payload.get("team") or "").strip()
+        email = str(payload.get("email") or "").strip().lower()
+        if not team or not OFFICIAL_TEAM_RE.fullmatch(team):
+            raise ValueError("invalid team")
+        if len(email) > 254 or not OFFICIAL_EMAIL_RE.fullmatch(email):
+            raise ValueError("invalid email")
+        configured = tuple(getattr(self.cfg, "official_keys_configured", self.cfg.official_keys))
+        with self.official_registry_lock:
+            bound = [
+                key for key in configured
+                if str(self.official_account_entry(self.client.official_key_id(key)).get("team") or "") == team
+                and self.official_account_state(self.client.official_key_id(key)) in ("active", "draining")
+            ]
+        if not bound:
+            # Settlement is idempotent: no bound account means there is no
+            # workspace access left to revoke (including after a lost claim).
+            return {"team": team, "email": email, "status": "revoked"}
+        self.client.official_workspace_revoke(email, key=bound[0])
+        LOG.info("workspace access revoked for team=%s", team)
+        return {"team": team, "email": email, "status": "revoked"}
+
     def official_account_release(self, payload: dict) -> dict:
         """A package ended: its accounts and the voices on them join the pool."""
         team = str(payload.get("team") or "").strip()
@@ -11003,14 +11109,21 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(200, self.app.official_account_claim(payload))
             elif tail == "release":
                 self.send_json(200, self.app.official_account_release(payload))
+            elif tail == "invite":
+                self.send_json(200, self.app.official_account_invite(payload))
+            elif tail == "revoke-invite":
+                self.send_json(200, self.app.official_account_revoke_invite(payload))
             else:
                 self.send_json(200, self.app.official_account_update(tail, payload))
         except (ValueError, UnicodeDecodeError) as exc:
             self.send_error_json(400, str(exc))
         except OfficialAPIError as exc:
+            if tail in ("invite", "revoke-invite") and exc.status in (0, 403, 429, 503):
+                self.send_error_json(503 if exc.status in (0, 503) else exc.status, "The voice service could not send the invitation")
+                return True
             LOG.warning(
                 "official accounts %s failed: status=%s",
-                "update" if tail not in ("add", "sweep", "claim", "release") else tail,
+                "update" if tail not in ("add", "sweep", "claim", "release", "invite", "revoke-invite") else tail,
                 exc.status or "transport",
             )
             self.send_error_json(exc.status if exc.status in (400, 404, 409) else exc.client_status, exc.detail or str(exc))

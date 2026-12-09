@@ -9355,6 +9355,27 @@
     "Unable to revoke key": "キーを取り消せません",
     "{{slots}} dedicated official voice slots": "専用の公式ボイス枠 {{slots}} 件",
     "More room for the voices you love: dedicated official voice slots and a month of characters, with package-only API keys for your own apps. Split it with one or two friends and each of you pays less.": "お気に入りのボイスにもっと余白を。専用の公式ボイス枠、1か月分の文字数、アプリ用のパッケージ限定 API キーを用意しました。1～2人の友人と分担すると、ひとりあたりの料金が下がります。",
-    "Zoom": "ズーム"
+    "Zoom": "ズーム",
+    "Your ElevenLabs account": "あなたの ElevenLabs アカウント",
+    "Enter the email of your own ElevenLabs account. We invite it to the package workspace so you can use the package voices there directly.": "ご自身の ElevenLabs アカウントのメールアドレスを入力してください。パッケージのワークスペースに招待され、そこからパッケージの音声を直接使えるようになります。",
+    "{{email}} is already in the workspace.": "{{email}} はすでにこのワークスペースに参加しています。",
+    "An invitation is waiting at {{email}}.": "{{email}} に招待メールを送信しました。",
+    "Saved. The invitation goes out as soon as your package has its own workspace.": "保存しました。パッケージ専用のワークスペースが用意でき次第、招待を送信します。",
+    "ElevenLabs account email": "ElevenLabs アカウントのメールアドレス",
+    "you@example.com": "you@example.com",
+    "Inviting…": "招待中…",
+    "Send again": "もう一度送信",
+    "Invite my account": "アカウントを招待",
+    "The voice service is not answering. Try again in a minute.": "音声サービスが応答していません。1 分後にもう一度お試しください。",
+    "Your package workspace is not ready yet. Try again in a few minutes.": "パッケージのワークスペースがまだ準備できていません。数分後にもう一度お試しください。",
+    "The invitation could not be sent. Check the address and try again.": "招待を送信できませんでした。メールアドレスを確認して再試行してください。",
+    "Invitation requested": "招待を送信しました",
+    "Unable to send invitation": "招待を送信できません",
+    "The invitation address cannot be changed after submission. Contact support if you entered it incorrectly.": "送信後に招待先を変更することはできません。誤って入力した場合はサポートにお問い合わせください。",
+    "The package account cannot send invitations. Please contact support.": "パッケージのアカウントから招待を送信できません。サポートにお問い合わせください。",
+    "Team not found": "チームが見つかりません。",
+    "This voice package has ended": "この音声パッケージは終了しました",
+    "You are not a member of this team": "あなたはこのチームのメンバーではありません",
+    "This invitation address cannot be changed after submission": "送信後に招待先を変更することはできません"
   }
 }

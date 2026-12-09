@@ -378,3 +378,72 @@ func TestVoicePackageCharsSplitAndRelease(t *testing.T) {
 	_, err = ReserveVoiceTeamChars(1, team.Id, 60_000)
 	assert.NoError(t, err)
 }
+
+func TestVoiceTeamInviteWaitsForTheAccountAndKeepsTheSubmittedAddress(t *testing.T) {
+	useVoiceTeamDB(t, 40_000_000)
+	team, _, err := CreateVoiceTeam(1, 1)
+	require.NoError(t, err)
+	require.Equal(t, VoiceTeamStatusActive, team.Status)
+
+	candidates, err := ListVoiceTeamInviteCandidates(team.Id)
+	require.NoError(t, err)
+	assert.Empty(t, candidates, "nothing to invite before the member offers an address")
+
+	stored, err := SetVoiceTeamMemberInvite(team.Id, 1, "member@example.com")
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	candidates, err = ListVoiceTeamInviteCandidates(team.Id)
+	require.NoError(t, err)
+	require.Len(t, candidates, 1)
+	assert.Equal(t, VoiceTeamInviteWaiting, candidates[0].InviteStatus)
+	pending, err := ListVoiceTeamsWithPendingInvites(10)
+	require.NoError(t, err)
+	assert.Empty(t, pending, "an unbound package cannot send invitations yet")
+	require.NoError(t, SetVoiceTeamKeyId(team.Id, "deadbeef"))
+	pending, err = ListVoiceTeamsWithPendingInvites(10)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	assert.Equal(t, team.Id, pending[0].Id)
+
+	require.NoError(t, SetVoiceTeamMemberInviteResult(team.Id, 1, "member@example.com", VoiceTeamInviteSent, ""))
+	member, err := GetVoiceTeamMembership(team.Id, 1)
+	require.NoError(t, err)
+	require.NotNil(t, member)
+	assert.Equal(t, VoiceTeamInviteSent, member.InviteStatus)
+	assert.NotZero(t, member.InviteSentAt)
+	candidates, err = ListVoiceTeamInviteCandidates(team.Id)
+	require.NoError(t, err)
+	assert.Empty(t, candidates, "a sent invitation does not need sending again")
+
+	// Retrying the same address is idempotent, including on MySQL where a
+	// no-op UPDATE reports zero affected rows.
+	stored, err = SetVoiceTeamMemberInvite(team.Id, 1, "member@example.com")
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	assert.Equal(t, VoiceTeamInviteSent, stored.InviteStatus)
+
+	// A late result for another address cannot mark this one as invited.
+	require.NoError(t, SetVoiceTeamMemberInviteResult(team.Id, 1, "other@example.com", VoiceTeamInviteJoined, ""))
+	member, err = GetVoiceTeamMembership(team.Id, 1)
+	require.NoError(t, err)
+	assert.Equal(t, VoiceTeamInviteSent, member.InviteStatus)
+
+	// Changing an address is refused because the old invitation may already
+	// be in an external inbox; operator cleanup is required.
+	stored, err = SetVoiceTeamMemberInvite(team.Id, 1, "other@example.com")
+	assert.Error(t, err)
+	assert.Nil(t, stored)
+
+	addresses, err := ListVoiceTeamInviteAddresses(team.Id)
+	require.NoError(t, err)
+	require.Len(t, addresses, 1)
+	require.NoError(t, MarkVoiceTeamMemberInviteRevoked(team.Id, 1, "member@example.com"))
+	addresses, err = ListVoiceTeamInviteAddresses(team.Id)
+	require.NoError(t, err)
+	assert.Empty(t, addresses, "settled packages retain no outside workspace access")
+
+	// Someone who never paid into the team cannot store an address.
+	stored, err = SetVoiceTeamMemberInvite(team.Id, 99, "stranger@example.com")
+	require.NoError(t, err)
+	assert.Nil(t, stored)
+}

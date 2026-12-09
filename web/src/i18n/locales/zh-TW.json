@@ -9355,6 +9355,27 @@
     "Unable to revoke key": "無法撤銷金鑰",
     "{{slots}} dedicated official voice slots": "{{slots}} 個專屬官方音色名額",
     "More room for the voices you love: dedicated official voice slots and a month of characters, with package-only API keys for your own apps. Split it with one or two friends and each of you pays less.": "為你喜愛的聲音帶來更多空間：專屬官方音色名額、一個月字元額度，以及僅供套裝使用的 API 金鑰。與一兩位朋友團購，每人花費更少。",
-    "Zoom": "縮放"
+    "Zoom": "縮放",
+    "Your ElevenLabs account": "你的 ElevenLabs 帳號",
+    "Enter the email of your own ElevenLabs account. We invite it to the package workspace so you can use the package voices there directly.": "填寫你自己的 ElevenLabs 帳號信箱。我們會把它邀請進套餐工作區，你就能直接在那裡使用套餐音色。",
+    "{{email}} is already in the workspace.": "{{email}} 已經在這個工作區裡了。",
+    "An invitation is waiting at {{email}}.": "邀請已寄到 {{email}}。",
+    "Saved. The invitation goes out as soon as your package has its own workspace.": "已儲存。套餐擁有自己的工作區後會自動寄出邀請。",
+    "ElevenLabs account email": "ElevenLabs 帳號信箱",
+    "you@example.com": "you@example.com",
+    "Inviting…": "邀請中…",
+    "Send again": "再次傳送",
+    "Invite my account": "邀請我的帳號",
+    "The voice service is not answering. Try again in a minute.": "語音服務暫時沒有回應，請一分鐘後再試。",
+    "Your package workspace is not ready yet. Try again in a few minutes.": "套餐工作區還沒準備好，請幾分鐘後再試。",
+    "The invitation could not be sent. Check the address and try again.": "邀請傳送失敗，請檢查信箱地址後重試。",
+    "Invitation requested": "已提交邀請",
+    "Unable to send invitation": "無法傳送邀請",
+    "The invitation address cannot be changed after submission. Contact support if you entered it incorrectly.": "提交後不能更換邀請地址。如果不小心填錯了，請聯絡客服處理。",
+    "The package account cannot send invitations. Please contact support.": "套餐帳號目前無法傳送邀請，請聯絡客服處理。",
+    "Team not found": "找不到此拼團。",
+    "This voice package has ended": "此語音套餐已結束",
+    "You are not a member of this team": "你不是此拼團的成員",
+    "This invitation address cannot be changed after submission": "提交後不能更換邀請地址"
   }
 }

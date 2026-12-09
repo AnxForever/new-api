@@ -9355,6 +9355,27 @@
     "Unable to revoke key": "Không thể thu hồi khóa",
     "{{slots}} dedicated official voice slots": "{{slots}} vị trí giọng nói chính thức dành riêng",
     "More room for the voices you love: dedicated official voice slots and a month of characters, with package-only API keys for your own apps. Split it with one or two friends and each of you pays less.": "Thêm không gian cho những giọng nói bạn yêu thích: vị trí giọng nói chính thức dành riêng, hạn mức ký tự một tháng và khóa API chỉ dùng cho gói để dùng trong ứng dụng của bạn. Chia sẻ với một hoặc hai người bạn để mỗi người trả ít hơn.",
-    "Zoom": "Zoom"
+    "Zoom": "Zoom",
+    "Your ElevenLabs account": "Tài khoản ElevenLabs của bạn",
+    "Enter the email of your own ElevenLabs account. We invite it to the package workspace so you can use the package voices there directly.": "Nhập email tài khoản ElevenLabs của bạn. Chúng tôi sẽ mời tài khoản đó vào workspace của gói để bạn dùng trực tiếp giọng nói của gói tại đó.",
+    "{{email}} is already in the workspace.": "{{email}} đã ở trong workspace này.",
+    "An invitation is waiting at {{email}}.": "Lời mời đang chờ tại {{email}}.",
+    "Saved. The invitation goes out as soon as your package has its own workspace.": "Đã lưu. Lời mời sẽ được gửi ngay khi gói có workspace riêng.",
+    "ElevenLabs account email": "Email tài khoản ElevenLabs",
+    "you@example.com": "you@example.com",
+    "Inviting…": "Đang mời…",
+    "Send again": "Gửi lại",
+    "Invite my account": "Mời tài khoản của tôi",
+    "The voice service is not answering. Try again in a minute.": "Dịch vụ giọng nói không phản hồi. Hãy thử lại sau một phút.",
+    "Your package workspace is not ready yet. Try again in a few minutes.": "Workspace của gói chưa sẵn sàng. Hãy thử lại sau vài phút.",
+    "The invitation could not be sent. Check the address and try again.": "Không gửi được lời mời. Hãy kiểm tra địa chỉ và thử lại.",
+    "Invitation requested": "Đã gửi yêu cầu mời",
+    "Unable to send invitation": "Không thể gửi lời mời",
+    "The invitation address cannot be changed after submission. Contact support if you entered it incorrectly.": "Không thể thay đổi địa chỉ mời sau khi gửi. Nếu nhập sai, vui lòng liên hệ hỗ trợ.",
+    "The package account cannot send invitations. Please contact support.": "Tài khoản gói không thể gửi lời mời. Vui lòng liên hệ hỗ trợ.",
+    "Team not found": "Không tìm thấy nhóm.",
+    "This voice package has ended": "Gói giọng nói này đã kết thúc",
+    "You are not a member of this team": "Bạn không phải thành viên của nhóm này",
+    "This invitation address cannot be changed after submission": "Không thể thay đổi địa chỉ mời sau khi gửi"
   }
 }

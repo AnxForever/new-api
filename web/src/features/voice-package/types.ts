@@ -34,6 +34,13 @@ export type VoicePackageOption = {
   chars: number
 }
 
+export type VoiceTeamInviteState = {
+  email: string
+  status: '' | 'waiting' | 'sent' | 'joined' | 'failed' | 'revoked'
+  sent_at: number
+  error?: string
+}
+
 export type VoiceTeam = {
   id: number
   size: number
@@ -41,6 +48,7 @@ export type VoiceTeam = {
   is_leader: boolean
   invite_code?: string
   members: VoiceTeamMember[]
+  invite?: VoiceTeamInviteState
   share_money: number
   share_quota: number
   clone_slots: number

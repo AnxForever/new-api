@@ -303,6 +303,108 @@ describe('voice team card', () => {
     ).not.toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: 'Invite link' })).toBeVisible()
   })
+
+  it('saves the member’s own ElevenLabs address for the workspace invite', async () => {
+    const calls = mockApi({
+      'POST /api/user/voice-package/teams/7/invite': team({
+        invite: {
+          email: 'member@example.com',
+          status: 'waiting',
+          sent_at: 0,
+        },
+      }),
+    })
+    const onChanged = vi.fn()
+    const user = userEvent.setup()
+    render(
+      withQueryClient(<VoiceTeamCard team={team()} onChanged={onChanged} />)
+    )
+
+    await user.type(
+      screen.getByRole('textbox', { name: 'ElevenLabs account email' }),
+      'member@example.com'
+    )
+    await user.click(screen.getByRole('button', { name: 'Invite my account' }))
+
+    await waitFor(() => expect(onChanged).toHaveBeenCalledOnce())
+    expect(calls).toEqual([
+      {
+        method: 'POST',
+        url: '/api/user/voice-package/teams/7/invite',
+        body: { email: 'member@example.com' },
+      },
+    ])
+  })
+
+  it('shows the invitation state of the package workspace', () => {
+    mockApi({})
+    const { rerender } = render(
+      withQueryClient(
+        <VoiceTeamCard
+          team={team({
+            invite: {
+              email: 'member@example.com',
+              status: 'waiting',
+              sent_at: 0,
+            },
+          })}
+          onChanged={vi.fn()}
+        />
+      )
+    )
+    expect(
+      screen.getByText(
+        'Saved. The invitation goes out as soon as your package has its own workspace.'
+      )
+    ).toBeVisible()
+    expect(
+      screen.getByRole('textbox', { name: 'ElevenLabs account email' })
+    ).toBeDisabled()
+    expect(
+      screen.getByText(
+        'The invitation address cannot be changed after submission. Contact support if you entered it incorrectly.'
+      )
+    ).toBeVisible()
+
+    rerender(
+      withQueryClient(
+        <VoiceTeamCard
+          team={team({
+            invite: {
+              email: 'member@example.com',
+              status: 'joined',
+              sent_at: 1_800_000_100,
+            },
+          })}
+          onChanged={vi.fn()}
+        />
+      )
+    )
+    expect(
+      screen.getByText('member@example.com is already in the workspace.')
+    ).toBeVisible()
+
+    rerender(
+      withQueryClient(
+        <VoiceTeamCard
+          team={team({
+            invite: {
+              email: 'member@example.com',
+              status: 'failed',
+              sent_at: 0,
+              error: 'package_account_not_ready',
+            },
+          })}
+          onChanged={vi.fn()}
+        />
+      )
+    )
+    expect(
+      screen.getByText(
+        'Your package workspace is not ready yet. Try again in a few minutes.'
+      )
+    ).toBeVisible()
+  })
 })
 
 describe('voice package API keys', () => {

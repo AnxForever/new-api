@@ -2418,6 +2418,14 @@ class OfficialKeyPoolTests(unittest.TestCase):
         self.assertEqual(opener.used, ["key-a", "key-b"])
         self.assertEqual(self.client.official_keys_available(), ["key-b"])
 
+    def test_a_workspace_permission_refusal_does_not_rest_the_account(self):
+        opener = PooledOpener({"key-a": 403, "key-b": 403})
+        self.client.official_opener = opener
+        with self.assertRaises(mod.OfficialAPIError) as raised:
+            self.client.official_workspace_invite("member@example.com", key="key-a")
+        self.assertEqual(raised.exception.status, 403)
+        self.assertEqual(self.client.official_keys_available(), ["key-a", "key-b"])
+
     def test_a_voice_that_lives_on_the_other_account_does_not_rest_the_key(self):
         opener = PooledOpener(
             {"key-a": 404, "key-b": b'{"voice_id": "voice-1", "name": "Mine"}'}
@@ -5156,6 +5164,104 @@ class OfficialAccountRegistryTests(unittest.TestCase):
         self.assertEqual(self.server.official_account_state(spare), "active")
         with self.assertRaises(ValueError):
             self.server.official_account_claim({"team": "bad team!"})
+
+    def test_a_package_invites_a_member_with_its_own_account_key(self):
+        spare = self.key_id("key-b")
+        self.server.official_account_set(spare, state="spare")
+        self.server.official_account_claim({"team": "team-7"})
+        calls = []
+        self.client.official_workspace_invite = lambda email, key=None: calls.append((email, key)) or {"status": "ok"}
+
+        result = self.server.official_account_invite({"team": "team-7", "email": "  Member@Example.COM "})
+
+        self.assertEqual(result, {"team": "team-7", "email": "member@example.com", "status": "invited"})
+        self.assertEqual(calls, [("member@example.com", "key-b")])
+        with self.assertRaises(ValueError):
+            self.server.official_account_invite({"team": "team-7", "email": "not-an-email"})
+        # An unbound team must not borrow another package's account.
+        with self.assertRaises(mod.OfficialAPIError) as unbound:
+            self.server.official_account_invite({"team": "team-8", "email": "member@example.com"})
+        self.assertEqual(unbound.exception.status, 409)
+
+    def test_an_address_already_in_the_workspace_is_not_a_failure(self):
+        self.server.official_account_set(self.key_id("key-a"), state="active", team="team-7")
+        self.client.official_workspace_invite = Mock(
+            side_effect=mod.OfficialAPIError(400, detail="User already exists in workspace")
+        )
+
+        result = self.server.official_account_invite({"team": "team-7", "email": "member@example.com"})
+
+        self.assertEqual(result["status"], "already_member")
+
+    def test_workspace_cleanup_removes_both_invite_and_member(self):
+        self.server.official_account_set(self.key_id("key-b"), state="active", team="team-7")
+        self.client._official_json = Mock(side_effect=[mod.OfficialAPIError(404), {"status": "ok"}])
+
+        result = self.server.official_account_revoke_invite({"team": "team-7", "email": "member@example.com"})
+
+        self.assertEqual(result["status"], "revoked")
+        self.assertEqual(
+            [(call.args[0], call.args[1], call.kwargs["key"]) for call in self.client._official_json.call_args_list],
+            [("DELETE", "/v1/workspace/invites", "key-b"), ("DELETE", "/v1/workspace/members", "key-b")],
+        )
+
+    def test_workspace_cleanup_is_idempotent_without_a_bound_account(self):
+        self.client.official_workspace_revoke = Mock()
+        result = self.server.official_account_revoke_invite({"team": "team-7", "email": "member@example.com"})
+        self.assertEqual(result["status"], "revoked")
+        self.client.official_workspace_revoke.assert_not_called()
+
+    def test_workspace_cleanup_failure_keeps_the_account_bound(self):
+        self.server.official_account_set(self.key_id("key-b"), state="active", team="team-7")
+        self.client._official_json = Mock(side_effect=mod.OfficialAPIError(403))
+
+        with self.assertRaises(mod.OfficialAPIError):
+            self.server.official_account_revoke_invite({"team": "team-7", "email": "member@example.com"})
+
+        self.assertEqual(self.server.official_account_entry(self.key_id("key-b"))["team"], "team-7")
+
+    def test_the_http_revoke_route_removes_invite_and_member(self):
+        self.server.official_account_set(self.key_id("key-b"), state="active", team="team-7")
+        self.client._official_json = Mock(return_value={"status": "ok"})
+        adapter = mod.AppServer(("127.0.0.1", 0), self.server)
+        thread = threading.Thread(target=lambda: adapter.serve_forever(poll_interval=0.01), daemon=True)
+        thread.start()
+        self.addCleanup(adapter.server_close)
+        self.addCleanup(thread.join, 2)
+        self.addCleanup(adapter.shutdown)
+        request = Request(
+            f"http://127.0.0.1:{adapter.server_port}/v1/official-accounts/revoke-invite",
+            data=json.dumps({"team": "team-7", "email": "member@example.com"}).encode(),
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        with urlopen(request, timeout=5) as response:
+            result = json.load(response)
+        self.assertEqual(result["status"], "revoked")
+        self.assertEqual(
+            [(call.args[0], call.args[1], call.kwargs["key"]) for call in self.client._official_json.call_args_list],
+            [("DELETE", "/v1/workspace/invites", "key-b"), ("DELETE", "/v1/workspace/members", "key-b")],
+        )
+
+    def test_the_http_invite_route_uses_the_bound_account(self):
+        self.server.official_account_set(self.key_id("key-b"), state="active", team="team-7")
+        self.client.official_workspace_invite = Mock(return_value={"status": "ok"})
+        adapter = mod.AppServer(("127.0.0.1", 0), self.server)
+        thread = threading.Thread(target=lambda: adapter.serve_forever(poll_interval=0.01), daemon=True)
+        thread.start()
+        self.addCleanup(adapter.server_close)
+        self.addCleanup(thread.join, 2)
+        self.addCleanup(adapter.shutdown)
+        request = Request(
+            f"http://127.0.0.1:{adapter.server_port}/v1/official-accounts/invite",
+            data=json.dumps({"team": "team-7", "email": "member@example.com"}).encode(),
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        with urlopen(request, timeout=5) as response:
+            result = json.load(response)
+        self.assertEqual(result["status"], "invited")
+        self.client.official_workspace_invite.assert_called_once_with("member@example.com", key="key-b")
 
 
 class FakeFishState:

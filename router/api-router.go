@@ -172,6 +172,7 @@ func SetApiRouter(router *gin.Engine) {
 					voicePackage.GET("/join/:code", controller.PreviewVoicePackageTeam)
 					voicePackage.POST("/join/:code", middleware.UserCriticalRateLimit("voice-package"), controller.JoinVoicePackageTeam)
 					voicePackage.POST("/teams/:id/solo", middleware.UserCriticalRateLimit("voice-package"), controller.UpgradeVoicePackageTeam)
+					voicePackage.POST("/teams/:id/invite", middleware.UserCriticalRateLimit("voice-package"), middleware.SessionCookieOriginGuard(), controller.InviteVoiceTeamMember)
 					voicePackage.GET("/keys", controller.ListVoicePackageKeys)
 					voicePackage.POST("/keys", middleware.SessionCookieOriginGuard(), controller.CreateVoicePackageKey)
 					voicePackage.DELETE("/keys/:id", middleware.SessionCookieOriginGuard(), controller.RevokeVoicePackageKey)

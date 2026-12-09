@@ -9355,6 +9355,27 @@
     "Unable to revoke key": "Unable to revoke key",
     "{{slots}} dedicated official voice slots": "{{slots}} dedicated official voice slots",
     "More room for the voices you love: dedicated official voice slots and a month of characters, with package-only API keys for your own apps. Split it with one or two friends and each of you pays less.": "More room for the voices you love: dedicated official voice slots and a month of characters, with package-only API keys for your own apps. Split it with one or two friends and each of you pays less.",
-    "Zoom": "Zoom"
+    "Zoom": "Zoom",
+    "Your ElevenLabs account": "Your ElevenLabs account",
+    "Enter the email of your own ElevenLabs account. We invite it to the package workspace so you can use the package voices there directly.": "Enter the email of your own ElevenLabs account. We invite it to the package workspace so you can use the package voices there directly.",
+    "{{email}} is already in the workspace.": "{{email}} is already in the workspace.",
+    "An invitation is waiting at {{email}}.": "An invitation is waiting at {{email}}.",
+    "Saved. The invitation goes out as soon as your package has its own workspace.": "Saved. The invitation goes out as soon as your package has its own workspace.",
+    "ElevenLabs account email": "ElevenLabs account email",
+    "you@example.com": "you@example.com",
+    "Inviting…": "Inviting…",
+    "Send again": "Send again",
+    "Invite my account": "Invite my account",
+    "The voice service is not answering. Try again in a minute.": "The voice service is not answering. Try again in a minute.",
+    "Your package workspace is not ready yet. Try again in a few minutes.": "Your package workspace is not ready yet. Try again in a few minutes.",
+    "The invitation could not be sent. Check the address and try again.": "The invitation could not be sent. Check the address and try again.",
+    "Invitation requested": "Invitation requested",
+    "Unable to send invitation": "Unable to send invitation",
+    "The invitation address cannot be changed after submission. Contact support if you entered it incorrectly.": "The invitation address cannot be changed after submission. Contact support if you entered it incorrectly.",
+    "The package account cannot send invitations. Please contact support.": "The package account cannot send invitations. Please contact support.",
+    "Team not found": "Team not found.",
+    "This voice package has ended": "This voice package has ended",
+    "You are not a member of this team": "You are not a member of this team",
+    "This invitation address cannot be changed after submission": "This invitation address cannot be changed after submission"
   }
 }

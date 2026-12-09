@@ -73,6 +73,14 @@ export async function upgradeVoiceTeam(teamId: number): Promise<VoiceTeam> {
   return requireServerSuccess(res.data)?.data as VoiceTeam
 }
 
+export async function inviteVoiceTeamMember(
+  teamId: number,
+  email: string
+): Promise<VoiceTeam> {
+  const res = await api.post(`${BASE}/teams/${teamId}/invite`, { email })
+  return requireServerSuccess(res.data)?.data as VoiceTeam
+}
+
 export async function getVoicePackageKeys(): Promise<VoicePackageKeys> {
   const res = await api.get(`${BASE}/keys`)
   const data = requireServerSuccess(res.data)?.data as VoicePackageKeys

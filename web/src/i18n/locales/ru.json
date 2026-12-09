@@ -9355,6 +9355,27 @@
     "Unable to revoke key": "Не удалось отозвать ключ",
     "{{slots}} dedicated official voice slots": "{{slots}} выделенных мест для официальных голосов",
     "More room for the voices you love: dedicated official voice slots and a month of characters, with package-only API keys for your own apps. Split it with one or two friends and each of you pays less.": "Больше места для любимых голосов: выделенные места для официальных голосов, месяц символов и API-ключи только для пакета для ваших приложений. Разделите пакет с одним или двумя друзьями и платите меньше.",
-    "Zoom": "Zoom"
+    "Zoom": "Zoom",
+    "Your ElevenLabs account": "Ваш аккаунт ElevenLabs",
+    "Enter the email of your own ElevenLabs account. We invite it to the package workspace so you can use the package voices there directly.": "Укажите адрес электронной почты вашего аккаунта ElevenLabs. Мы пригласим его в рабочее пространство пакета, где вы сможете напрямую использовать голоса пакета.",
+    "{{email}} is already in the workspace.": "{{email}} уже состоит в этом рабочем пространстве.",
+    "An invitation is waiting at {{email}}.": "Приглашение ожидает по адресу {{email}}.",
+    "Saved. The invitation goes out as soon as your package has its own workspace.": "Сохранено. Приглашение будет отправлено, как только у пакета появится собственное рабочее пространство.",
+    "ElevenLabs account email": "Эл. почта аккаунта ElevenLabs",
+    "you@example.com": "you@example.com",
+    "Inviting…": "Приглашение…",
+    "Send again": "Отправить снова",
+    "Invite my account": "Пригласить мой аккаунт",
+    "The voice service is not answering. Try again in a minute.": "Голосовой сервис не отвечает. Повторите попытку через минуту.",
+    "Your package workspace is not ready yet. Try again in a few minutes.": "Рабочее пространство пакета ещё не готово. Повторите попытку через несколько минут.",
+    "The invitation could not be sent. Check the address and try again.": "Не удалось отправить приглашение. Проверьте адрес и повторите попытку.",
+    "Invitation requested": "Приглашение отправлено",
+    "Unable to send invitation": "Не удалось отправить приглашение",
+    "The invitation address cannot be changed after submission. Contact support if you entered it incorrectly.": "После отправки адрес приглашения изменить нельзя. Если вы ошиблись, обратитесь в поддержку.",
+    "The package account cannot send invitations. Please contact support.": "Аккаунт пакета не может отправлять приглашения. Обратитесь в поддержку.",
+    "Team not found": "Команда не найдена.",
+    "This voice package has ended": "Этот голосовой пакет завершён",
+    "You are not a member of this team": "Вы не являетесь участником этой команды",
+    "This invitation address cannot be changed after submission": "После отправки адрес приглашения изменить нельзя"
   }
 }

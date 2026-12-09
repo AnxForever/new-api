@@ -29,6 +29,7 @@ import { Input } from '@/components/ui/input'
 import { formatQuota, formatTimestampToDate } from '@/lib/format'
 
 import { upgradeVoiceTeam, voiceTeamInviteUrl } from './api'
+import { VoiceTeamInvite } from './elevenlabs-invite'
 import { VoicePackageFacts } from './package-facts'
 import { VoicePackageKeysCard } from './package-keys'
 import { VoiceTeamSeats } from './team-seats'
@@ -133,6 +134,10 @@ export function VoiceTeamCard(props: VoiceTeamCardProps) {
             />
           </div>
         </div>
+      ) : null}
+
+      {!team.refunded && (forming || status === 'active') ? (
+        <VoiceTeamInvite team={team} onChanged={props.onChanged} />
       ) : null}
 
       {forming && team.is_leader && extraQuota != null ? (

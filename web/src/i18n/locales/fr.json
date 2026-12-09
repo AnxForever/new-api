@@ -9355,6 +9355,27 @@
     "Unable to revoke key": "Impossible de révoquer la clé",
     "{{slots}} dedicated official voice slots": "{{slots}} emplacements de voix officielles dédiés",
     "More room for the voices you love: dedicated official voice slots and a month of characters, with package-only API keys for your own apps. Split it with one or two friends and each of you pays less.": "Plus de place pour les voix que vous aimez : des emplacements de voix officielles dédiés, un mois de caractères et des clés API réservées au forfait pour vos applications. Partagez-le avec un ou deux amis pour payer chacun moins cher.",
-    "Zoom": "Zoom"
+    "Zoom": "Zoom",
+    "Your ElevenLabs account": "Votre compte ElevenLabs",
+    "Enter the email of your own ElevenLabs account. We invite it to the package workspace so you can use the package voices there directly.": "Indiquez l'adresse e-mail de votre propre compte ElevenLabs. Nous l'invitons dans l'espace de travail du forfait pour que vous puissiez y utiliser directement les voix du forfait.",
+    "{{email}} is already in the workspace.": "{{email}} fait déjà partie de l'espace de travail.",
+    "An invitation is waiting at {{email}}.": "Une invitation attend à l'adresse {{email}}.",
+    "Saved. The invitation goes out as soon as your package has its own workspace.": "Enregistré. L'invitation partira dès que votre forfait aura son propre espace de travail.",
+    "ElevenLabs account email": "E-mail du compte ElevenLabs",
+    "you@example.com": "you@example.com",
+    "Inviting…": "Invitation…",
+    "Send again": "Renvoyer",
+    "Invite my account": "Inviter mon compte",
+    "The voice service is not answering. Try again in a minute.": "Le service vocal ne répond pas. Réessayez dans une minute.",
+    "Your package workspace is not ready yet. Try again in a few minutes.": "L'espace de travail de votre forfait n'est pas encore prêt. Réessayez dans quelques minutes.",
+    "The invitation could not be sent. Check the address and try again.": "L'invitation n'a pas pu être envoyée. Vérifiez l'adresse et réessayez.",
+    "Invitation requested": "Invitation demandée",
+    "Unable to send invitation": "Impossible d'envoyer l'invitation",
+    "The invitation address cannot be changed after submission. Contact support if you entered it incorrectly.": "L’adresse d’invitation ne peut plus être modifiée après l’envoi. Contactez le support si vous vous êtes trompé.",
+    "The package account cannot send invitations. Please contact support.": "Le compte du forfait ne peut pas envoyer d’invitations. Contactez le support.",
+    "Team not found": "Équipe introuvable.",
+    "This voice package has ended": "Ce forfait vocal est terminé",
+    "You are not a member of this team": "Vous n’êtes pas membre de cette équipe",
+    "This invitation address cannot be changed after submission": "L’adresse d’invitation ne peut plus être modifiée après l’envoi"
   }
 }
