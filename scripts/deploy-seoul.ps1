@@ -38,6 +38,10 @@ param(
     [switch]$KeepRemote,
     [switch]$SyncNginx,
     [string]$NginxSnippet = 'scripts/vibi-deploy/voice-suite-locations.conf',
+    # Cloud-assistant client. The SDK client (migrate/swas_exec.py) honours the
+    # machine's HTTP proxy and times out when it is unreachable; pass a
+    # proxy-bypassing client (e.g. .local-tests/swas_rpc.py) in that case.
+    [string]$RpcScript = 'migrate/swas_exec.py',
     [switch]$DryRun
 )
 
@@ -341,7 +345,7 @@ $TempScript = Join-Path ([IO.Path]::GetTempPath()) "deploy-seoul-$Stamp.sh"
 Write-Host '==> [5/5] Installing on server via cloud assistant...' -ForegroundColor Cyan
 $Exit = 1
 try {
-    python -I migrate/swas_exec.py --file $TempScript --timeout 300 --poll 600
+    python -I $RpcScript --file $TempScript --timeout 300 --poll 600
     $Exit = $LASTEXITCODE
 }
 finally {

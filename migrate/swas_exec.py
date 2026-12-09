@@ -59,6 +59,11 @@ def client():
     cfg = open_api_models.Config(
         access_key_id=AK, access_key_secret=SK, region_id=REGION
     )
+    # The SDK defaults to a 5 s connect/read timeout. Behind the local HTTP
+    # proxy the Aliyun endpoint often needs longer, so both can be raised from
+    # the environment (milliseconds).
+    cfg.connect_timeout = int(os.environ.get("SWAS_CONNECT_TIMEOUT_MS", "5000"))
+    cfg.read_timeout = int(os.environ.get("SWAS_READ_TIMEOUT_MS", "5000"))
     cfg.endpoint = f"swas.{REGION}.aliyuncs.com"
     return SwasClient(cfg)
 
