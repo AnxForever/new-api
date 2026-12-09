@@ -456,6 +456,56 @@ func TestTokenAuthRoutesRetiredThirdPartyGroupToOfficial(t *testing.T) {
 	assert.Equal(t, http.StatusOK, response.Code, response.Body.String())
 }
 
+// While the official accounts are out of service an official-group key is
+// served from the stand-in group, and only when the operator names one.
+func TestTokenAuthServesOfficialVoiceGroupFromStandIn(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	setupDashboardAuthMiddlewareTest(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.Token{}))
+	t.Setenv("LOG_SQL_DSN", "")
+	require.NoError(t, model.InitLogDB())
+	previousRatios := ratio_setting.GroupRatio2JSONString()
+	previousUsable := setting.UserUsableGroups2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(previousRatios))
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(previousUsable))
+	})
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"语音-官方":0.83,"语音-第三方":0}`))
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"语音-官方":"官方","语音-第三方":"第三方"}`))
+	user := createMiddlewarePATUser(t, "official-voice-key-owner", "official-voice-key-owner-pat")
+	key := "officialvoicekey0123456789abcdefghijklmnopqrstuvw"
+	require.NoError(t, model.DB.Create(&model.Token{
+		UserId: user.Id, Key: key, Name: "voice key", Status: common.TokenStatusEnabled,
+		ExpiredTime: -1, UnlimitedQuota: true, Group: model.OfficialCloneGroup,
+	}).Error)
+	router := gin.New()
+	router.POST("/v1/audio/speech", TokenAuth(), func(c *gin.Context) {
+		using, token := common.GetContextKeyString(c, constant.ContextKeyUsingGroup), common.GetContextKeyString(c, constant.ContextKeyTokenGroup)
+		if using != token {
+			c.String(http.StatusOK, "using "+using+" but token "+token)
+			return
+		}
+		c.String(http.StatusOK, using)
+	})
+	usingGroup := func() string {
+		req := httptest.NewRequest(http.MethodPost, "/v1/audio/speech", nil)
+		req.Header.Set("Authorization", "Bearer sk-"+key)
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, req)
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		return response.Body.String()
+	}
+
+	for _, tc := range []struct{ standIn, want string }{
+		{"", model.OfficialCloneGroup},
+		{"没有这个分组", model.OfficialCloneGroup},
+		{model.ThirdPartyCloneGroup, model.ThirdPartyCloneGroup},
+	} {
+		t.Setenv("VOICE_OFFICIAL_STAND_IN_GROUP", tc.standIn)
+		assert.Equal(t, tc.want, usingGroup(), tc.standIn)
+	}
+}
+
 func createMiddlewareScopedToken(t *testing.T, userID int, expiresAt int64, scopes ...string) (string, *model.UserAccessToken) {
 	t.Helper()
 	suffix, err := common.GenerateRandomCharsKey(43)
