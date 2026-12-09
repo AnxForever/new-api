@@ -82,6 +82,22 @@ func TestAudioHelperDoesNotReplayAnAcceptedGeneration(t *testing.T) {
 	}
 }
 
+func TestApplyAudioParamOverride(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/audio/speech", nil)
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ParamOverride: map[string]any{"response_format": "mp3"}}}
+	request := &dto.AudioRequest{Model: "tts-1", Input: "test", Voice: "alloy", ResponseFormat: "wav"}
+	require.NoError(t, applyAudioParamOverride(c, info, request))
+	assert.Equal(t, "mp3", request.ResponseFormat)
+	assert.Same(t, request, info.Request)
+
+	info.ParamOverride = map[string]any{"response_format": 123}
+	require.Error(t, applyAudioParamOverride(c, info, request))
+
+	info.ParamOverride = map[string]any{"unknown_audio_field": true}
+	require.Error(t, applyAudioParamOverride(c, info, request))
+}
+
 func TestResolveOwnVoice(t *testing.T) {
 	database := setupRelayChannelDB(t)
 	require.NoError(t, database.AutoMigrate(&model.UserVoice{}))

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"regexp"
 	"strings"
 	"unicode"
@@ -748,6 +749,45 @@ func defaultVoiceProfileFor(userId int, group, displayVoice, requestedVoice stri
 	return nil
 }
 
+func applyAudioParamOverride(c *gin.Context, info *relaycommon.RelayInfo, request *dto.AudioRequest) error {
+	if info == nil || info.ChannelMeta == nil || len(info.ParamOverride) == 0 {
+		return nil
+	}
+	body, err := common.Marshal(request)
+	if err != nil {
+		return err
+	}
+	body, err = relaycommon.ApplyParamOverrideWithRelayInfo(body, info)
+	if err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := common.Unmarshal(body, &fields); err != nil {
+		return err
+	}
+	requestType := reflect.TypeOf(dto.AudioRequest{})
+	allowed := make(map[string]struct{}, requestType.NumField())
+	for i := range requestType.NumField() {
+		name := strings.Split(requestType.Field(i).Tag.Get("json"), ",")[0]
+		if name != "" && name != "-" {
+			allowed[name] = struct{}{}
+		}
+	}
+	for name := range fields {
+		if _, ok := allowed[name]; !ok {
+			return fmt.Errorf("unsupported audio override field %q", name)
+		}
+	}
+	var updated dto.AudioRequest
+	if err := common.Unmarshal(body, &updated); err != nil {
+		return err
+	}
+	*request = updated
+	info.Request = request
+	info.IsStream = request.IsStream(c.Request)
+	return nil
+}
+
 func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types.NewAPIError) {
 	info.InitChannelMeta(c)
 
@@ -812,6 +852,9 @@ func AudioHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 	err = helper.ModelMappedHelper(c, info, request)
 	if err != nil {
 		return types.NewError(err, types.ErrorCodeChannelModelMappedError, types.ErrOptionWithSkipRetry())
+	}
+	if err := applyAudioParamOverride(c, info, request); err != nil {
+		return newAPIErrorFromParamOverride(err)
 	}
 
 	adaptor := GetAdaptor(info.ApiType)
