@@ -282,8 +282,11 @@ export interface AdminVoiceTeam {
     start_time: number
     end_time: number
     settled_at: number
+    previous_team_id: number
+    root_team_id: number
     created_at: number
   }
+  next_start_time?: number
   members: {
     id: number
     user_id: number

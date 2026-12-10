@@ -153,6 +153,20 @@ func AuthenticateVoicePackageKey(plaintext string) (*VoicePackageKey, *VoiceTeam
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	if err := AdvanceVoiceTeamRenewalForUser(key.UserId); err != nil {
+		return nil, nil, nil, err
+	}
+	// Renewal atomically moves live keys to the next paid membership.
+	if err := DB.Where("id = ? AND revoked_at = 0", key.Id).First(&key).Error; err != nil {
+		return nil, nil, nil, err
+	}
+	var owner User
+	if err := DB.Select("id").Where("id = ? AND status = ?", key.UserId, common.UserStatusEnabled).First(&owner).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil, nil, errors.New("voice package user is not active")
+		}
+		return nil, nil, nil, err
+	}
 	var team VoiceTeam
 	err = DB.Where("id = ? AND status = ? AND end_time > ?", key.TeamId, VoiceTeamStatusActive, common.GetTimestamp()).First(&team).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {

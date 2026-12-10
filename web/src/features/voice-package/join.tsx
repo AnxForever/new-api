@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
+import { AxiosError } from 'axios'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -45,6 +46,9 @@ export function VoiceTeamJoinPage(props: { code: string }) {
     queryKey: [...VOICE_PACKAGE_QUERY_KEY, 'invite', props.code],
     queryFn: () => getVoiceTeamInvite(props.code),
     retry: false,
+    refetchOnWindowFocus: true,
+    refetchInterval: (query) =>
+      query.state.data?.status === 'forming' ? 5000 : false,
     meta: { errorToast: false },
   })
 
@@ -52,11 +56,17 @@ export function VoiceTeamJoinPage(props: { code: string }) {
     mutationFn: () => joinVoiceTeam(props.code),
     onSuccess: (team) => {
       setConfirming(false)
-      toast.success(
-        team.status === 'active'
-          ? t('The team is full and your voice package is ready')
-          : t('You are in. The package starts once every seat is paid.')
-      )
+      let message = t('You are in. The package starts once every seat is paid.')
+      if (team.status === 'active') {
+        message = t('The team is full and your voice package is ready')
+      } else if (team.status === 'provisioning') {
+        message = t(
+          'Payment received. Your dedicated account is being prepared.'
+        )
+      } else if (team.status === 'queued') {
+        message = t('The next period is fully paid')
+      }
+      toast.success(message)
       void queryClient.invalidateQueries({ queryKey: VOICE_PACKAGE_QUERY_KEY })
       void queryClient.invalidateQueries({
         queryKey: ['creator-studio', 'balance'],
@@ -74,11 +84,39 @@ export function VoiceTeamJoinPage(props: { code: string }) {
   const body = () => {
     if (invite.isPending) return <LoadingState />
     if (invite.isError) {
+      const status =
+        invite.error instanceof AxiosError
+          ? invite.error.response?.status
+          : undefined
+      const invalid =
+        status === 400 ||
+        status === 404 ||
+        (invite.error instanceof Error &&
+          invite.error.message === 'This invite link is not valid')
       return (
         <ErrorState
-          title={t('This invite link is not valid')}
-          description={t('Ask your friend to send the link again.')}
-          action={backLink}
+          title={
+            invalid
+              ? t('This invite link is not valid')
+              : t('Unable to load this invite')
+          }
+          description={
+            invalid
+              ? t('Ask your friend to send the link again.')
+              : t('Check your connection or ask for a new link.')
+          }
+          action={
+            invalid ? (
+              backLink
+            ) : (
+              <div className='flex flex-wrap gap-2'>
+                <Button variant='outline' onClick={() => void invite.refetch()}>
+                  {t('Retry')}
+                </Button>
+                {backLink}
+              </div>
+            )
+          }
         />
       )
     }
@@ -86,14 +124,20 @@ export function VoiceTeamJoinPage(props: { code: string }) {
     const leader = data.members.find((member) => member.is_leader)
     const open = data.status === 'forming'
     const full = data.members.length >= data.size
+    const canJoin = data.can_join !== false && open && !full
+    const renewal = Boolean(data.previous_team_id)
 
     return (
       <section className='bg-card space-y-5 rounded-2xl border p-5 sm:p-6'>
         <div className='space-y-1'>
           <h2 className='text-lg font-semibold'>
-            {t('{{name}} invited you to share a voice package', {
-              name: leader?.name ?? t('A friend'),
-            })}
+            {renewal
+              ? t('{{name}} invited you to renew the voice package', {
+                  name: leader?.name ?? t('A friend'),
+                })
+              : t('{{name}} invited you to share a voice package', {
+                  name: leader?.name ?? t('A friend'),
+                })}
           </h2>
           <p className='text-muted-foreground text-sm'>
             {t('A team of {{size}}; your share is {{amount}}.', {
@@ -112,16 +156,18 @@ export function VoiceTeamJoinPage(props: { code: string }) {
           </div>
         ) : null}
 
-        {!data.joined && (!open || full) ? (
+        {!data.joined && !canJoin ? (
           <div className='space-y-3'>
             <p className='text-sm'>
-              {t('This team is no longer taking members')}
+              {data.can_join_reason
+                ? t(data.can_join_reason)
+                : t('This team is no longer taking members')}
             </p>
             {backLink}
           </div>
         ) : null}
 
-        {!data.joined && open && !full ? (
+        {!data.joined && canJoin ? (
           <div className='space-y-2'>
             <Button onClick={() => setConfirming(true)}>
               {t('Join and pay my share')}

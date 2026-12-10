@@ -5046,12 +5046,92 @@ class OfficialAccountRegistryTests(unittest.TestCase):
         keys, _, _ = self.server._official_credit_plan(1)
         self.assertEqual(keys, ["key-a"])
         self.assertEqual({self.client.pick_official_key() for _ in range(3)}, {"key-a"})
+        self.assertNotIn("key-c", self.server.cfg.official_keys)
+        self.assertNotIn("key-c", self.client.official_keys_available())
+        self.assertEqual(self.server.official_clone_key("team-1"), "key-c")
+        self.assertEqual(
+            self.server.official_package_key(self.key_id("key-c")[:8], "team-1"),
+            "key-c",
+        )
+        opener = PooledOpener({"key-c": (b"ID3-package", "audio/mpeg")})
+        self.client.official_opener = opener
+        public_keys = self.server.cfg.official_keys
+        self.server.cfg.official_keys = ()
+        self.client.official_keys = ()
+        self.assertEqual(
+            self.client.official_speech(
+                "eleven_v4", "package-voice", "hi", key="key-c", key_only=True
+            ),
+            b"ID3-package",
+        )
+        self.assertEqual(opener.used, ["key-c"])
+        self.server.cfg.official_keys = public_keys
+        self.client.official_keys = public_keys
 
         self.assertEqual(self.server.official_move_target("team-1"), "key-c")
         self.slots["key-a"] = (30, 30)
         # The public pool is full, so the spare is put into service.
         self.assertEqual(self.server.official_move_target(""), "key-b")
         self.assertEqual(self.server.official_account_state(self.key_id("key-b")), "active")
+
+    def test_a_cloning_disabled_account_stays_available_but_cannot_take_new_clones(self):
+        self.client.official_subscription = lambda key=None, key_only=False: {
+            "tier": "payg",
+            "status": "active",
+            "voice_limit": 3,
+            "character_limit": 10000,
+            "can_use_instant_voice_cloning": False,
+        }
+
+        self.server.official_account_probe("key-a")
+        self.server.official_account_probe("key-a")
+
+        self.assertEqual(self.server.official_account_state(self.key_id("key-a")), "active")
+        self.assertIn("key-a", self.client.official_keys_available())
+        self.assertFalse(self.server.official_account_entry(self.key_id("key-a"))["health"]["can_clone"])
+        self.slots["key-a"] = (0, 30)
+        self.slots["key-b"] = (30, 30)
+        self.slots["key-c"] = (30, 30)
+        self.assertNotEqual(self.server.official_clone_key(), "key-a")
+        self.assertIsNone(self.server.official_move_target(""))
+
+    def test_team_account_quota_checks_do_not_depend_on_the_public_pool(self):
+        self.server.official_account_set(self.key_id("key-c"), team="team-1")
+        self.server.cfg.official_keys = ()
+        self.client.official_keys = ()
+        self.client.official_slots_cache.clear()
+        self.server.official_accounts.clear()
+        subscription = {
+            "tier": "creator",
+            "status": "active",
+            "voice_limit": 30,
+            "voice_slots_used": 10,
+            "character_limit": 1000,
+            "can_use_instant_voice_cloning": True,
+        }
+        self.client.official_subscription = lambda key=None, key_only=False: dict(subscription)
+        self.client.official_user = lambda key=None: {
+            "subscription": {"character_count": 100, "character_limit": 1000}
+        }
+        slots = mod.Client.official_voice_slots.__get__(self.client)
+        account = mod.Server.official_account.__get__(self.server)
+        self.client.official_voice_slots = slots
+        self.server.official_account = account
+
+        self.assertEqual(slots("key-c"), (10, 30))
+        self.assertEqual(account("key-c"), {"used": 100, "limit": 1000})
+        self.assertEqual(self.server.official_move_target("team-1"), "key-c")
+
+        subscription["voice_slots_used"] = 30
+        self.client.official_slots_cache.clear()
+        self.assertIsNone(self.server.official_move_target("team-1"))
+
+    def test_reactivating_an_account_invalidates_the_voice_catalogue(self):
+        self.server.invalidate_official_voices = Mock()
+        self.server.official_account_set(self.key_id("key-a"), state="dead")
+        self.server.invalidate_official_voices.reset_mock()
+        self.server.official_account_set(self.key_id("key-a"), state="active")
+        self.server.invalidate_official_voices.assert_called_once_with()
 
     def test_two_refusals_in_a_row_mark_the_account_dead_and_rescue_its_voices(self):
         healthy = self.client.official_subscription
@@ -5264,6 +5344,138 @@ class OfficialAccountRegistryTests(unittest.TestCase):
         self.client.official_workspace_invite.assert_called_once_with("member@example.com", key="key-b")
 
 
+    def test_cancelled_team_cannot_claim_after_restart_or_release_another_team(self):
+        spare = self.key_id("key-b")
+        self.server.official_account_set(spare, state="spare")
+        self.server.official_account_claim({"team": "team-7"})
+
+        result = self.server.official_account_release({"team": "team-7", "cancelled": True})
+        self.assertEqual(result["released"], [spare[:8]])
+        restarted = mod.Server(mod.Config("127.0.0.1:0"))
+        restarted.official_account_set(spare, state="spare")
+        with self.assertRaises(mod.OfficialAPIError) as caught:
+            restarted.official_account_claim({"team": "team-7"})
+        self.assertEqual(caught.exception.status, 409)
+
+        self.assertEqual(restarted.official_account_claim({"team": "team-8"})["key_id"], spare[:8])
+        self.assertEqual(
+            restarted.official_account_release({"team": "team-7", "cancelled": True})["released"], []
+        )
+        self.assertEqual(restarted.official_account_entry(spare)["team"], "team-8")
+
+    def test_cancellation_before_delayed_claim_is_durable_without_an_account(self):
+        spare = self.key_id("key-b")
+        self.server.official_account_set(spare, state="spare")
+        self.server.official_account_release({"team": "team-7", "cancelled": True})
+
+        restarted = mod.Server(mod.Config("127.0.0.1:0"))
+        with self.assertRaises(mod.OfficialAPIError) as caught:
+            restarted.official_account_claim({"team": "team-7"})
+        self.assertEqual(caught.exception.status, 409)
+        self.assertEqual(restarted.official_account_state(spare), "spare")
+        self.assertFalse(restarted.official_account_entry(spare).get("team"))
+
+    def test_concurrent_teams_cannot_claim_the_same_spare(self):
+        spare = self.key_id("key-b")
+        self.server.official_account_set(spare, state="spare")
+        start = threading.Barrier(3)
+        results = []
+
+        def claim(team):
+            start.wait(timeout=5)
+            results.append(self.server.official_account_claim({"team": team}))
+
+        threads = [threading.Thread(target=claim, args=(team,)) for team in ("team-7", "team-8")]
+        for thread in threads:
+            thread.start()
+        start.wait(timeout=5)
+        for thread in threads:
+            thread.join(timeout=5)
+            self.assertFalse(thread.is_alive())
+        self.assertEqual(len(results), 2)
+        winners = [result for result in results if result["key_id"]]
+        self.assertEqual(len(winners), 1)
+        restarted = mod.Server(mod.Config("127.0.0.1:0"))
+        self.assertEqual(restarted.official_account_entry(spare)["team"], winners[0]["team"])
+
+    def test_failed_registry_write_cannot_report_successful_claim_or_cancellation(self):
+        spare = self.key_id("key-b")
+        self.server.official_account_set(spare, state="spare")
+        with patch.object(mod.Path, "replace", side_effect=OSError("disk unavailable")):
+            with self.assertRaises(mod.OfficialAPIError):
+                self.server.official_account_claim({"team": "team-7"})
+        self.assertIn(spare, self.client.official_reserved)
+        self.assertEqual(self.server.official_account_claim({"team": "team-7"})["key_id"], spare[:8])
+
+        with patch.object(mod.Path, "replace", side_effect=OSError("disk unavailable")):
+            with self.assertRaises(mod.OfficialAPIError):
+                self.server.official_account_release({"team": "team-7", "cancelled": True})
+        self.assertIn(spare, self.client.official_reserved)
+        with self.assertRaises(mod.OfficialAPIError):
+            self.server.official_account_claim({"team": "team-7"})
+        self.server.official_account_release({"team": "team-7", "cancelled": True})
+        restarted = mod.Server(mod.Config("127.0.0.1:0"))
+        with self.assertRaises(mod.OfficialAPIError):
+            restarted.official_account_claim({"team": "team-7"})
+
+    def test_corrupted_registry_does_not_forget_package_ownership(self):
+        self.server._official_registry_path().write_text("{", encoding="utf-8")
+        with self.assertRaises(RuntimeError):
+            mod.Server(mod.Config("127.0.0.1:0"))
+
+    def test_legacy_registry_and_regular_release_keep_team_reusable(self):
+        spare = self.key_id("key-b")
+        self.server._official_registry_path().write_text(
+            json.dumps({"accounts": {spare: {"state": "active", "team": "team-7"}}}),
+            encoding="utf-8",
+        )
+        restarted = mod.Server(mod.Config("127.0.0.1:0"))
+        self.assertEqual(restarted.official_account_claim({"team": "team-7"})["key_id"], spare[:8])
+        restarted.official_account_release({"team": "team-7"})
+        restarted.official_account_set(spare, state="spare")
+        self.assertEqual(restarted.official_account_claim({"team": "team-7"})["key_id"], spare[:8])
+
+    def test_public_migration_cannot_take_a_spare_claimed_while_choosing(self):
+        spare = self.key_id("key-b")
+        self.server.official_account_set(spare, state="spare")
+        self.slots["key-a"] = (30, 30)
+        self.slots["key-c"] = (30, 30)
+        choose = self.server.official_copy_target
+
+        def claim_before_return(keys, required_slots):
+            picked = choose(keys, required_slots)
+            if picked == "key-b":
+                self.server.official_account_claim({"team": "team-7"})
+            return picked
+
+        with patch.object(self.server, "official_copy_target", side_effect=claim_before_return):
+            self.assertIsNone(self.server.official_move_target(""))
+        self.assertEqual(self.server.official_account_entry(spare)["team"], "team-7")
+
+    def test_cancel_endpoint_rejects_delayed_claim_and_invalid_cancel_flag(self):
+        spare = self.key_id("key-b")
+        self.server.official_account_set(spare, state="spare")
+        adapter = mod.AppServer(("127.0.0.1", 0), self.server)
+        thread = threading.Thread(target=lambda: adapter.serve_forever(poll_interval=0.01), daemon=True)
+        thread.start()
+        self.addCleanup(adapter.server_close)
+        self.addCleanup(thread.join, 2)
+        self.addCleanup(adapter.shutdown)
+        base = f"http://127.0.0.1:{adapter.server_port}/v1/official-accounts"
+
+        def post(path, payload):
+            request = Request(base + path, data=json.dumps(payload).encode(), method="POST",
+                              headers={"Content-Type": "application/json"})
+            try:
+                with urlopen(request, timeout=5) as response:
+                    return response.status, json.loads(response.read())
+            except urllib.error.HTTPError as exc:
+                return exc.code, json.loads(exc.read())
+
+        self.assertEqual(post("/release", {"team": "team-7", "cancelled": "false"})[0], 400)
+        self.assertEqual(post("/release", {"team": "team-7", "cancelled": True})[0], 200)
+        self.assertEqual(post("/claim", {"team": "team-7"})[0], 409)
+        self.assertEqual(post("/claim", {"team": "team-8"})[1]["key_id"], spare[:8])
 class FakeFishState:
     def __init__(self):
         self.clones = []

@@ -2292,17 +2292,17 @@ class Client:
         """A stable, non-reversible name for a key, safe to log and cache."""
         return hashlib.sha256(key.encode()).hexdigest()[:16]
 
-    def official_keys_available(self) -> list[str]:
+    def official_key_available(self, key: str) -> bool:
+        """May this exact account serve a request right now?"""
         now = time.time()
         with self.official_key_lock:
             for key_id, until in list(self.official_blocked.items()):
                 if until <= now:
                     self.official_blocked.pop(key_id, None)
-            return [
-                key
-                for key in self.official_keys
-                if self.official_key_id(key) not in self.official_blocked
-            ]
+            return self.official_key_id(key) not in self.official_blocked
+
+    def official_keys_available(self) -> list[str]:
+        return [key for key in self.official_keys if self.official_key_available(key)]
 
     def pick_official_key(
         self,
@@ -2632,7 +2632,7 @@ class Client:
             cached = self.official_slots_cache.get(key_id)
             if cached and now - cached[0] < OFFICIAL_LIBRARY_SLOT_TTL:
                 return cached[1], cached[2]
-        if key not in self.official_keys_available():
+        if not self.official_key_available(key):
             return None
         try:
             payload = self.official_subscription(key=key, key_only=True)
@@ -3056,7 +3056,7 @@ class Client:
         key_only: bool = False,
         block_forbidden: bool = True,
     ) -> dict | list:
-        if not self.official_keys:
+        if not self.official_keys and key is None:
             raise OfficialAPIError(503)
         data = None
         headers = {
@@ -4026,7 +4026,7 @@ class Client:
         order: tuple[str, ...] = (),
         key_only: bool = False,
     ) -> bytes:
-        if not self.official_keys:
+        if not self.official_keys and key is None:
             raise OfficialAPIError(503)
         # A ranked pool from the caller already says where this voice may
         # speak; only an unranked call falls back to the remembered owner.
@@ -4685,7 +4685,7 @@ class Server:
         # The account registry, consecutive refusals per account, and the
         # voiceprint failures of copies a draining account still waits on.
         self.official_registry_lock = threading.RLock()
-        self.official_registry: dict[str, dict] = self._load_official_registry()
+        self.official_registry, self.official_cancelled_teams = self._load_official_registry()
         self.official_strikes: dict[str, int] = {}
         self.official_drain_misses: dict[str, int] = {}
         self.official_sweep_lock = threading.Lock()
@@ -5911,9 +5911,9 @@ class Server:
 
     def official_account(self, key: str | None = None) -> dict | None:
         """Read one account's real credit usage, cached briefly."""
-        if not self.cfg.official_keys:
+        if key is None and not self.cfg.official_keys:
             return None
-        if key is not None and key not in self.client.official_keys_available():
+        if key is not None and not self.client.official_key_available(key):
             # A key that is resting must not be probed with another key's
             # header and have the answer cached under its own name.
             return None
@@ -7276,6 +7276,9 @@ class Server:
         """The account with more than `reserve` free slots and the most credit."""
         ranked: list[tuple[int, str]] = []
         for key in keys:
+            health = self.official_account_entry(self.client.official_key_id(key)).get("health") or {}
+            if health.get("can_clone") is False:
+                continue
             slots = self.client.official_voice_slots(key)
             if slots is None or slots[1] - slots[0] <= reserve:
                 continue
@@ -7294,38 +7297,53 @@ class Server:
     def _official_registry_path(self) -> Path:
         return self.cfg.cache_dir / OFFICIAL_ACCOUNT_FILE
 
-    def _load_official_registry(self) -> dict[str, dict]:
+    def _load_official_registry(self) -> tuple[dict[str, dict], dict[str, int]]:
         try:
             raw = json.loads(self._official_registry_path().read_text("utf-8"))
-        except (OSError, ValueError):
-            return {}
+        except FileNotFoundError:
+            return {}, {}
+        except (OSError, ValueError) as exc:
+            raise RuntimeError("official account registry cannot be read safely") from exc
         accounts = raw.get("accounts") if isinstance(raw, dict) else None
-        if not isinstance(accounts, dict):
-            return {}
-        return {
-            str(key_id): entry
-            for key_id, entry in accounts.items()
-            if isinstance(entry, dict)
-        }
+        cancelled = raw.get("cancelled_teams", {}) if isinstance(raw, dict) else None
+        if not isinstance(accounts, dict) or not isinstance(cancelled, dict):
+            raise RuntimeError("invalid official account registry")
+        if any(not isinstance(entry, dict) for entry in accounts.values()) or any(
+            not OFFICIAL_TEAM_RE.fullmatch(team)
+            or isinstance(timestamp, bool)
+            or not isinstance(timestamp, int)
+            or timestamp <= 0
+            for team, timestamp in cancelled.items()
+        ):
+            raise RuntimeError("invalid official account registry entries")
+        return accounts, cancelled
 
-    def _store_official_registry(self) -> None:
+    def _store_official_registry(self, *, required: bool = False) -> None:
         path = self._official_registry_path()
         with self.official_registry_lock:
             snapshot = {key_id: dict(entry) for key_id, entry in self.official_registry.items()}
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text(
-                json.dumps(
-                    {"saved_at": time.time(), "accounts": snapshot},
-                    ensure_ascii=False,
-                    indent=1,
-                ),
-                "utf-8",
-            )
-            tmp.replace(path)
-        except OSError as exc:
-            LOG.warning("official account registry write failed: %s", exc)
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = path.with_suffix(".tmp")
+                with tmp.open("w", encoding="utf-8") as stream:
+                    json.dump(
+                        {"saved_at": time.time(), "accounts": snapshot,
+                         "cancelled_teams": self.official_cancelled_teams},
+                        stream, ensure_ascii=False, indent=1,
+                    )
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                tmp.replace(path)
+                if os.name != "nt":
+                    directory = os.open(path.parent, os.O_RDONLY)
+                    try:
+                        os.fsync(directory)
+                    finally:
+                        os.close(directory)
+            except OSError as exc:
+                LOG.warning("official account registry write failed: %s", exc)
+                if required:
+                    raise OfficialAPIError(503, detail="Account assignment could not be saved") from exc
 
     def official_account_entry(self, key_id: str) -> dict:
         with self.official_registry_lock:
@@ -7357,39 +7375,40 @@ class Server:
 
     def apply_official_account_states(self) -> None:
         """Push the registry into the pool: who serves, who is held back, who drains."""
-        configured = tuple(getattr(self.cfg, "official_keys_configured", self.cfg.official_keys))
-        states = {
-            self.client.official_key_id(key): self.official_account_state(
-                self.client.official_key_id(key)
-            )
-            for key in configured
-        }
-        serving = tuple(
-            key
-            for key in configured
-            if states[self.client.official_key_id(key)] not in OFFICIAL_ACCOUNT_OUT_OF_SERVICE
-        )
-        self.cfg.official_keys = serving
-        self.client.official_keys = serving
         with self.official_registry_lock:
+            configured = tuple(getattr(self.cfg, "official_keys_configured", self.cfg.official_keys))
+            states = {
+                self.client.official_key_id(key): self.official_account_state(
+                    self.client.official_key_id(key)
+                )
+                for key in configured
+            }
             teams = {
                 key_id
                 for key_id, entry in self.official_registry.items()
                 if str(entry.get("team") or "")
             }
-        self.client.official_reserved = frozenset(
-            key_id
-            for key_id, state in states.items()
-            if state == "spare" or key_id in teams
-        )
-        self.client.official_draining = frozenset(
-            key_id for key_id, state in states.items() if state == "draining"
-        )
-        gone = {
-            key_id
-            for key_id, state in states.items()
-            if state in OFFICIAL_ACCOUNT_OUT_OF_SERVICE
-        }
+            serving = tuple(
+                key
+                for key in configured
+                if states[self.client.official_key_id(key)] not in OFFICIAL_ACCOUNT_OUT_OF_SERVICE
+                and self.client.official_key_id(key) not in teams
+            )
+            self.cfg.official_keys = serving
+            self.client.official_keys = serving
+            self.client.official_reserved = frozenset(
+                key_id
+                for key_id, state in states.items()
+                if state == "spare" or key_id in teams
+            )
+            self.client.official_draining = frozenset(
+                key_id for key_id, state in states.items() if state == "draining"
+            )
+            gone = {
+                key_id
+                for key_id, state in states.items()
+                if state in OFFICIAL_ACCOUNT_OUT_OF_SERVICE
+            }
         if not gone:
             return
         # An account out of service must not stay a holder: the balance gate
@@ -7456,6 +7475,10 @@ class Server:
         elif after not in OFFICIAL_ACCOUNT_OUT_OF_SERVICE:
             with self.official_registry_lock:
                 self.official_registry[key_id].pop("rescue", None)
+            if before in OFFICIAL_ACCOUNT_OUT_OF_SERVICE:
+                # Its voices were purged from the holder map when it left.
+                # Rebuild the catalogue now instead of hiding them for a TTL.
+                self.invalidate_official_voices()
         self._store_official_registry()
         self.apply_official_account_states()
         return self.official_account_entry(key_id)
@@ -7463,7 +7486,16 @@ class Server:
     def official_move_target(self, team: str) -> str | None:
         """Where a voice moving off an account goes: its team, the pool, a spare."""
         groups: dict[str, list[str]] = {"team": [], "public": [], "spare": []}
-        for key in self.client.official_keys_available():
+        candidates = (
+            [
+                key
+                for key in getattr(self.cfg, "official_keys_configured", self.cfg.official_keys)
+                if self.client.official_key_available(key)
+            ]
+            if team
+            else self.client.official_keys_available()
+        )
+        for key in candidates:
             key_id = self.client.official_key_id(key)
             state = self.official_account_state(key_id)
             owner = str(self.official_account_entry(key_id).get("team") or "")
@@ -7475,15 +7507,20 @@ class Server:
                 groups["team"].append(key)
             elif not owner:
                 groups["public"].append(key)
-        for group, keys in groups.items():
+        for group in (("team",) if team else ("public", "spare")):
+            keys = groups[group]
             target = self.official_copy_target(keys, 0)
             if target is None:
                 continue
             if group == "spare":
                 # A spare that takes a voice is in service from now on.
                 key_id = self.client.official_key_id(target)
-                self.official_account_set(key_id, state="active", team=team)
-                LOG.info("official spare account %s promoted team=%s", key_id[:8], team or "-")
+                with self.official_registry_lock:
+                    entry = self.official_account_entry(key_id)
+                    if self.official_account_state(key_id) != "spare" or str(entry.get("team") or ""):
+                        continue
+                    self.official_account_set(key_id, state="active", team=team)
+                    LOG.info("official spare account %s promoted team=%s", key_id[:8], team or "-")
             return target
         return None
 
@@ -7644,14 +7681,16 @@ class Server:
                     "status": status,
                     "voice_limit": payload.get("voice_limit"),
                     "character_limit": payload.get("character_limit"),
+                    "can_clone": payload.get("can_use_instant_voice_cloning") is not False,
                 }
             )
             if tier == "free":
                 refusal = "free tier"
             elif status in ("canceled", "unpaid", "incomplete_expired"):
                 refusal = f"subscription {status}"
-            elif payload.get("can_use_instant_voice_cloning") is False:
-                refusal = "cloning not allowed"
+            # Cloning permission is not a proxy for every voice type's speech
+            # permission. Keep the account available for what its plan still
+            # permits and block only new placement.
             # A renewal that is due is normal billing, not a lapse; an unpaid
             # invoice or a status other than active is.
             if status and status not in ("active", "trialing"):
@@ -7677,7 +7716,7 @@ class Server:
         try:
             accounts = {
                 self.client.official_key_id(key)[:8]: self.official_account_probe(key)
-                for key in self.cfg.official_keys
+                for key in getattr(self.cfg, "official_keys_configured", self.cfg.official_keys)
             }
             self.apply_official_account_states()
             rescued = self.official_account_rescue()
@@ -7754,9 +7793,12 @@ class Server:
         holders = self.client.official_voice_holder_snapshot()
         copy_ids = self.client.official_mirror_ids()
         serving = {self.client.official_key_id(key): key for key in self.cfg.official_keys}
+        configured = {
+            self.client.official_key_id(key): key
+            for key in getattr(self.cfg, "official_keys_configured", self.cfg.official_keys)
+        }
         rows = []
-        for key in getattr(self.cfg, "official_keys_configured", self.cfg.official_keys):
-            key_id = self.client.official_key_id(key)
+        for key_id, key in configured.items():
             entry = self.official_account_entry(key_id)
             held = [
                 voice_id
@@ -7765,11 +7807,12 @@ class Server:
                 and voice_id not in copy_ids
                 and (index.get(voice_id) or {}).get("category") != "premade"
             ]
+            effective = self.official_account_state(key_id)
             row = {
                 "key_id": key_id[:8],
                 "label": entry.get("label") or "",
                 "state": entry.get("state") or "active",
-                "effective": self.official_account_state(key_id),
+                "effective": effective,
                 "expires": entry.get("expires"),
                 "team": entry.get("team") or "",
                 "note": entry.get("note") or "",
@@ -7781,9 +7824,9 @@ class Server:
                 "rescue": entry.get("rescue") or [],
                 "lost": entry.get("lost") or [],
             }
-            if key_id in serving:
-                slots = self.client.official_voice_slots(serving[key_id])
-                account = self.official_account(serving[key_id])
+            if effective in ("active", "draining") and self.client.official_key_available(key):
+                slots = self.client.official_voice_slots(key)
+                account = self.official_account(key)
                 row["slots"] = None if slots is None else {"used": slots[0], "limit": slots[1]}
                 row["remaining"] = (
                     None
@@ -7836,25 +7879,34 @@ class Server:
     def official_account_claim(self, payload: dict) -> dict:
         """Bind an account to a voice package: the one it has, else a spare.
 
-        With no spare left the package stays unbound and fails closed, so the
-        gateway can retry later without sending paid speech to a public account.
+        With no spare left the package stays pending. Cancelled packages
+        cannot reclaim an account, including after a delayed request or restart.
         """
         team = str(payload.get("team") or "").strip()
         if not team or not OFFICIAL_TEAM_RE.fullmatch(team):
             raise ValueError("invalid team")
         configured = tuple(getattr(self.cfg, "official_keys_configured", self.cfg.official_keys))
         known = sorted({self.client.official_key_id(key) for key in configured})
-        # Selection and assignment are one critical section: two packages must
-        # never receive the same spare account.
         with self.official_registry_lock:
+            if team in self.official_cancelled_teams:
+                raise OfficialAPIError(409, detail="This package was cancelled")
             for key_id in known:
                 entry = self.official_account_entry(key_id)
                 if str(entry.get("team") or "") == team and self.official_account_state(key_id) == "active":
+                    # A previous attempt may have reserved it in memory while
+                    # persistence failed. Retry the write before acknowledging.
+                    self._store_official_registry(required=True)
+                    return {"team": team, "key_id": key_id[:8], "claimed": False}
                     return {"team": team, "key_id": key_id[:8], "claimed": False}
             for key_id in known:
                 entry = self.official_account_entry(key_id)
                 if self.official_account_state(key_id) == "spare" and not str(entry.get("team") or ""):
-                    self.official_account_set(key_id, state="active", team=team)
+                    entry.update(state="active", team=team, updated_unix=int(time.time()))
+                    self.official_registry[key_id] = entry
+                    # Keep an uncertain allocation reserved until the caller
+                    # retries or cancels it, even if its durable write fails.
+                    self.apply_official_account_states()
+                    self._store_official_registry(required=True)
                     LOG.info("official spare account %s claimed team=%s", key_id[:8], team)
                     return {"team": team, "key_id": key_id[:8], "claimed": True}
         return {"team": team, "key_id": None, "claimed": False}
@@ -7919,20 +7971,34 @@ class Server:
         return {"team": team, "email": email, "status": "revoked"}
 
     def official_account_release(self, payload: dict) -> dict:
-        """A package ended: its accounts and the voices on them join the pool."""
+        """Release a package's accounts, durably rejecting claims if cancelled."""
         team = str(payload.get("team") or "").strip()
         if not team or not OFFICIAL_TEAM_RE.fullmatch(team):
             raise ValueError("invalid team")
+        cancelled = payload.get("cancelled", False)
+        if not isinstance(cancelled, bool):
+            raise ValueError("cancelled must be a boolean")
         with self.official_registry_lock:
-            bound = sorted(
-                key_id
+            bound = {
+                key_id: dict(entry)
                 for key_id, entry in self.official_registry.items()
                 if str(entry.get("team") or "") == team
-            )
-        for key_id in bound:
-            self.official_account_set(key_id, team="")
-            LOG.info("official account %s released team=%s", key_id[:8], team)
-        return {"team": team, "released": [key_id[:8] for key_id in bound]}
+            }
+            if cancelled:
+                self.official_cancelled_teams.setdefault(team, int(time.time()))
+            for key_id, entry in bound.items():
+                self.official_registry[key_id] = {**entry, "team": "", "updated_unix": int(time.time())}
+            try:
+                # Tombstone and ownership changes are one durable record. A
+                # late claim sees either this cancellation or its prior owner.
+                self._store_official_registry(required=True)
+            except OfficialAPIError:
+                self.official_registry.update(bound)
+                raise
+            self.apply_official_account_states()
+            for key_id in sorted(bound):
+                LOG.info("official account %s released team=%s", key_id[:8], team)
+            return {"team": team, "released": [key_id[:8] for key_id in sorted(bound)]}
 
     def official_account_add(self, payload: dict) -> dict:
         """Add a bought account to the pool and to the keys file.
@@ -8014,7 +8080,7 @@ class Server:
                 raise OfficialAPIError(503, detail="package account is not assigned")
             if self.official_account_state(full_id) not in ("active", "draining"):
                 raise OfficialAPIError(503, detail="package account is unavailable")
-            if key not in self.client.official_keys_available():
+            if not self.client.official_key_available(key):
                 raise OfficialAPIError(503, detail="package account is unavailable")
             return key
         raise OfficialAPIError(503, detail="package account is not ready")
@@ -8041,9 +8107,19 @@ class Server:
     def _official_clone_rank(self, team: str) -> str | None:
         ranked: list[tuple[int, str]] = []
         spare: str | None = None
-        for key in self.client.official_keys_available():
+        candidates = (
+            getattr(self.cfg, "official_keys_configured", self.cfg.official_keys)
+            if team
+            else self.client.official_keys_available()
+        )
+        for key in candidates:
+            if not self.client.official_key_available(key):
+                continue
+            key_id = self.client.official_key_id(key)
+            health = self.official_account_entry(key_id).get("health") or {}
+            if health.get("can_clone") is False:
+                continue
             if team:
-                key_id = self.client.official_key_id(key)
                 if (
                     str(self.official_account_entry(key_id).get("team") or "") != team
                     or self.official_account_state(key_id) != "active"

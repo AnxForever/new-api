@@ -172,6 +172,8 @@ func SetApiRouter(router *gin.Engine) {
 					voicePackage.GET("/join/:code", controller.PreviewVoicePackageTeam)
 					voicePackage.POST("/join/:code", middleware.UserCriticalRateLimit("voice-package"), controller.JoinVoicePackageTeam)
 					voicePackage.POST("/teams/:id/solo", middleware.UserCriticalRateLimit("voice-package"), controller.UpgradeVoicePackageTeam)
+					voicePackage.POST("/teams/:id/renew", middleware.UserCriticalRateLimit("voice-package"), middleware.SessionCookieOriginGuard(), controller.RenewVoicePackageTeam)
+					voicePackage.POST("/teams/:id/cancel", middleware.UserCriticalRateLimit("voice-package"), middleware.SessionCookieOriginGuard(), controller.CancelVoicePackageTeam)
 					voicePackage.POST("/teams/:id/invite", middleware.UserCriticalRateLimit("voice-package"), middleware.SessionCookieOriginGuard(), controller.InviteVoiceTeamMember)
 					voicePackage.GET("/keys", controller.ListVoicePackageKeys)
 					voicePackage.POST("/keys", middleware.SessionCookieOriginGuard(), controller.CreateVoicePackageKey)
@@ -234,11 +236,11 @@ func SetApiRouter(router *gin.Engine) {
 					// Bought official accounts and the voice packages bound to
 					// them. Adding an account sends its key, which the adapter
 					// never echoes back.
-					voiceTools.GET("/official-accounts", middleware.DisableCache(), controller.GetOfficialAccountRegistry)
-					voiceTools.POST("/official-accounts", controller.AddOfficialAccount)
-					voiceTools.POST("/official-accounts/sweep", controller.SweepOfficialAccounts)
-					voiceTools.POST("/official-accounts/:id", controller.UpdateOfficialAccount)
-					voiceTools.GET("/voice-package/teams", middleware.DisableCache(), controller.AdminListVoicePackageTeams)
+					voiceTools.GET("/official-accounts", middleware.DisableCache(), middleware.VoicePackageWorkbench(), controller.GetOfficialAccountRegistry)
+					voiceTools.POST("/official-accounts", middleware.VoicePackageWorkbench(), controller.AddOfficialAccount)
+					voiceTools.POST("/official-accounts/sweep", middleware.VoicePackageWorkbench(), controller.SweepOfficialAccounts)
+					voiceTools.POST("/official-accounts/:id", middleware.VoicePackageWorkbench(), controller.UpdateOfficialAccount)
+					voiceTools.GET("/voice-package/teams", middleware.DisableCache(), middleware.VoicePackageWorkbench(), controller.AdminListVoicePackageTeams)
 				}
 				selfRoute.PUT("/self", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.UpdateSelf)
 				selfRoute.DELETE("/self", middleware.DisableCache(), controller.DeleteSelf)

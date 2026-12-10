@@ -32,11 +32,14 @@ import { upgradeVoiceTeam, voiceTeamInviteUrl } from './api'
 import { VoiceTeamInvite } from './elevenlabs-invite'
 import { VoicePackageFacts } from './package-facts'
 import { VoicePackageKeysCard } from './package-keys'
+import { VoiceTeamLifecycleActions } from './team-actions'
 import { VoiceTeamSeats } from './team-seats'
 import type { VoiceTeam, VoiceTeamStatus } from './types'
 
 const STATUS_LABELS: Record<VoiceTeamStatus, string> = {
   forming: 'Waiting for friends',
+  provisioning: 'Preparing your account',
+  queued: 'Next period paid',
   active: 'In use',
   expired: 'Ended',
   refunded: 'Refunded',
@@ -56,15 +59,20 @@ export function VoiceTeamCard(props: VoiceTeamCardProps) {
   const forming = team.status === 'forming' && !team.refunded
   const inviteUrl = team.invite_code ? voiceTeamInviteUrl(team.invite_code) : ''
   const extraQuota =
-    props.soloQuota != null
+    team.upgrade_quota ??
+    (props.soloQuota != null
       ? Math.max(0, props.soloQuota - team.share_quota)
-      : null
+      : null)
 
   const upgrade = useMutation({
     mutationFn: () => upgradeVoiceTeam(team.id),
-    onSuccess: () => {
+    onSuccess: (team) => {
       setConfirming(false)
-      toast.success(t('Your voice package is ready'))
+      toast.success(
+        team.status === 'provisioning'
+          ? t('Payment received. Your dedicated account is being prepared.')
+          : t('Your voice package is ready')
+      )
       props.onChanged()
     },
   })
@@ -82,7 +90,15 @@ export function VoiceTeamCard(props: VoiceTeamCardProps) {
     >
       <div className='flex flex-wrap items-center justify-between gap-2'>
         <h3 className='text-lg font-semibold'>{title}</h3>
-        <Badge variant={status === 'forming' ? 'warning' : 'outline'}>
+        <Badge
+          variant={
+            status === 'forming' ||
+            status === 'provisioning' ||
+            status === 'queued'
+              ? 'warning'
+              : 'outline'
+          }
+        >
           {t(STATUS_LABELS[status])}
         </Badge>
       </div>
@@ -104,7 +120,15 @@ export function VoiceTeamCard(props: VoiceTeamCardProps) {
               date: formatTimestampToDate(team.end_time),
             })}
           </p>
-          <VoicePackageKeysCard />
+          {team.dedicated ? (
+            <VoicePackageKeysCard />
+          ) : (
+            <p role='status' className='text-muted-foreground text-sm'>
+              {t(
+                'Your dedicated account is still being prepared. Package keys will be available when it is ready.'
+              )}
+            </p>
+          )}
         </>
       ) : null}
 
@@ -136,11 +160,24 @@ export function VoiceTeamCard(props: VoiceTeamCardProps) {
         </div>
       ) : null}
 
-      {!team.refunded && (forming || status === 'active') ? (
+      {!team.refunded &&
+      !team.previous_team_id &&
+      (forming || status === 'active' || status === 'provisioning') ? (
         <VoiceTeamInvite team={team} onChanged={props.onChanged} />
       ) : null}
 
-      {forming && team.is_leader && extraQuota != null ? (
+      {!team.refunded &&
+      (forming ||
+        status === 'provisioning' ||
+        status === 'queued' ||
+        status === 'active') ? (
+        <VoiceTeamLifecycleActions team={team} onChanged={props.onChanged} />
+      ) : null}
+
+      {forming &&
+      team.is_leader &&
+      (team.can_upgrade ?? true) &&
+      extraQuota != null ? (
         <>
           <Button variant='outline' onClick={() => setConfirming(true)}>
             {t('Pay the rest and start now')}

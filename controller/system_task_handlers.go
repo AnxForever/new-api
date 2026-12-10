@@ -24,6 +24,22 @@ func RegisterScheduledSystemTasks() {
 	service.RegisterSystemTaskHandler(midjourneyPollHandler{})
 	service.RegisterSystemTaskHandler(asyncTaskPollHandler{})
 	service.RegisterSystemTaskHandler(systemTaskCleanupHandler{})
+	service.RegisterSystemTaskHandler(voiceWalletRecoveryHandler{})
+}
+
+type voiceWalletRecoveryHandler struct{}
+
+func (voiceWalletRecoveryHandler) Type() string            { return model.SystemTaskTypeVoiceWalletRecovery }
+func (voiceWalletRecoveryHandler) Enabled() bool           { return true }
+func (voiceWalletRecoveryHandler) Interval() time.Duration { return 15 * time.Second }
+func (voiceWalletRecoveryHandler) NewPayload() any         { return nil }
+func (voiceWalletRecoveryHandler) Run(ctx context.Context, task *model.SystemTask, runnerID string) {
+	completed, err := model.RecoverVoiceWalletEvents(ctx, 100)
+	status := model.SystemTaskStatusSucceeded
+	if err != nil {
+		status = model.SystemTaskStatusFailed
+	}
+	finishSystemTaskHandler(task, runnerID, status, map[string]int{"completed_events": completed}, err)
 }
 
 // systemTaskCleanupHandler deletes, once a day, the finished system tasks

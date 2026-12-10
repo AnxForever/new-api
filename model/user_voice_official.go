@@ -239,7 +239,7 @@ func OfficialCloneLimitForUser(userId int) int {
 // VoicePackageCloneLimitForUser is the frozen private-route allowance.
 func VoicePackageCloneLimitForUser(userId int) int {
 	if team, err := ActiveVoiceTeamForUser(userId); err == nil && team != nil {
-		return max(OfficialCloneLimitForUser(userId), team.CloneSlotsPerMember())
+		return team.CloneSlotsPerMember()
 	}
 	return OfficialCloneLimitForUser(userId)
 }
@@ -253,7 +253,7 @@ func OfficialCloneMaxOpsForUser(userId int) int64 {
 // VoicePackageMaxOpsForUser is the frozen private-route operation budget.
 func VoicePackageMaxOpsForUser(userId int) int64 {
 	if team, err := ActiveVoiceTeamForUser(userId); err == nil && team != nil {
-		return max(OfficialCloneMaxOps, team.MaxOpsPerMember())
+		return team.MaxOpsPerMember()
 	}
 	return OfficialCloneMaxOps
 }

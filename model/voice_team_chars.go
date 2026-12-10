@@ -147,16 +147,47 @@ func ReserveVoiceTeamChars(userId, teamId, chars int) (*VoiceTeamCharReservation
 	return &VoiceTeamCharReservation{SubscriptionId: member.UserSubscriptionId, Chars: chars}, nil
 }
 
-func ReleaseVoiceTeamChars(reservation *VoiceTeamCharReservation) error {
+func releaseVoiceTeamChars(tx *gorm.DB, reservation *VoiceTeamCharReservation) error {
 	if reservation == nil || reservation.SubscriptionId <= 0 || reservation.Chars <= 0 {
 		return nil
 	}
-	return DB.Model(&VoiceTeamCharUsage{}).
+	return tx.Model(&VoiceTeamCharUsage{}).
 		Where("subscription_id = ? AND chars_used >= ?", reservation.SubscriptionId, reservation.Chars).
 		Updates(map[string]any{
 			"chars_used": gorm.Expr("chars_used - ?", reservation.Chars),
 			"updated_at": common.GetTimestamp(),
 		}).Error
+}
+
+// ReleaseVoiceTeamChars releases a reservation outside the speech rejection
+// path. Speech rejections use RejectVoicePackageSpeechRequest so the character
+// release and request-state change commit together.
+func ReleaseVoiceTeamChars(reservation *VoiceTeamCharReservation) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		return releaseVoiceTeamChars(tx, reservation)
+	})
+}
+
+// RejectVoicePackageSpeechRequest releases a definitive upstream rejection and
+// marks the request retryable in one transaction. If either write fails, the
+// reservation stays spent and the request stays blocked instead of charging a
+// retry twice.
+func RejectVoicePackageSpeechRequest(reservation *VoiceTeamCharReservation, teamId, memberId int, requestId string) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var request VoicePackageSpeechRequest
+		if err := lockForUpdate(tx).
+			Where("team_id = ? AND member_id = ? AND request_id = ? AND status = ?", teamId, memberId, requestId, VoicePackageSpeechInProgress).
+			First(&request).Error; err != nil {
+			return err
+		}
+		if err := releaseVoiceTeamChars(tx, reservation); err != nil {
+			return err
+		}
+		return tx.Model(&request).Updates(map[string]any{
+			"status":     VoicePackageSpeechFailed,
+			"updated_at": common.GetTimestamp(),
+		}).Error
+	})
 }
 
 func VoiceTeamCharsPerMember(size int) int {
@@ -241,6 +272,33 @@ func BeginVoicePackageSpeechRequest(userId, teamId, memberId int, requestId, req
 	requestId = strings.TrimSpace(requestId)
 	if userId <= 0 || teamId <= 0 || memberId <= 0 || chars <= 0 || requestId == "" || len(requestId) > 128 || strings.ContainsAny(requestId, "\r\n") || len(requestHash) != 64 {
 		return nil, common.NewMessage("Invalid voice package request ID")
+	}
+	var team VoiceTeam
+	if err := DB.First(&team, teamId).Error; err != nil {
+		return nil, err
+	}
+	if team.PreviousTeamId > 0 {
+		rootTeamId := team.RootTeamId
+		if rootTeamId == 0 {
+			rootTeamId = team.Id
+		}
+		var prior VoicePackageSpeechRequest
+		err := DB.Model(&VoicePackageSpeechRequest{}).Select("voice_package_speech_requests.*").
+			Joins("JOIN voice_teams ON voice_teams.id = voice_package_speech_requests.team_id").
+			Joins("JOIN voice_team_members ON voice_team_members.id = voice_package_speech_requests.member_id").
+			Where("voice_team_members.user_id = ? AND voice_package_speech_requests.request_id = ? AND voice_package_speech_requests.team_id <> ?", userId, requestId, team.Id).
+			Where("voice_teams.id = ? OR voice_teams.root_team_id = ?", rootTeamId, rootTeamId).
+			Order("voice_package_speech_requests.id DESC").First(&prior).Error
+		if err == nil {
+			if prior.RequestHash != requestHash {
+				return nil, ErrVoicePackageRequestConflict
+			}
+			if prior.Status != VoicePackageSpeechFailed {
+				return &VoicePackageSpeechRequestStart{Status: prior.Status}, nil
+			}
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, err
+		}
 	}
 	now := common.GetTimestamp()
 	request := VoicePackageSpeechRequest{

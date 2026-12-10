@@ -240,7 +240,7 @@ describe('voice package options', () => {
       {
         method: 'POST',
         url: '/api/user/voice-package/teams',
-        body: { size: 2 },
+        body: { size: 2, expected_share_quota: 4_500_000 },
       },
     ])
   })
@@ -332,6 +332,93 @@ describe('voice team card', () => {
         method: 'POST',
         url: '/api/user/voice-package/teams/7/invite',
         body: { email: 'member@example.com' },
+      },
+    ])
+  })
+
+  it('shows activation progress and lets the leader cancel before activation', async () => {
+    const calls = mockApi({
+      'POST /api/user/voice-package/teams/7/cancel': team({
+        status: 'refunded',
+        refunded: true,
+        can_cancel: false,
+      }),
+    })
+    const onChanged = vi.fn()
+    const user = userEvent.setup()
+    render(
+      withQueryClient(
+        <VoiceTeamCard
+          team={team({
+            status: 'provisioning',
+            dedicated: false,
+            can_cancel: true,
+          })}
+          onChanged={onChanged}
+        />
+      )
+    )
+
+    expect(
+      screen.getByText(
+        'Payment received. Your dedicated ElevenLabs account is being prepared; the paid period starts when it is ready.'
+      )
+    ).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Cancel and refund' }))
+    const dialog = await screen.findByRole('alertdialog')
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Cancel and refund' })
+    )
+    await waitFor(() => expect(onChanged).toHaveBeenCalledOnce())
+    expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
+      'POST /api/user/voice-package/teams/7/cancel',
+    ])
+  })
+
+  it('opens renewal with the quoted share and shows a paid queued period', async () => {
+    const calls = mockApi({
+      'POST /api/user/voice-package/teams/7/renew': team({
+        status: 'queued',
+        previous_team_id: 6,
+        next_start_time: 1_800_086_400,
+      }),
+    })
+    const onChanged = vi.fn()
+    const user = userEvent.setup()
+    render(
+      withQueryClient(
+        <VoiceTeamCard
+          team={team({
+            status: 'active',
+            dedicated: false,
+            can_renew: true,
+            renewal_quote: {
+              share_money: 34.5,
+              share_quota: 4_500_000,
+              clone_slots: 12,
+              chars: 60_000,
+              quote_version: 'quote-1',
+            },
+          })}
+          onChanged={onChanged}
+        />
+      )
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Renew this package' }))
+    const dialog = await screen.findByRole('alertdialog')
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Pay and open renewal' })
+    )
+    await waitFor(() => expect(onChanged).toHaveBeenCalledOnce())
+    expect(calls).toEqual([
+      {
+        method: 'POST',
+        url: '/api/user/voice-package/teams/7/renew',
+        body: {
+          expected_share_quota: 4_500_000,
+          expected_quote_version: 'quote-1',
+        },
       },
     ])
   })

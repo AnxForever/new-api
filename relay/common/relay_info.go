@@ -143,8 +143,12 @@ type RelayInfo struct {
 	// BillingSource indicates whether this request is billed from wallet quota or subscription.
 	// "" or "wallet" => wallet; "subscription" => subscription
 	BillingSource string
+	// SubscriptionUsageScope is a server-controlled billing context. Empty means general.
+	SubscriptionUsageScope common.SubscriptionUsageScope
 	// SubscriptionId is the user_subscriptions.id used when BillingSource == "subscription"
 	SubscriptionId int
+	// SubscriptionSource is frozen from the persisted subscription at pre-consume.
+	SubscriptionSource string
 	// SubscriptionPreConsumed is the amount pre-consumed on subscription item (quota units or 1)
 	SubscriptionPreConsumed int64
 	// SubscriptionPostDelta is the post-consume delta applied to amount_used (quota units; can be negative).
@@ -516,7 +520,21 @@ func GenRelayInfoRerank(c *gin.Context, request *dto.RerankRequest) *RelayInfo {
 func GenRelayInfoOpenAIAudio(c *gin.Context, request dto.Request) *RelayInfo {
 	info := genBaseRelayInfo(c, request)
 	info.RelayFormat = types.RelayFormatOpenAIAudio
+	usingGroup := info.UsingGroup
+	if usingGroup == "auto" {
+		usingGroup = common.GetContextKeyString(c, constant.ContextKeyAutoGroup)
+	}
+	info.SetSubscriptionUsageScopeForGroup(usingGroup)
 	return info
+}
+
+// SetSubscriptionUsageScopeForGroup derives eligibility from trusted routing
+// state. Call before funding is selected, including delayed paid-group retries.
+func (info *RelayInfo) SetSubscriptionUsageScopeForGroup(usingGroup string) {
+	info.SubscriptionUsageScope = common.SubscriptionUsageGeneral
+	if info.RelayFormat == types.RelayFormatOpenAIAudio && info.RelayMode == relayconstant.RelayModeAudioSpeech && usingGroup == common.OfficialCloneGroup {
+		info.SubscriptionUsageScope = common.SubscriptionUsageOfficialVoice
+	}
 }
 
 func GenRelayInfoEmbedding(c *gin.Context, request dto.Request) *RelayInfo {

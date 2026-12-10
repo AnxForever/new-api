@@ -41,12 +41,15 @@ import {
 import { formatQuota, formatTimestampToDate } from '@/lib/format'
 
 import { getVoicePackageTeams } from './api'
+import type { AdminVoiceTeam } from './types'
 
 const PAGE_SIZE = 20
 
 const STATUS_OPTIONS = [
   { value: 'all', label: 'All' },
   { value: 'forming', label: 'Waiting for friends' },
+  { value: 'provisioning', label: 'Preparing your account' },
+  { value: 'queued', label: 'Next period paid' },
   { value: 'active', label: 'In use' },
   { value: 'expired', label: 'Ended' },
   { value: 'refunded', label: 'Refunded' },
@@ -72,6 +75,19 @@ export function VoicePackageTeamsPanel() {
     label: t(option.label),
   }))
   const pages = Math.max(1, Math.ceil((teams.data?.total ?? 0) / PAGE_SIZE))
+  const periodText = (item: AdminVoiceTeam) => {
+    if (item.team.status === 'queued') {
+      return t('Starts {{date}}', {
+        date: formatTimestampToDate(item.next_start_time ?? 0),
+      })
+    }
+    if (item.team.start_time) {
+      return `${formatTimestampToDate(item.team.start_time)} - ${formatTimestampToDate(item.team.end_time)}`
+    }
+    return t('Open until {{date}}', {
+      date: formatTimestampToDate(item.team.form_deadline),
+    })
+  }
 
   const body = () => {
     if (teams.isPending) return <LoadingState />
@@ -106,6 +122,20 @@ export function VoicePackageTeamsPanel() {
                   <div className='text-muted-foreground text-xs'>
                     {t('Leader: user {{id}}', { id: item.team.leader_id })}
                   </div>
+                  {item.team.previous_team_id ? (
+                    <div className='text-muted-foreground text-xs'>
+                      {t('Renewal of team {{id}}', {
+                        id: item.team.previous_team_id,
+                      })}
+                    </div>
+                  ) : null}
+                  {item.team.settled_at ? (
+                    <div className='text-muted-foreground text-xs'>
+                      {t('Settled {{date}}', {
+                        date: formatTimestampToDate(item.team.settled_at),
+                      })}
+                    </div>
+                  ) : null}
                 </td>
                 <td className='p-2'>
                   <Badge variant='outline'>
@@ -137,13 +167,7 @@ export function VoicePackageTeamsPanel() {
                 <td className='p-2 font-mono text-xs'>
                   {item.team.key_id || '-'}
                 </td>
-                <td className='p-2 text-xs'>
-                  {item.team.start_time
-                    ? `${formatTimestampToDate(item.team.start_time)} - ${formatTimestampToDate(item.team.end_time)}`
-                    : t('Open until {{date}}', {
-                        date: formatTimestampToDate(item.team.form_deadline),
-                      })}
-                </td>
+                <td className='p-2 text-xs'>{periodText(item)}</td>
               </tr>
             ))}
           </tbody>

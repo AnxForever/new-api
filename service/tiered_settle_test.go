@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"math"
 	"math/rand"
 	"net/http"
@@ -11,9 +12,14 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	relaytypes "github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/types"
+	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
+	"github.com/go-redis/redis/v8"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -446,6 +452,9 @@ func TestPrepareTieredBillingForSelectedGroupPaidToFreeKeepsFreeModelFalse(t *te
 
 func TestPrepareTieredBillingForSelectedGroupTopUpArrearsAllowsNegativeBalance(t *testing.T) {
 	truncate(t)
+	previousBatch := common.BatchUpdateEnabled
+	common.BatchUpdateEnabled = true
+	t.Cleanup(func() { common.BatchUpdateEnabled = previousBatch })
 
 	const userID = 701
 	// Balance covers the initial 50k pre-consume (already deducted before this
@@ -520,6 +529,165 @@ func TestBillingSessionReserveWalletTopUpDecrementsBalance(t *testing.T) {
 	userQuota, err := model.GetUserQuota(userID, false)
 	require.NoError(t, err)
 	assert.Equal(t, 450_000, userQuota)
+}
+
+func TestBillingSessionSubscriptionScope(t *testing.T) {
+	for i, tc := range []struct {
+		name             string
+		preference       string
+		ordinary         bool
+		replay           bool
+		wantError        bool
+		scope            common.SubscriptionUsageScope
+		primarySource    string
+		wantSubscription bool
+		nextGroup        string
+		groupError       bool
+		fundingGroup     string
+	}{
+		{name: "general traffic falls back to wallet", preference: "subscription_first"},
+		{name: "general subscription only rejects voice quota", preference: "subscription_only", wantError: true},
+		{name: "voice restriction does not block ordinary wallet overflow", preference: "subscription_first", ordinary: true},
+		{name: "replay cannot fall back to wallet", preference: "subscription_first", replay: true, wantError: true},
+		{name: "replay cannot switch to wallet first", preference: "wallet_first", replay: true, wantError: true},
+		{name: "replay cannot switch to wallet only", preference: "wallet_only", replay: true, wantError: true},
+		{name: "voice funding stays in official group", preference: "subscription_first", scope: common.SubscriptionUsageOfficialVoice, wantSubscription: true, nextGroup: common.OfficialCloneGroup},
+		{name: "voice funding cannot retry another group", preference: "subscription_first", scope: common.SubscriptionUsageOfficialVoice, wantSubscription: true, nextGroup: "default", groupError: true},
+		{name: "ordinary funding can retry another group", preference: "subscription_first", primarySource: "order", wantSubscription: true, nextGroup: "default"},
+		{name: "delayed funding leaves free official group", preference: "subscription_first", scope: common.SubscriptionUsageOfficialVoice, fundingGroup: "default"},
+		{name: "delayed funding enters official speech group", preference: "subscription_first", fundingGroup: common.OfficialCloneGroup, wantSubscription: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			truncate(t)
+			require.NoError(t, model.DB.AutoMigrate(&model.SubscriptionPlan{}, &model.SubscriptionPreConsumeRecord{}, &model.VoiceTeam{}, &model.VoiceTeamMember{}))
+			userID := 8300 + i
+			planID := 8400 + i
+			seedUser(t, userID, 1000)
+			plan := &model.SubscriptionPlan{Id: planID, Title: tc.name, Enabled: true}
+			require.NoError(t, model.DB.Create(plan).Error)
+			t.Cleanup(func() {
+				model.DB.Where("plan_id = ?", planID).Delete(&model.UserSubscription{})
+				model.DB.Where("user_id = ?", userID).Delete(&model.SubscriptionPreConsumeRecord{})
+				model.DB.Delete(plan)
+				model.InvalidateSubscriptionPlanCache(planID)
+			})
+			now := common.GetTimestamp()
+			voiceSub := &model.UserSubscription{
+				UserId: userID, PlanId: planID, Source: model.VoiceTeamSubscription,
+				Status: "active", StartTime: now - 60, EndTime: now + 3600,
+				AmountTotal: 1000,
+			}
+			if tc.primarySource != "" {
+				voiceSub.Source = tc.primarySource
+			}
+			require.NoError(t, model.DB.Create(voiceSub).Error)
+			if tc.ordinary {
+				require.NoError(t, model.DB.Create(&model.UserSubscription{
+					UserId: userID, PlanId: planID, Source: "order", Status: "active",
+					StartTime: now - 60, EndTime: now + 7200, AmountTotal: 100, AmountUsed: 100,
+					AllowWalletOverflow: true,
+				}).Error)
+			}
+			if tc.replay {
+				_, err := model.PreConsumeUserSubscription(tc.name, userID, "eleven-v4", 0, 100, common.SubscriptionUsageOfficialVoice)
+				require.NoError(t, err)
+			}
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			info := &relaycommon.RelayInfo{
+				UserId: userID, RequestId: tc.name, IsPlayground: true, ForcePreConsume: true,
+				OriginModelName: "eleven-v4", UserSetting: dto.UserSetting{BillingPreference: tc.preference},
+				SubscriptionUsageScope: tc.scope, UsingGroup: common.OfficialCloneGroup,
+			}
+			if tc.fundingGroup != "" {
+				info.RelayFormat = relaytypes.RelayFormatOpenAIAudio
+				info.RelayMode = relayconstant.RelayModeAudioSpeech
+				info.UsingGroup = tc.fundingGroup
+				info.SetSubscriptionUsageScopeForGroup(info.UsingGroup)
+			}
+			session, apiErr := NewBillingSession(ctx, info, 100)
+			wantWallet := 1000
+			if tc.wantError {
+				require.NotNil(t, apiErr)
+				assert.Nil(t, session)
+			} else {
+				require.Nil(t, apiErr)
+				require.NotNil(t, session)
+				if tc.wantSubscription {
+					assert.Equal(t, BillingSourceSubscription, info.BillingSource)
+					assert.Equal(t, voiceSub.Source, info.SubscriptionSource)
+				} else {
+					assert.Equal(t, BillingSourceWallet, info.BillingSource)
+					wantWallet = 900
+				}
+			}
+			if tc.nextGroup != "" {
+				info.UsingGroup = tc.nextGroup
+				groupErr := ValidateSubscriptionForSelectedGroup(ctx, info)
+				if tc.groupError {
+					require.NotNil(t, groupErr)
+					require.NoError(t, session.funding.Refund())
+				} else {
+					require.Nil(t, groupErr)
+				}
+			}
+			quota, err := model.GetUserQuota(userID, true)
+			require.NoError(t, err)
+			assert.Equal(t, wantWallet, quota)
+			require.NoError(t, model.DB.First(voiceSub, voiceSub.Id).Error)
+			if tc.replay || tc.wantSubscription && !tc.groupError {
+				assert.EqualValues(t, 100, voiceSub.AmountUsed)
+			} else {
+				assert.Zero(t, voiceSub.AmountUsed)
+			}
+		})
+	}
+}
+
+func TestBillingSessionDoesNotTrustStaleWalletCache(t *testing.T) {
+	truncate(t)
+	seedUser(t, 8500, 50)
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	previousRedis, previousClient := common.RedisEnabled, common.RDB
+	previousBatch := common.BatchUpdateEnabled
+	previousTrust := operation_setting.GetQuotaSetting().TrustQuotaUSD
+	common.RedisEnabled, common.RDB = true, client
+	common.BatchUpdateEnabled = true
+	operation_setting.GetQuotaSetting().TrustQuotaUSD = 0.001
+	t.Cleanup(func() {
+		common.RedisEnabled, common.RDB = previousRedis, previousClient
+		common.BatchUpdateEnabled = previousBatch
+		operation_setting.GetQuotaSetting().TrustQuotaUSD = previousTrust
+		client.Close()
+	})
+	_, err := model.GetUserCache(8500)
+	require.NoError(t, err)
+	require.NoError(t, client.HSet(context.Background(), "user:8500", "Quota", 1_000_000).Err())
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	info := &relaycommon.RelayInfo{
+		UserId: 8500, IsPlayground: true, TokenUnlimited: true,
+		UserSetting: dto.UserSetting{BillingPreference: "wallet_only"},
+	}
+	session, apiErr := NewBillingSession(ctx, info, 100)
+	require.NotNil(t, apiErr, "a high stale cache must not enable trusted billing against a depleted database wallet")
+	assert.Nil(t, session)
+	quota, err := model.GetUserQuota(8500, true)
+	require.NoError(t, err)
+	assert.Equal(t, 50, quota)
+
+	// A low stale cache must not reject a wallet that has enough durable
+	// balance either. Disabling the trust shortcut makes the debit observable.
+	require.NoError(t, client.HSet(context.Background(), "user:8500", "Quota", 0).Err())
+	operation_setting.GetQuotaSetting().TrustQuotaUSD = 0
+	session, apiErr = NewBillingSession(ctx, info, 25)
+	require.Nil(t, apiErr)
+	require.NotNil(t, session)
+	assert.Equal(t, 25, session.GetPreConsumedQuota())
+	quota, err = model.GetUserQuota(8500, false)
+	require.NoError(t, err)
+	assert.Equal(t, 25, quota)
 }
 
 func TestTryTieredSettleUsesFinalGroupAfterRetry(t *testing.T) {

@@ -47,14 +47,19 @@ export function VoicePackageOptions(props: VoicePackageOptionsProps) {
   const [picked, setPicked] = useState<VoicePackageOption | null>(null)
 
   const buy = useMutation({
-    mutationFn: (size: number) => createVoiceTeam(size),
+    mutationFn: (option: VoicePackageOption) =>
+      createVoiceTeam(option.size, option.share_quota, option.quote_version),
     onSuccess: (team) => {
       setPicked(null)
-      toast.success(
-        team.status === 'active'
-          ? t('Your voice package is ready')
-          : t('Your team is open. Send the link to your friends.')
-      )
+      if (team.status === 'active') {
+        toast.success(t('Your voice package is ready'))
+      } else if (team.status === 'provisioning') {
+        toast.success(
+          t('Payment received. Your dedicated account is being prepared.')
+        )
+      } else {
+        toast.success(t('Your team is open. Send the link to your friends.'))
+      }
       props.onBought()
     },
   })
@@ -110,7 +115,7 @@ export function VoicePackageOptions(props: VoicePackageOptionsProps) {
         desc={picked ? confirmText(picked) : ''}
         confirmText={t('Pay')}
         isLoading={buy.isPending}
-        handleConfirm={() => picked && buy.mutate(picked.size)}
+        handleConfirm={() => picked && buy.mutate(picked)}
       />
     </div>
   )

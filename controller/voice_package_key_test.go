@@ -146,6 +146,33 @@ func TestVoicePackageSpeechDoesNotResubmitAnUnknownOutcome(t *testing.T) {
 	assert.Equal(t, 4, usage.CharsUsed)
 }
 
+func TestVoicePackageSpeechKeepsReservationWhenRejectionCannotBeReleased(t *testing.T) {
+	key, _, _ := setupVoicePackageSpeechTest(t, http.StatusBadRequest, []byte(`{"error":{"message":"bad voice"}}`))
+	require.Equal(t, "sqlite", model.DB.Dialector.Name())
+	require.NoError(t, model.DB.Exec(`CREATE TRIGGER fail_package_character_release
+		BEFORE UPDATE OF chars_used ON voice_team_char_usages
+		WHEN NEW.chars_used < OLD.chars_used
+		BEGIN SELECT RAISE(FAIL, 'release failed'); END`).Error)
+
+	first, firstRecorder := voicePackageSpeechContext(key, `{"model":"eleven-v4","input":"你好","voice":"site-voice"}`)
+	first.Request.Header.Set("X-Request-ID", "release-failure")
+	CreateVoicePackageSpeech(first)
+	assert.Equal(t, http.StatusBadGateway, firstRecorder.Code)
+
+	usage, err := model.VoiceTeamCharUsageForUser(1)
+	require.NoError(t, err)
+	assert.Equal(t, 2, usage.CharsUsed, "a failed release never silently refunds the reservation")
+	var request model.VoicePackageSpeechRequest
+	require.NoError(t, model.DB.Where("team_id = ? AND member_id = ? AND request_id = ?", key.TeamId, key.MemberId, "release-failure").First(&request).Error)
+	assert.Equal(t, model.VoicePackageSpeechUnknown, request.Status)
+
+	require.NoError(t, model.DB.Exec("DROP TRIGGER fail_package_character_release").Error)
+	replay, replayRecorder := voicePackageSpeechContext(key, `{"model":"eleven-v4","input":"你好","voice":"site-voice"}`)
+	replay.Request.Header.Set("X-Request-ID", "release-failure")
+	CreateVoicePackageSpeech(replay)
+	assert.Equal(t, http.StatusGatewayTimeout, replayRecorder.Code, "an unreconciled rejection cannot be resubmitted")
+}
+
 func TestVoicePackageSpeechRejectsAnotherMembersPrivateVoice(t *testing.T) {
 	key, _, captured := setupVoicePackageSpeechTest(t, http.StatusOK, []byte("ID3-package"))
 	require.NoError(t, model.DB.Create(&model.UserVoice{
@@ -158,4 +185,39 @@ func TestVoicePackageSpeechRejectsAnotherMembersPrivateVoice(t *testing.T) {
 
 	assert.Equal(t, http.StatusBadRequest, recorder.Code)
 	assert.Empty(t, *captured, "a foreign voice never reaches the adapter")
+}
+
+func TestVoicePackageSpeechRetriesIdenticalFailedInputAfterRenewal(t *testing.T) {
+	key, channel, _ := setupVoicePackageSpeechTest(t, http.StatusBadRequest, []byte(`{"error":{"message":"bad voice"}}`))
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"message":"bad voice"}}`))
+	}))
+	t.Cleanup(server.Close)
+	channel.BaseURL = &server.URL
+	first, firstRecorder := voicePackageSpeechContext(key, `{"model":"eleven-v4","input":"你好","voice":"site-voice"}`)
+	first.Request.Header.Set("X-Request-ID", "retry-after-renewal")
+	CreateVoicePackageSpeech(first)
+	require.Equal(t, http.StatusBadRequest, firstRecorder.Code)
+
+	now := common.GetTimestamp()
+	renewal := &model.VoiceTeam{
+		Id: 8, PlanId: 7, Size: 1, LeaderId: 1, InviteCode: "renewal7",
+		Status: model.VoiceTeamStatusActive, KeyId: "abcd1234", PreviousTeamId: 7, RootTeamId: 7,
+		StartTime: now - 60, EndTime: now + 3600,
+	}
+	require.NoError(t, model.DB.Create(renewal).Error)
+	member := &model.VoiceTeamMember{TeamId: 8, UserId: 1, UserSubscriptionId: 88, CharsLimit: 60000, JoinedAt: now}
+	require.NoError(t, model.DB.Create(member).Error)
+	require.NoError(t, model.DB.Model(&model.VoiceTeam{}).Where("id = ?", 7).Updates(map[string]any{"status": model.VoiceTeamStatusExpired, "end_time": now - 1}).Error)
+	require.NoError(t, model.DB.Model(&model.VoicePackageKey{}).Where("id = ?", key.Id).Updates(map[string]any{"team_id": 8, "member_id": member.Id}).Error)
+	require.NoError(t, model.DB.First(key, key.Id).Error)
+
+	replay, replayRecorder := voicePackageSpeechContext(key, `{"model":"eleven-v4","input":"你好","voice":"site-voice"}`)
+	replay.Request.Header.Set("X-Request-ID", "retry-after-renewal")
+	CreateVoicePackageSpeech(replay)
+	assert.Equal(t, http.StatusBadRequest, replayRecorder.Code)
+	assert.Equal(t, 2, calls, "identical definitive failures remain retryable in the next period")
 }

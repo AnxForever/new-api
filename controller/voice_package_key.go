@@ -219,7 +219,22 @@ func CreateVoicePackageSpeech(c *gin.Context) {
 		writeVoicePackageSpeechError(c, http.StatusInternalServerError, "Unable to prepare speech request")
 		return
 	}
-	requestHash := fmt.Sprintf("%x", sha256.Sum256(body))
+	hashPayload := map[string]any{
+		"team": team.PlacementName(), "user_id": userId, "request_id": requestId,
+		"model": request.Model, "voice": upstreamVoice, "text": request.Input,
+	}
+	if len(request.VoiceSettings) > 0 {
+		hashPayload["voice_settings"] = request.VoiceSettings
+	}
+	if request.LanguageCode != "" {
+		hashPayload["language_code"] = request.LanguageCode
+	}
+	hashBody, err := common.Marshal(hashPayload)
+	if err != nil {
+		writeVoicePackageSpeechError(c, http.StatusInternalServerError, "Unable to prepare speech request")
+		return
+	}
+	requestHash := fmt.Sprintf("%x", sha256.Sum256(hashBody))
 	start, err := model.BeginVoicePackageSpeechRequest(userId, teamId, memberId, requestId, requestHash, charCount)
 	if err != nil {
 		if errors.Is(err, model.ErrVoicePackageRequestConflict) {
@@ -264,8 +279,12 @@ func CreateVoicePackageSpeech(c *gin.Context) {
 		return
 	}
 	if status < 200 || status >= 300 {
-		_ = model.ReleaseVoiceTeamChars(reservation)
-		recordVoicePackageSpeechOutcome(teamId, memberId, requestId, model.VoicePackageSpeechFailed)
+		if err := model.RejectVoicePackageSpeechRequest(reservation, teamId, memberId, requestId); err != nil {
+			recordVoicePackageSpeechOutcome(teamId, memberId, requestId, model.VoicePackageSpeechUnknown)
+			common.SysError(common.LogText("release rejected voice package speech characters: %v", err))
+			writeVoicePackageSpeechError(c, http.StatusBadGateway, "Speech was rejected, but character reconciliation is pending; do not retry with a new request ID")
+			return
+		}
 		if len(responseBody) == 0 {
 			writeVoicePackageSpeechError(c, status, "Speech request failed")
 			return

@@ -393,6 +393,7 @@ func migrateDB() error {
 		&VoicePackageSpeechRequest{},
 		&VoicePackageKey{},
 		&UserVoiceEntitlement{},
+		&VoiceWalletEvent{},
 	)
 	if err != nil {
 		return err
@@ -421,6 +422,9 @@ func migrateDB() error {
 			return err
 		}
 	}
+	if err := migrateSubscriptionQuotaEpochs(DB); err != nil {
+		return fmt.Errorf("initialize subscription quota epochs: %w", err)
+	}
 	return nil
 }
 
@@ -437,6 +441,9 @@ func migrateLOGDB() error {
 func migrateClickHouseLogDB() error {
 	ttlDays := clickHouseLogTTLDays()
 	if err := LOG_DB.Exec(clickHouseLogCreateTableSQL(ttlDays)).Error; err != nil {
+		return err
+	}
+	if err := LOG_DB.Exec("ALTER TABLE logs ADD COLUMN IF NOT EXISTS wallet_event_id Nullable(String)").Error; err != nil {
 		return err
 	}
 	return syncClickHouseLogTTL(ttlDays)
@@ -469,6 +476,7 @@ func clickHouseLogCreateTableSQL(ttlDays int) string {
 	return fmt.Sprintf(`
 CREATE TABLE IF NOT EXISTS logs (
 	id Int64 DEFAULT 0,
+	wallet_event_id Nullable(String),
 	user_id Int32 DEFAULT 0,
 	created_at Int64 DEFAULT 0,
 	type Int32 DEFAULT 0,

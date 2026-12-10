@@ -38,6 +38,7 @@ export async function getVoicePackage(): Promise<VoicePackage> {
     | Partial<VoicePackage>
     | undefined
   return {
+    wallet_quota: data?.wallet_quota,
     on_sale: Boolean(data?.on_sale),
     clone_slots: data?.clone_slots ?? 0,
     chars: data?.chars ?? 0,
@@ -50,8 +51,16 @@ export async function getVoicePackage(): Promise<VoicePackage> {
   }
 }
 
-export async function createVoiceTeam(size: number): Promise<VoiceTeam> {
-  const res = await api.post(`${BASE}/teams`, { size })
+export async function createVoiceTeam(
+  size: number,
+  expectedShareQuota?: number,
+  expectedQuoteVersion?: string
+): Promise<VoiceTeam> {
+  const res = await api.post(`${BASE}/teams`, {
+    size,
+    expected_share_quota: expectedShareQuota,
+    expected_quote_version: expectedQuoteVersion,
+  })
   return requireServerSuccess(res.data)?.data as VoiceTeam
 }
 
@@ -70,6 +79,23 @@ export async function joinVoiceTeam(code: string): Promise<VoiceTeam> {
 
 export async function upgradeVoiceTeam(teamId: number): Promise<VoiceTeam> {
   const res = await api.post(`${BASE}/teams/${teamId}/solo`)
+  return requireServerSuccess(res.data)?.data as VoiceTeam
+}
+
+export async function cancelVoiceTeam(teamId: number): Promise<VoiceTeam> {
+  const res = await api.post(`${BASE}/teams/${teamId}/cancel`)
+  return requireServerSuccess(res.data)?.data as VoiceTeam
+}
+
+export async function renewVoiceTeam(
+  teamId: number,
+  expectedShareQuota: number,
+  expectedQuoteVersion?: string
+): Promise<VoiceTeam> {
+  const res = await api.post(`${BASE}/teams/${teamId}/renew`, {
+    expected_share_quota: expectedShareQuota,
+    expected_quote_version: expectedQuoteVersion,
+  })
   return requireServerSuccess(res.data)?.data as VoiceTeam
 }
 

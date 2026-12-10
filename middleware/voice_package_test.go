@@ -21,12 +21,13 @@ func setupVoicePackageMiddlewareTest(t *testing.T) (*model.VoicePackageKey, stri
 	previousDB := model.DB
 	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, database.AutoMigrate(&model.VoiceTeam{}, &model.VoiceTeamMember{}, &model.VoicePackageKey{}))
+	require.NoError(t, database.AutoMigrate(&model.User{}, &model.VoiceTeam{}, &model.VoiceTeamMember{}, &model.VoicePackageKey{}))
 	model.DB = database
 	t.Cleanup(func() { model.DB = previousDB })
 	gin.SetMode(gin.TestMode)
 	t.Setenv("VOICE_PACKAGE_WORKBENCH_ORIGINS", "https://11labs.fans")
 	now := time.Now().Unix()
+	require.NoError(t, database.Create(&model.User{Id: 1, Username: "package-owner", Status: common.UserStatusEnabled}).Error)
 	require.NoError(t, database.Create(&model.VoiceTeam{
 		Id: 7, Size: 1, LeaderId: 1, InviteCode: "package7", Status: model.VoiceTeamStatusActive,
 		StartTime: now - 60, EndTime: now + 3600,
@@ -67,6 +68,18 @@ func TestVoicePackageWorkbenchRejectsRelayAndSpoofedForwardedHost(t *testing.T) 
 
 	relay := voicePackageMiddlewareRequest(VoicePackageWorkbench(), "11lab.cn", "", "", "11labs.fans")
 	assert.Equal(t, http.StatusNotFound, relay.Code, "a client-supplied forwarded host cannot bypass the gate")
+}
+
+func TestVoicePackageKeyAuthRejectsDisabledAndDeletedOwners(t *testing.T) {
+	key, plaintext := setupVoicePackageMiddlewareTest(t)
+	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", key.UserId).Update("status", common.UserStatusDisabled).Error)
+	disabled := voicePackageMiddlewareRequest(VoicePackageKeyAuth(), "11labs.fans", "Bearer "+plaintext, "", "")
+	assert.Equal(t, http.StatusUnauthorized, disabled.Code)
+
+	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", key.UserId).Update("status", common.UserStatusEnabled).Error)
+	require.NoError(t, model.DB.Delete(&model.User{}, key.UserId).Error)
+	deleted := voicePackageMiddlewareRequest(VoicePackageKeyAuth(), "11labs.fans", "Bearer "+plaintext, "", "")
+	assert.Equal(t, http.StatusUnauthorized, deleted.Code)
 }
 
 func TestVoicePackageKeyAuthAcceptsBearerAndRawKeyAndRejectsInvalidLifecycle(t *testing.T) {

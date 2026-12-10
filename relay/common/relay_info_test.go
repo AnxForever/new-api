@@ -210,6 +210,38 @@ func TestGenRelayInfoKeepsOriginAndLeavesBillingUnset(t *testing.T) {
 	assert.Equal(t, model, info.GetBillingModelName())
 }
 
+func TestGenRelayInfoMarksOnlyOfficialSpeechAsVoiceSubscriptionScope(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	tests := []struct {
+		name      string
+		path      string
+		group     string
+		autoGroup string
+		expected  common.SubscriptionUsageScope
+	}{
+		{name: "official speech", path: "/v1/audio/speech", group: common.OfficialCloneGroup, expected: common.SubscriptionUsageOfficialVoice},
+		{name: "official transcription", path: "/v1/audio/transcriptions", group: common.OfficialCloneGroup, expected: common.SubscriptionUsageGeneral},
+		{name: "official translation", path: "/v1/audio/translations", group: common.OfficialCloneGroup, expected: common.SubscriptionUsageGeneral},
+		{name: "other group speech", path: "/v1/audio/speech", group: "default", expected: common.SubscriptionUsageGeneral},
+		{name: "chat with voice model", path: "/v1/chat/completions", group: common.OfficialCloneGroup, expected: common.SubscriptionUsageGeneral},
+		{name: "auto selects official speech", path: "/v1/audio/speech", group: "auto", autoGroup: common.OfficialCloneGroup, expected: common.SubscriptionUsageOfficialVoice},
+		{name: "auto selects other speech", path: "/v1/audio/speech", group: "auto", autoGroup: "default", expected: common.SubscriptionUsageGeneral},
+		{name: "auto group cannot override explicit group", path: "/v1/audio/speech", group: "default", autoGroup: common.OfficialCloneGroup, expected: common.SubscriptionUsageGeneral},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx.Request = httptest.NewRequest("POST", tt.path, nil)
+			ctx.Request.Header.Set("X-Subscription-Usage-Scope", string(common.SubscriptionUsageOfficialVoice))
+			ctx.Set(string(constant.ContextKeyUsingGroup), tt.group)
+			ctx.Set(string(constant.ContextKeyAutoGroup), tt.autoGroup)
+			info, err := GenRelayInfo(ctx, types.RelayFormatOpenAIAudio, &dto.GeneralOpenAIRequest{Model: "eleven-v4"}, nil)
+			require.NoError(t, err)
+			assert.Equal(t, tt.expected, info.SubscriptionUsageScope)
+		})
+	}
+}
+
 func TestInitChannelMetaRestoresRequestReasoningEffortForRetry(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())

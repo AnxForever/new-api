@@ -56,6 +56,15 @@ export function VoicePackagePage() {
   const query = useQuery({
     queryKey: VOICE_PACKAGE_QUERY_KEY,
     queryFn: getVoicePackage,
+    refetchOnWindowFocus: true,
+    refetchInterval: (query) => {
+      const teams = query.state.data?.teams ?? []
+      return teams.some((team) =>
+        ['forming', 'provisioning', 'queued'].includes(team.status)
+      )
+        ? 5000
+        : false
+    },
   })
 
   const refresh = () => {
@@ -72,7 +81,10 @@ export function VoicePackagePage() {
     const live = data.teams.filter(
       (team) =>
         !team.refunded &&
-        (team.status === 'forming' || team.status === 'active')
+        (team.status === 'forming' ||
+          team.status === 'provisioning' ||
+          team.status === 'queued' ||
+          team.status === 'active')
     )
     const past = data.teams.filter((team) => !live.includes(team))
     const soloQuota = data.options.find(

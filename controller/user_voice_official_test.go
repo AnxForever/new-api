@@ -1046,7 +1046,7 @@ func TestVoiceAdapterRequestReadsLargeDesignPreviews(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	baseURL := server.URL
-	channel := &model.Channel{Key: "adapter-key", BaseURL: &baseURL}
+	channel := &model.Channel{Key: "adapter-key", BaseURL: &baseURL, Group: model.OfficialCloneGroup}
 	previous := voiceProxyClient
 	voiceProxyClient = server.Client()
 	t.Cleanup(func() { voiceProxyClient = previous })

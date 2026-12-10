@@ -45,23 +45,37 @@ func isVoicePackagePlan(planId int) bool {
 }
 
 type voiceTeamView struct {
-	Id           int                         `json:"id"`
-	Size         int                         `json:"size"`
-	Status       string                      `json:"status"`
-	IsLeader     bool                        `json:"is_leader"`
-	InviteCode   string                      `json:"invite_code,omitempty"`
-	Members      []model.VoiceTeamMemberView `json:"members"`
-	Invite       *voiceTeamInviteView        `json:"invite,omitempty"`
-	ShareMoney   float64                     `json:"share_money"`
-	ShareQuota   int                         `json:"share_quota"`
-	CloneSlots   int                         `json:"clone_slots"`
-	Chars        int                         `json:"chars"`
-	Dedicated    bool                        `json:"dedicated"`
-	Refunded     bool                        `json:"refunded"`
-	FormDeadline int64                       `json:"form_deadline"`
-	StartTime    int64                       `json:"start_time"`
-	EndTime      int64                       `json:"end_time"`
-	CreatedAt    int64                       `json:"created_at"`
+	Id             int                         `json:"id"`
+	Size           int                         `json:"size"`
+	Status         string                      `json:"status"`
+	IsLeader       bool                        `json:"is_leader"`
+	InviteCode     string                      `json:"invite_code,omitempty"`
+	Members        []model.VoiceTeamMemberView `json:"members"`
+	Invite         *voiceTeamInviteView        `json:"invite,omitempty"`
+	ShareMoney     float64                     `json:"share_money"`
+	ShareQuota     int                         `json:"share_quota"`
+	CloneSlots     int                         `json:"clone_slots"`
+	Chars          int                         `json:"chars"`
+	Dedicated      bool                        `json:"dedicated"`
+	Refunded       bool                        `json:"refunded"`
+	FormDeadline   int64                       `json:"form_deadline"`
+	StartTime      int64                       `json:"start_time"`
+	EndTime        int64                       `json:"end_time"`
+	CreatedAt      int64                       `json:"created_at"`
+	MaxOps         int64                       `json:"max_ops"`
+	Currency       string                      `json:"currency"`
+	DurationUnit   string                      `json:"duration_unit"`
+	DurationValue  int                         `json:"duration_value"`
+	CustomSeconds  int64                       `json:"custom_seconds"`
+	PreviousTeamId int                         `json:"previous_team_id"`
+	NextStartTime  int64                       `json:"next_start_time"`
+	UpgradeQuota   int                         `json:"upgrade_quota"`
+	CanUpgrade     bool                        `json:"can_upgrade"`
+	CanCancel      bool                        `json:"can_cancel"`
+	CanRenew       bool                        `json:"can_renew"`
+	CanJoin        bool                        `json:"can_join"`
+	CanJoinReason  string                      `json:"can_join_reason"`
+	RenewalQuote   map[string]any              `json:"renewal_quote,omitempty"`
 }
 
 // voiceTeamInviteView is the caller's own ElevenLabs invitation, never
@@ -99,8 +113,76 @@ func buildVoiceTeamView(team *model.VoiceTeam, viewerId int) (*voiceTeamView, er
 		EndTime:      team.EndTime,
 		CreatedAt:    team.CreatedAt,
 	}
+	contract, err := team.PurchaseContract(nil)
+	if err != nil {
+		return nil, err
+	}
+	view.MaxOps = team.MaxOpsPerMember()
+	view.Currency = contract.Plan.Currency
+	view.DurationUnit, view.DurationValue, view.CustomSeconds = contract.Plan.DurationUnit, contract.Plan.DurationValue, contract.Plan.CustomSeconds
+	view.PreviousTeamId = team.PreviousTeamId
+	now := common.GetTimestamp()
+	view.CanCancel = view.IsLeader && (team.Status == model.VoiceTeamStatusForming || team.Status == model.VoiceTeamStatusProvisioning) && team.ClaimUntil <= now
+	view.CanUpgrade = view.IsLeader && team.PreviousTeamId == 0 && team.Status == model.VoiceTeamStatusForming && team.FormDeadline > now
+	if membership != nil {
+		view.UpgradeQuota = max(0, contract.FullQuota-membership.PaidQuota)
+	}
+	view.CanJoin = membership == nil && team.Status == model.VoiceTeamStatusForming && team.FormDeadline > now
+	if !view.CanJoin {
+		view.CanJoinReason = "This team is no longer taking members"
+	}
+	if membership != nil {
+		view.CanJoinReason = "You are already in this team"
+	}
+	if team.PreviousTeamId > 0 {
+		var previous model.VoiceTeam
+		if err := model.DB.First(&previous, team.PreviousTeamId).Error; err != nil {
+			return nil, err
+		}
+		view.NextStartTime = previous.EndTime
+		original, err := model.GetVoiceTeamMembership(previous.Id, viewerId)
+		if err != nil {
+			return nil, err
+		}
+		if original == nil || original.RefundedAt > 0 {
+			view.CanJoin = false
+			view.CanJoinReason = "Only original team members can renew this package"
+		}
+	} else if view.CanJoin {
+		var count int64
+		if err := model.DB.Model(&model.VoiceTeamMember{}).Joins("JOIN voice_teams ON voice_teams.id = voice_team_members.team_id").
+			Where("voice_team_members.user_id = ? AND voice_team_members.refunded_at = 0 AND voice_teams.status IN ?", viewerId,
+				[]string{model.VoiceTeamStatusForming, model.VoiceTeamStatusProvisioning, model.VoiceTeamStatusQueued, model.VoiceTeamStatusActive}).Count(&count).Error; err != nil {
+			return nil, err
+		}
+		if count > 0 {
+			view.CanJoin = false
+			view.CanJoinReason = "You already have a voice package or an open team"
+		}
+	}
+	if view.IsLeader && team.Status == model.VoiceTeamStatusActive && team.EndTime > now && team.KeyId != "" {
+		var count int64
+		if err := model.DB.Model(&model.VoiceTeam{}).Where("previous_team_id = ? AND status <> ?", team.Id, model.VoiceTeamStatusRefunded).Count(&count).Error; err != nil {
+			return nil, err
+		}
+		if plan, err := model.VoicePackagePlan(); err == nil && plan.Id == team.PlanId && count == 0 {
+			money, quota, err := model.VoiceTeamShare(plan, team.Size)
+			if err != nil {
+				return nil, err
+			}
+			settings := operation_setting.GetVoicePackageSetting()
+			view.CanRenew = true
+			version, err := model.VoiceTeamQuoteVersion(plan, team.Size)
+			if err != nil {
+				return nil, err
+			}
+			view.RenewalQuote = map[string]any{"share_money": money, "share_quota": quota, "clone_slots": settings.CloneSlots / team.Size,
+				"chars": settings.Chars / team.Size, "max_ops": settings.MaxOps / team.Size, "currency": plan.Currency,
+				"duration_unit": plan.DurationUnit, "duration_value": plan.DurationValue, "custom_seconds": plan.CustomSeconds, "quote_version": version}
+		}
+	}
 	// The link only matters while seats are open, and only to people inside.
-	if team.Status == model.VoiceTeamStatusForming && membership != nil && membership.RefundedAt == 0 {
+	if team.Status == model.VoiceTeamStatusForming && ((membership != nil && membership.RefundedAt == 0) || view.CanJoin && team.PreviousTeamId > 0) {
 		view.InviteCode = team.InviteCode
 	}
 	if membership != nil && membership.RefundedAt == 0 && membership.InviteEmail != "" {
@@ -117,15 +199,25 @@ func buildVoiceTeamView(team *model.VoiceTeam, viewerId int) (*voiceTeamView, er
 // GetVoicePackage shows what is on sale and the caller's own teams.
 func GetVoicePackage(c *gin.Context) {
 	userId := c.GetInt("id")
-	setting := operation_setting.GetVoicePackageSetting()
+	if err := model.AdvanceVoiceTeamRenewalForUser(userId); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	settings := *operation_setting.GetVoicePackageSetting()
 	response := gin.H{
 		"on_sale":     false,
-		"clone_slots": setting.CloneSlots,
-		"chars":       setting.Chars,
-		"max_ops":     setting.MaxOps,
-		"form_hours":  setting.FormHours,
+		"clone_slots": settings.CloneSlots,
+		"chars":       settings.Chars,
+		"max_ops":     settings.MaxOps,
+		"form_hours":  settings.FormHours,
 		"max_size":    model.VoiceTeamMaxSize,
 	}
+	var wallet model.User
+	if err := model.DB.Select("quota").First(&wallet, userId).Error; err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	response["wallet_quota"] = wallet.Quota
 	if plan, err := model.VoicePackagePlan(); err == nil {
 		options := make([]gin.H, 0, model.VoiceTeamMaxSize)
 		for size := 1; size <= model.VoiceTeamMaxSize; size++ {
@@ -133,12 +225,19 @@ func GetVoicePackage(c *gin.Context) {
 			if err != nil {
 				continue
 			}
+			version, err := model.VoiceTeamQuoteVersion(plan, size)
+			if err != nil {
+				common.ApiError(c, err)
+				return
+			}
 			options = append(options, gin.H{
-				"size":        size,
-				"share_money": money,
-				"share_quota": quota,
-				"clone_slots": model.VoiceTeamSlots(size),
-				"chars":       setting.Chars / size,
+				"quote_version": version,
+				"size":          size,
+				"share_money":   money,
+				"share_quota":   quota,
+				"clone_slots":   settings.CloneSlots / size,
+				"chars":         settings.Chars / size,
+				"max_ops":       settings.MaxOps / size,
 			})
 		}
 		response["on_sale"] = len(options) > 0
@@ -173,19 +272,25 @@ func GetVoicePackage(c *gin.Context) {
 // CreateVoicePackageTeam buys a package alone or opens a team for friends.
 func CreateVoicePackageTeam(c *gin.Context) {
 	var request struct {
-		Size int `json:"size"`
+		Size                 int    `json:"size"`
+		ExpectedShareQuota   *int   `json:"expected_share_quota"`
+		ExpectedQuoteVersion string `json:"expected_quote_version"`
 	}
 	if err := common.DecodeJson(c.Request.Body, &request); err != nil {
 		common.ApiError(c, common.NewMessage("Invalid request"))
 		return
 	}
 	userId := c.GetInt("id")
-	team, charges, err := model.CreateVoiceTeam(userId, request.Size)
+	var expected []model.VoiceTeamPurchaseConfirmation
+	if request.ExpectedShareQuota != nil {
+		expected = append(expected, model.VoiceTeamPurchaseConfirmation{ShareQuota: *request.ExpectedShareQuota, QuoteVersion: request.ExpectedQuoteVersion})
+	}
+	team, _, err := model.CreateVoiceTeam(userId, request.Size, expected...)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	finishVoiceTeamPurchase(team, charges)
+	finishVoiceTeamPurchase(team)
 	respondVoiceTeam(c, team, userId)
 }
 
@@ -201,37 +306,76 @@ func PreviewVoicePackageTeam(c *gin.Context) {
 		common.ApiError(c, common.NewMessage("This invite link is not valid"))
 		return
 	}
-	members, err := model.ListVoiceTeamMembers(team, userId)
+	view, err := buildVoiceTeamView(team, userId)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
 	joined := false
-	for _, member := range members {
+	for _, member := range view.Members {
 		joined = joined || member.IsSelf
 	}
-	common.ApiSuccess(c, gin.H{
-		"size":          team.Size,
-		"status":        team.Status,
-		"members":       members,
-		"joined":        joined,
-		"share_money":   team.ShareMoney,
-		"share_quota":   team.ShareQuota,
-		"clone_slots":   team.CloneSlotsPerMember(),
-		"chars":         team.CharsPerMember(),
-		"form_deadline": team.FormDeadline,
-	})
+	var wallet model.User
+	if err := model.DB.Select("quota").First(&wallet, userId).Error; err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, struct {
+		*voiceTeamView
+		Joined      bool `json:"joined"`
+		WalletQuota int  `json:"wallet_quota"`
+	}{view, joined, wallet.Quota})
+}
+
+func RenewVoicePackageTeam(c *gin.Context) {
+	teamId, err := strconv.Atoi(c.Param("id"))
+	if err != nil || teamId <= 0 {
+		common.ApiError(c, common.NewMessage("Team not found"))
+		return
+	}
+	var request struct {
+		ExpectedShareQuota   *int   `json:"expected_share_quota"`
+		ExpectedQuoteVersion string `json:"expected_quote_version"`
+	}
+	if err := common.DecodeJson(c.Request.Body, &request); err != nil {
+		common.ApiError(c, common.NewMessage("Invalid request"))
+		return
+	}
+	var expected []model.VoiceTeamPurchaseConfirmation
+	if request.ExpectedShareQuota != nil {
+		expected = append(expected, model.VoiceTeamPurchaseConfirmation{ShareQuota: *request.ExpectedShareQuota, QuoteVersion: request.ExpectedQuoteVersion})
+	}
+	team, err := model.RenewVoiceTeam(c.GetInt("id"), teamId, expected...)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	respondVoiceTeam(c, team, c.GetInt("id"))
+}
+
+func CancelVoicePackageTeam(c *gin.Context) {
+	teamId, err := strconv.Atoi(c.Param("id"))
+	if err != nil || teamId <= 0 {
+		common.ApiError(c, common.NewMessage("Team not found"))
+		return
+	}
+	team, err := model.CancelVoiceTeam(c.GetInt("id"), teamId)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	respondVoiceTeam(c, team, c.GetInt("id"))
 }
 
 // JoinVoicePackageTeam pays one share of an open team.
 func JoinVoicePackageTeam(c *gin.Context) {
 	userId := c.GetInt("id")
-	team, charges, err := model.JoinVoiceTeam(userId, c.Param("code"))
+	team, _, err := model.JoinVoiceTeam(userId, c.Param("code"))
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	finishVoiceTeamPurchase(team, charges)
+	finishVoiceTeamPurchase(team)
 	respondVoiceTeam(c, team, userId)
 }
 
@@ -244,12 +388,12 @@ func UpgradeVoicePackageTeam(c *gin.Context) {
 		common.ApiError(c, common.NewMessage("Team not found"))
 		return
 	}
-	team, charges, err := model.UpgradeVoiceTeamToSolo(userId, teamId)
+	team, _, err := model.UpgradeVoiceTeamToSolo(userId, teamId)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	finishVoiceTeamPurchase(team, charges)
+	finishVoiceTeamPurchase(team)
 	respondVoiceTeam(c, team, userId)
 }
 
@@ -284,8 +428,12 @@ func InviteVoiceTeamMember(c *gin.Context) {
 		common.ApiError(c, common.NewMessage("Team not found"))
 		return
 	}
-	if team.Status != model.VoiceTeamStatusForming && team.Status != model.VoiceTeamStatusActive {
+	if team.Status != model.VoiceTeamStatusForming && team.Status != model.VoiceTeamStatusProvisioning && team.Status != model.VoiceTeamStatusActive {
 		common.ApiError(c, common.NewMessage("This voice package has ended"))
+		return
+	}
+	if team.PreviousTeamId > 0 {
+		common.ApiError(c, common.NewMessage("Your existing workspace access continues through renewal"))
 		return
 	}
 	voiceTeamInviteMu.Lock()
@@ -422,12 +570,21 @@ func AdminListVoicePackageTeams(c *gin.Context) {
 	}
 	items := make([]gin.H, 0, len(teams))
 	for i := range teams {
-		members, err := model.ListVoiceTeamMembers(&teams[i], 0)
+		members, err := model.ListVoiceTeamMemberRecords(teams[i].Id)
 		if err != nil {
 			common.ApiError(c, err)
 			return
 		}
-		items = append(items, gin.H{"team": teams[i], "members": members})
+		item := gin.H{"team": teams[i], "members": members}
+		if teams[i].PreviousTeamId > 0 {
+			var previous model.VoiceTeam
+			if err := model.DB.Select("id", "end_time").First(&previous, teams[i].PreviousTeamId).Error; err != nil {
+				common.ApiError(c, err)
+				return
+			}
+			item["next_start_time"] = previous.EndTime
+		}
+		items = append(items, item)
 	}
 	pageInfo.SetTotal(int(total))
 	pageInfo.SetItems(items)
@@ -483,11 +640,10 @@ func respondVoiceTeam(c *gin.Context, team *model.VoiceTeam, userId int) {
 	common.ApiSuccess(c, view)
 }
 
-// finishVoiceTeamPurchase does what follows a committed purchase: balances,
-// logs, and, once the package runs, an account of its own.
-func finishVoiceTeamPurchase(team *model.VoiceTeam, charges []model.VoiceTeamCharge) {
-	model.SettleVoiceTeamCharges(charges, team.Size)
-	if team.Status != model.VoiceTeamStatusActive {
+// finishVoiceTeamPurchase claims a dedicated account once the committed package
+// starts. Durable wallet events already own balance and log projection.
+func finishVoiceTeamPurchase(team *model.VoiceTeam) {
+	if team.Status != model.VoiceTeamStatusProvisioning {
 		return
 	}
 	teamCopy := *team
@@ -528,11 +684,15 @@ func voicePackageAdapterPost(ctx context.Context, path string, team *model.Voice
 	if err != nil {
 		return err
 	}
-	body, err := common.Marshal(map[string]string{"team": team.PlacementName()})
+	payload := map[string]any{"team": team.PlacementName()}
+	if team.Status == model.VoiceTeamStatusRefunded || team.Status == model.VoiceTeamStatusExpired {
+		payload["cancelled"] = true
+	}
+	body, err := common.Marshal(payload)
 	if err != nil {
 		return err
 	}
-	status, payload, err := voiceAdapterRequest(ctx, channel, http.MethodPost, path, body, "application/json")
+	status, response, err := voiceAdapterRequest(ctx, channel, http.MethodPost, path, body, "application/json")
 	if err != nil {
 		return err
 	}
@@ -542,13 +702,22 @@ func voicePackageAdapterPost(ctx context.Context, path string, team *model.Voice
 	if out == nil {
 		return nil
 	}
-	return common.Unmarshal(payload, out)
+	return common.Unmarshal(response, out)
 }
 
 // claimVoiceTeamAccount binds a spare account to a running package. With no
 // spare left the package stays unbound and its speech and clone operations fail
 // closed until an account is available; they never fall back to the public pool.
 func claimVoiceTeamAccount(ctx context.Context, team *model.VoiceTeam) error {
+	claimedLease, err := model.ClaimVoiceTeamProvisioning(team.Id)
+	if err != nil || claimedLease == "" {
+		return err
+	}
+	defer func() {
+		if err := model.ReleaseVoiceTeamProvisioning(team.Id, claimedLease); err != nil {
+			common.SysError("voice package claim lease release failed: " + err.Error())
+		}
+	}()
 	var claimed struct {
 		KeyId *string `json:"key_id"`
 	}
@@ -558,11 +727,16 @@ func claimVoiceTeamAccount(ctx context.Context, team *model.VoiceTeam) error {
 	if claimed.KeyId == nil || *claimed.KeyId == "" {
 		return nil
 	}
-	if err := model.SetVoiceTeamKeyId(team.Id, *claimed.KeyId); err != nil {
+	if err := model.SetVoiceTeamKeyId(team.Id, *claimed.KeyId, claimedLease); err != nil {
 		return err
 	}
-	team.KeyId = *claimed.KeyId
-	invitePendingVoiceTeamMembers(ctx, team)
+	activated, err := model.GetVoiceTeamById(team.Id)
+	if err != nil {
+		return err
+	}
+	if activated != nil {
+		invitePendingVoiceTeamMembers(ctx, activated)
+	}
 	return nil
 }
 
@@ -571,7 +745,11 @@ func claimVoiceTeamAccount(ctx context.Context, team *model.VoiceTeam) error {
 // keeps the account bound for a later retry, so outside access never outlives
 // the paid period by accident.
 func revokeVoiceTeamWorkspaceAccess(ctx context.Context, team *model.VoiceTeam) error {
-	members, err := model.ListVoiceTeamInviteAddresses(team.Id)
+	rootTeamId := team.RootTeamId
+	if rootTeamId == 0 {
+		rootTeamId = team.Id
+	}
+	members, err := model.ListVoiceTeamInviteAddressesForRoot(rootTeamId)
 	if err != nil {
 		return err
 	}
@@ -594,7 +772,7 @@ func revokeVoiceTeamWorkspaceAccess(ctx context.Context, team *model.VoiceTeam) 
 		if status < 200 || status >= 300 {
 			return fmt.Errorf("workspace access revocation answered %d", status)
 		}
-		if err := model.MarkVoiceTeamMemberInviteRevoked(team.Id, member.UserId, member.InviteEmail); err != nil {
+		if err := model.MarkVoiceTeamMemberInviteRevoked(member.TeamId, member.UserId, member.InviteEmail); err != nil {
 			return err
 		}
 	}
@@ -609,7 +787,7 @@ func settleEndedVoiceTeam(ctx context.Context, team *model.VoiceTeam) error {
 	// account release; otherwise it could recreate access after the deletes.
 	voiceTeamInviteMu.Lock()
 	err := revokeVoiceTeamWorkspaceAccess(ctx, team)
-	if err == nil {
+	if err == nil && team.SettledAt == 0 {
 		// Revocation is placement-based and idempotent, so also run it when the
 		// gateway crashed between the adapter's claim and its own KeyId write.
 		err = voicePackageAdapterPost(ctx, "/v1/official-accounts/release", team, nil)
@@ -617,6 +795,9 @@ func settleEndedVoiceTeam(ctx context.Context, team *model.VoiceTeam) error {
 	voiceTeamInviteMu.Unlock()
 	if err != nil {
 		return err
+	}
+	if team.Status == model.VoiceTeamStatusRefunded || team.SettledAt != 0 {
+		return model.MarkVoiceTeamSettled(team.Id)
 	}
 	memberIds, err := model.VoiceTeamMemberIds(team.Id)
 	if err != nil {
@@ -626,9 +807,12 @@ func settleEndedVoiceTeam(ctx context.Context, team *model.VoiceTeam) error {
 	defer officialCloneMu.Unlock()
 	now := common.GetTimestamp()
 	for _, userId := range memberIds {
-		limit := model.OfficialCloneLimitForUser(userId)
 		stowed := 0
 		for _, group := range []string{model.ElevenLabsCloneGroup, model.OfficialCloneGroup} {
+			limit := model.OfficialCloneLimitForUser(userId)
+			if group == model.ElevenLabsCloneGroup {
+				limit = model.VoicePackageCloneLimitForUser(userId)
+			}
 			extra, err := model.PickOfficialClonesBeyondForGroup(userId, group, limit)
 			if err != nil {
 				return err
@@ -685,13 +869,15 @@ func runVoicePackageTaskOnce() {
 		return
 	}
 	defer voicePackageRunning.Store(false)
+	if err := model.BackfillVoiceTeamContracts(voicePackageBatch); err != nil {
+		common.SysError("voice package contract backfill failed: " + err.Error())
+	}
 
-	refunds, settled, err := model.RefundOverdueVoiceTeams(voicePackageBatch)
-	model.SettleVoiceTeamCharges(refunds, 0)
+	_, settled, err := model.RefundOverdueVoiceTeams(voicePackageBatch)
 	if err != nil {
 		common.SysError("voice package refund failed: " + err.Error())
 	} else if settled > 0 {
-		common.SysLog(fmt.Sprintf("voice packages refunded: teams=%d shares=%d", settled, len(refunds)))
+		common.SysLog(fmt.Sprintf("voice packages refunded: teams=%d", settled))
 	}
 	if _, err := model.ExpireEndedVoiceTeams(voicePackageBatch); err != nil {
 		common.SysError("voice package expiry failed: " + err.Error())

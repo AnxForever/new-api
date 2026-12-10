@@ -16,7 +16,29 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-export type VoiceTeamStatus = 'forming' | 'active' | 'expired' | 'refunded'
+export type VoiceTeamStatus =
+  | 'forming'
+  | 'provisioning'
+  | 'queued'
+  | 'active'
+  | 'expired'
+  | 'refunded'
+
+export type VoicePackagePeriod = {
+  duration_unit?: string
+  duration_value?: number
+  custom_seconds?: number
+}
+
+export type VoicePackageQuote = VoicePackagePeriod & {
+  quote_version?: string
+  share_money: number
+  share_quota: number
+  clone_slots: number
+  chars: number
+  max_ops?: number
+  currency?: string
+}
 
 export type VoiceTeamMember = {
   name: string
@@ -27,11 +49,13 @@ export type VoiceTeamMember = {
 
 /** One way to buy the package: alone, or one share of a team of 2 or 3. */
 export type VoicePackageOption = {
+  quote_version?: string
   size: number
   share_money: number
   share_quota: number
   clone_slots: number
   chars: number
+  max_ops?: number
 }
 
 export type VoiceTeamInviteState = {
@@ -41,7 +65,7 @@ export type VoiceTeamInviteState = {
   error?: string
 }
 
-export type VoiceTeam = {
+export type VoiceTeam = VoicePackagePeriod & {
   id: number
   size: number
   status: VoiceTeamStatus
@@ -59,6 +83,17 @@ export type VoiceTeam = {
   start_time: number
   end_time: number
   created_at: number
+  currency?: string
+  max_ops?: number
+  upgrade_quota?: number
+  can_upgrade?: boolean
+  can_cancel?: boolean
+  can_renew?: boolean
+  can_join?: boolean
+  can_join_reason?: string
+  previous_team_id?: number
+  next_start_time?: number
+  renewal_quote?: VoicePackageQuote
 }
 
 export type VoicePackageKey = {
@@ -83,6 +118,7 @@ export type VoicePackageKeyCreated = VoicePackageKeys & {
 }
 
 export type VoicePackage = {
+  wallet_quota?: number
   on_sale: boolean
   clone_slots: number
   chars: number
@@ -101,7 +137,7 @@ export type VoicePackage = {
   teams: VoiceTeam[]
 }
 
-export type VoiceTeamInvite = {
+export type VoiceTeamInvite = VoicePackagePeriod & {
   size: number
   status: VoiceTeamStatus
   members: VoiceTeamMember[]
@@ -111,4 +147,11 @@ export type VoiceTeamInvite = {
   clone_slots: number
   chars: number
   form_deadline: number
+  max_ops?: number
+  currency?: string
+  wallet_quota?: number
+  can_join?: boolean
+  can_join_reason?: string
+  previous_team_id?: number
+  next_start_time?: number
 }

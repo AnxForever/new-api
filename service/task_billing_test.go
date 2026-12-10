@@ -58,6 +58,7 @@ func TestMain(m *testing.M) {
 		&model.Midjourney{},
 		&model.TopUp{},
 		&model.UserSubscription{},
+		&model.SubscriptionPreConsumeRecord{},
 		&model.SystemTask{},
 		&model.SystemTaskLock{},
 	); err != nil {
@@ -121,6 +122,17 @@ func seedSubscription(t *testing.T, id int, userId int, amountTotal int64, amoun
 	require.NoError(t, model.DB.Create(sub).Error)
 }
 
+func seedSubscriptionPreConsume(t *testing.T, task *model.Task, userId, subscriptionId, amount int) {
+	t.Helper()
+	var sub model.UserSubscription
+	require.NoError(t, model.DB.First(&sub, subscriptionId).Error)
+	require.NoError(t, model.DB.Create(&model.SubscriptionPreConsumeRecord{
+		RequestId: task.PrivateData.Execution.RequestID, UserId: userId,
+		UserSubscriptionId: subscriptionId, PreConsumed: int64(amount), Status: "consumed",
+		PeriodEpoch: sub.QuotaEpoch,
+	}).Error)
+}
+
 func seedChannel(t *testing.T, id int) {
 	t.Helper()
 	ch := &model.Channel{Id: id, Name: "test_channel", Key: "sk-test", Status: common.ChannelStatusEnabled}
@@ -142,7 +154,7 @@ func seedChargedAccounting(t *testing.T, userID, channelID, tokenID, quota, requ
 }
 
 func makeTask(userId, channelId, quota, tokenId int, billingSource string, subscriptionId int) *model.Task {
-	return &model.Task{
+	task := &model.Task{
 		TaskID:    "task_" + time.Now().Format("150405.000"),
 		UserId:    userId,
 		ChannelId: channelId,
@@ -166,6 +178,8 @@ func makeTask(userId, channelId, quota, tokenId int, billingSource string, subsc
 			},
 		},
 	}
+	task.PrivateData.Execution = &model.TaskExecutionSnapshot{RequestID: task.TaskID}
+	return task
 }
 
 func TestPriceDataOtherRatiosFilterAndSnapshot(t *testing.T) {
@@ -934,6 +948,7 @@ func TestRefundTaskQuota_Subscription(t *testing.T) {
 	seedChargedAccounting(t, userID, channelID, tokenID, preConsumed, 1)
 
 	task := makeTask(userID, channelID, preConsumed, tokenID, BillingSourceSubscription, subID)
+	seedSubscriptionPreConsume(t, task, userID, subID, preConsumed)
 	require.NoError(t, model.DB.Create(task).Error)
 
 	assert.True(t, RefundTaskQuota(ctx, task, "subscription task failed"))
@@ -1183,6 +1198,7 @@ func TestRecalculate_Subscription_NegativeDelta(t *testing.T) {
 	seedChargedAccounting(t, userID, channelID, tokenID, preConsumed, 1)
 
 	task := makeTask(userID, channelID, preConsumed, tokenID, BillingSourceSubscription, subID)
+	seedSubscriptionPreConsume(t, task, userID, subID, preConsumed)
 
 	RecalculateTaskQuota(ctx, task, actualQuota, common.NewMessage("subscription over-charge"))
 
