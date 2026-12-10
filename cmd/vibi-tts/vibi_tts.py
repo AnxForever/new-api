@@ -11263,8 +11263,7 @@ class Handler(BaseHTTPRequestHandler):
                 exc.client_status, exc.detail or str(exc), "speech_upstream_failed"
             )
             return True
-        self.send_header("X-Character-Count", str(len(text)))
-        self.send_bytes(200, "audio/mpeg", audio)
+        self.send_bytes(200, "audio/mpeg", audio, extra_headers={"X-Character-Count": str(len(text))})
         return True
 
     def handle_official_mirror(self, route: str) -> bool:
@@ -11321,7 +11320,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error_json(exc.client_status, str(exc))
         return True
 
-    def send_bytes(self, status: int, content_type: str, data: bytes, filename: str | None = None) -> None:
+    def send_bytes(self, status: int, content_type: str, data: bytes, filename: str | None = None, extra_headers: dict | None = None) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type or "application/octet-stream")
         self.send_header("Content-Length", str(len(data)))
@@ -11329,6 +11328,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         if filename:
             self.send_header("Content-Disposition", 'attachment; filename="' + filename + '"')
+        for name, value in (extra_headers or {}).items():
+            self.send_header(name, str(value))
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(data)

@@ -367,7 +367,7 @@ class VoicePackageSpeechTests(unittest.TestCase):
             "eleven_v4", "upstream-voice", "hello", {}, "",
             key="key-a", key_only=True,
         )
-        handler.send_bytes.assert_called_once_with(200, "audio/mpeg", b"ID3-package")
+        handler.send_bytes.assert_called_once_with(200, "audio/mpeg", b"ID3-package", extra_headers={"X-Character-Count": "5"})
 
     def test_package_speech_fails_closed_without_the_internal_secret(self):
         handler, app = self.handler(token="wrong")
@@ -5299,6 +5299,29 @@ class OfficialAccountRegistryTests(unittest.TestCase):
             self.server.official_account_revoke_invite({"team": "team-7", "email": "member@example.com"})
 
         self.assertEqual(self.server.official_account_entry(self.key_id("key-b"))["team"], "team-7")
+
+    def test_package_speech_http_response_has_valid_headers_and_audio(self):
+        self.server.official_account_set(self.key_id("key-b"), state="active", team="team-7")
+        self.server.cfg.voice_package_internal_token = "internal-secret"
+        self.client.official_speech = Mock(return_value=b"ID3-package")
+        adapter = mod.AppServer(("127.0.0.1", 0), self.server)
+        thread = threading.Thread(target=lambda: adapter.serve_forever(poll_interval=0.01), daemon=True)
+        thread.start()
+        self.addCleanup(adapter.server_close)
+        self.addCleanup(thread.join, 2)
+        self.addCleanup(adapter.shutdown)
+        request = Request(
+            f"http://127.0.0.1:{adapter.server_port}/v1/internal/voice-package/speech",
+            data=json.dumps({"team": "team-7", "key_id": self.key_id("key-b")[:8], "member_id": 1,
+                             "request_id": "package-http", "model": "eleven-v4", "voice": "voice-1",
+                             "text": "你好"}).encode(),
+            method="POST",
+            headers={"Content-Type": "application/json", "X-Voice-Package-Internal-Token": "internal-secret"},
+        )
+        with urlopen(request, timeout=5) as response:
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.headers["X-Character-Count"], "2")
+            self.assertEqual(response.read(), b"ID3-package")
 
     def test_the_http_revoke_route_removes_invite_and_member(self):
         self.server.official_account_set(self.key_id("key-b"), state="active", team="team-7")
